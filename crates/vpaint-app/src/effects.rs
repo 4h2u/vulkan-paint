@@ -9,7 +9,8 @@
 use eframe::egui;
 use vpaint_core::effects::{
     EMBOSS_DEFAULT_AMOUNT, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT,
-    MAX_GAUSSIAN_RADIUS, MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
+    HUE_SATURATION_HUE_LIMIT, MAX_GAUSSIAN_RADIUS,
+    MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
     MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
     NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
     OIL_PAINT_MIN_BRUSH_SIZE, PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX,
@@ -594,6 +595,62 @@ impl PencilSketchParams {
     }
 }
 
+/// Farbton-Bereich (−180..=180 Grad).
+pub(crate) const HUE_RANGE: std::ops::RangeInclusive<f32> =
+    -HUE_SATURATION_HUE_LIMIT..=HUE_SATURATION_HUE_LIMIT;
+/// Sättigungs-/Helligkeitsbereich (−1..=1).
+pub(crate) const SATURATION_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
+
+/// Parameter des Farbton/Sättigung-Dialogs (alle 0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HueSaturationParams {
+    pub(crate) hue: f32,
+    pub(crate) saturation: f32,
+    pub(crate) lightness: f32,
+}
+
+impl Default for HueSaturationParams {
+    fn default() -> Self {
+        Self {
+            hue: 0.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        }
+    }
+}
+
+fn sanitize_signed(value: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(*range.start(), *range.end())
+    }
+}
+
+impl HueSaturationParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            hue: sanitize_signed(self.hue, HUE_RANGE),
+            saturation: sanitize_signed(self.saturation, SATURATION_RANGE),
+            lightness: sanitize_signed(self.lightness, SATURATION_RANGE),
+        }
+    }
+
+    pub(crate) fn is_identity(&self) -> bool {
+        let params = self.sanitized();
+        params.hue == 0.0 && params.saturation == 0.0 && params.lightness == 0.0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::HueSaturation {
+            hue: params.hue,
+            saturation: params.saturation,
+            lightness: params.lightness,
+        }
+    }
+}
+
 /// Maskierte Anwendung: außerhalb der Auswahl bleibt `base` erhalten, innerhalb
 /// wird per Coverage zwischen `base` und `effected` gemischt.
 ///
@@ -621,6 +678,11 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         EffectSpec::Curves { points } => *points == CURVES_IDENTITY,
         EffectSpec::Glow { radius, intensity } => *radius < 0.5 || *intensity <= 0.0,
         EffectSpec::MotionBlur { distance, .. } => *distance < 0.5,
+        EffectSpec::HueSaturation {
+            hue,
+            saturation,
+            lightness,
+        } => *hue == 0.0 && *saturation == 0.0 && *lightness == 0.0,
         other => other.is_identity(),
     }
 }
@@ -760,6 +822,11 @@ impl EditorApp {
         self.show_pencil_sketch_dialog = true;
     }
 
+    pub(crate) fn open_hue_saturation_dialog(&mut self) {
+        self.hue_saturation_params = HueSaturationParams::default();
+        self.show_hue_saturation_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -808,6 +875,9 @@ impl EditorApp {
         }
         if self.show_pencil_sketch_dialog {
             self.show_pencil_sketch_window(ctx);
+        }
+        if self.show_hue_saturation_dialog {
+            self.show_hue_saturation_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -1938,6 +2008,85 @@ impl EditorApp {
             self.show_pencil_sketch_dialog = false;
         }
     }
+
+    /// Farbton/Sättigung-Dialog (Hue −180..=180, Sättigung/Helligkeit −1..=1).
+    fn show_hue_saturation_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Farbton/Sättigung")
+            .id(egui::Id::new("vpaint_effect_hue_saturation_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.hue_saturation_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.hue_saturation_params.hue, HUE_RANGE)
+                        .text("Farbton")
+                        .suffix("°")
+                        .fixed_decimals(0),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.hue_saturation_params.saturation,
+                        SATURATION_RANGE,
+                    )
+                    .text("Sättigung")
+                    .fixed_decimals(2),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.hue_saturation_params.lightness,
+                        SATURATION_RANGE,
+                    )
+                    .text("Helligkeit")
+                    .fixed_decimals(2),
+                );
+                ui.label(
+                    "RGB→HSL: Farbton wird gedreht (wrap 360°), Sättigung/Helligkeit addiert und geklemmt.",
+                );
+                if self.hue_saturation_params.is_identity() {
+                    ui.label("Neutral: keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label("Alpha bleibt byte-identisch.");
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.hue_saturation_params = HueSaturationParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_hue_saturation_dialog = false;
+            self.apply_effect_to_active_layer(self.hue_saturation_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_hue_saturation_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2391,6 +2540,84 @@ mod tests {
         match spec {
             EffectSpec::PencilSketch { strength } => assert_eq!(strength, 2.0),
             other => panic!("expected PencilSketch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn hue_saturation_params_clamp_and_noop() {
+        let defaults = HueSaturationParams::default();
+        assert_eq!(
+            defaults,
+            HueSaturationParams {
+                hue: 0.0,
+                saturation: 0.0,
+                lightness: 0.0
+            }
+        );
+        assert!(defaults.is_identity());
+        assert!(effect_is_noop(&defaults.into_spec()));
+        assert_eq!(defaults.sanitized(), defaults);
+
+        // NaN -> 0, Bereiche geklemmt.
+        let nan = HueSaturationParams {
+            hue: f32::NAN,
+            saturation: f32::NAN,
+            lightness: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(nan.hue, 0.0);
+        assert_eq!(nan.saturation, 0.0);
+        assert_eq!(nan.lightness, 0.0);
+        assert!(effect_is_noop(&nan.into_spec()));
+
+        let clamped = HueSaturationParams {
+            hue: 999.0,
+            saturation: -5.0,
+            lightness: 3.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.hue, *HUE_RANGE.end());
+        assert_eq!(clamped.saturation, *SATURATION_RANGE.start());
+        assert_eq!(clamped.lightness, *SATURATION_RANGE.end());
+        assert!(!clamped.is_identity());
+
+        // Jede einzelne Änderung ist ein Effekt.
+        for params in [
+            HueSaturationParams {
+                hue: 45.0,
+                saturation: 0.0,
+                lightness: 0.0,
+            },
+            HueSaturationParams {
+                hue: 0.0,
+                saturation: 0.5,
+                lightness: 0.0,
+            },
+            HueSaturationParams {
+                hue: 0.0,
+                saturation: 0.0,
+                lightness: -0.5,
+            },
+        ] {
+            assert!(!effect_is_noop(&params.into_spec()));
+        }
+        let spec = HueSaturationParams {
+            hue: -90.0,
+            saturation: 0.25,
+            lightness: -0.25,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::HueSaturation {
+                hue,
+                saturation,
+                lightness,
+            } => {
+                assert_eq!(hue, -90.0);
+                assert_eq!(saturation, 0.25);
+                assert_eq!(lightness, -0.25);
+            }
+            other => panic!("expected HueSaturation, got {other:?}"),
         }
     }
 

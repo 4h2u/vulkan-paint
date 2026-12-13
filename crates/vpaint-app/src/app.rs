@@ -16,8 +16,9 @@ use crate::{
     actions,
     effects::{
         BlurParams, BrightnessContrastParams, CurvesParams, EdgeDetectParams, EmbossParams,
-        GlowParams, LevelsParams, MotionBlurParams, NoiseParams, OilPaintParams,
-        PencilSketchParams, PixelateParams, PosterizeParams, SharpenParams, ThresholdParams,
+        GlowParams, HueSaturationParams, LevelsParams, MotionBlurParams, NoiseParams,
+        OilPaintParams, PencilSketchParams, PixelateParams, PosterizeParams, SharpenParams,
+        ThresholdParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -737,6 +738,9 @@ pub(crate) struct EditorApp {
     /// Bleistiftskizze-Dialog offen (Effekte-Menü).
     pub(crate) show_pencil_sketch_dialog: bool,
     pub(crate) pencil_sketch_params: PencilSketchParams,
+    /// Farbton/Sättigung-Dialog offen (Effekte-Menü).
+    pub(crate) show_hue_saturation_dialog: bool,
+    pub(crate) hue_saturation_params: HueSaturationParams,
     /// Feather-Dialog offen (Auswahl weichzeichnen).
     pub(crate) show_feather_dialog: bool,
     pub(crate) feather_radius: f32,
@@ -870,6 +874,8 @@ impl EditorApp {
             motion_blur_params: MotionBlurParams::default(),
             show_pencil_sketch_dialog: false,
             pencil_sketch_params: PencilSketchParams::default(),
+            show_hue_saturation_dialog: false,
+            hue_saturation_params: HueSaturationParams::default(),
             show_feather_dialog: false,
             feather_radius: DEFAULT_FEATHER_RADIUS,
             magic_wand_tolerance: 24,
@@ -1031,6 +1037,7 @@ impl EditorApp {
             || self.show_oil_paint_dialog
             || self.show_motion_blur_dialog
             || self.show_pencil_sketch_dialog
+            || self.show_hue_saturation_dialog
             || self.show_feather_dialog
             || self.show_canvas_size_dialog
             || self.show_rotate_dialog
@@ -1054,6 +1061,7 @@ impl EditorApp {
             self.show_oil_paint_dialog = false;
             self.show_motion_blur_dialog = false;
             self.show_pencil_sketch_dialog = false;
+            self.show_hue_saturation_dialog = false;
             self.show_feather_dialog = false;
             self.show_canvas_size_dialog = false;
             self.show_rotate_dialog = false;

@@ -277,6 +277,58 @@ fn effect_specs() -> Vec<EffectSpec> {
         EffectSpec::PencilSketch { strength: 4.0 },
         EffectSpec::PencilSketch { strength: 100.0 },
         EffectSpec::PencilSketch { strength: f32::NAN },
+        // Hue/Saturation: identity, hue shifts, saturation/lightness extremes,
+        // wrap and clamps including NaN/infinity.
+        EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        },
+        EffectSpec::HueSaturation {
+            hue: 120.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        },
+        EffectSpec::HueSaturation {
+            hue: -120.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        },
+        EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: -1.0,
+            lightness: 0.0,
+        },
+        EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: 0.5,
+            lightness: 0.0,
+        },
+        EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: 0.0,
+            lightness: 0.5,
+        },
+        EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: 0.0,
+            lightness: -0.5,
+        },
+        EffectSpec::HueSaturation {
+            hue: 180.0,
+            saturation: 1.0,
+            lightness: -1.0,
+        },
+        EffectSpec::HueSaturation {
+            hue: f32::NAN,
+            saturation: f32::NAN,
+            lightness: f32::NAN,
+        },
+        EffectSpec::HueSaturation {
+            hue: f32::INFINITY,
+            saturation: f32::INFINITY,
+            lightness: f32::NEG_INFINITY,
+        },
     ]);
     specs
 }
@@ -753,6 +805,127 @@ fn gpu_motion_blur_and_pencil_sketch_match_cpu_on_padding_sizes() {
 }
 
 #[test]
+fn gpu_hue_saturation_matches_cpu_on_padding_sizes_and_reference_colors() {
+    let Some(mut engine) = headless_engine("hue-saturation") else {
+        return;
+    };
+    let specs = [
+        EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        },
+        EffectSpec::HueSaturation {
+            hue: 120.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        },
+        EffectSpec::HueSaturation {
+            hue: -120.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        },
+        EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: 0.5,
+            lightness: 0.0,
+        },
+        EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: -1.0,
+            lightness: 0.0,
+        },
+        EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: 0.0,
+            lightness: 0.5,
+        },
+        EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: 0.0,
+            lightness: -0.5,
+        },
+        EffectSpec::HueSaturation {
+            hue: 180.0,
+            saturation: 1.0,
+            lightness: 0.0,
+        },
+        EffectSpec::HueSaturation {
+            hue: 30.0,
+            saturation: -0.25,
+            lightness: 0.25,
+        },
+        EffectSpec::HueSaturation {
+            hue: f32::NAN,
+            saturation: f32::NAN,
+            lightness: f32::NAN,
+        },
+        EffectSpec::HueSaturation {
+            hue: f32::INFINITY,
+            saturation: f32::INFINITY,
+            lightness: f32::NEG_INFINITY,
+        },
+    ];
+    // Padding sizes (70 px = 280-byte rows -> 512 aligned).
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in &specs {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_effect_parity(&gpu, &cpu, 1, &format!("{width}x{height} {spec:?}"));
+        }
+    }
+    // Primary-color reference surfaces: red +120deg -> green, blue +120 -> red,
+    // red -120 -> blue (tolerance 1 for the HSL roundtrip).
+    for (color, hue, expected) in [
+        (
+            vpaint_core::Rgba8::RED,
+            120.0f32,
+            vpaint_core::Rgba8::opaque(0, 255, 0),
+        ),
+        (
+            vpaint_core::Rgba8::BLUE,
+            120.0,
+            vpaint_core::Rgba8::opaque(255, 0, 0),
+        ),
+        (
+            vpaint_core::Rgba8::RED,
+            -120.0,
+            vpaint_core::Rgba8::opaque(0, 0, 255),
+        ),
+    ] {
+        let surface = Surface::new(3, 3, color);
+        let spec = EffectSpec::HueSaturation {
+            hue,
+            saturation: 0.0,
+            lightness: 0.0,
+        };
+        let gpu = engine.apply_effect(&surface, &spec).expect("gpu hue shift");
+        assert_effect_parity(
+            &gpu,
+            &apply_effect(&surface, &spec),
+            1,
+            &format!("hue {hue} on {color:?}"),
+        );
+        // The CPU reference value is exact and the GPU stays within 1 LSB.
+        let gpu_pixel = gpu.get(vpaint_core::Point::new(1, 1)).unwrap();
+        for (actual, wanted) in [
+            (gpu_pixel.r, expected.r),
+            (gpu_pixel.g, expected.g),
+            (gpu_pixel.b, expected.b),
+        ] {
+            assert!(
+                actual.abs_diff(wanted) <= 1,
+                "hue {hue} on {color:?}: {gpu_pixel:?} vs {expected:?}"
+            );
+        }
+        assert_eq!(gpu_pixel.a, 255);
+    }
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -853,6 +1026,11 @@ fn gpu_masked_effect_matches_the_cpu_pipeline() {
             angle: 30.0,
         },
         EffectSpec::PencilSketch { strength: 1.5 },
+        EffectSpec::HueSaturation {
+            hue: 90.0,
+            saturation: 0.5,
+            lightness: 0.0,
+        },
     ] {
         let gpu_effected = engine.apply_effect(&surface, &spec).expect("gpu effect");
         let cpu_effected = apply_effect(&surface, &spec);

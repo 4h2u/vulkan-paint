@@ -36,21 +36,22 @@ pub use document::{
 pub use effects::{
     CURVE_KNOTS, CURVES_IDENTITY, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX, EMBOSS_AMOUNT_MAX,
     EMBOSS_DEFAULT_AMOUNT, EffectSpec, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX,
-    GLOW_RADIUS_DEFAULT, LEVELS_GAMMA_MAX, LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN, LUMA_RED,
-    MAX_GAUSSIAN_RADIUS, MOTION_BLUR_DEFAULT_ANGLE, MOTION_BLUR_DEFAULT_DISTANCE,
-    MOTION_BLUR_MAX_DISTANCE, NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, OIL_PAINT_DEFAULT_BRUSH_SIZE,
-    OIL_PAINT_MAX_BRUSH_SIZE, OIL_PAINT_MIN_BRUSH_SIZE, OIL_PAINT_VARIANCE_EPSILON,
-    PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX, PIXELATE_DEFAULT_SIZE,
-    PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS, POSTERIZE_MAX_LEVELS, POSTERIZE_MIN_LEVELS,
-    SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT, THRESHOLD_LEVEL_DEFAULT, apply_effect,
-    apply_effect_pixel, apply_masked, clamp_unit_signed, curve_channel, curves_lut, edge_detect,
-    emboss, gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma, glow, levels_channel,
-    levels_lut, luma, motion_blur, noise, noise_hash, noise_unit, oil_paint, pencil_sketch,
-    pixelate, posterize_channel, posterize_lut, sanitize_edge_strength, sanitize_emboss_amount,
-    sanitize_gaussian_radius, sanitize_glow_intensity, sanitize_levels, sanitize_motion_blur_angle,
-    sanitize_motion_blur_distance, sanitize_noise_amount, sanitize_oil_brush_size,
-    sanitize_pencil_sketch_strength, sanitize_pixelate_size, sanitize_posterize_levels,
-    sanitize_sharpen_amount, sanitize_threshold_level, sharpen, threshold_luma,
+    GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT, LEVELS_GAMMA_MAX, LEVELS_GAMMA_MIN, LUMA_BLUE,
+    LUMA_GREEN, LUMA_RED, MAX_GAUSSIAN_RADIUS, MOTION_BLUR_DEFAULT_ANGLE,
+    MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE, NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO,
+    OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE, OIL_PAINT_MIN_BRUSH_SIZE,
+    OIL_PAINT_VARIANCE_EPSILON, PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX,
+    PIXELATE_DEFAULT_SIZE, PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS, POSTERIZE_MAX_LEVELS,
+    POSTERIZE_MIN_LEVELS, SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT, THRESHOLD_LEVEL_DEFAULT,
+    apply_effect, apply_effect_pixel, apply_masked, clamp_unit_signed, curve_channel, curves_lut,
+    edge_detect, emboss, gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma, glow,
+    levels_channel, levels_lut, luma, motion_blur, noise, noise_hash, noise_unit, oil_paint,
+    pencil_sketch, pixelate, posterize_channel, posterize_lut, sanitize_edge_strength,
+    sanitize_emboss_amount, sanitize_gaussian_radius, sanitize_glow_intensity, sanitize_levels,
+    sanitize_motion_blur_angle, sanitize_motion_blur_distance, sanitize_noise_amount,
+    sanitize_oil_brush_size, sanitize_pencil_sketch_strength, sanitize_pixelate_size,
+    sanitize_posterize_levels, sanitize_sharpen_amount, sanitize_threshold_level, sharpen,
+    threshold_luma,
 };
 pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
@@ -288,7 +289,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 8);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 18);
+        assert_eq!(EffectSpec::COUNT, 19);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

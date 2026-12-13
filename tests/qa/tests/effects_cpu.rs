@@ -61,7 +61,8 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Glow",
             "Oil Paint",
             "Motion Blur",
-            "Pencil Sketch"
+            "Pencil Sketch",
+            "Hue/Saturation"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -125,6 +126,14 @@ fn effect_spec_identity_and_metadata_are_stable() {
             16,
         ),
         (EffectSpec::PencilSketch { strength: 2.0 }, 17),
+        (
+            EffectSpec::HueSaturation {
+                hue: 30.0,
+                saturation: 0.5,
+                lightness: -0.25,
+            },
+            18,
+        ),
     ] {
         assert_eq!(spec.mode_id(), expected_id, "parameterized {spec:?}");
     }
@@ -302,6 +311,41 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "strength {strength} must not be an identity"
         );
     }
+    // Hue/Saturation is an identity exactly for the raw zero triple.
+    assert!(
+        EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        }
+        .is_identity()
+    );
+    for (hue, saturation, lightness) in [
+        (1.0f32, 0.0f32, 0.0f32),
+        (0.0, 0.01, 0.0),
+        (0.0, 0.0, -0.01),
+    ] {
+        assert!(
+            !EffectSpec::HueSaturation {
+                hue,
+                saturation,
+                lightness
+            }
+            .is_identity(),
+            "hue {hue} sat {saturation} light {lightness} must not be an identity"
+        );
+    }
+    // `is_identity` is evaluated on the sanitized spec: NaN/out-of-range map to
+    // neutral, so those specs count as identities too.
+    assert!(
+        EffectSpec::HueSaturation {
+            hue: f32::NAN,
+            saturation: f32::NAN,
+            lightness: f32::NAN,
+        }
+        .sanitized()
+        .is_identity()
+    );
 }
 
 #[test]
@@ -387,6 +431,14 @@ fn effect_spec_serialisation_schema_is_stable() {
         (
             EffectSpec::PencilSketch { strength: 1.5 },
             "{\"pencil_sketch\":{\"strength\":1.5}}",
+        ),
+        (
+            EffectSpec::HueSaturation {
+                hue: 30.0,
+                saturation: -0.5,
+                lightness: 0.25,
+            },
+            "{\"hue_saturation\":{\"hue\":30.0,\"saturation\":-0.5,\"lightness\":0.25}}",
         ),
     ];
     for (spec, expected) in cases {

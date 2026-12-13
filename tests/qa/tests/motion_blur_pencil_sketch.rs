@@ -284,7 +284,7 @@ fn motion_blur_metadata_and_alpha() {
     assert_eq!(motion(8.0, 0.0).label(), "Motion Blur");
     assert_eq!(motion(8.0, 0.0).mode_id(), 16);
     assert_eq!(EffectSpec::from_mode_id(16), Some(motion(8.0, 0.0)));
-    assert_eq!(EffectSpec::from_mode_id(18), None);
+    assert_eq!(EffectSpec::from_mode_id(EffectSpec::COUNT as u32), None);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
     assert_eq!(
         serde_json::to_string(&motion(8.0, 45.0)).unwrap(),
@@ -392,7 +392,7 @@ fn pencil_sketch_metadata_clamps_and_never_identity() {
     assert_eq!(pencil(1.5).label(), "Pencil Sketch");
     assert_eq!(pencil(1.5).mode_id(), 17);
     assert_eq!(EffectSpec::from_mode_id(17), Some(pencil(1.0)));
-    assert_eq!(EffectSpec::from_mode_id(18), None);
+    assert_eq!(EffectSpec::from_mode_id(EffectSpec::COUNT as u32), None);
     assert_eq!(
         serde_json::to_string(&pencil(1.5)).unwrap(),
         "{\"pencil_sketch\":{\"strength\":1.5}}"

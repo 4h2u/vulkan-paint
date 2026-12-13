@@ -433,4 +433,25 @@ mod tests {
         let softer_preview = build_preview(&base, None, &softer).expect("preview");
         assert_ne!(pencil_preview, softer_preview);
     }
+    #[test]
+    fn hue_saturation_preview_matches_cpu_reference_and_identity() {
+        let base = gradient_surface(300, 120);
+        let spec = EffectSpec::HueSaturation {
+            hue: 90.0,
+            saturation: 0.4,
+            lightness: -0.2,
+        };
+        let preview = build_preview(&base, None, &spec).expect("preview");
+        let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
+        assert_eq!(preview, apply_effect(&small, &spec));
+
+        // Alle Werte 0 = Identität -> reine Downscale-Basis.
+        let neutral = EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        };
+        let neutral_preview = build_preview(&base, None, &neutral).expect("preview");
+        assert_eq!(neutral_preview, small);
+    }
 }

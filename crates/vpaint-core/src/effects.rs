@@ -124,6 +124,12 @@
 //!   `edge = clamp(mag/4 * strength, 0, 1)`, RGB = `1 - edge` (grey, i.e.
 //!   `255*(1-edge)` in bytes); alpha copied byte-identically. Strength is
 //!   clamped to `[0, 4]` (NaN -> 1); never an identity (strength 0 = white).
+//! * `HueSaturation { hue, saturation, lightness }`: RGB (sRGB-coded) is
+//!   converted to HSL, `h += hue` (degrees, wrapped into `[0, 360)`),
+//!   `s = clamp(s + saturation)`, `l = clamp(l + lightness)` and converted back
+//!   to RGB; alpha is copied byte-identically. `hue` is clamped to `[-180, 180]`,
+//!   `saturation`/`lightness` to `[-1, 1]` (NaN -> 0); all three zero is the
+//!   identity.
 
 use serde::{Deserialize, Serialize};
 
@@ -197,6 +203,9 @@ pub const MOTION_BLUR_MAX_DISTANCE: f32 = 64.0;
 pub const MOTION_BLUR_DEFAULT_DISTANCE: f32 = 8.0;
 /// Default [`EffectSpec::MotionBlur`] angle in degrees (horizontal).
 pub const MOTION_BLUR_DEFAULT_ANGLE: f32 = 0.0;
+/// Largest absolute [`EffectSpec::HueSaturation`] hue shift in degrees.
+pub const HUE_SATURATION_HUE_LIMIT: f32 = 180.0;
+
 /// Largest accepted [`EffectSpec::PencilSketch`] strength.
 pub const PENCIL_SKETCH_STRENGTH_MAX: f32 = 4.0;
 /// Default [`EffectSpec::PencilSketch`] strength.
@@ -474,6 +483,107 @@ pub fn sanitize_pencil_sketch_strength(strength: f32) -> f32 {
         PENCIL_SKETCH_STRENGTH_MAX,
         PENCIL_SKETCH_DEFAULT_STRENGTH,
     )
+}
+
+/// Clamp a [`EffectSpec::HueSaturation`] hue shift into `[-180, 180]` degrees;
+/// NaN -> `0`, infinities saturate.
+pub fn sanitize_hue(hue: f32) -> f32 {
+    clamp_range_or(
+        hue,
+        -HUE_SATURATION_HUE_LIMIT,
+        HUE_SATURATION_HUE_LIMIT,
+        0.0,
+    )
+}
+
+/// Convert normalized sRGB channels to HSL: hue in degrees `[0, 360)`,
+/// saturation and lightness in `[0, 1]`.
+pub fn rgb_to_hsl(r: f32, g: f32, b: f32) -> [f32; 3] {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let lightness = (max + min) / 2.0;
+    let delta = max - min;
+    if delta <= f32::EPSILON {
+        return [0.0, 0.0, lightness.clamp(0.0, 1.0)];
+    }
+    let saturation = if lightness > 0.5 {
+        delta / (2.0 - max - min)
+    } else {
+        delta / (max + min)
+    };
+    let mut hue = if (max - r).abs() <= f32::EPSILON {
+        60.0 * ((g - b) / delta).rem_euclid(6.0)
+    } else if (max - g).abs() <= f32::EPSILON {
+        60.0 * ((b - r) / delta + 2.0)
+    } else {
+        60.0 * ((r - g) / delta + 4.0)
+    };
+    if hue < 0.0 {
+        hue += 360.0;
+    }
+    [
+        hue.rem_euclid(360.0),
+        saturation.clamp(0.0, 1.0),
+        lightness.clamp(0.0, 1.0),
+    ]
+}
+
+/// Convert HSL (hue in degrees, saturation/lightness in `[0, 1]`) to normalized
+/// sRGB channels.
+pub fn hsl_to_rgb(hue: f32, saturation: f32, lightness: f32) -> [f32; 3] {
+    let saturation = saturation.clamp(0.0, 1.0);
+    let lightness = lightness.clamp(0.0, 1.0);
+    if saturation <= f32::EPSILON {
+        return [lightness, lightness, lightness];
+    }
+    let h = hue.rem_euclid(360.0) / 360.0;
+    let q = if lightness < 0.5 {
+        lightness * (1.0 + saturation)
+    } else {
+        lightness + saturation - lightness * saturation
+    };
+    let p = 2.0 * lightness - q;
+    let channel = |t: f32| {
+        let t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    [channel(h + 1.0 / 3.0), channel(h), channel(h - 1.0 / 3.0)]
+}
+
+/// Hue rotation plus additive saturation/lightness in HSL space; alpha is
+/// copied byte-identically.
+///
+/// `hue` is clamped to `[-180, 180]` degrees, `saturation`/`lightness` to
+/// `[-1, 1]` (NaN -> 0). The hue shift wraps into `[0, 360)`; saturation and
+/// lightness are added and clamped to `[0, 1]`. All-zero parameters return a
+/// byte-exact clone.
+pub fn hue_saturation(input: &Surface, hue: f32, saturation: f32, lightness: f32) -> Surface {
+    let hue = sanitize_hue(hue);
+    let saturation = clamp_unit_signed(saturation);
+    let lightness = clamp_unit_signed(lightness);
+    let mut out = input.clone();
+    if (hue == 0.0 && saturation == 0.0 && lightness == 0.0) || input.is_empty() {
+        return out;
+    }
+    for (index, pixel) in input.pixels().iter().enumerate() {
+        let [r, g, b, _] = pixel.to_f32();
+        let [pixel_hue, pixel_saturation, pixel_lightness] = rgb_to_hsl(r, g, b);
+        let shifted_hue = (pixel_hue + hue).rem_euclid(360.0);
+        let shifted_saturation = (pixel_saturation + saturation).clamp(0.0, 1.0);
+        let shifted_lightness = (pixel_lightness + lightness).clamp(0.0, 1.0);
+        let [r, g, b] = hsl_to_rgb(shifted_hue, shifted_saturation, shifted_lightness);
+        out.pixels_mut()[index] =
+            Rgba8::from_f32([r, g, b, f32::from(pixel.a) / 255.0]).with_alpha(pixel.a);
+    }
+    out
 }
 
 /// Linear directional motion blur; alpha is copied byte-identically.
@@ -952,6 +1062,13 @@ pub enum EffectSpec {
     PencilSketch {
         strength: f32,
     },
+    /// Hue rotation (degrees, `[-180, 180]`) plus additive saturation and
+    /// lightness in `[-1, 1]` in HSL space.
+    HueSaturation {
+        hue: f32,
+        saturation: f32,
+        lightness: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -968,7 +1085,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -1021,6 +1138,11 @@ impl EffectSpec {
         Self::PencilSketch {
             strength: PENCIL_SKETCH_DEFAULT_STRENGTH,
         },
+        Self::HueSaturation {
+            hue: 0.0,
+            saturation: 0.0,
+            lightness: 0.0,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -1029,7 +1151,7 @@ impl EffectSpec {
     /// 0 Invert, 1 Grayscale, 2 BrightnessContrast, 3 Sepia, 4 GaussianBlur,
     /// 5 Levels, 6 Posterize, 7 Pixelate, 8 EdgeDetect, 9 Threshold,
     /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow, 15 OilPaint,
-    /// 16 MotionBlur, 17 PencilSketch.
+    /// 16 MotionBlur, 17 PencilSketch, 18 HueSaturation.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -1050,6 +1172,7 @@ impl EffectSpec {
             Self::OilPaint { .. } => 15,
             Self::MotionBlur { .. } => 16,
             Self::PencilSketch { .. } => 17,
+            Self::HueSaturation { .. } => 18,
         }
     }
 
@@ -1108,6 +1231,11 @@ impl EffectSpec {
             17 => Some(Self::PencilSketch {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH,
             }),
+            18 => Some(Self::HueSaturation {
+                hue: 0.0,
+                saturation: 0.0,
+                lightness: 0.0,
+            }),
             _ => None,
         }
     }
@@ -1132,6 +1260,7 @@ impl EffectSpec {
             Self::OilPaint { .. } => "Oil Paint",
             Self::MotionBlur { .. } => "Motion Blur",
             Self::PencilSketch { .. } => "Pencil Sketch",
+            Self::HueSaturation { .. } => "Hue/Saturation",
         }
     }
 
@@ -1162,6 +1291,15 @@ impl EffectSpec {
             },
             Self::PencilSketch { strength } => Self::PencilSketch {
                 strength: sanitize_pencil_sketch_strength(strength),
+            },
+            Self::HueSaturation {
+                hue,
+                saturation,
+                lightness,
+            } => Self::HueSaturation {
+                hue: sanitize_hue(hue),
+                saturation: clamp_unit_signed(saturation),
+                lightness: clamp_unit_signed(lightness),
             },
             Self::Levels {
                 black,
@@ -1239,6 +1377,11 @@ impl EffectSpec {
             Self::MotionBlur { distance, .. } => distance < 0.5,
             // Pencil sketch always rewrites the image (strength 0 = white).
             Self::PencilSketch { .. } => false,
+            Self::HueSaturation {
+                hue,
+                saturation,
+                lightness,
+            } => hue == 0.0 && saturation == 0.0 && lightness == 0.0,
             _ => false,
         }
     }
@@ -1430,6 +1573,19 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
             f32::from(curve_channel(pixel.g, points)) / 255.0,
             f32::from(curve_channel(pixel.b, points)) / 255.0,
         ),
+        EffectSpec::HueSaturation {
+            hue,
+            saturation,
+            lightness,
+        } => {
+            let [h, s, l] = rgb_to_hsl(r, g, b);
+            let [nr, ng, nb] = hsl_to_rgb(
+                (h + hue).rem_euclid(360.0),
+                (s + saturation).clamp(0.0, 1.0),
+                (l + lightness).clamp(0.0, 1.0),
+            );
+            (nr, ng, nb)
+        }
         // Not pointwise; see the doc comment above.
         EffectSpec::GaussianBlur { .. }
         | EffectSpec::Pixelate { .. }
@@ -1471,6 +1627,11 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
             return motion_blur(input, distance, angle);
         }
         EffectSpec::PencilSketch { strength } => return pencil_sketch(input, strength),
+        EffectSpec::HueSaturation {
+            hue,
+            saturation,
+            lightness,
+        } => return hue_saturation(input, hue, saturation, lightness),
         _ => {}
     }
     let mut out = input.clone();
@@ -1602,7 +1763,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(18), None);
+        assert_eq!(EffectSpec::from_mode_id(19), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -1748,6 +1909,11 @@ mod tests {
                 angle: 30.0,
             },
             EffectSpec::PencilSketch { strength: 2.0 },
+            EffectSpec::HueSaturation {
+                hue: 30.0,
+                saturation: 0.25,
+                lightness: -0.1,
+            },
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -2064,6 +2230,11 @@ mod tests {
                 angle: 45.0,
             },
             EffectSpec::PencilSketch { strength: 1.5 },
+            EffectSpec::HueSaturation {
+                hue: 45.0,
+                saturation: 0.3,
+                lightness: 0.2,
+            },
         ] {
             let out = apply_effect(&input, &spec);
             assert_eq!(out.size(), input.size());
@@ -3175,6 +3346,11 @@ mod tests {
                 angle: 45.0,
             },
             EffectSpec::PencilSketch { strength: 1.5 },
+            EffectSpec::HueSaturation {
+                hue: 45.0,
+                saturation: 0.3,
+                lightness: 0.2,
+            },
         ] {
             let json = serde_json::to_string(&spec).unwrap();
             assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
@@ -3513,12 +3689,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 18);
+        assert_eq!(EffectSpec::COUNT, 19);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(18), None);
+        assert_eq!(EffectSpec::from_mode_id(19), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -3685,7 +3861,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 18);
+        assert_eq!(EffectSpec::COUNT, 19);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -3709,7 +3885,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(18), None);
+        assert_eq!(EffectSpec::from_mode_id(19), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -4083,13 +4259,22 @@ mod tests {
             EffectSpec::PencilSketch { strength: 1.0 }.label(),
             "Pencil Sketch"
         );
+        assert_eq!(
+            EffectSpec::HueSaturation {
+                hue: 0.0,
+                saturation: 0.0,
+                lightness: 0.0
+            }
+            .label(),
+            "Hue/Saturation"
+        );
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 18);
+        assert_eq!(EffectSpec::COUNT, 19);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(18), None);
+        assert_eq!(EffectSpec::from_mode_id(19), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -4258,8 +4443,17 @@ mod tests {
             EffectSpec::PencilSketch { strength: 1.0 }.label(),
             "Pencil Sketch"
         );
+        assert_eq!(
+            EffectSpec::HueSaturation {
+                hue: 0.0,
+                saturation: 0.0,
+                lightness: 0.0
+            }
+            .label(),
+            "Hue/Saturation"
+        );
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 18);
+        assert_eq!(EffectSpec::COUNT, 19);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -4273,7 +4467,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(18), None);
+        assert_eq!(EffectSpec::from_mode_id(19), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -4492,6 +4686,15 @@ mod tests {
             EffectSpec::PencilSketch { strength: 1.0 }.label(),
             "Pencil Sketch"
         );
+        assert_eq!(
+            EffectSpec::HueSaturation {
+                hue: 0.0,
+                saturation: 0.0,
+                lightness: 0.0
+            }
+            .label(),
+            "Hue/Saturation"
+        );
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
         assert!(!EffectSpec::PencilSketch { strength: 0.0 }.is_identity());
         assert!(!EffectSpec::PencilSketch { strength: 4.0 }.is_identity());
@@ -4578,5 +4781,262 @@ mod tests {
         }
         assert_eq!(pencil_sketch(&single, 1.0).size(), single.size());
         assert_eq!(mb_alpha_at(&single, 0, 0), 255);
+    }
+    // -----------------------------------------------------------------------
+    // Hue / Saturation
+    // -----------------------------------------------------------------------
+
+    fn hue_sat_spec(hue: f32, saturation: f32, lightness: f32) -> EffectSpec {
+        EffectSpec::HueSaturation {
+            hue,
+            saturation,
+            lightness,
+        }
+    }
+
+    fn hue_alpha_at(surface: &Surface, x: i32, y: i32) -> u8 {
+        surface.get(Point::new(x, y)).map_or(0, |p| p.a)
+    }
+
+    #[test]
+    fn hue_saturation_metadata_mode_and_serde() {
+        assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
+        assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
+        assert_eq!(EffectSpec::COUNT, 19);
+        assert_eq!(
+            EffectSpec::from_mode_id(18),
+            Some(hue_sat_spec(0.0, 0.0, 0.0))
+        );
+        assert_eq!(EffectSpec::from_mode_id(19), None);
+        assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
+
+        // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
+        assert_eq!(sanitize_hue(f32::NAN), 0.0);
+        assert_eq!(sanitize_hue(1000.0), 180.0);
+        assert_eq!(sanitize_hue(-1000.0), -180.0);
+        assert_eq!(
+            hue_sat_spec(30.0, 5.0, -5.0).sanitized(),
+            hue_sat_spec(30.0, 1.0, -1.0)
+        );
+        assert_eq!(
+            hue_sat_spec(f32::NAN, f32::NAN, f32::NAN).sanitized(),
+            hue_sat_spec(0.0, 0.0, 0.0)
+        );
+
+        // Identity is exactly the all-zero triple.
+        assert!(hue_sat_spec(0.0, 0.0, 0.0).is_identity());
+        assert!(hue_sat_spec(-0.0, 0.0, 0.0).is_identity());
+        assert!(!hue_sat_spec(1.0, 0.0, 0.0).is_identity());
+        assert!(!hue_sat_spec(0.0, 0.1, 0.0).is_identity());
+        assert!(!hue_sat_spec(0.0, 0.0, -0.1).is_identity());
+
+        let spec = hue_sat_spec(30.0, 0.5, -0.25);
+        let json = serde_json::to_string(&spec).unwrap();
+        assert_eq!(
+            json,
+            "{\"hue_saturation\":{\"hue\":30.0,\"saturation\":0.5,\"lightness\":-0.25}}"
+        );
+        assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
+    }
+
+    #[test]
+    fn hue_saturation_identity_is_byte_exact() {
+        let surface = oil_surface(7, 5, 21);
+        let identity = hue_sat_spec(0.0, 0.0, 0.0);
+        assert_eq!(apply_effect(&surface, &identity), surface);
+        for pixel in surface.pixels().iter().take(8) {
+            assert_eq!(apply_effect_pixel(*pixel, &identity), *pixel);
+        }
+        // Sanitized NaN parameters become the identity.
+        assert_eq!(
+            apply_effect(&surface, &hue_sat_spec(f32::NAN, f32::NAN, f32::NAN)),
+            surface
+        );
+    }
+
+    #[test]
+    fn hue_rotation_cycles_the_primary_colors() {
+        let red = Surface::from_pixels(1, 1, vec![Rgba8::RED]).unwrap();
+        let green = Surface::from_pixels(1, 1, vec![Rgba8::GREEN]).unwrap();
+        let blue = Surface::from_pixels(1, 1, vec![Rgba8::BLUE]).unwrap();
+
+        let out = hue_saturation(&red, 120.0, 0.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!(
+            (out.g as i32 - 255).abs() <= 1 && out.r <= 1 && out.b <= 1,
+            "red+120 {out:?}"
+        );
+        let out = hue_saturation(&green, 120.0, 0.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!(
+            (out.b as i32 - 255).abs() <= 1 && out.r <= 1 && out.g <= 1,
+            "green+120 {out:?}"
+        );
+        // Blue 240° + 120° wraps to 0° = red.
+        let out = hue_saturation(&blue, 120.0, 0.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!(
+            (out.r as i32 - 255).abs() <= 1 && out.g <= 1 && out.b <= 1,
+            "blue+120 {out:?}"
+        );
+        // Negative rotation is supported as well.
+        let out = hue_saturation(&red, -120.0, 0.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!(
+            (out.b as i32 - 255).abs() <= 1 && out.r <= 1 && out.g <= 1,
+            "red-120 {out:?}"
+        );
+        // 180° on green (120°) yields magenta-ish (300°).
+        let out = hue_saturation(&green, 180.0, 0.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!(out.r > 250 && out.b > 250 && out.g < 5, "green+180 {out:?}");
+        // Hue-only changes leave grey untouched.
+        let grey = Surface::new(3, 2, Rgba8::opaque(128, 128, 128));
+        assert_eq!(hue_saturation(&grey, 90.0, 0.0, 0.0), grey);
+    }
+
+    #[test]
+    fn saturation_adds_and_grey_tints_towards_hue_zero() {
+        // Fully desaturated red becomes 50 % grey.
+        let red = Surface::from_pixels(1, 1, vec![Rgba8::RED]).unwrap();
+        let out = hue_saturation(&red, 0.0, -1.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!((out.r as i32 - 128).abs() <= 1, "desaturated red {out:?}");
+        assert_eq!((out.r, out.g, out.b).0, (out.r, out.g, out.b).1);
+        assert_eq!(out.g, out.b);
+
+        // A muted color becomes less saturated with -0.5.
+        let muted = Surface::from_pixels(1, 1, vec![Rgba8::opaque(200, 100, 50)]).unwrap();
+        let before = muted.get(Point::new(0, 0)).unwrap();
+        let after = hue_saturation(&muted, 0.0, -0.5, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        let spread = |p: Rgba8| i32::from(p.r.max(p.g).max(p.b)) - i32::from(p.r.min(p.g).min(p.b));
+        assert!(spread(after) < spread(before), "less saturated {after:?}");
+
+        // Grey has hue 0; adding saturation tints it towards red (HSL semantics).
+        let grey = Surface::new(2, 2, Rgba8::opaque(128, 128, 128));
+        let tinted = hue_saturation(&grey, 0.0, 0.5, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!(
+            tinted.r > tinted.g && tinted.g == tinted.b,
+            "grey tint {tinted:?}"
+        );
+    }
+
+    #[test]
+    fn lightness_adds_and_clamps() {
+        let red = Surface::from_pixels(1, 1, vec![Rgba8::RED]).unwrap();
+        let white = hue_saturation(&red, 0.0, 0.0, 0.5)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!(
+            (white.r as i32 - 255).abs() <= 1 && white.g > 250 && white.b > 250,
+            "light +0.5 {white:?}"
+        );
+        let black = hue_saturation(&red, 0.0, 0.0, -0.5)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!(
+            black.r <= 1 && black.g <= 1 && black.b <= 1,
+            "light -0.5 {black:?}"
+        );
+
+        let grey = Surface::new(1, 1, Rgba8::opaque(128, 128, 128));
+        let brighter = hue_saturation(&grey, 0.0, 0.0, 0.2)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!(brighter.r > 128, "brighter {brighter:?}");
+        let darker = hue_saturation(&grey, 0.0, 0.0, -0.5)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!(darker.r < 128, "darker {darker:?}");
+    }
+
+    #[test]
+    fn hue_saturation_preserves_alpha_and_handles_empty_surfaces() {
+        let mut surface = Surface::transparent(5, 4);
+        for y in 0..4 {
+            for x in 0..5 {
+                surface.set(
+                    Point::new(x, y),
+                    Rgba8::new(200, 100, 50, (x * 20 + y * 3) as u8),
+                );
+            }
+        }
+        let out = apply_effect(&surface, &hue_sat_spec(45.0, 0.3, -0.2));
+        for (src, dst) in surface.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a, "alpha must be byte-identical");
+        }
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = hue_saturation(&empty, 30.0, 0.5, 0.5);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+        // Pointwise: the single-pixel helper agrees with the surface version.
+        let pixel = Rgba8::new(200, 100, 50, 77);
+        let expected = hue_saturation(
+            &Surface::from_pixels(1, 1, vec![pixel]).unwrap(),
+            45.0,
+            0.3,
+            -0.2,
+        )
+        .get(Point::new(0, 0))
+        .unwrap();
+        assert_eq!(
+            apply_effect_pixel(pixel, &hue_sat_spec(45.0, 0.3, -0.2)),
+            expected
+        );
+        assert_eq!(hue_alpha_at(&out, 0, 0), 0);
+    }
+
+    #[test]
+    fn hue_beyond_the_clamp_is_sanitized_not_wrapped() {
+        // `sanitize_hue` clamps to [-180, 180]; +240 therefore behaves like +180
+        // (red -> cyan), it does NOT wrap to blue (+240 would be blue only with
+        // an unwrapped hue).
+        assert_eq!(sanitize_hue(240.0), 180.0);
+        let red = Surface::from_pixels(1, 1, vec![Rgba8::RED]).unwrap();
+        let clamped = hue_saturation(&red, 240.0, 0.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        let direct = hue_saturation(&red, 180.0, 0.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!(clamped, direct, "+240 clamps to +180");
+        assert!(
+            direct.r <= 1 && direct.g > 250 && direct.b > 250,
+            "red+180 is cyan {direct:?}"
+        );
+    }
+
+    #[test]
+    fn hsl_roundtrip_and_grey_reference_values() {
+        // Pure grey conversions.
+        assert_eq!(rgb_to_hsl(0.5, 0.5, 0.5), [0.0, 0.0, 0.5]);
+        assert_eq!(rgb_to_hsl(0.0, 0.0, 0.0), [0.0, 0.0, 0.0]);
+        assert_eq!(rgb_to_hsl(1.0, 1.0, 1.0), [0.0, 0.0, 1.0]);
+        assert_eq!(hsl_to_rgb(123.0, 0.0, 0.5), [0.5, 0.5, 0.5]);
+        // Primaries map to the expected hue degrees / saturation.
+        let [h, s, l] = rgb_to_hsl(1.0, 0.0, 0.0);
+        assert!((h - 0.0).abs() <= 1e-4 && (s - 1.0).abs() <= 1e-4 && (l - 0.5).abs() <= 1e-4);
+        let [h, _, _] = rgb_to_hsl(0.0, 1.0, 0.0);
+        assert!((h - 120.0).abs() <= 1e-4, "green hue {h}");
+        let [h, _, _] = rgb_to_hsl(0.0, 0.0, 1.0);
+        assert!((h - 240.0).abs() <= 1e-4, "blue hue {h}");
+        // Roundtrip stays close for a few colours.
+        for (r, g, b) in [(0.2f32, 0.4, 0.8), (0.9, 0.3, 0.1), (0.33, 0.33, 0.33)] {
+            let [h, s, l] = rgb_to_hsl(r, g, b);
+            let [rr, gg, bb] = hsl_to_rgb(h, s, l);
+            assert!((rr - r).abs() <= 2e-3 && (gg - g).abs() <= 2e-3 && (bb - b).abs() <= 2e-3);
+        }
     }
 }

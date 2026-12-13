@@ -151,6 +151,15 @@ impl EffectParams {
             EffectSpec::Emboss { amount } => {
                 params.p0 = amount;
             }
+            EffectSpec::HueSaturation {
+                hue,
+                saturation,
+                lightness,
+            } => {
+                params.p0 = hue;
+                params.p1 = saturation;
+                params.p2 = lightness;
+            }
             _ => {}
         };
         params

@@ -34,8 +34,9 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   **Verlauf-Panel** mit Labels, Undo-/Redo-Listen und Sprung zu Zuständen
 - **GPU-Effekte:** Invert, Grayscale, Brightness/Contrast, Sepia, Gauß-Blur,
   Levels, Posterize, Pixelate, Edge Detect, Threshold, Noise, Sharpen, Emboss,
-  Curves, Glow, Oil Paint, Motion Blur und Pencil Sketch über Vulkan-Compute
-  mit CPU-Referenz, Selection-Maskierung, Undo und automatischem CPU-Fallback
+  Curves, Glow, Oil Paint, Motion Blur, Pencil Sketch und Hue/Saturation über
+  Vulkan-Compute mit CPU-Referenz, Selection-Maskierung, Undo und automatischem
+  CPU-Fallback
 - **Effekt-Vorschau:** CPU-Thumbnail (max. 256 px, Selection-Maske, Cache) in
   allen 13 Effekt-Dialogen, global zuschaltbar
 - Import: PNG/JPEG/WebP/BMP/GIF/TGA/TIFF/QOI/DDS(DXT+uncompressed)/AVIF;
@@ -45,7 +46,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Eigenschaften-Panel, Color-Picker, Brush-Settings, Drag&Drop
 - **Settings-Persistenz** (XDG JSON, atomar), **MRU** (max. 10) und
   **Clipboard** Copy/Cut/Paste (Ctrl+C/X/V)
-- 912 automatisierte Tests (497 Workspace + 415 QA), Clippy/Fmt clean
+- 935 automatisierte Tests (508 Workspace + 427 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -126,7 +127,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **497 Workspace-Tests + 415 QA-Tests grün**, 32 Headless-Vulkan-Tests,
+Aktuell: **508 Workspace-Tests + 427 QA-Tests grün**, 33 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

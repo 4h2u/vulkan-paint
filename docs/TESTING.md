@@ -9,7 +9,7 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool),
 `task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow),
 `task-83` (neue Bildformate), `task-87` (Clone Stamp), `task-92`
-(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export), `task-111` (History-Labels/Verlauf) und den
+(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export), `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation) und den
 Integrationslauf (`task-14`).
 
 ## Testebenen
@@ -79,8 +79,8 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/core_history.rs` | Undo/Redo-Kette, Redo-Invalidierung bei neuem Edit, History-Limit/Eviction, Default-Limit 64, Canvas-/Selection-Restore, `clear` | 8 |
 | `tests/core_selection_brush.rs` | Rect-/Ellipse-/Polygon-Selection, Subtract/Invert, Brush-Kontinuität (horizontal/diagonal), Selection-Clipping, Erase/Opacity/Falloff, `fill_area`, Tool-Enum, `Document::paint_stroke` | 19 |
 | `tests/io_roundtrip.rs` | PNG-Roundtrip (verlustfrei für sichtbare Pixel), Export = Composite, Format-Erkennung am Inhalt, `.vpaint`-Roundtrip inkl. Layer-Metadaten und aller 8 BlendModes, JSON-Schema v1, atomares Schreiben, Fehlerfälle (fehlende Datei, korruptes PNG, falsche Version, leeres Projekt, kaputtes Base64, Nicht-PNG-Layer, Layer-Größenmismatch, Dimensions-/Byte-Budget) | 21 |
-| `tests/effects_cpu.rs` | `EffectSpec`-Metadaten/Serde-Schema (18 Varianten inkl. Curves/Glow/Oil Paint/MotionBlur/PencilSketch), Formeln für Invert/Grayscale (Rec. 601)/Sepia/Brightness-Contrast/Levels (LUT)/Posterize (LUT), Alpha-Erhalt, Parameter-Sanitizing (Clamp/NaN/Inf/Swap/Zero-Span/Band-/Block-/Strength-/Level-/Amount-Clamps), `apply_masked` mit voller/leerer/teilweiser/weicher Selection, Maskierung auf Dokument-Layer + Undo, Effekt-Layer im Projekt-Roundtrip | 21 |
-| `tests/effects_gpu.rs` | headless Vulkan-Parität `GpuEngine::apply_effect` vs. CPU: alle 18 Specs inkl. NaN/Inf/Clamp-Parameter, Levels/Posterize/Threshold/Noise/Curves/Glow/**MotionBlur/PencilSketch bit-exakt (Toleranz 0)**, **OilPaint ≤1 LSB** inkl. 256×1-Byte-Ramp und Impuls/Flachgrau, Emboss ≤1/Sharpen ≤2/Pixelate+Edge ≤2 LSB, Noise-Determinismus über GPU-Aufrufe, Größen 1x1…70x5 inkl. 256-Byte-Row-Padding-Grenzen, Alpha byte-identisch, Input unvermutet, ungültige Größen als `GpuError::InvalidSize`, Engine danach weiter nutzbar, maskierte Komposition (Editor-Pfad) | 13 |
+| `tests/effects_cpu.rs` | `EffectSpec`-Metadaten/Serde-Schema (19 Varianten inkl. Curves/Glow/Oil Paint/MotionBlur/PencilSketch/HueSaturation), Formeln für Invert/Grayscale (Rec. 601)/Sepia/Brightness-Contrast/Levels (LUT)/Posterize (LUT), Alpha-Erhalt, Parameter-Sanitizing (Clamp/NaN/Inf/Swap/Zero-Span/Band-/Block-/Strength-/Level-/Amount-Clamps), `apply_masked` mit voller/leerer/teilweiser/weicher Selection, Maskierung auf Dokument-Layer + Undo, Effekt-Layer im Projekt-Roundtrip | 21 |
+| `tests/effects_gpu.rs` | headless Vulkan-Parität `GpuEngine::apply_effect` vs. CPU: alle 19 Specs inkl. NaN/Inf/Clamp-Parameter, Levels/Posterize/Threshold/Noise/Curves/Glow/**MotionBlur/PencilSketch bit-exakt (Toleranz 0)**, **OilPaint/HueSaturation ≤1 LSB** inkl. 256×1-Byte-Ramp und Impuls/Flachgrau, Emboss ≤1/Sharpen ≤2/Pixelate+Edge ≤2 LSB, Noise-Determinismus über GPU-Aufrufe, Größen 1x1…70x5 inkl. 256-Byte-Row-Padding-Grenzen, Alpha byte-identisch, Input unvermutet, ungültige Größen als `GpuError::InvalidSize`, Engine danach weiter nutzbar, maskierte Komposition (Editor-Pfad) | 14 |
 | `tests/blur_combine_cpu.rs` | Gauß-Blur: Kernel/Sigma/Radius-Regeln gegen unabhängige Formel-Reimplementierung, exakte Identität bei Radius ≤0/NaN, separable Faltung vs. **unabhängige Referenzimplementierung** (Größen 1x1…70x5, Radien 0…64), Alpha byte-identisch, Impuls-Symmetrie + Edge-Repeat, Radien > Bildgröße, Masken-Komposition, Dokument/Undo. Selection-Combine: alle 5 Modi gegen dokumentierte 8-bit-Coverage-Formeln (Raster 0…255), Rechteck-Shapes, leer/voll, AA-Ellipsen-Kanten, Dimensionsmismatch, Editor-Flow + Undo | 20 |
 | `tests/blur_gpu.rs` | headless Vulkan-Parität des separablen Blur-Shaders vs. CPU: Radien 0/0.4/0.5/1/2/2.5/5/12/64 auf 1x1, 3x2, 13x7, 9x9, 70x5 (Pad-Grenzen), Identität bei Radius ≤0/NaN, Uniform-Fläche ohne Randabdunklung (Edge-Repeat), Eckimpuls, Riesenradien auf 2x1, ungültige Größen → `GpuError::InvalidSize`, maskierter Blur-Pfad | 7 |
 | `tests/layer_canvas_ops.rs` | Merge Down (Composite-Gleichheit für Normal-Unterlage über alle 8 BlendModes × Opacity-Kombinationen, Formel vs. `blend_over`, Opacity-Baking, Guard-Rejects, gemischte Sichtbarkeit, beide unsichtbar, Identität/Active-Index, Undo), Crop/Crop-to-Selection (alle Layer, Bounds-Clipping, Miss/leer, Selection-Clear, Undo), Rotate 90° CW/CCW + Flip (unabhängige Pixel-Mapping-Referenzen, Dimensions-Swap, Inversen/4×-Identität, Flip×2 = 180°, Undo), Resize Nearest/Bilinear (unabhängige Pixel-Center-/Premultiplied-Referenz, keine dunklen Fransen, Clamps [1, 16384], Same-Size-No-op, alle Layer, Selection-Clear, Undo, Filter-Metadaten), UI-Vertrag headless (UI-Predikat vs. Core-Guard für alle Sichtbarkeits-Kombinationen, Resize-Dialog-Limits) | 26 |
@@ -103,6 +103,7 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/selection_invert_copy_merged.rs` | Selection-Invert: `inverted()` komplementiert jeden Coverage-Wert (255−v, Receiver unverändert, Involution), Empty↔Full, weiche Kanten bleiben weich, 0-Größe; `Document::invert_selection` (None→Full, komplementiert, stale Maße→Full, immer true, Undo-/History-Contract, Integration mit `apply_masked`); Copy-Merged-Contract (Composite als Quelle, Selection-Bounds + Alpha×Coverage, leere Selection→None, Composite/Doc unverändert) inkl. Ctrl+I/Ctrl+Shift+C-Mapping | 11 |
 | `tests/dds_export.rs` | DDS-Export: Header-Validierung (Magic/124-Byte/Flags `CAPS/HEIGHT/WIDTH/PITCH/PIXELFORMAT`/Pitch `w*4`/Mip 0/`DDPF_RGB+ALPHAPIXELS`/FourCC 0/32 bpp/BGRA-Masks/`DDSCAPS_TEXTURE`/128-Byte-Gesamtgröße), BGRA-Top-Down-Payload == Composite; Re-Import Pixel/Alpha/Größe/Name; 1x1/1xN/7x1/5x3/13x2; layered Composite; atomarer Overwrite ohne Temp-Reste; Content-Detection `.dat`; korrupt/truncated/bad-masks/Oversize → `IoError`/`DimensionTooLarge` vor Decode; DXT-Fixture-Regression; Case-Insensitive | 11 |
 | `tests/history_labels.rs` | History-Labels: Default-Label „Änderung“, `record_labeled`-Reihenfolge (neueste zuerst), Label-Wanderung Undo↔Redo inkl. gemischter Sequenz, Limit-Trim (alt → weg), `new(0)`→1/Default 64, `set_limit` sofort/≥1, `clear` behält Limit, neuer Record leert Redo-Labels, UTF-8/verbatim-Labels; Headless-Spiegel der Panel-Jumps (Eintrag `i` = `i+1` Schritte, Überlauf stoppt) | 12 |
+| `tests/hue_saturation.rs` | Hue/Saturation: `rgb_to_hsl`/`hsl_to_rgb` gegen Primär-/Sekundärfarben + Grau (Roundtrip), unabhängige HSL-Referenz über Größen/Parameter inkl. NaN/Inf/Clamp; Literal-Referenzen (Rot+120→Grün, Blau+120→Rot, Rot−120→Blau, Rot sat−1→Grau 128, Rot light±0.5→Weiß/Schwarz, Grau+Sat→Rotstich, Grau hue-only unverändert, **+240 clamp→+180=Cyan**); Identity Early-Return byte-exakt, Sanitizing, Alpha byte-identisch, Maskierung, Undo, Serde/Mode 18/Label | 11 |
 | `tests/oil_paint_tool.rs` | Oil Paint/Kuwahara: unabhängige Referenz (r=clamp 1..8, vier (r+1)²-Quadranten inkl. Zentrum/edge-repeat, Rec.601-Luma-Populationsvarianz, Epsilon-Tie-Break TL→TR→BL→BR, RGB-Mittel), Parity über Größen 1x1…12x7 × brush 0…10, Flatbild byte-exakt, Impuls 9x9 r2 Zentrum=28, 1×N TL-Sieg, brush-Clamp 0→1/9+→8, Alpha byte-identisch, Maskierung, Undo, Serde/Mode 15/COUNT | 9 |
 
 Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
@@ -110,7 +111,7 @@ Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **415 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **427 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -169,7 +170,7 @@ sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (E
 `task-83` (neue Bildformate), `task-87` (Clone Stamp), `task-92`
 (Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil
 Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export)
-und `task-111` (History-Labels/Verlauf).
+, `task-111` (History-Labels/Verlauf) und `task-116` (Hue/Saturation).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -181,11 +182,11 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **497 Tests grün, 0 rot** — `vpaint-app` 102 (History-Panel/Jump, 9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test; Gesamtzahl app-spezifisch), `vpaint-core` 299 (inkl. History-Labels), `vpaint-gpu` 32 (6 Gruppen-Tests), `vpaint-io` 63 (Formate inkl. DDS-Export/AVIF-Fixtures) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **415 grün, 0 rot** (davon 20 GPU-vs-CPU-Paritätstests auf Vulkan: 13 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
+| `cargo test --workspace --no-fail-fast` | **508 Tests grün, 0 rot** — `vpaint-app` 104 (History-Panel/Jump, 9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test; Gesamtzahl app-spezifisch), `vpaint-core` 307 (inkl. Hue/Saturation), `vpaint-gpu` 33 (6 Gruppen-Tests), `vpaint-io` 63 (Formate inkl. DDS-Export/AVIF-Fixtures) + 1 Doc-Test |
+| QA-Suite `tests/qa` | **427 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
-| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **32/32 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
+| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **33/33 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
 
 Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
 `target/qa/test-workspace.log`, `target/qa/test-qa.log`,
@@ -622,6 +623,19 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     springt beim Klick auf Eintrag `i` um `i+1` Schritte (`undo`/`redo` in
     Schleife); jenseits des Stacks stoppt der Sprung ohne Fehler.
 
+58. **Hue/Saturation arbeitet in HSL.** RGB (sRGB-codiert) → HSL (`h` in Grad
+    0..360, Grau bei `max-min <= 1.19e-7` → `h=0,s=0`), dann
+    `h=(h+hue) rem_euclid 360`, `s=clamp(s+sat)`, `l=clamp(l+light)` und
+    klassisches hue2rgb zurück; Alpha byte-identisch. Shifts werden geklemmt:
+    Hue **±180** (NaN→0; +240 wirkt wie +180, also Rot→Cyan, kein zweiter Wrap),
+    Sättigung/Helligkeit `[-1,1]` (NaN→0, Infinities saturieren). Alle drei exakt
+    0 = byte-exakter Early-Return-Identity; `is_identity` bewertet den
+    sanitisierten Spec. `EffectSpec::COUNT`/`ALL` sind jetzt **19** (mode 18).
+59. **Hue/Saturation ist auf der GPU ≤1 LSB zur CPU.** Der pointwise Shader
+    (`effect.wgsl`) nutzt dieselben HSL-Formeln/Epsilon-Fälle, baut
+    `rem_euclid` nach und rundet am Ende wie die CPU; QA/GPU messen 1 LSB,
+    Alpha ist byte-identisch.
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -938,6 +952,17 @@ Hover-Texte mit Labels und springt per Klick um `i+1` Schritte
 | Leere History (keine Labels/Jumps), UTF-8-/verbatim-Labels, Sprung-Logik: Eintrag `i` = `i+1` Schritte, Überlauf stoppt ohne Panic, Restore-Zustand nach Jump korrekt | `tests/history_labels.rs` | grün |
 | UI-nah: App-Tests `history_labels_and_navigation_steps`, `labeled_history_navigation_and_jump_semantics`; Panel-Hover/Undo-/Redo-Liste und Jump-Verdrahtung manuell im Smoke-Test | `cargo test -p vpaint-app` | grün |
 
+## Hue/Saturation (task-116)
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| `rgb_to_hsl`/`hsl_to_rgb` gegen Primär-/Sekundärfarben (Rot/Grün/Blau/Gelb/Cyan/Magenta), Weiß/Schwarz/Grau, RGB↔HSL-Roundtrip; klassische hue2rgb-Werte; Hilfsfunktions-Parität zur unabhängigen Referenz | `tests/hue_saturation.rs` | grün |
+| HueSaturation == unabhängige RGB→HSL→Shift→RGB-Referenz über Größen 1x1…9x9 × Hue/Sat/Light inkl. ±180/±1/NaN/Inf/out-of-range | `tests/hue_saturation.rs` | grün |
+| Literal-Referenzen: Rot+120→Grün, Blau+120→Rot (Wrap), Rot−120→Blau, Rot±180 gleich, **Rot+240 = Rot+180 = Cyan (Clamp, kein zweiter Wrap)**; Rot sat−1→Grau 128; Rot light+0.5→Weiß, −0.5→Schwarz; Grau+Sat→Rotstich (R>G=B); Grau hue-only unverändert | `tests/hue_saturation.rs` | grün |
+| Identity (alle drei 0, inkl. −0.0) byte-exakt mit Early-Return (auch Alpha-0-RGB), Sanitizing (±180/±1, NaN→0), Alpha byte-identisch, Input unmutiert, Selection-Maskierung, Undo, Serde/Mode 18/Label/`COUNT == ALL.len()` | `tests/hue_saturation.rs` + `tests/effects_cpu.rs` | grün |
+| **GPU-vs-CPU ≤1 LSB**: 11 Parameter-Sets auf 1x1/3x2/13x7/70x5 (Pad-Grenzen) plus Primärfarben-Referenzen (Rot+120→Grün etc.); pointwise HSL im Shader mit identischer `rem_euclid`/hue2rgb-Logik; Alpha exakt | `tests/effects_gpu.rs` | **33/33 GPU-Tests grün** auf RADV PHOENIX (Mesa 26.3.1), gemessen 1 LSB |
+| UI-nah: `HueSaturationParams`-Clamp/NoOp, Preview == CPU-Referenz | `cargo test -p vpaint-app hue` | 2 App-Tests grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -964,6 +989,7 @@ QA nachverifiziert):
 | Curves (task-72/73/74) | QA deckte keinen funktionalen Defekt auf; LUT == unabhängige Referenz (alle 256), S-Kurve/Spanne-63 korrekt, GPU bit-exakt, Alpha exakt | – | **grün ohne Befund**; 7 Curves-CPU-Tests + 1 GPU-Paritäts-/Ramp-Test; `EffectSpec::COUNT`/Label/GPU-Toleranz im Bestand nachgezogen |
 | Glow (task-77/78/79) | QA deckte keinen Core-Defekt auf; ein rotes QA-Testdetail (`intensity 0.001` „must change pixels“) war eine **zu strenge Erwartung** (≤0.255 LSB, rundet immer auf 0) — von core-dev bestätigt, Test auf sichtbare Intensität umgestellt | – | **grün**; 10 Glow-CPU-Tests + 1 GPU-Paritätstest (bit-exakt 0), `EffectSpec::COUNT=15`/Label/Mode 14 nachgezogen |
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
+| Hue/Saturation (task-113/114/115) | QA deckte keinen Core-Defekt auf; zwei **stale QA-Pins** aus der MotionBlur-Runde (`from_mode_id(18) == None`) brachen, weil Mode 18 jetzt HueSaturation ist → auf `from_mode_id(COUNT)` umgestellt. Hue-Clamp-Semantik (+240 wirkt wie +180 = Cyan) in Referenztests festgehalten | – | **grün ohne Befund**; 11 neue Hue/Saturation-Tests + 1 GPU-Paritätstest |
 | History-Labels/Verlauf (task-109/110) | QA deckte keinen Defekt auf: Label-Reihenfolge/-Wanderung, Trim/`set_limit`/`clear`, Sprung-Schritte korrekt. Ein Testdetail: Record speichert **Pre-Mutation**-Snapshots — Redo eines Schritts stellt den Zustand *nach* diesem Schritt wieder her (Erwartung präzisiert) | – | **grün ohne Befund**; 12 neue History-Label-Tests |
 | DDS-Export (task-106) | QA deckte keinen Defekt auf: Header byte-genau nach DDS-Spec, BGRA-Payload = Composite, Fallback-Reader und DXT-Pfad korrekt getrennt; erwartete Anpassung: alte „DDS ist import-only“-Erwartungen auf Export umgestellt | – | **grün ohne Befund**; 11 neue DDS-Tests, `vpaint-io` jetzt 63 Lib-Tests |
 | Selection-Invert/Copy-Merged (task-102/103) | QA deckte keinen Defekt auf: Komplement/Involution/stale Maße und Copy-Bounds/Coverage korrekt. Ein Testdetail: `apply_masked` nutzt einen straight-alpha `lerp` (nicht `blend_over`) — Erwartung entsprechend präzisiert | – | **grün ohne Befund**; 11 Contract-Tests + 2 App-Tests |

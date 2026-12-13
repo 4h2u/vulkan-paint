@@ -156,3 +156,12 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   Alpha zentriert; nie Identity, strength 0–4
 - GPU: beide **bit-exakt (0 LSB)** zur CPU, gleiche Tap-/Sobel-Reihenfolge
 - UI: „Bewegungsunschärfe…“ und „Bleistiftskizze…“ mit EffectPreview
+
+## Hue/Saturation (v1.9)
+
+- `EffectSpec::HueSaturation { hue, saturation, lightness }`, mode 18, `COUNT = 19`
+- Hue −180..=180 Grad (NaN→0), Sättigung/Helligkeit −1..=1 (NaN→0)
+- RGB→HSL, Hue-Wrap 360, S/L add+clamp, HSL→RGB; Alpha byte-identisch
+- Identity: alle drei 0 (byte-exakt)
+- GPU ≤1 LSB (HSL-Pfad im pointwise-Shader)
+- UI: „Farbton/Sättigung…“ mit drei Slidern + EffectPreview

@@ -13,7 +13,7 @@
 // Mode ids (must match `EffectParams::from_spec` in `src/engine.rs`):
 // 0 Invert, 1 Grayscale (Rec. 601), 2 BrightnessContrast, 3 Sepia,
 // 4 GaussianBlur (handled by blur.wgsl and never dispatched here),
-// 5 Levels, 6 Posterize, 13 Curves.
+// 5 Levels, 6 Posterize, 13 Curves, 18 HueSaturation.
 //
 // Levels, Posterize and Curves are pure per-channel u8 -> u8 maps: their
 // 256-entry LUTs are computed by vpaint-core (`levels_lut` / `posterize_lut` /
@@ -76,6 +76,88 @@ fn noise_unit(x: u32, y: u32, seed: u32) -> f32 {
 fn cpu_round(value: f32) -> f32 {
     let scaled = clamp(value, 0.0, 1.0) * 255.0;
     return floor(scaled + 0.5) / 255.0;
+}
+
+// `f32::EPSILON` as used by the CPU reference.
+const F32_EPSILON: f32 = 1.1920929e-7;
+
+// Rust's `f32::rem_euclid`: truncated remainder, then shift into `[0, |m|)`.
+fn rem_euclid_f32(value: f32, modulus: f32) -> f32 {
+    let remainder = value % modulus;
+    if (remainder < 0.0) {
+        return remainder + abs(modulus);
+    }
+    return remainder;
+}
+
+// Mirrors `vpaint_core::effects::rgb_to_hsl`: hue in degrees `[0, 360)`,
+// saturation/lightness in `[0, 1]`.
+fn rgb_to_hsl(rgb: vec3<f32>) -> vec3<f32> {
+    let maximum = max(rgb.r, max(rgb.g, rgb.b));
+    let minimum = min(rgb.r, min(rgb.g, rgb.b));
+    let lightness = (maximum + minimum) / 2.0;
+    let delta = maximum - minimum;
+    if (delta <= F32_EPSILON) {
+        return vec3<f32>(0.0, 0.0, clamp(lightness, 0.0, 1.0));
+    }
+    var saturation = 0.0;
+    if (lightness > 0.5) {
+        saturation = delta / (2.0 - maximum - minimum);
+    } else {
+        saturation = delta / (maximum + minimum);
+    }
+    var hue = 0.0;
+    if (abs(maximum - rgb.r) <= F32_EPSILON) {
+        hue = 60.0 * rem_euclid_f32((rgb.g - rgb.b) / delta, 6.0);
+    } else if (abs(maximum - rgb.g) <= F32_EPSILON) {
+        hue = 60.0 * ((rgb.b - rgb.r) / delta + 2.0);
+    } else {
+        hue = 60.0 * ((rgb.r - rgb.g) / delta + 4.0);
+    }
+    if (hue < 0.0) {
+        hue = hue + 360.0;
+    }
+    return vec3<f32>(
+        rem_euclid_f32(hue, 360.0),
+        clamp(saturation, 0.0, 1.0),
+        clamp(lightness, 0.0, 1.0),
+    );
+}
+
+fn hsl_channel(p: f32, q: f32, t_input: f32) -> f32 {
+    let t = rem_euclid_f32(t_input, 1.0);
+    if (t < 1.0 / 6.0) {
+        return p + (q - p) * 6.0 * t;
+    }
+    if (t < 0.5) {
+        return q;
+    }
+    if (t < 2.0 / 3.0) {
+        return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+    }
+    return p;
+}
+
+// Mirrors `vpaint_core::effects::hsl_to_rgb`.
+fn hsl_to_rgb(hue: f32, saturation: f32, lightness: f32) -> vec3<f32> {
+    let s = clamp(saturation, 0.0, 1.0);
+    let l = clamp(lightness, 0.0, 1.0);
+    if (s <= F32_EPSILON) {
+        return vec3<f32>(l, l, l);
+    }
+    let h = rem_euclid_f32(hue, 360.0) / 360.0;
+    var q = 0.0;
+    if (l < 0.5) {
+        q = l * (1.0 + s);
+    } else {
+        q = l + s - l * s;
+    }
+    let p = 2.0 * l - q;
+    return vec3<f32>(
+        hsl_channel(p, q, h + 1.0 / 3.0),
+        hsl_channel(p, q, h),
+        hsl_channel(p, q, h - 1.0 / 3.0),
+    );
 }
 
 @compute @workgroup_size(8, 8)
@@ -150,6 +232,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     (nb - 0.5) * amount,
                 );
         }
+    } else if (params.mode == 18u) {
+        // Hue/Saturation: RGB -> HSL, shift hue (wrap 360) and add the
+        // clamped saturation/lightness offsets, then HSL -> RGB.
+        let rgb = vec3<f32>(
+            exact_channel(c.r),
+            exact_channel(c.g),
+            exact_channel(c.b),
+        );
+        let hsl = rgb_to_hsl(rgb);
+        let shifted_hue = rem_euclid_f32(hsl.x + params.p0, 360.0);
+        let shifted_saturation = clamp(hsl.y + params.p1, 0.0, 1.0);
+        let shifted_lightness = clamp(hsl.z + params.p2, 0.0, 1.0);
+        out = hsl_to_rgb(shifted_hue, shifted_saturation, shifted_lightness);
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
         // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so

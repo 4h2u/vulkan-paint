@@ -369,3 +369,16 @@ impl History {
   Ebene, Bild, Einfügen, Import …)
 - UI: Panel „Verlauf“ zeigt Undo-/Redo-Einträge; Klick auf Undo-Eintrag führt
   entsprechend viele Undo-Schritte aus (bis zu diesem Zustand), Redo analog.
+
+## Hue/Saturation (additiv, v1.9)
+
+```rust
+EffectSpec::HueSaturation { hue: f32, saturation: f32, lightness: f32 } // mode 18
+```
+
+- `hue` Grad −180..=180 (NaN→0), `saturation`/`lightness` −1..=1 (NaN→0)
+- RGB→HSL (sRGB-kodierte Werte), `h += hue` (wrap 360), `s = clamp(s+saturation)`,
+  `l = clamp(l+lightness)`, HSL→RGB; Alpha byte-identisch
+- Identity: alle drei 0
+- CPU/GPU-Parität ≤2 LSB
+- UI: „Farbton/Sättigung…“ mit drei Slidern, EffectPreview

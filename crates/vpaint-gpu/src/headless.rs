@@ -747,7 +747,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_eighteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_nineteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -769,6 +769,7 @@ fn all_eighteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
                 | EffectSpec::Glow { .. }
                 | EffectSpec::MotionBlur { .. }
                 | EffectSpec::PencilSketch { .. } => 0,
+                EffectSpec::HueSaturation { .. } => 1,
                 _ => 2,
             };
             assert_effect_matches_cpu(&mut engine, &surface, &spec, tolerance);
@@ -1642,5 +1643,224 @@ fn pencil_sketch_gpu_matches_cpu() {
         out.pixels()
             .iter()
             .all(|p| (p.r, p.g, p.b) == (255, 255, 255))
+    );
+}
+
+#[test]
+fn hue_saturation_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    // Padding sizes plus solid primaries/greys.
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push(effect_surface_of(width, height));
+    }
+    for color in [
+        Rgba8::opaque(255, 0, 0),
+        Rgba8::opaque(0, 255, 0),
+        Rgba8::opaque(0, 0, 255),
+        Rgba8::opaque(0, 255, 255),
+        Rgba8::opaque(255, 0, 255),
+        Rgba8::opaque(255, 255, 0),
+        Rgba8::opaque(128, 128, 128),
+        Rgba8::opaque(0, 0, 0),
+        Rgba8::opaque(255, 255, 255),
+        Rgba8::opaque(37, 200, 90),
+    ] {
+        let mut surface = Surface::new(5, 4, color);
+        for (index, pixel) in surface.pixels_mut().iter_mut().enumerate() {
+            pixel.a = (index * 29) as u8;
+        }
+        surfaces.push(surface);
+    }
+
+    let hue_values = [
+        0.0f32,
+        -60.0,
+        60.0,
+        -120.0,
+        120.0,
+        180.0,
+        -180.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -500.0,
+        500.0,
+    ];
+    let saturation_values = [0.0f32, -1.0, -0.5, 0.5, 1.0, f32::NAN, f32::INFINITY];
+    let lightness_values = [0.0f32, -1.0, -0.5, 0.5, 1.0, f32::NAN, f32::NEG_INFINITY];
+    let mut specs = Vec::new();
+    for hue in hue_values {
+        specs.push(EffectSpec::HueSaturation {
+            hue,
+            saturation: 0.0,
+            lightness: 0.0,
+        });
+    }
+    for saturation in saturation_values {
+        specs.push(EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation,
+            lightness: 0.0,
+        });
+    }
+    for lightness in lightness_values {
+        specs.push(EffectSpec::HueSaturation {
+            hue: 0.0,
+            saturation: 0.0,
+            lightness,
+        });
+    }
+    for (hue, saturation, lightness) in [
+        (120.0f32, 0.5f32, -0.25f32),
+        (-120.0, -0.5, 0.25),
+        (60.0, 1.0, 1.0),
+        (-180.0, 0.0, -1.0),
+        (0.0, -1.0, 0.5),
+    ] {
+        specs.push(EffectSpec::HueSaturation {
+            hue,
+            saturation,
+            lightness,
+        });
+    }
+
+    for surface in &surfaces {
+        for spec in &specs {
+            // HSL round-trips are f32; only the final unorm rounding remains.
+            assert_effect_matches_cpu(&mut engine, surface, spec, 1);
+        }
+    }
+
+    // Identity: all three zero (CPU returns a byte-exact clone).
+    let identity = effect_surface_of(13, 7);
+    let out = engine
+        .apply_effect(
+            &identity,
+            &EffectSpec::HueSaturation {
+                hue: 0.0,
+                saturation: 0.0,
+                lightness: 0.0,
+            },
+        )
+        .expect("GPU hue/saturation identity");
+    assert_eq!(
+        out.pixels(),
+        identity.pixels(),
+        "alle 0 muss Identitaet sein"
+    );
+
+    // Reference colours from the contract.
+    let mut red = Surface::new(1, 1, Rgba8::opaque(255, 0, 0));
+    red.set(Point::new(0, 0), Rgba8::new(255, 0, 0, 200));
+    let cases: &[(EffectSpec, (u8, u8, u8))] = &[
+        (
+            EffectSpec::HueSaturation {
+                hue: 120.0,
+                saturation: 0.0,
+                lightness: 0.0,
+            },
+            (0, 255, 0),
+        ),
+        // hue is clamped to [-180, 180], so +240 behaves like +180 -> cyan.
+        (
+            EffectSpec::HueSaturation {
+                hue: 240.0,
+                saturation: 0.0,
+                lightness: 0.0,
+            },
+            (0, 255, 255),
+        ),
+        (
+            EffectSpec::HueSaturation {
+                hue: 0.0,
+                saturation: -1.0,
+                lightness: 0.0,
+            },
+            (128, 128, 128),
+        ),
+        (
+            EffectSpec::HueSaturation {
+                hue: 0.0,
+                saturation: 0.0,
+                lightness: 0.5,
+            },
+            (255, 255, 255),
+        ),
+    ];
+    for (spec, expected) in cases {
+        let out = engine.apply_effect(&red, spec).expect("GPU hue/saturation");
+        let pixel = out.pixels()[0];
+        for (channel, expected_byte) in [
+            (pixel.r, expected.0),
+            (pixel.g, expected.1),
+            (pixel.b, expected.2),
+        ] {
+            assert!(
+                (i16::from(channel) - i16::from(expected_byte)).abs() <= 1,
+                "Referenz {spec:?}: GPU={:?} erwartet {expected:?}",
+                pixel.to_array()
+            );
+        }
+        assert_eq!(pixel.a, 200, "Alpha muss erhalten bleiben");
+    }
+
+    // Blue + 120 degrees wraps to red.
+    let blue = Surface::new(1, 1, Rgba8::opaque(0, 0, 255));
+    let out = engine
+        .apply_effect(
+            &blue,
+            &EffectSpec::HueSaturation {
+                hue: 120.0,
+                saturation: 0.0,
+                lightness: 0.0,
+            },
+        )
+        .expect("GPU hue/saturation wrap");
+    let pixel = out.pixels()[0];
+    assert!(
+        pixel.r >= 254 && pixel.g <= 1 && pixel.b <= 1,
+        "Blau+120 -> Rot, war {:?}",
+        pixel.to_array()
+    );
+
+    // Grey + hue stays grey, grey + saturation gets a red cast (contract formula).
+    let grey = Surface::new(1, 1, Rgba8::opaque(128, 128, 128));
+    let out = engine
+        .apply_effect(
+            &grey,
+            &EffectSpec::HueSaturation {
+                hue: 180.0,
+                saturation: 0.0,
+                lightness: 0.0,
+            },
+        )
+        .expect("GPU hue on grey");
+    let pixel = out.pixels()[0];
+    assert!(
+        (i16::from(pixel.r) - 128).abs() <= 1
+            && (i16::from(pixel.g) - 128).abs() <= 1
+            && (i16::from(pixel.b) - 128).abs() <= 1,
+        "Grau + Hue bleibt grau, war {:?}",
+        pixel.to_array()
+    );
+    let out = engine
+        .apply_effect(
+            &grey,
+            &EffectSpec::HueSaturation {
+                hue: 0.0,
+                saturation: 0.5,
+                lightness: 0.0,
+            },
+        )
+        .expect("GPU saturation on grey");
+    let pixel = out.pixels()[0];
+    assert!(
+        pixel.r > pixel.g && (i16::from(pixel.g) - i16::from(pixel.b)).abs() <= 1,
+        "Grau + Saettigung -> Rotstich, war {:?}",
+        pixel.to_array()
     );
 }
