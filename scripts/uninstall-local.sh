@@ -40,11 +40,13 @@ rmdir "$PREFIX/lib/$APP_ID" 2>/dev/null || true
 remove_file "$PREFIX/share/icons/hicolor/scalable/apps/vpaint.svg"
 remove_file "$PREFIX/share/applications/vpaint.desktop"
 remove_file "$PREFIX/share/mime/packages/vpaint.xml"
+remove_file "$PREFIX/share/thumbnailers/vpaint.thumbnailer"
 
 # Nur leere, selbst angelegte Verzeichnisse aufräumen.
 rmdir "$PREFIX/share/icons/hicolor/scalable/apps" 2>/dev/null || true
 rmdir "$PREFIX/share/icons/hicolor/scalable" 2>/dev/null || true
 rmdir "$PREFIX/share/applications" 2>/dev/null || true
+rmdir "$PREFIX/share/thumbnailers" 2>/dev/null || true
 
 # Caches/Registrierungen: best effort, nie fatal.
 if command -v update-desktop-database >/dev/null 2>&1; then

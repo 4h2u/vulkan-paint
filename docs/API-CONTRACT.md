@@ -1100,3 +1100,19 @@ Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
   verfügbar); Schreibfehler werden ignoriert; Hook ruft den vorherigen Hook.
 - Tests: Socket-Pfad/Fallback, NUL-Message-Roundtrip (Temp-Socket), stale
   socket, crash log path/content, keine Panics bei fehlenden Rechten.
+
+## Thumbnailer (v1.62)
+
+- CLI-Modus `vpaint --thumbnail <input> <output.png> <size>`:
+  - lädt Bild oder `.vpaint`/`.pdn` über `vpaint_io`,
+  - komponiert sichtbare Layer,
+  - skaliert bilinear auf maximal `size` px (16..=1024, Seitenverhältnis),
+  - schreibt PNG atomar und beendet ohne GUI/Single-Instance.
+- Fehler: Exit 1 mit Meldung auf stderr; keine Panik; unbekannte Formate klar.
+- `packaging/vpaint.thumbnailer` (GNOME/KDE Tumbler):
+  - `Exec=vpaint --thumbnail %i %o %s`
+  - MimeTypes: PNG/JPEG/WebP/BMP/GIF/TGA/TIFF/QOI/DDS/AVIF/JXL + application/x-vpaint + image/x-paintdotnet.
+- `scripts/install-local.sh` installiert Thumbnailer unter
+  `$PREFIX/share/thumbnailers/vpaint.thumbnailer`.
+- Tests: Thumbnail-Größe/Seitenverhältnis/Alpha, Projekt/PDN, Fehlerpfade,
+  CLI-Arg-Parsing, Thumbnailer-Datei/Mime-Einträge.

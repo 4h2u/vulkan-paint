@@ -1,0 +1,4 @@
+[Thumbnailer Entry]
+TryExec=vpaint
+Exec=vpaint --thumbnail %i %o %s
+MimeType=image/png;image/jpeg;image/webp;image/bmp;image/gif;image/tiff;image/x-tga;image/x-qoi;image/vnd-ms.dds;image/avif;image/jxl;application/x-vpaint;image/x-paintnet;image/x-pdn;

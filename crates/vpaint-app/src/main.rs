@@ -22,6 +22,7 @@ mod preview;
 mod selection_ui;
 mod settings;
 mod text;
+mod thumbnail;
 mod thumbs;
 
 use std::path::PathBuf;
@@ -39,6 +40,11 @@ enum CliAction {
     Help,
     Version,
     Open(Vec<PathBuf>),
+    Thumbnail {
+        input: PathBuf,
+        output: PathBuf,
+        size: u32,
+    },
 }
 
 fn main() -> ExitCode {
@@ -56,6 +62,20 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Ok(Some(CliAction::Open(paths))) => paths,
+        Ok(Some(CliAction::Thumbnail {
+            input,
+            output,
+            size,
+        })) => {
+            // Thumbnailer-Modus: kein GUI, kein Single-Instance-Socket.
+            return match thumbnail::render_thumbnail(&input, &output, size) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(message) => {
+                    eprintln!("vpaint: {message}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Ok(None) => Vec::new(),
         Err(message) => {
             eprintln!("vpaint: {message}");
@@ -148,16 +168,51 @@ fn parse_args<I>(args: I) -> Result<Option<CliAction>, String>
 where
     I: IntoIterator<Item = String>,
 {
+    let args: Vec<String> = args.into_iter().collect();
     let mut open: Vec<PathBuf> = Vec::new();
-    for arg in args {
-        match arg.as_str() {
+    let mut index = 0usize;
+    while index < args.len() {
+        match args[index].as_str() {
             "-h" | "--help" => return Ok(Some(CliAction::Help)),
             "-V" | "--version" => return Ok(Some(CliAction::Version)),
+            "--thumbnail" => {
+                if index + 3 >= args.len() {
+                    return Err(
+                        "--thumbnail erwartet: <Eingabe> <Ausgabe.png> <Größe 16..=1024>"
+                            .to_owned(),
+                    );
+                }
+                let input = PathBuf::from(&args[index + 1]);
+                let output = PathBuf::from(&args[index + 2]);
+                let size = args[index + 3].parse::<u32>().map_err(|_| {
+                    "--thumbnail: Größe muss eine ganze Zahl zwischen 16 und 1024 sein.".to_owned()
+                })?;
+                if !(thumbnail::MIN_THUMBNAIL_SIZE..=thumbnail::MAX_THUMBNAIL_SIZE).contains(&size)
+                {
+                    return Err(format!(
+                        "--thumbnail: Größe muss zwischen {} und {} liegen.",
+                        thumbnail::MIN_THUMBNAIL_SIZE,
+                        thumbnail::MAX_THUMBNAIL_SIZE
+                    ));
+                }
+                if index + 4 != args.len() {
+                    return Err(
+                        "--thumbnail kann nicht mit weiteren Argumenten kombiniert werden."
+                            .to_owned(),
+                    );
+                }
+                return Ok(Some(CliAction::Thumbnail {
+                    input,
+                    output,
+                    size,
+                }));
+            }
             flag if flag.starts_with('-') && flag != "-" => {
                 return Err(format!("Unbekannte Option `{flag}`"));
             }
             path => open.push(PathBuf::from(path)),
         }
+        index += 1;
     }
     Ok((!open.is_empty()).then_some(CliAction::Open(open)))
 }
@@ -171,6 +226,8 @@ fn print_help() {
     println!("                        oder Projekt (.vpaint) öffnen");
     println!("  -h, --help            Diese Hilfe anzeigen");
     println!("  -V, --version         Version anzeigen");
+    println!("  --thumbnail <in> <out.png> <size>");
+    println!("                        Vorschau rendern (max. Kantenlänge 16..=1024, PNG)");
     println!();
     println!("Im Editor: Datei-Menü, Drag&Drop, B/E/M/F/I, Ctrl+Z/Ctrl+Shift+Z,");
     println!("Ctrl+S, Entf; Mausrad = Pan, Ctrl+Mausrad = Zoom.");
@@ -211,6 +268,27 @@ mod tests {
             parse_args(args(&["bild.png", "-V"])).unwrap(),
             Some(CliAction::Version)
         );
+    }
+
+    #[test]
+    fn parses_thumbnail_mode_and_errors() {
+        let parsed = parse_args(args(&["--thumbnail", "in.png", "out.png", "256"])).expect("parse");
+        match parsed {
+            Some(CliAction::Thumbnail {
+                input,
+                output,
+                size,
+            }) => {
+                assert_eq!(input, PathBuf::from("in.png"));
+                assert_eq!(output, PathBuf::from("out.png"));
+                assert_eq!(size, 256);
+            }
+            other => panic!("expected Thumbnail, got {other:?}"),
+        }
+        assert!(parse_args(args(&["--thumbnail", "in.png", "out.png"])).is_err());
+        assert!(parse_args(args(&["--thumbnail", "in.png", "out.png", "abc"])).is_err());
+        assert!(parse_args(args(&["--thumbnail", "in.png", "out.png", "4096"])).is_err());
+        assert!(parse_args(args(&["--thumbnail", "in.png", "out.png", "64", "extra"])).is_err());
     }
 
     #[test]

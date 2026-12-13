@@ -58,7 +58,8 @@ fi
 for required in \
     "$REPO_ROOT/assets/vpaint.svg" \
     "$REPO_ROOT/packaging/vpaint.desktop" \
-    "$REPO_ROOT/packaging/vpaint-mime.xml"
+    "$REPO_ROOT/packaging/vpaint-mime.xml" \
+    "$REPO_ROOT/packaging/vpaint.thumbnailer"
 do
     if [ ! -f "$required" ]; then
         echo "Fehler: Paketdatei fehlt: $required" >&2
@@ -71,6 +72,7 @@ install -d -m 0755 "$PREFIX/lib/$APP_ID"
 install -d -m 0755 "$PREFIX/share/applications"
 install -d -m 0755 "$PREFIX/share/icons/hicolor/scalable/apps"
 install -d -m 0755 "$PREFIX/share/mime/packages"
+install -d -m 0755 "$PREFIX/share/thumbnailers"
 
 echo "[install] Binary -> $PREFIX/lib/$APP_ID/$BIN_NAME"
 install -m 0755 "$BIN_SRC" "$PREFIX/lib/$APP_ID/$BIN_NAME"
@@ -88,12 +90,20 @@ echo "[install] MIME-Datenbank -> $PREFIX/share/mime/packages/vpaint.xml"
 install -m 0644 "$REPO_ROOT/packaging/vpaint-mime.xml" \
     "$PREFIX/share/mime/packages/vpaint.xml"
 
+echo "[install] Thumbnailer -> $PREFIX/share/thumbnailers/vpaint.thumbnailer"
+install -m 0644 "$REPO_ROOT/packaging/vpaint.thumbnailer" \
+    "$PREFIX/share/thumbnailers/vpaint.thumbnailer"
+
 # Caches/Registrierungen: best effort, nie fatal.
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$PREFIX/share/applications" >/dev/null 2>&1 || true
 fi
 if command -v update-mime-database >/dev/null 2>&1; then
     update-mime-database "$PREFIX/share/mime" >/dev/null 2>&1 || true
+fi
+# Thumbnailer-Caches: best effort (gdk-pixbuf-Thumbnailer lesen MIME-Cache neu).
+if command -v gdk-pixbuf-thumbnailer >/dev/null 2>&1; then
+    : # kein eigener Cache-Befehl nötig; MIME-Update oben genügt
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$PREFIX/share/icons/hicolor" >/dev/null 2>&1 || true
@@ -112,5 +122,5 @@ case ":$PATH:" in
         echo "            export PATH=\"$PREFIX/bin:\$PATH\""
         ;;
 esac
-echo "  Dateien:  Desktop/MIME unter $PREFIX/share, Binary unter $PREFIX/lib/$APP_ID"
+echo "  Dateien:  Desktop/MIME/Thumbnailer unter $PREFIX/share, Binary unter $PREFIX/lib/$APP_ID"
 echo "  Entfernen: PREFIX=\"$PREFIX\" $SCRIPT_DIR/install-local.sh --uninstall"
