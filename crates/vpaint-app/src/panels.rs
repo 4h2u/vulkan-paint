@@ -84,7 +84,7 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Beenden    Ctrl+Q").clicked() {
+                    if ui.button("Beenden    Ctrl+W").clicked() {
                         self.request_quit(ctx);
                         ui.close_menu();
                     }
@@ -104,7 +104,7 @@ impl super::app::EditorApp {
                     if ui
                         .add_enabled(
                             self.history.can_redo(),
-                            egui::Button::new("Wiederholen    Ctrl+Shift+Z"),
+                            egui::Button::new("Wiederholen    Ctrl+Y"),
                         )
                         .clicked()
                     {
@@ -124,14 +124,14 @@ impl super::app::EditorApp {
                     if ui
                         .add_enabled(
                             self.doc.selection().is_some(),
-                            egui::Button::new("Auswahl aufheben    Esc"),
+                            egui::Button::new("Auswahl aufheben    Ctrl+D"),
                         )
                         .clicked()
                     {
                         self.deselect();
                         ui.close_menu();
                     }
-                    if ui.button("Auswahl löschen    Entf").clicked() {
+                    if ui.button("Auswahl löschen    Entf/Backspace").clicked() {
                         self.delete_selection();
                         ui.close_menu();
                     }
@@ -173,7 +173,7 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Einstellungen…").clicked() {
+                    if ui.button("Einstellungen…    Ctrl+,").clicked() {
                         self.show_settings_dialog = true;
                         ui.close_menu();
                     }
@@ -182,27 +182,27 @@ impl super::app::EditorApp {
                 ui.menu_button("Bild", |ui| {
                     let has_selection = self.doc.selection().is_some();
                     if ui
-                        .add_enabled(has_selection, egui::Button::new("Auf Auswahl zuschneiden"))
+                        .add_enabled(has_selection, egui::Button::new("Auf Auswahl zuschneiden    Ctrl+Shift+X"))
                         .clicked()
                     {
                         self.crop_to_selection();
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Bild skalieren…").clicked() {
+                    if ui.button("Bild skalieren…    Ctrl+R").clicked() {
                         self.open_resize_dialog();
                         ui.close_menu();
                     }
-                    if ui.button("Canvas-Größe…").clicked() {
+                    if ui.button("Canvas-Größe…    Ctrl+Shift+R").clicked() {
                         self.open_canvas_size_dialog();
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("90° im Uhrzeigersinn drehen").clicked() {
+                    if ui.button("90° im Uhrzeigersinn drehen    Ctrl+G").clicked() {
                         self.rotate_quarter(true);
                         ui.close_menu();
                     }
-                    if ui.button("90° gegen den Uhrzeigersinn drehen").clicked() {
+                    if ui.button("90° gegen den Uhrzeigersinn drehen    Ctrl+Shift+G").clicked() {
                         self.rotate_quarter(false);
                         ui.close_menu();
                     }
@@ -211,16 +211,16 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Horizontal spiegeln").clicked() {
+                    if ui.button("Horizontal spiegeln    Ctrl+H").clicked() {
                         self.flip_image(true);
                         ui.close_menu();
                     }
-                    if ui.button("Vertikal spiegeln").clicked() {
+                    if ui.button("Vertikal spiegeln    Ctrl+Shift+H").clicked() {
                         self.flip_image(false);
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Informationen…").clicked() {
+                    if ui.button("Informationen…    F4").clicked() {
                         self.open_image_info_dialog();
                         ui.close_menu();
                     }
@@ -232,7 +232,7 @@ impl super::app::EditorApp {
                 });
 
                 ui.menu_button("Ebene", |ui| {
-                    if ui.button("Neue Ebene").clicked() {
+                    if ui.button("Neue Ebene    Ctrl+Shift+N").clicked() {
                         self.add_layer();
                         ui.close_menu();
                     }
@@ -312,7 +312,7 @@ impl super::app::EditorApp {
                     if ui
                         .add_enabled(
                             crate::app::can_duplicate_path(&path),
-                            egui::Button::new("Ebene duplizieren"),
+                            egui::Button::new("Ebene duplizieren    Ctrl+Shift+D"),
                         )
                         .clicked()
                     {
@@ -333,7 +333,7 @@ impl super::app::EditorApp {
                     let block = crate::app::can_merge_down_path(self.doc.layers(), &path);
                     let merge = ui.add_enabled(
                         block.is_none(),
-                        egui::Button::new("Mit darunterliegender zusammenführen"),
+                        egui::Button::new("Mit darunterliegender zusammenführen    Ctrl+M"),
                     );
                     let merge = match block {
                         Some(reason) => {
@@ -428,7 +428,7 @@ impl super::app::EditorApp {
                     }
                     ui.separator();
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Helligkeit / Kontrast…"))
+                        .add_enabled(has_active, egui::Button::new("Helligkeit / Kontrast…    Ctrl+B"))
                         .clicked()
                     {
                         self.open_brightness_contrast_dialog();
@@ -451,7 +451,7 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Levels…"))
+                        .add_enabled(has_active, egui::Button::new("Levels…    Ctrl+L"))
                         .clicked()
                     {
                         self.open_levels_dialog();
@@ -500,7 +500,7 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Farbton/Sättigung…"))
+                        .add_enabled(has_active, egui::Button::new("Farbton/Sättigung…    Ctrl+U"))
                         .clicked()
                     {
                         self.open_hue_saturation_dialog();
@@ -535,7 +535,7 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Automatischer Kontrast"))
+                        .add_enabled(has_active, egui::Button::new("Automatischer Kontrast    Ctrl+Shift+L"))
                         .clicked()
                     {
                         self.request_direct_effect(EffectSpec::AutoLevel);
@@ -608,7 +608,7 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Schwarzweiß…"))
+                        .add_enabled(has_active, egui::Button::new("Schwarzweiß…    Ctrl+Shift+U"))
                         .clicked()
                     {
                         self.open_black_and_white_dialog();
@@ -729,6 +729,16 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     ui.separator();
+                    if ui
+                        .add_enabled(
+                            has_active && self.last_effect.is_some(),
+                            egui::Button::new("Letzten Effekt wiederholen    Ctrl+F"),
+                        )
+                        .clicked()
+                    {
+                        self.repeat_last_effect();
+                        ui.close_menu();
+                    }
                     ui.label("Wirkt auf die aktive Ebene; eine Auswahl maskiert.");
                 });
 
@@ -818,6 +828,11 @@ impl super::app::EditorApp {
                 ui.add_space(2.0);
                 for tool in Tool::ALL {
                     let hint = match tool.shortcut() {
+                        Some(key) if tool.shortcut_group().is_some() => format!(
+                            "{} (Gruppe: mehrfach drücken, Shift rückwärts) — {}",
+                            key.to_ascii_uppercase(),
+                            tool.label()
+                        ),
                         Some(key) => format!("{} — {}", key.to_ascii_uppercase(), tool.label()),
                         None => format!("{} (ziehen)", tool.label()),
                     };
@@ -2948,6 +2963,12 @@ impl super::app::EditorApp {
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                 ui.label("Native Paint.NET-Alternative auf Rust + egui/eframe + Vulkan/wgpu.");
                 ui.label("Dokumentmodell: vpaint-core · Komposition: vpaint-gpu · I/O: vpaint-io");
+                ui.separator();
+                ui.label("Paint.NET-Hotkeys (v1.51): Werkzeuge inkl. Gruppen-Cycle <1 s;");
+                ui.label("nicht unterstützte Features sind im Code dokumentiert:");
+                for feature in crate::app::UNSUPPORTED_HOTKEY_FEATURES {
+                    ui.label(format!("  • {feature}"));
+                }
                 ui.separator();
                 ui.label(format!("GPU: {}", self.gpu.backend_info()));
                 if !self.gpu.is_gpu() {

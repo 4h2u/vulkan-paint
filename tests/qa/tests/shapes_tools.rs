@@ -773,17 +773,24 @@ fn tool_enum_covers_shape_and_text_tools() {
         }
     }
 
-    // Keyboard shortcuts for the new tools and roundtrip.
-    for (tool, key) in [
-        (Tool::RectangleShape, 'u'),
-        (Tool::EllipseShape, 'o'),
-        (Tool::LineShape, 'l'),
-        (Tool::Text, 't'),
+    // Paint.NET shortcuts: the shape tools share the group key `O`
+    // (from_shortcut returns the group's first member, LineShape).
+    for tool in [
+        Tool::RectangleShape,
+        Tool::EllipseShape,
+        Tool::LineShape,
+        Tool::FreeformShape,
     ] {
-        assert_eq!(tool.shortcut(), Some(key), "{tool:?} shortcut");
-        assert_eq!(Tool::from_shortcut(key), Some(tool));
-        assert_eq!(Tool::from_shortcut(key.to_ascii_uppercase()), Some(tool));
+        assert_eq!(tool.shortcut(), Some('o'), "{tool:?} shortcut");
+        assert_eq!(
+            tool.shortcut_group(),
+            Some(Tool::SHAPE_SHORTCUT_GROUP.as_slice())
+        );
     }
+    assert_eq!(Tool::from_shortcut('o'), Some(Tool::LineShape));
+    assert_eq!(Tool::from_shortcut('O'), Some(Tool::LineShape));
+    assert_eq!(Tool::Text.shortcut(), Some('t'));
+    assert_eq!(Tool::from_shortcut('t'), Some(Tool::Text));
 
     // Serde names are part of the tool schema.
     for (tool, name) in [

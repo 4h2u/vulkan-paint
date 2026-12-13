@@ -192,13 +192,15 @@ mod tests {
     fn tool_clone_stamp_metadata() {
         use crate::tool::Tool;
         assert_eq!(Tool::CloneStamp.label(), "Clone Stamp");
-        assert_eq!(Tool::CloneStamp.shortcut(), Some('s'));
-        assert_eq!(Tool::from_shortcut('s'), Some(Tool::CloneStamp));
+        assert_eq!(Tool::CloneStamp.shortcut(), Some('l'));
+        assert_eq!(Tool::from_shortcut('l'), Some(Tool::CloneStamp));
+        // `S` is the Paint.NET selection group, not Clone Stamp.
+        assert_eq!(Tool::from_shortcut('s'), Some(Tool::RectSelect));
         assert!(Tool::CloneStamp.is_paint());
         assert!(!Tool::CloneStamp.is_selection());
         assert!(!Tool::CloneStamp.is_shape());
         assert!(Tool::ALL.contains(&Tool::CloneStamp));
-        assert_eq!(Tool::COUNT, 18);
+        assert_eq!(Tool::COUNT, 21);
         assert_eq!(
             serde_json::to_string(&Tool::CloneStamp).unwrap(),
             "\"clone_stamp\""

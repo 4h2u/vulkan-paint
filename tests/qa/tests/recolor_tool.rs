@@ -55,7 +55,7 @@ fn changed_pixels(surface: &Surface, before: &Surface) -> Vec<Point> {
 
 #[test]
 fn recolor_tool_metadata_contract() {
-    assert_eq!(Tool::COUNT, 18);
+    assert_eq!(Tool::COUNT, 21);
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
     assert!(Tool::ALL.contains(&Tool::Recolor));
     assert_eq!(Tool::Recolor.label(), "Recolor");
@@ -72,10 +72,18 @@ fn recolor_tool_metadata_contract() {
     );
     let back: Tool = serde_json::from_str("\"recolor\"").unwrap();
     assert_eq!(back, Tool::Recolor);
-    // Every shortcut/tool stays unique with the new tool.
+    // Group members share their key; unique tools stay unique.
     let mut shortcuts = std::collections::HashSet::new();
     for tool in Tool::ALL {
-        if let Some(key) = tool.shortcut() {
+        let Some(key) = tool.shortcut() else { continue };
+        if let Some(group) = tool.shortcut_group() {
+            assert!(group.contains(&tool), "{tool:?} in its group");
+            assert_eq!(Tool::from_shortcut(key), Some(group[0]));
+            assert_eq!(
+                Tool::from_shortcut(key.to_ascii_uppercase()),
+                Some(group[0])
+            );
+        } else {
             assert!(shortcuts.insert(key), "duplicate shortcut {key:?}");
             assert_eq!(Tool::from_shortcut(key), Some(tool));
             assert_eq!(Tool::from_shortcut(key.to_ascii_uppercase()), Some(tool));

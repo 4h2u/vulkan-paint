@@ -423,7 +423,7 @@ impl EditorApp {
     ) {
         // Pan per Mittelmaustaste.
         if response.dragged_by(egui::PointerButton::Middle) {
-            self.offset += response.drag_delta();
+            self.pan_by(response.drag_delta());
         }
 
         // Zoom (Ctrl+Mausrad/Trackpad) und Scrollen (Mausrad).
@@ -466,6 +466,15 @@ impl EditorApp {
                     Tool::Gradient => egui::CursorIcon::Crosshair,
                     Tool::Move => egui::CursorIcon::Grab,
                     Tool::Eyedropper => egui::CursorIcon::Crosshair,
+                    Tool::Zoom => egui::CursorIcon::ZoomIn,
+                    Tool::Pan => {
+                        if response.dragged_by(egui::PointerButton::Primary) {
+                            egui::CursorIcon::Grabbing
+                        } else {
+                            egui::CursorIcon::Grab
+                        }
+                    }
+                    Tool::MoveSelection => egui::CursorIcon::Move,
                 }
             };
             ctx.set_cursor_icon(icon);
@@ -693,6 +702,28 @@ impl EditorApp {
                     self.pick_color_at(doc_point);
                 }
             }
+            Tool::Zoom => {
+                if response.clicked_by(primary) {
+                    self.zoom_tool_at(pointer, 1.25);
+                } else if response.clicked_by(secondary) {
+                    self.zoom_tool_at(pointer, 0.8);
+                }
+            }
+            Tool::Pan => {
+                if response.dragged_by(primary) {
+                    self.pan_by(response.drag_delta());
+                }
+            }
+            Tool::MoveSelection => {
+                if response.drag_started_by(primary) {
+                    self.begin_move_selection(doc_point);
+                } else if response.dragged_by(primary) {
+                    self.update_move_selection(doc_point);
+                }
+                if response.drag_stopped_by(primary) {
+                    self.end_move_selection();
+                }
+            }
             Tool::Brush | Tool::Eraser => {}
         }
 
@@ -707,6 +738,9 @@ impl EditorApp {
                     | Tool::Recolor
                     | Tool::Pencil
                     | Tool::FreeformShape
+                    | Tool::Zoom
+                    | Tool::Pan
+                    | Tool::MoveSelection
             )
             && response.clicked_by(secondary)
         {
@@ -737,6 +771,8 @@ impl EditorApp {
             self.commit_shape();
         } else if matches!(self.drag, Some(DragState::Gradient { .. })) {
             self.commit_gradient();
+        } else if matches!(self.drag, Some(DragState::MoveSelection { .. })) {
+            self.end_move_selection();
         }
         if self.clone_stroke.is_some() {
             self.end_clone_stroke();

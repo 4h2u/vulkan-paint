@@ -222,18 +222,19 @@ fn pencil_selection_coverage_clipping_and_none_cases() {
 #[test]
 fn pencil_and_freeform_tool_metadata_is_stable() {
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 18);
+    assert_eq!(Tool::COUNT, 21);
     // Additive: the two new tools are at the end of ALL and keep old indices.
     assert_eq!(Tool::ALL[16], Tool::Pencil);
     assert_eq!(Tool::ALL[17], Tool::FreeformShape);
     assert_eq!(Tool::Pencil.label(), "Pencil");
     assert_eq!(Tool::FreeformShape.label(), "Freeform Shape");
     assert_eq!(Tool::Pencil.shortcut(), Some('p'));
-    assert_eq!(Tool::FreeformShape.shortcut(), Some('k'));
-    for (key, tool) in [('p', Tool::Pencil), ('k', Tool::FreeformShape)] {
-        assert_eq!(Tool::from_shortcut(key), Some(tool));
-        assert_eq!(Tool::from_shortcut(key.to_ascii_uppercase()), Some(tool));
-    }
+    assert_eq!(Tool::FreeformShape.shortcut(), Some('o'));
+    assert_eq!(Tool::from_shortcut('p'), Some(Tool::Pencil));
+    assert_eq!(Tool::from_shortcut('P'), Some(Tool::Pencil));
+    // FreeformShape shares the Paint.NET shape group key `O` (from_shortcut
+    // returns the group's first member, Line).
+    assert_eq!(Tool::from_shortcut('o'), Some(Tool::LineShape));
     assert!(Tool::Pencil.is_paint());
     assert!(!Tool::Pencil.is_shape());
     assert!(!Tool::Pencil.is_selection());
@@ -255,10 +256,12 @@ fn pencil_and_freeform_tool_metadata_is_stable() {
         serde_json::from_str::<Tool>("\"freeform_shape\"").unwrap(),
         Tool::FreeformShape
     );
-    // Shortcuts/labels/serde names stay unique with 18 tools.
+    // Unique keys stay unique; group members (S/O/M) share their key.
     let mut shortcuts = BTreeSet::new();
     for tool in Tool::ALL {
-        if let Some(key) = tool.shortcut() {
+        if let Some(key) = tool.shortcut()
+            && tool.shortcut_group().is_none()
+        {
             assert!(shortcuts.insert(key), "duplicate shortcut {key:?}");
         }
     }
@@ -474,7 +477,10 @@ fn polygon_offscreen_and_metadata_dispatch() {
     );
     // `BlendMode`/tool catalogue sanity around the new tool.
     assert_eq!(Tool::FreeformShape, Tool::ALL[17]);
+    assert_eq!(Tool::ALL[18], Tool::Zoom);
+    assert_eq!(Tool::ALL[19], Tool::Pan);
+    assert_eq!(Tool::ALL[20], Tool::MoveSelection);
     assert!(Tool::FreeformShape.is_shape());
-    assert_eq!(Tool::from_shortcut('K'), Some(Tool::FreeformShape));
+    assert_eq!(Tool::from_shortcut('K'), Some(Tool::Eyedropper));
     assert_eq!(BlendMode::COUNT, 14);
 }

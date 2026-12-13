@@ -426,10 +426,15 @@ fn move_tool_shortcut_is_m_and_never_v() {
         None,
         "V must not be bound to Move"
     );
-    // Every shortcut is unique and round-trips (metadata consistency).
+    // Every unique shortcut round-trips; group members share their key
+    // (S/O/M) and resolve to the group's first member.
     let mut seen = std::collections::HashSet::new();
     for tool in Tool::ALL {
-        if let Some(key) = tool.shortcut() {
+        let Some(key) = tool.shortcut() else { continue };
+        if let Some(group) = tool.shortcut_group() {
+            assert!(group.contains(&tool), "{tool:?} in its group");
+            assert_eq!(Tool::from_shortcut(key), Some(group[0]));
+        } else {
             assert!(seen.insert(key), "duplicate shortcut {key:?} for {tool:?}");
             assert_eq!(Tool::from_shortcut(key), Some(tool));
             assert_eq!(Tool::from_shortcut(key.to_ascii_uppercase()), Some(tool));

@@ -34,10 +34,17 @@ pub enum Tool {
     Pencil,
     /// Freeform polygon shape (see [`crate::shapes::paint_polygon_shape`]).
     FreeformShape,
+    /// Canvas zoom tool (no pixel painting; app-level view transform).
+    Zoom,
+    /// Canvas pan tool (no pixel painting; app-level view transform).
+    Pan,
+    /// Move the current selection mask (app-level, uses
+    /// [`crate::selection::Selection::translate`]).
+    MoveSelection,
 }
 
 impl Tool {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 21] = [
         Self::Brush,
         Self::Eraser,
         Self::RectSelect,
@@ -56,6 +63,9 @@ impl Tool {
         Self::Text,
         Self::Pencil,
         Self::FreeformShape,
+        Self::Zoom,
+        Self::Pan,
+        Self::MoveSelection,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -80,6 +90,9 @@ impl Tool {
             Self::Text => "Text",
             Self::Pencil => "Pencil",
             Self::FreeformShape => "Freeform Shape",
+            Self::Zoom => "Zoom",
+            Self::Pan => "Pan",
+            Self::MoveSelection => "Move Selection",
         }
     }
 
@@ -115,46 +128,117 @@ impl Tool {
         matches!(self, Self::Text)
     }
 
-    /// Single-key shortcut from the UI contract (`B/E/M/F/I`). Selection tools
-    /// cycle via the toolbar instead, so they have no unique key.
+    /// Paint.NET selection group (`S` cycles through it).
+    pub const SELECT_SHORTCUT_GROUP: [Self; 4] = [
+        Self::RectSelect,
+        Self::LassoSelect,
+        Self::EllipseSelect,
+        Self::MagicWand,
+    ];
+
+    /// Paint.NET shape group (`O` cycles through it).
+    pub const SHAPE_SHORTCUT_GROUP: [Self; 4] = [
+        Self::LineShape,
+        Self::RectangleShape,
+        Self::EllipseShape,
+        Self::FreeformShape,
+    ];
+
+    /// Paint.NET move group (`M` cycles through it).
+    pub const MOVE_SHORTCUT_GROUP: [Self; 2] = [Self::Move, Self::MoveSelection];
+
+    /// Paint.NET single-key shortcut of the tool.
+    ///
+    /// Tools inside a shortcut group share the group key: `S` = selection group
+    /// ([`Self::SELECT_SHORTCUT_GROUP`]), `O` = shape group
+    /// ([`Self::SHAPE_SHORTCUT_GROUP`]) and `M` = move group
+    /// ([`Self::MOVE_SHORTCUT_GROUP`]); use [`Self::shortcut_cycle`] for the
+    /// repeat/Shift direction. All other tools have unique keys
+    /// (`B/E/F/G/P/L/R/K/T/Z/H`).
     pub const fn shortcut(self) -> Option<char> {
         match self {
             Self::Brush => Some('b'),
             Self::Eraser => Some('e'),
-            Self::MagicWand => Some('w'),
-            Self::Move => Some('m'),
             Self::Fill => Some('f'),
             Self::Gradient => Some('g'),
-            Self::CloneStamp => Some('s'),
-            Self::Recolor => Some('r'),
-            Self::Eyedropper => Some('i'),
-            Self::RectangleShape => Some('u'),
-            Self::EllipseShape => Some('o'),
-            Self::LineShape => Some('l'),
-            Self::Text => Some('t'),
             Self::Pencil => Some('p'),
-            Self::FreeformShape => Some('k'),
-            Self::RectSelect | Self::EllipseSelect | Self::LassoSelect => None,
+            Self::CloneStamp => Some('l'),
+            Self::Recolor => Some('r'),
+            Self::Eyedropper => Some('k'),
+            Self::Text => Some('t'),
+            Self::Zoom => Some('z'),
+            Self::Pan => Some('h'),
+            Self::RectSelect | Self::LassoSelect | Self::EllipseSelect | Self::MagicWand => {
+                Some('s')
+            }
+            Self::LineShape | Self::RectangleShape | Self::EllipseShape | Self::FreeformShape => {
+                Some('o')
+            }
+            Self::Move | Self::MoveSelection => Some('m'),
         }
     }
 
+    /// Static shortcut group of this tool, in Paint.NET cycling order, or
+    /// `None` for tools with a unique key.
+    pub const fn shortcut_group(self) -> Option<&'static [Self]> {
+        match self {
+            Self::RectSelect | Self::LassoSelect | Self::EllipseSelect | Self::MagicWand => {
+                Some(&Self::SELECT_SHORTCUT_GROUP)
+            }
+            Self::LineShape | Self::RectangleShape | Self::EllipseShape | Self::FreeformShape => {
+                Some(&Self::SHAPE_SHORTCUT_GROUP)
+            }
+            Self::Move | Self::MoveSelection => Some(&Self::MOVE_SHORTCUT_GROUP),
+            _ => None,
+        }
+    }
+
+    /// Next (`backwards == false`) or previous tool inside this tool's shortcut
+    /// group, wrapping around. `None` for tools without a group.
+    ///
+    /// UI rule: when the key of the current tool is pressed again within the
+    /// Paint.NET repeat window, advance with this function (Shift = backwards);
+    /// otherwise [`Self::from_shortcut`] selects the first group member.
+    pub fn shortcut_cycle(self, backwards: bool) -> Option<Self> {
+        let group = self.shortcut_group()?;
+        let index = group.iter().position(|tool| *tool == self)?;
+        let len = group.len();
+        let next = if backwards {
+            (index + len - 1) % len
+        } else {
+            (index + 1) % len
+        };
+        Some(group[next])
+    }
+
+    /// First member of the shortcut group for `key` (or the unique tool).
+    pub fn shortcut_group_for(key: char) -> Option<&'static [Self]> {
+        match key.to_ascii_lowercase() {
+            's' => Some(&Self::SELECT_SHORTCUT_GROUP),
+            'o' => Some(&Self::SHAPE_SHORTCUT_GROUP),
+            'm' => Some(&Self::MOVE_SHORTCUT_GROUP),
+            _ => None,
+        }
+    }
+
+    /// Paint.NET key mapping; group keys return the first member of the group
+    /// (Rectangle Select for `S`, Line for `O`, Move for `M`).
     pub fn from_shortcut(key: char) -> Option<Self> {
         match key.to_ascii_lowercase() {
             'b' => Some(Self::Brush),
             'e' => Some(Self::Eraser),
-            'w' => Some(Self::MagicWand),
-            'm' => Some(Self::Move),
             'f' => Some(Self::Fill),
             'g' => Some(Self::Gradient),
-            's' => Some(Self::CloneStamp),
-            'r' => Some(Self::Recolor),
-            'i' => Some(Self::Eyedropper),
-            'u' => Some(Self::RectangleShape),
-            'o' => Some(Self::EllipseShape),
-            'l' => Some(Self::LineShape),
-            't' => Some(Self::Text),
             'p' => Some(Self::Pencil),
-            'k' => Some(Self::FreeformShape),
+            'l' => Some(Self::CloneStamp),
+            'r' => Some(Self::Recolor),
+            'k' => Some(Self::Eyedropper),
+            't' => Some(Self::Text),
+            'z' => Some(Self::Zoom),
+            'h' => Some(Self::Pan),
+            's' => Some(Self::SELECT_SHORTCUT_GROUP[0]),
+            'o' => Some(Self::SHAPE_SHORTCUT_GROUP[0]),
+            'm' => Some(Self::MOVE_SHORTCUT_GROUP[0]),
             _ => None,
         }
     }
@@ -207,20 +291,136 @@ mod tests {
         assert_eq!(Tool::Pencil.shortcut(), Some('p'));
         assert!(Tool::FreeformShape.is_shape());
         assert!(!Tool::FreeformShape.is_paint());
-        assert_eq!(Tool::FreeformShape.shortcut(), Some('k'));
+        assert_eq!(Tool::FreeformShape.shortcut(), Some('o'));
         assert!(!Tool::Brush.is_shape());
+        // Paint.NET hotkey additions.
+        assert_eq!(Tool::CloneStamp.shortcut(), Some('l'));
+        assert_eq!(Tool::Eyedropper.shortcut(), Some('k'));
+        assert_eq!(Tool::Zoom.shortcut(), Some('z'));
+        assert_eq!(Tool::Pan.shortcut(), Some('h'));
+        assert_eq!(Tool::MoveSelection.shortcut(), Some('m'));
+        for tool in [Tool::Zoom, Tool::Pan, Tool::MoveSelection] {
+            assert!(!tool.is_paint(), "{tool:?} is not a paint tool");
+            assert!(!tool.is_selection(), "{tool:?} is not a selection tool");
+            assert!(!tool.is_shape(), "{tool:?} is not a shape tool");
+            assert!(!tool.is_text(), "{tool:?} is not a text tool");
+        }
+        assert_eq!(Tool::Zoom.label(), "Zoom");
+        assert_eq!(Tool::Pan.label(), "Pan");
+        assert_eq!(Tool::MoveSelection.label(), "Move Selection");
     }
 
     #[test]
-    fn shortcuts_roundtrip() {
+    fn shortcuts_roundtrip_and_groups() {
+        // Unique tools map back to themselves; group members map to the first
+        // group member.
         for tool in Tool::ALL {
-            if let Some(key) = tool.shortcut() {
-                assert_eq!(Tool::from_shortcut(key), Some(tool));
-                assert_eq!(Tool::from_shortcut(key.to_ascii_uppercase()), Some(tool));
-            }
+            let Some(key) = tool.shortcut() else {
+                continue;
+            };
+            let expected = tool.shortcut_group().map_or(tool, |group| group[0]);
+            assert_eq!(Tool::from_shortcut(key), Some(expected), "{tool:?}");
+            assert_eq!(
+                Tool::from_shortcut(key.to_ascii_uppercase()),
+                Some(expected),
+                "{tool:?}"
+            );
         }
         assert_eq!(Tool::from_shortcut('x'), None);
+        assert_eq!(Tool::from_shortcut('i'), None, "K is the colour picker");
         assert_eq!(Tool::default(), Tool::Brush);
+        // Paint.NET group contents and order.
+        assert_eq!(
+            Tool::SELECT_SHORTCUT_GROUP,
+            [
+                Tool::RectSelect,
+                Tool::LassoSelect,
+                Tool::EllipseSelect,
+                Tool::MagicWand
+            ]
+        );
+        assert_eq!(
+            Tool::SHAPE_SHORTCUT_GROUP,
+            [
+                Tool::LineShape,
+                Tool::RectangleShape,
+                Tool::EllipseShape,
+                Tool::FreeformShape
+            ]
+        );
+        assert_eq!(Tool::MOVE_SHORTCUT_GROUP, [Tool::Move, Tool::MoveSelection]);
+        assert_eq!(
+            Tool::shortcut_group_for('s'),
+            Some(&Tool::SELECT_SHORTCUT_GROUP[..])
+        );
+        assert_eq!(
+            Tool::shortcut_group_for('o'),
+            Some(&Tool::SHAPE_SHORTCUT_GROUP[..])
+        );
+        assert_eq!(
+            Tool::shortcut_group_for('m'),
+            Some(&Tool::MOVE_SHORTCUT_GROUP[..])
+        );
+        assert_eq!(Tool::shortcut_group_for('b'), None);
+        // Every group member shares the group key.
+        for group in [
+            &Tool::SELECT_SHORTCUT_GROUP[..],
+            &Tool::SHAPE_SHORTCUT_GROUP[..],
+            &Tool::MOVE_SHORTCUT_GROUP[..],
+        ] {
+            let key = group[0].shortcut();
+            assert!(key.is_some());
+            for tool in group {
+                assert_eq!(tool.shortcut(), key, "{tool:?}");
+                assert_eq!(tool.shortcut_group(), Some(group), "{tool:?}");
+            }
+        }
+        // Forward/backward cycling wraps around; unique tools do not cycle.
+        assert_eq!(
+            Tool::RectSelect.shortcut_cycle(false),
+            Some(Tool::LassoSelect)
+        );
+        assert_eq!(Tool::RectSelect.shortcut_cycle(true), Some(Tool::MagicWand));
+        assert_eq!(
+            Tool::MagicWand.shortcut_cycle(false),
+            Some(Tool::RectSelect)
+        );
+        assert_eq!(
+            Tool::MagicWand.shortcut_cycle(true),
+            Some(Tool::EllipseSelect)
+        );
+        assert_eq!(
+            Tool::LineShape.shortcut_cycle(false),
+            Some(Tool::RectangleShape)
+        );
+        assert_eq!(
+            Tool::FreeformShape.shortcut_cycle(false),
+            Some(Tool::LineShape)
+        );
+        assert_eq!(Tool::Move.shortcut_cycle(false), Some(Tool::MoveSelection));
+        assert_eq!(Tool::MoveSelection.shortcut_cycle(false), Some(Tool::Move));
+        assert_eq!(Tool::MoveSelection.shortcut_cycle(true), Some(Tool::Move));
+        assert_eq!(Tool::Brush.shortcut_cycle(false), None);
+        assert_eq!(Tool::Brush.shortcut_group(), None);
+        // Exact Paint.NET keys for the unique tools.
+        let unique = [
+            ('b', Tool::Brush),
+            ('e', Tool::Eraser),
+            ('f', Tool::Fill),
+            ('g', Tool::Gradient),
+            ('p', Tool::Pencil),
+            ('l', Tool::CloneStamp),
+            ('r', Tool::Recolor),
+            ('k', Tool::Eyedropper),
+            ('t', Tool::Text),
+            ('z', Tool::Zoom),
+            ('h', Tool::Pan),
+        ];
+        for (key, tool) in unique {
+            assert_eq!(tool.shortcut(), Some(key), "{tool:?}");
+            assert_eq!(Tool::from_shortcut(key), Some(tool));
+            assert_eq!(tool.shortcut_group(), None, "{tool:?}");
+        }
     }
 
     #[test]
@@ -234,6 +434,12 @@ mod tests {
             "\"freeform_shape\""
         );
         assert_eq!(serde_json::to_string(&Tool::Pencil).unwrap(), "\"pencil\"");
+        assert_eq!(serde_json::to_string(&Tool::Zoom).unwrap(), "\"zoom\"");
+        assert_eq!(serde_json::to_string(&Tool::Pan).unwrap(), "\"pan\"");
+        assert_eq!(
+            serde_json::to_string(&Tool::MoveSelection).unwrap(),
+            "\"move_selection\""
+        );
         let back: Tool = serde_json::from_str("\"rect_select\"").unwrap();
         assert_eq!(back, Tool::RectSelect);
     }

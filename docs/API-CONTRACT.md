@@ -940,3 +940,23 @@ Zwei neue Werkzeuge (`Tool::COUNT = 18`):
   Punktvorschau; Esc verwirft, Enter/Doppelklick schließt; Gruppen blocken.
 - Tests: Bresenham-Pixel/Selection/Grenzen, Polygon Fill/Stroke/Selection,
   Tool-Metadaten/Shortcuts.
+
+## Paint.NET-Hotkeys + Zoom/Pan/MoveSelection (v1.51)
+
+- Neue Tools: `Zoom` (Z), `Pan` (H), `MoveSelection` (M-Gruppe), `COUNT=21`.
+- Tool-Gruppen mit Wiederholungs-Cycle (<1 s):
+  - **S**: Rectangle Select → Lasso → Ellipse → Magic Wand; Shift+S rückwärts
+  - **O**: Line → Rectangle → Ellipse → Freeform Shape; Shift+O rückwärts
+  - **M**: Move → MoveSelection; Shift+M rückwärts
+- Weitere Tools: F Fill, B Brush, P Pencil, L Clone Stamp, T Text, G Gradient,
+  E Eraser, K Color Picker, R Recolor.
+- `Selection::translate(dx,dy) -> Selection` (Maske verschieben, außerhalb 0).
+- Menü-Hotkeys (soweit Feature vorhanden): Ctrl+N/O/S/Shift+S/W, Ctrl+Z/Y,
+  Ctrl+X/C/V/Shift+C, Shift+Delete, Delete/Backspace, Ctrl+A/D/I, Enter,
+  Ctrl+Shift+X, Ctrl+R, Ctrl+Shift+R, Ctrl+H/G, Ctrl+Shift+F, Ctrl+Shift+N,
+  Ctrl+Shift+Delete, Ctrl+Shift+D, Ctrl+M, Ctrl+, , F4, Alt+PgUp/PgDn,
+  Ctrl+Alt+PgUp/PgDn, Alt+Shift+PgUp/PgDn, Ctrl+Alt+Shift+PgUp/PgDn,
+  Ctrl+Shift+L/G/T/M/U, Ctrl+L/P/E/I, Ctrl+Alt+I, Ctrl+F, Ctrl+B/Shift+B,
+  Ctrl+0, Ctrl+ +/-, X, [ ].
+- Nicht vorhandene Features (Tabs, Print, Acquire, Zoom-to-Selection etc.)
+  werden dokumentiert, nicht still ignoriert.

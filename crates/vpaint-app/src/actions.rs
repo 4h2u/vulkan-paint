@@ -1784,6 +1784,158 @@ impl EditorApp {
 
     // ------------------------------------------------------- Move-Werkzeug
 
+    // -------------------------------------------------- Werkzeug/Ansicht
+
+    /// Wechselt das Werkzeug inkl. Aufräumen (offenes Polygon/Bleistift).
+    pub(crate) fn select_tool(&mut self, tool: Tool) {
+        if tool == self.tool {
+            return;
+        }
+        if self.pencil_last.is_some() {
+            self.end_pencil();
+        }
+        if !self.freeform_points.is_empty() && tool != Tool::FreeformShape {
+            self.discard_freeform_shape();
+        }
+        self.tool = tool;
+        self.status = format!("Werkzeug: {}", tool.label());
+    }
+
+    /// Paint.NET-Werkzeugtaste: Gruppen-Cycle bei Wiederholung (<1 s), sonst
+    /// erster Eintrag der Gruppe; Shift zyklisiert rückwärts.
+    pub(crate) fn select_tool_shortcut(&mut self, key: char, backwards: bool) {
+        let now = std::time::Instant::now();
+        let repeat = self.last_tool_shortcut.is_some_and(|(last, when)| {
+            last.eq_ignore_ascii_case(&key)
+                && now.duration_since(when) < std::time::Duration::from_secs(1)
+        });
+        self.last_tool_shortcut = Some((key.to_ascii_lowercase(), now));
+        let current_matches = self.tool.shortcut() == Some(key.to_ascii_lowercase());
+        let next = if repeat && current_matches {
+            self.tool
+                .shortcut_cycle(backwards)
+                .or_else(|| Tool::from_shortcut(key))
+        } else {
+            Tool::from_shortcut(key)
+        };
+        if let Some(next) = next {
+            self.select_tool(next);
+        }
+    }
+
+    /// Tauscht Primär- und Sekundärfarbe (Paint.NET: X).
+    pub(crate) fn swap_colors(&mut self) {
+        std::mem::swap(&mut self.color, &mut self.color2);
+        self.color_hex_input = crate::color_ui::format_hex(self.color);
+        self.color_hex_invalid = false;
+        self.status = "Farben getauscht (Primär ↔ Sekundär)".to_owned();
+    }
+
+    /// Ändert den Pinselradius um `factor` (Paint.NET: [ und ]).
+    pub(crate) fn adjust_brush_radius(&mut self, factor: f32) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        let radius = (self.brush.radius * factor).clamp(1.0, 128.0);
+        self.brush.radius = radius;
+        self.status = format!("Pinselgröße: {radius:.1}");
+    }
+
+    /// Verschiebt die aktive Ebene an den Anfang (`top=false`) oder das Ende.
+    pub(crate) fn move_active_layer_edge(&mut self, top: bool) {
+        let path = self.active_path();
+        match path.as_slice() {
+            [index] => {
+                let len = self.doc.layers().len();
+                let to = if top { len - 1 } else { 0 };
+                if *index == to {
+                    return;
+                }
+                self.record_before_labeled("Ebene: Verschieben");
+                self.clear_collapsed_groups();
+                if self.doc.move_layer(*index, to) {
+                    self.status = "Ebene verschoben".to_owned();
+                }
+            }
+            [parent, child] => {
+                let group = &mut self.doc.layers_mut()[*parent];
+                let len = group.children().len();
+                let to = if top { len - 1 } else { 0 };
+                if *child == to {
+                    return;
+                }
+                self.record_before_labeled("Ebene: Verschieben");
+                self.clear_collapsed_groups();
+                let group = &mut self.doc.layers_mut()[*parent];
+                let moved = group.children_mut().remove(*child);
+                group.children_mut().insert(to, moved);
+                self.doc.set_active_path(&[*parent, to]);
+                self.status = "Gruppen-Kind verschoben".to_owned();
+            }
+            _ => {}
+        }
+    }
+
+    // -------------------------------------------------- Auswahl verschieben
+
+    /// MoveSelection: merkt sich Ausgangsmaske und Snapshot für einen Schritt.
+    pub(crate) fn begin_move_selection(&mut self, start: Point) {
+        let Some(selection) = self.doc.selection().cloned() else {
+            self.status = "Auswahl verschieben: keine Auswahl vorhanden.".to_owned();
+            return;
+        };
+        self.drag = Some(crate::app::DragState::MoveSelection {
+            start,
+            current: start,
+            base: selection,
+            before: self.doc.snapshot(),
+            moved: false,
+        });
+    }
+
+    pub(crate) fn update_move_selection(&mut self, point: Point) {
+        let Some(crate::app::DragState::MoveSelection {
+            start,
+            current,
+            base,
+            moved,
+            ..
+        }) = self.drag.as_mut()
+        else {
+            return;
+        };
+        *current = point;
+        let dx = point.x - start.x;
+        let dy = point.y - start.y;
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        *moved = true;
+        let translated = base.translate(dx, dy);
+        self.doc.set_selection(Some(translated));
+        self.status = format!("Auswahl verschoben um ({dx}, {dy})");
+    }
+
+    pub(crate) fn end_move_selection(&mut self) {
+        let Some(crate::app::DragState::MoveSelection { before, moved, .. }) = self.drag.take()
+        else {
+            return;
+        };
+        if moved {
+            self.history.record_labeled(before, "Auswahl verschieben");
+            self.status = "Auswahl verschoben".to_owned();
+        }
+    }
+
+    /// Wiederholt den zuletzt angewendeten Effekt (Ctrl+F).
+    pub(crate) fn repeat_last_effect(&mut self) {
+        let Some(spec) = self.last_effect else {
+            self.status = "Kein letzter Effekt vorhanden.".to_owned();
+            return;
+        };
+        self.apply_effect_to_active_layer(spec);
+    }
+
     pub(crate) fn begin_move(&mut self, p: Point) {
         if self.doc.active_layer().is_group() {
             self.status =
@@ -3136,5 +3288,77 @@ mod tests {
         assert!(app.freeform_points.is_empty());
         assert!(app.status.contains("aktive Auswahl ist eine Gruppe"));
         assert_eq!(app.history.undo_len(), 0);
+    }
+    #[test]
+    fn move_selection_translates_mask_with_one_history_step() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(16, 16));
+        let original = vpaint_core::Selection::rectangle(16, 16, Rect::new(2, 2, 4, 3));
+        app.doc.set_selection(Some(original.clone()));
+        assert_eq!(app.history.undo_len(), 0);
+
+        app.begin_move_selection(Point::new(5, 5));
+        app.update_move_selection(Point::new(8, 7));
+        app.end_move_selection();
+        let moved = app
+            .doc
+            .selection()
+            .and_then(|selection| selection.bounds())
+            .expect("selection");
+        assert_eq!((moved.x, moved.y, moved.width, moved.height), (5, 4, 4, 3));
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.status.contains("verschoben"));
+
+        // Undo stellt die Ausgangsmaske wieder her.
+        app.undo();
+        let restored = app
+            .doc
+            .selection()
+            .and_then(|selection| selection.bounds())
+            .expect("selection");
+        assert_eq!((restored.x, restored.y), (2, 2));
+
+        // Klick ohne Bewegung: kein History-Schritt.
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                8,
+                8,
+                Rect::new(1, 1, 2, 2),
+            )));
+        app.begin_move_selection(Point::new(3, 3));
+        app.end_move_selection();
+        assert_eq!(app.history.undo_len(), 0);
+
+        // Ohne Auswahl: Status, kein Drag-State.
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        app.begin_move_selection(Point::new(0, 0));
+        assert!(app.status.contains("keine Auswahl"));
+        assert!(app.drag.is_none());
+    }
+
+    #[test]
+    fn repeat_last_effect_uses_stored_spec() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(6, 6));
+        app.doc.active_layer_mut().surface = Surface::new(6, 6, Rgba8::opaque(120, 120, 120));
+        // Ohne letzten Effekt: Status, keine History.
+        app.repeat_last_effect();
+        assert!(app.status.contains("Kein letzter Effekt"));
+        assert_eq!(app.history.undo_len(), 0);
+
+        let spec = vpaint_core::EffectSpec::BrightnessContrast {
+            brightness: 0.2,
+            contrast: 1.0,
+        };
+        app.apply_effect_to_active_layer(spec);
+        assert!(app.last_effect.is_some());
+        let steps = app.history.undo_len();
+        assert!(steps >= 1);
+
+        app.repeat_last_effect();
+        assert!(
+            app.history.undo_len() > steps,
+            "Repeat muss einen Schritt anlegen"
+        );
+        assert!(app.status.contains("Effekt"));
     }
 }

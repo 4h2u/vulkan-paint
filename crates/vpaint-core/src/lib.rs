@@ -751,6 +751,7 @@ mod api_contract {
         let _: fn(&Selection, f32) -> Selection = Selection::feather;
         let _: fn(&Selection) -> Selection = Selection::inverted;
         let _: fn(&Selection, u8) -> Vec<[Point; 2]> = Selection::boundary_segments;
+        let _: fn(&Selection, i32, i32) -> Selection = Selection::translate;
         let _: fn(&mut Document) -> bool = Document::invert_selection;
         let _: fn(&Surface, Point, u8, MagicWandOptions) -> Selection = magic_wand;
         let _magic_options = [MagicWandOptions::Contiguous, MagicWandOptions::Global];
@@ -1002,13 +1003,42 @@ mod api_contract {
         assert!(Tool::ALL.contains(&Tool::EllipseShape));
         assert!(Tool::ALL.contains(&Tool::LineShape));
         assert!(Tool::ALL.contains(&Tool::Text));
-        assert_eq!(Tool::COUNT, 18);
+        assert_eq!(Tool::COUNT, 21);
         assert!(Tool::ALL.contains(&Tool::Gradient));
         assert!(Tool::ALL.contains(&Tool::CloneStamp));
-        assert_eq!(Tool::CloneStamp.shortcut(), Some('s'));
+        assert_eq!(Tool::CloneStamp.shortcut(), Some('l'));
         assert!(Tool::ALL.contains(&Tool::Recolor));
         assert!(Tool::ALL.contains(&Tool::Pencil));
         assert!(Tool::ALL.contains(&Tool::FreeformShape));
+        assert_eq!(Tool::Pencil.shortcut(), Some('p'));
+        assert_eq!(Tool::Eyedropper.shortcut(), Some('k'));
+        assert!(Tool::ALL.contains(&Tool::Zoom));
+        assert!(Tool::ALL.contains(&Tool::Pan));
+        assert!(Tool::ALL.contains(&Tool::MoveSelection));
+        assert_eq!(Tool::Zoom.shortcut(), Some('z'));
+        assert_eq!(Tool::Pan.shortcut(), Some('h'));
+        assert_eq!(Tool::MoveSelection.shortcut(), Some('m'));
+        assert_eq!(
+            Tool::from_shortcut('s'),
+            Some(Tool::SELECT_SHORTCUT_GROUP[0])
+        );
+        assert_eq!(
+            Tool::from_shortcut('o'),
+            Some(Tool::SHAPE_SHORTCUT_GROUP[0])
+        );
+        assert_eq!(Tool::from_shortcut('m'), Some(Tool::Move));
+        let _: fn(Tool, bool) -> Option<Tool> = Tool::shortcut_cycle;
+        let _: fn(Tool) -> Option<&'static [Tool]> = Tool::shortcut_group;
+        let _: fn(char) -> Option<&'static [Tool]> = Tool::shortcut_group_for;
+        assert_eq!(
+            Tool::RectSelect.shortcut_cycle(false),
+            Some(Tool::LassoSelect)
+        );
+        assert_eq!(Tool::RectSelect.shortcut_cycle(true), Some(Tool::MagicWand));
+        assert_eq!(Tool::MoveSelection.shortcut_cycle(false), Some(Tool::Move));
+        assert_eq!(Tool::Recolor.shortcut_cycle(false), None);
+        assert_eq!(Tool::Recolor.shortcut_group(), None);
+        assert_eq!(Tool::shortcut_group_for('r'), None);
         assert_eq!(Tool::Recolor.shortcut(), Some('r'));
         assert_eq!(Tool::Gradient.shortcut(), Some('g'));
     }

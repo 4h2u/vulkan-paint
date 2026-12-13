@@ -362,6 +362,33 @@ impl Selection {
         out
     }
 
+    /// Translate the mask by `(dx, dy)` pixels, keeping the same dimensions.
+    ///
+    /// Each destination pixel takes the coverage of the source pixel
+    /// `(x - dx, y - dy)`; pixels whose source lies outside the mask become `0`.
+    /// The receiver is not modified. Extreme offsets are handled with `i64`
+    /// arithmetic, so this never panics or overflows.
+    pub fn translate(&self, dx: i32, dy: i32) -> Selection {
+        let mut out = Selection::empty(self.width, self.height);
+        let width = i64::from(self.width);
+        let height = i64::from(self.height);
+        for y in 0..height {
+            let source_y = y - i64::from(dy);
+            if source_y < 0 || source_y >= height {
+                continue;
+            }
+            for x in 0..width {
+                let source_x = x - i64::from(dx);
+                if source_x < 0 || source_x >= width {
+                    continue;
+                }
+                out.mask[(y * width + x) as usize] =
+                    self.mask[(source_y * width + source_x) as usize];
+            }
+        }
+        out
+    }
+
     /// Boundary edges of the selected region as pixel-corner coordinate pairs.
     ///
     /// A pixel counts as selected when its coverage is both non-zero and
@@ -1352,5 +1379,81 @@ mod tests {
         assert_eq!(segments.len(), 14);
         // The row-major order is deterministic.
         assert_eq!(full.boundary_segments(128), segments);
+    }
+
+    // -----------------------------------------------------------------------
+    // Translation
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn translate_moves_the_mask_in_every_direction() {
+        let sel = Selection::rectangle(6, 5, Rect::new(1, 1, 2, 2));
+        let right = sel.translate(2, 0);
+        assert_eq!(right.bounds(), Some(Rect::new(3, 1, 2, 2)));
+        let left = sel.translate(-1, 0);
+        assert_eq!(left.bounds(), Some(Rect::new(0, 1, 2, 2)));
+        let down = sel.translate(0, 2);
+        assert_eq!(down.bounds(), Some(Rect::new(1, 3, 2, 2)));
+        let up = sel.translate(0, -1);
+        assert_eq!(up.bounds(), Some(Rect::new(1, 0, 2, 2)));
+        let diagonal = sel.translate(3, -2);
+        // Vertically clipped: only the row that stays on the mask survives.
+        assert_eq!(diagonal.bounds(), Some(Rect::new(4, 0, 2, 1)));
+        assert_eq!((diagonal.width(), diagonal.height()), (6, 5));
+        // Exact per-pixel copy semantics (including soft coverage).
+        let source = Selection::from_mask(5, 2, vec![0, 1, 128, 255, 200, 10, 20, 30, 40, 50])
+            .expect("valid 5x2 mask");
+        let moved = source.translate(0, 1);
+        for y in 0..2 {
+            for x in 0..5 {
+                let expected = if y == 1 {
+                    source.coverage(Point::new(x, 0))
+                } else {
+                    0
+                };
+                assert_eq!(moved.coverage(Point::new(x, y)), expected, "({x},{y})");
+            }
+        }
+        // Receiver unchanged.
+        assert_eq!(sel.bounds(), Some(Rect::new(1, 1, 2, 2)));
+    }
+
+    #[test]
+    fn translate_zero_is_identity_and_clips_outside() {
+        let sel = Selection::ellipse(9, 7, Rect::new(1, 1, 7, 5));
+        assert_eq!(sel.translate(0, 0), sel, "zero offset is the identity");
+        // Moving completely out of the mask yields an empty selection of the
+        // same dimensions.
+        for (dx, dy) in [(100, 0), (-100, 0), (0, 100), (0, -100)] {
+            let moved = sel.translate(dx, dy);
+            assert_eq!(moved.bounds(), None, "offset ({dx},{dy})");
+            assert_eq!((moved.width(), moved.height()), (9, 7));
+        }
+        // Partial clipping: a full mask shifted right loses the last column.
+        let full = Selection::full(5, 3);
+        let shifted = full.translate(1, 0);
+        assert_eq!(shifted.coverage(Point::new(0, 0)), 0);
+        for x in 1..5 {
+            assert_eq!(shifted.coverage(Point::new(x, 0)), 255, "x={x}");
+        }
+        assert_eq!(shifted.bounds(), Some(Rect::new(1, 0, 4, 3)));
+        // Empty masks stay empty.
+        let empty = Selection::empty(4, 4);
+        assert_eq!(empty.translate(2, 2), empty);
+        // Extreme offsets never panic/overflow.
+        for (dx, dy) in [
+            (i32::MIN, i32::MIN),
+            (i32::MAX, i32::MAX),
+            (i32::MIN, i32::MAX),
+        ] {
+            let moved = sel.translate(dx, dy);
+            assert_eq!((moved.width(), moved.height()), (9, 7));
+            assert_eq!(moved.bounds(), None);
+        }
+        // Zero-sized selections translate without panicking.
+        for (width, height) in [(0u32, 0u32), (0, 3), (3, 0)] {
+            let empty = Selection::empty(width, height);
+            assert_eq!(empty.translate(5, -5), empty);
+        }
     }
 }

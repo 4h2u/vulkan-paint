@@ -152,6 +152,14 @@ pub(crate) enum DragState {
         start: Point,
         current: Point,
     },
+    /// MoveSelection: Maske verschieben (ein History-Schritt beim Loslassen).
+    MoveSelection {
+        start: Point,
+        current: Point,
+        base: vpaint_core::selection::Selection,
+        before: DocumentSnapshot,
+        moved: bool,
+    },
 }
 
 /// Parameter des Text-Dialogs; Rasterisierung siehe [`crate::text`].
@@ -549,26 +557,44 @@ pub(crate) fn can_merge_down_path(layers: &[Layer], path: &[usize]) -> Option<&'
     None
 }
 
-/// Werkzeug per Tastenkürzel (B/E/M/F/I/W).
-pub(crate) fn tool_from_key(key: egui::Key) -> Option<Tool> {
-    match key {
-        egui::Key::B => Some(Tool::Brush),
-        egui::Key::E => Some(Tool::Eraser),
-        egui::Key::M => Some(Tool::Move),
-        egui::Key::F => Some(Tool::Fill),
-        egui::Key::I => Some(Tool::Eyedropper),
-        egui::Key::W => Some(Tool::MagicWand),
-        egui::Key::U => Some(Tool::RectangleShape),
-        egui::Key::O => Some(Tool::EllipseShape),
-        egui::Key::L => Some(Tool::LineShape),
-        egui::Key::T => Some(Tool::Text),
-        egui::Key::G => Some(Tool::Gradient),
-        egui::Key::S => Some(Tool::CloneStamp),
-        egui::Key::R => Some(Tool::Recolor),
-        egui::Key::P => Some(Tool::Pencil),
-        egui::Key::K => Some(Tool::FreeformShape),
-        _ => None,
-    }
+/// Tasten, die ein Werkzeug auswählen (Paint.NET-Mapping v1.51).
+pub(crate) const TOOL_SHORTCUT_KEYS: [egui::Key; 14] = [
+    egui::Key::B,
+    egui::Key::E,
+    egui::Key::F,
+    egui::Key::G,
+    egui::Key::P,
+    egui::Key::L,
+    egui::Key::R,
+    egui::Key::K,
+    egui::Key::T,
+    egui::Key::Z,
+    egui::Key::H,
+    egui::Key::S,
+    egui::Key::O,
+    egui::Key::M,
+];
+
+/// Zeichen einer Werkzeug-Taste (für Gruppen-Cycle).
+pub(crate) fn tool_key_char(key: egui::Key) -> Option<char> {
+    let shortcut = match key {
+        egui::Key::B => 'b',
+        egui::Key::E => 'e',
+        egui::Key::F => 'f',
+        egui::Key::G => 'g',
+        egui::Key::P => 'p',
+        egui::Key::L => 'l',
+        egui::Key::R => 'r',
+        egui::Key::K => 'k',
+        egui::Key::T => 't',
+        egui::Key::Z => 'z',
+        egui::Key::H => 'h',
+        egui::Key::S => 's',
+        egui::Key::O => 'o',
+        egui::Key::M => 'm',
+        _ => return None,
+    };
+    Some(shortcut)
 }
 
 /// Deutscher Anzeigename einer Form-Option (für Statusmeldungen).
@@ -1232,6 +1258,10 @@ pub(crate) struct EditorApp {
     /// Freiform-Polygon: gesammelte Klickpunkte + Cursor für die Vorschau.
     pub(crate) freeform_points: Vec<Point>,
     pub(crate) freeform_cursor: Option<Point>,
+    /// Letzte Werkzeug-Taste für den Paint.NET-Gruppen-Cycle (<1 s).
+    pub(crate) last_tool_shortcut: Option<(char, std::time::Instant)>,
+    /// Zuletzt angewendeter Effekt für „Letzten Effekt wiederholen“ (Ctrl+F).
+    pub(crate) last_effect: Option<EffectSpec>,
     /// Dialog „Ebenen-Eigenschaften“ und „Bild-Informationen“.
     pub(crate) show_layer_properties_dialog: bool,
     pub(crate) layer_properties: LayerPropertiesState,
@@ -1516,6 +1546,8 @@ impl EditorApp {
             pencil_last: None,
             freeform_points: Vec::new(),
             freeform_cursor: None,
+            last_tool_shortcut: None,
+            last_effect: None,
             show_layer_properties_dialog: false,
             layer_properties: LayerPropertiesState::default(),
             show_image_info_dialog: false,
@@ -1721,6 +1753,17 @@ impl EditorApp {
         );
         self.zoom = zoom;
         self.offset = egui::vec2(offset.0, offset.1);
+    }
+
+    /// Verschiebt die Canvas-Ansicht (Pan-Tool/H-Mittelmaustaste).
+    pub(crate) fn pan_by(&mut self, delta: egui::Vec2) {
+        self.offset += delta;
+    }
+
+    /// Erhöht/verkleinert den Zoom um den Mauszeiger (Zoom-Tool Z).
+    pub(crate) fn zoom_tool_at(&mut self, pointer: egui::Pos2, factor: f32) {
+        let rect = self.canvas_rect;
+        self.zoom_at(pointer, rect, factor);
     }
 
     pub(crate) fn zoom_by(&mut self, factor: f32) {
@@ -2015,51 +2058,66 @@ impl EditorApp {
         }
         let shortcut = ctx.input(|i| {
             let cmd = i.modifiers.command;
+            let ctrl = i.modifiers.ctrl || cmd;
             let shift = i.modifiers.shift;
+            let alt = i.modifiers.alt;
             let key = |k| i.key_pressed(k);
+            let tool_key = if ctrl || alt {
+                None
+            } else {
+                TOOL_SHORTCUT_KEYS
+                    .into_iter()
+                    .find(|candidate| key(*candidate))
+                    .and_then(tool_key_char)
+            };
             Shortcuts {
                 undo: cmd && !shift && key(egui::Key::Z),
                 redo: (cmd && shift && key(egui::Key::Z)) || (cmd && key(egui::Key::Y)),
                 save: cmd && !shift && key(egui::Key::S),
                 save_as: cmd && shift && key(egui::Key::S),
-                open: cmd && key(egui::Key::O),
-                new: cmd && key(egui::Key::N),
-                quit: cmd && key(egui::Key::Q),
-                delete: key(egui::Key::Delete),
+                open: cmd && !shift && key(egui::Key::O),
+                new: cmd && !shift && key(egui::Key::N),
+                quit: ctrl && (key(egui::Key::W) || key(egui::Key::Q)),
+                delete: key(egui::Key::Delete) || key(egui::Key::Backspace),
                 escape: key(egui::Key::Escape),
                 select_all: cmd && !shift && key(egui::Key::A),
+                deselect: cmd && !shift && key(egui::Key::D),
                 invert_selection: cmd && !shift && key(egui::Key::I),
                 copy_merged: cmd && shift && key(egui::Key::C),
                 actual_size: cmd && key(egui::Key::Num0),
-                zoom_in: !cmd && key(egui::Key::Plus),
-                zoom_out: !cmd && key(egui::Key::Minus),
+                zoom_in: cmd && key(egui::Key::Plus),
+                zoom_out: cmd && key(egui::Key::Minus),
                 copy: cmd && !shift && key(egui::Key::C),
                 cut: cmd && !shift && key(egui::Key::X),
                 paste: cmd && !shift && key(egui::Key::V),
-                tool: if cmd {
-                    None
-                } else {
-                    [
-                        egui::Key::B,
-                        egui::Key::E,
-                        egui::Key::M,
-                        egui::Key::F,
-                        egui::Key::I,
-                        egui::Key::W,
-                        egui::Key::U,
-                        egui::Key::O,
-                        egui::Key::L,
-                        egui::Key::T,
-                        egui::Key::G,
-                        egui::Key::S,
-                        egui::Key::R,
-                        egui::Key::P,
-                        egui::Key::K,
-                    ]
-                    .into_iter()
-                    .find(|candidate| key(*candidate))
-                    .and_then(tool_from_key)
-                },
+                resize_image: cmd && !shift && key(egui::Key::R),
+                canvas_size: cmd && shift && key(egui::Key::R),
+                crop: cmd && shift && key(egui::Key::X),
+                flip_horizontal: ctrl && !shift && key(egui::Key::H),
+                flip_vertical: ctrl && shift && key(egui::Key::H),
+                rotate_cw: cmd && !shift && key(egui::Key::G),
+                rotate_ccw: cmd && shift && key(egui::Key::G),
+                flatten: cmd && shift && key(egui::Key::F),
+                new_layer: cmd && shift && key(egui::Key::N),
+                duplicate_layer: cmd && shift && key(egui::Key::D),
+                merge_down: cmd && !shift && key(egui::Key::M),
+                layer_up: alt && !ctrl && !shift && key(egui::Key::PageUp),
+                layer_down: alt && !ctrl && !shift && key(egui::Key::PageDown),
+                layer_top: alt && ctrl && !shift && key(egui::Key::PageUp),
+                layer_bottom: alt && ctrl && !shift && key(egui::Key::PageDown),
+                image_info: key(egui::Key::F4),
+                settings_dialog: ctrl && key(egui::Key::Comma),
+                repeat_effect: cmd && key(egui::Key::F),
+                levels_dialog: ctrl && !shift && key(egui::Key::L),
+                brightness_contrast_dialog: ctrl && !shift && key(egui::Key::B),
+                hue_saturation_dialog: ctrl && !shift && key(egui::Key::U),
+                auto_level: ctrl && shift && key(egui::Key::L),
+                black_and_white_dialog: ctrl && shift && key(egui::Key::U),
+                swap_colors: !cmd && !ctrl && !alt && key(egui::Key::X),
+                brush_smaller: !cmd && !ctrl && !alt && key(egui::Key::OpenBracket),
+                brush_larger: !cmd && !ctrl && !alt && key(egui::Key::CloseBracket),
+                tool_key,
+                tool_shift: shift,
             }
         });
 
@@ -2135,8 +2193,92 @@ impl EditorApp {
         if shortcut.zoom_out {
             self.zoom_by(0.8);
         }
-        if let Some(tool) = shortcut.tool {
-            self.tool = tool;
+        if shortcut.deselect {
+            self.deselect();
+        }
+        if shortcut.delete {
+            self.delete_selection();
+        }
+        if shortcut.crop {
+            self.crop_to_selection();
+        }
+        if shortcut.resize_image {
+            self.open_resize_dialog();
+        }
+        if shortcut.canvas_size {
+            self.open_canvas_size_dialog();
+        }
+        if shortcut.flip_horizontal {
+            self.flip_image(true);
+        }
+        if shortcut.flip_vertical {
+            self.flip_image(false);
+        }
+        if shortcut.rotate_cw {
+            self.rotate_quarter(true);
+        }
+        if shortcut.rotate_ccw {
+            self.rotate_quarter(false);
+        }
+        if shortcut.flatten {
+            self.flatten_document();
+        }
+        if shortcut.new_layer {
+            self.add_layer();
+        }
+        if shortcut.duplicate_layer {
+            self.duplicate_active_layer();
+        }
+        if shortcut.merge_down {
+            self.merge_down_active();
+        }
+        if shortcut.layer_up {
+            self.move_active_layer(1);
+        }
+        if shortcut.layer_down {
+            self.move_active_layer(-1);
+        }
+        if shortcut.layer_top {
+            self.move_active_layer_edge(true);
+        }
+        if shortcut.layer_bottom {
+            self.move_active_layer_edge(false);
+        }
+        if shortcut.image_info {
+            self.open_image_info_dialog();
+        }
+        if shortcut.settings_dialog {
+            self.show_settings_dialog = true;
+        }
+        if shortcut.repeat_effect {
+            self.repeat_last_effect();
+        }
+        if shortcut.levels_dialog {
+            self.open_levels_dialog();
+        }
+        if shortcut.brightness_contrast_dialog {
+            self.open_brightness_contrast_dialog();
+        }
+        if shortcut.hue_saturation_dialog {
+            self.open_hue_saturation_dialog();
+        }
+        if shortcut.auto_level {
+            self.apply_effect_to_active_layer(EffectSpec::AutoLevel);
+        }
+        if shortcut.black_and_white_dialog {
+            self.open_black_and_white_dialog();
+        }
+        if shortcut.swap_colors {
+            self.swap_colors();
+        }
+        if shortcut.brush_smaller {
+            self.adjust_brush_radius(0.8);
+        }
+        if shortcut.brush_larger {
+            self.adjust_brush_radius(1.25);
+        }
+        if let Some(key) = shortcut.tool_key {
+            self.select_tool_shortcut(key, shortcut.tool_shift);
         }
     }
 
@@ -2187,6 +2329,29 @@ impl EditorApp {
     }
 }
 
+/// Paint.NET-Hotkeys, deren Features (noch) nicht existieren — bewusst
+/// dokumentiert statt still ignoriert:
+///
+/// * Tabs, Drucken, Acquire/Scanner-Import (Ctrl+P, Ctrl+Shift+P, Datei-Menü).
+/// * Zoom auf Auswahl zoomen, Auswahl füllen (Shift+Delete / Backspace-Varianten).
+/// * Alt+Shift+PgUp/PgDn und Ctrl+Alt+Shift+PgUp/PgDn (Auswahl-Ebene verschieben).
+/// * Ctrl+Shift+Delete (Füllen/Transparent schneiden ohne passende Aktion).
+/// * Ctrl+Shift+G / Ctrl+Shift+T / Ctrl+Shift+M (nicht implementierte
+///   Anpassungen: Farbton-Drehung, Sepia, Auto-Kontrast-Varianten).
+/// * Ctrl+Alt+I (Bild-Info: bei uns F4), Ctrl+E (Effekt-Editor).
+pub(crate) const UNSUPPORTED_HOTKEY_FEATURES: &[&str] = &[
+    "Tabs",
+    "Drucken",
+    "Acquire/Scanner",
+    "Zoom auf Auswahl",
+    "Auswahl füllen (Shift+Delete)",
+    "Auswahl-Ebene verschieben (Alt+Shift+PgUp/PgDn)",
+    "Ctrl+Shift+Delete",
+    "Ctrl+Shift+G/T/M",
+    "Ctrl+Alt+I",
+    "Ctrl+E",
+];
+
 #[derive(Default)]
 struct Shortcuts {
     undo: bool,
@@ -2199,6 +2364,7 @@ struct Shortcuts {
     delete: bool,
     escape: bool,
     select_all: bool,
+    deselect: bool,
     invert_selection: bool,
     copy_merged: bool,
     actual_size: bool,
@@ -2207,7 +2373,34 @@ struct Shortcuts {
     copy: bool,
     cut: bool,
     paste: bool,
-    tool: Option<Tool>,
+    resize_image: bool,
+    canvas_size: bool,
+    crop: bool,
+    flip_horizontal: bool,
+    flip_vertical: bool,
+    rotate_cw: bool,
+    rotate_ccw: bool,
+    flatten: bool,
+    new_layer: bool,
+    duplicate_layer: bool,
+    merge_down: bool,
+    layer_up: bool,
+    layer_down: bool,
+    layer_top: bool,
+    layer_bottom: bool,
+    image_info: bool,
+    settings_dialog: bool,
+    repeat_effect: bool,
+    levels_dialog: bool,
+    brightness_contrast_dialog: bool,
+    hue_saturation_dialog: bool,
+    auto_level: bool,
+    black_and_white_dialog: bool,
+    swap_colors: bool,
+    brush_smaller: bool,
+    brush_larger: bool,
+    tool_key: Option<char>,
+    tool_shift: bool,
 }
 
 impl eframe::App for EditorApp {
@@ -2245,6 +2438,11 @@ impl eframe::App for EditorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Test-Helfer: Werkzeugtaste über die Paint.NET-Tabelle.
+    fn tool_from_key(key: egui::Key) -> Option<Tool> {
+        tool_key_char(key).and_then(Tool::from_shortcut)
+    }
 
     #[test]
     fn resize_dialog_keeps_aspect_ratio() {
@@ -2434,36 +2632,77 @@ mod tests {
     }
 
     #[test]
-    fn tool_shortcuts_map_paint_and_magic_wand() {
-        assert_eq!(tool_from_key(egui::Key::B), Some(Tool::Brush));
-        assert_eq!(tool_from_key(egui::Key::E), Some(Tool::Eraser));
-        assert_eq!(tool_from_key(egui::Key::M), Some(Tool::Move));
-        assert_eq!(tool_from_key(egui::Key::F), Some(Tool::Fill));
-        assert_eq!(tool_from_key(egui::Key::I), Some(Tool::Eyedropper));
-        assert_eq!(tool_from_key(egui::Key::W), Some(Tool::MagicWand));
-        assert_eq!(tool_from_key(egui::Key::U), Some(Tool::RectangleShape));
-        assert_eq!(tool_from_key(egui::Key::O), Some(Tool::EllipseShape));
-        assert_eq!(tool_from_key(egui::Key::L), Some(Tool::LineShape));
-        assert_eq!(tool_from_key(egui::Key::T), Some(Tool::Text));
-        assert_eq!(tool_from_key(egui::Key::A), None);
-
-        // Der Core meldet dasselbe Kürzel, damit Toolbar-Tooltips passen.
-        assert_eq!(Tool::MagicWand.shortcut(), Some('w'));
-        assert_eq!(Tool::from_shortcut('w'), Some(Tool::MagicWand));
-        assert!(Tool::MagicWand.is_selection());
-
-        // Shape-/Text-Tools: Core-Shortcuts U/O/L/T.
-        for (key, tool, shortcut) in [
-            (egui::Key::U, Tool::RectangleShape, 'u'),
-            (egui::Key::O, Tool::EllipseShape, 'o'),
-            (egui::Key::L, Tool::LineShape, 'l'),
-            (egui::Key::T, Tool::Text, 't'),
+    fn tool_shortcuts_map_paint_dotnet_keys_and_groups() {
+        // Eindeutige Paint.NET-Tasten.
+        for (key, tool) in [
+            (egui::Key::B, Tool::Brush),
+            (egui::Key::E, Tool::Eraser),
+            (egui::Key::F, Tool::Fill),
+            (egui::Key::G, Tool::Gradient),
+            (egui::Key::P, Tool::Pencil),
+            (egui::Key::L, Tool::CloneStamp),
+            (egui::Key::R, Tool::Recolor),
+            (egui::Key::K, Tool::Eyedropper),
+            (egui::Key::T, Tool::Text),
+            (egui::Key::Z, Tool::Zoom),
+            (egui::Key::H, Tool::Pan),
         ] {
-            assert_eq!(tool_from_key(key), Some(tool));
-            assert_eq!(tool.shortcut(), Some(shortcut));
-            assert_eq!(Tool::from_shortcut(shortcut), Some(tool));
-            assert!(!tool.is_selection());
+            let character = tool_key_char(key).expect("tool key");
+            assert_eq!(Tool::from_shortcut(character), Some(tool));
+            assert_eq!(tool.shortcut(), Some(character));
         }
+
+        // Gruppen-Tasten liefern den ersten Eintrag.
+        assert_eq!(tool_key_char(egui::Key::S), Some('s'));
+        assert_eq!(Tool::from_shortcut('s'), Some(Tool::RectSelect));
+        assert_eq!(Tool::from_shortcut('o'), Some(Tool::LineShape));
+        assert_eq!(Tool::from_shortcut('m'), Some(Tool::Move));
+
+        // Alte Tasten (U/I/W) sind keine Werkzeug-Shortcuts mehr.
+        assert_eq!(tool_key_char(egui::Key::U), None);
+        assert_eq!(tool_key_char(egui::Key::I), None);
+        assert_eq!(tool_key_char(egui::Key::W), None);
+        assert_eq!(Tool::from_shortcut('u'), None);
+
+        // Gruppe S: Rect → Lasso → Ellipse → Magic Wand (und rückwärts).
+        assert_eq!(
+            Tool::RectSelect.shortcut_cycle(false),
+            Some(Tool::LassoSelect)
+        );
+        assert_eq!(
+            Tool::LassoSelect.shortcut_cycle(false),
+            Some(Tool::EllipseSelect)
+        );
+        assert_eq!(
+            Tool::EllipseSelect.shortcut_cycle(false),
+            Some(Tool::MagicWand)
+        );
+        assert_eq!(
+            Tool::MagicWand.shortcut_cycle(false),
+            Some(Tool::RectSelect)
+        );
+        assert_eq!(Tool::RectSelect.shortcut_cycle(true), Some(Tool::MagicWand));
+
+        // Gruppe O: Line → Rectangle → Ellipse → Freeform Shape.
+        assert_eq!(
+            Tool::LineShape.shortcut_cycle(false),
+            Some(Tool::RectangleShape)
+        );
+        assert_eq!(
+            Tool::FreeformShape.shortcut_cycle(false),
+            Some(Tool::LineShape)
+        );
+
+        // Gruppe M: Move → Move Selection.
+        assert_eq!(Tool::Move.shortcut_cycle(false), Some(Tool::MoveSelection));
+        assert_eq!(Tool::MoveSelection.shortcut_cycle(false), Some(Tool::Move));
+        assert_eq!(Tool::MoveSelection.shortcut_cycle(true), Some(Tool::Move));
+
+        // Tastenliste ist eindeutig und deckt alle 14 Einzeltasten ab.
+        let mut keys = TOOL_SHORTCUT_KEYS.to_vec();
+        keys.sort_by_key(|key| format!("{key:?}"));
+        keys.dedup_by_key(|key| format!("{key:?}"));
+        assert_eq!(keys.len(), TOOL_SHORTCUT_KEYS.len());
     }
 
     #[test]
@@ -2657,10 +2896,10 @@ mod tests {
         assert!(can_paint_bitmap_layer(doc.layers(), &[2, 0]));
         assert!(!can_paint_bitmap_layer(doc.layers(), &[2]));
 
-        // Tool-Mapping: S -> CloneStamp.
-        assert_eq!(Tool::CloneStamp.shortcut(), Some('s'));
-        assert_eq!(Tool::from_shortcut('s'), Some(Tool::CloneStamp));
-        assert_eq!(tool_from_key(egui::Key::S), Some(Tool::CloneStamp));
+        // Tool-Mapping (Paint.NET): L -> CloneStamp.
+        assert_eq!(Tool::CloneStamp.shortcut(), Some('l'));
+        assert_eq!(Tool::from_shortcut('l'), Some(Tool::CloneStamp));
+        assert_eq!(tool_from_key(egui::Key::L), Some(Tool::CloneStamp));
         assert!(Tool::CloneStamp.is_paint());
     }
     #[test]
@@ -3218,13 +3457,15 @@ mod tests {
     }
     #[test]
     fn pencil_and_freeform_tool_mapping_and_options() {
-        // Shortcuts P/K (App-Mapping und Core-Metadaten).
+        // Shortcuts (Paint.NET): P = Pencil, K = Eyedropper; Freiform in der
+        // O-Gruppe (Line → Rectangle → Ellipse → Freeform Shape).
         assert_eq!(tool_from_key(egui::Key::P), Some(Tool::Pencil));
-        assert_eq!(tool_from_key(egui::Key::K), Some(Tool::FreeformShape));
+        assert_eq!(tool_from_key(egui::Key::K), Some(Tool::Eyedropper));
         assert_eq!(Tool::Pencil.shortcut(), Some('p'));
-        assert_eq!(Tool::FreeformShape.shortcut(), Some('k'));
+        assert_eq!(Tool::FreeformShape.shortcut(), Some('o'));
         assert_eq!(Tool::from_shortcut('p'), Some(Tool::Pencil));
-        assert_eq!(Tool::from_shortcut('k'), Some(Tool::FreeformShape));
+        assert_eq!(Tool::from_shortcut('k'), Some(Tool::Eyedropper));
+        assert_eq!(Tool::from_shortcut('o'), Some(Tool::LineShape));
         assert!(Tool::Pencil.is_paint());
         assert!(Tool::FreeformShape.is_shape());
         assert!(!Tool::Pencil.is_selection());
@@ -3236,5 +3477,47 @@ mod tests {
         assert_eq!(freeform_stroke_width(0.0), 1.0);
         assert_eq!(freeform_stroke_width(999.0), 64.0);
         assert_eq!(freeform_stroke_width(f32::NAN), 1.0);
+    }
+    #[test]
+    fn paint_dotnet_tool_cycle_zoom_pan_and_unsupported_docs() {
+        // Gruppen-Cycle <1 s: S tippt von Rectangle zu Lasso (und zurück mit Shift).
+        let mut app = EditorApp::test_new(Document::new(8, 8));
+        app.tool = Tool::RectSelect;
+        app.select_tool_shortcut('s', false);
+        assert_eq!(
+            app.tool,
+            Tool::RectSelect,
+            "erster Druck wählt Gruppenerstes"
+        );
+        app.select_tool_shortcut('s', false);
+        assert_eq!(app.tool, Tool::LassoSelect, "zweiter Druck zykliert");
+        app.select_tool_shortcut('s', true);
+        assert_eq!(app.tool, Tool::RectSelect, "Shift zykliert rückwärts");
+
+        // M-Gruppe: Move → Move Selection.
+        app.tool = Tool::Move;
+        app.select_tool_shortcut('m', false);
+        app.select_tool_shortcut('m', false);
+        assert_eq!(app.tool, Tool::MoveSelection);
+
+        // Einzeltaste wechselt direkt.
+        app.tool = Tool::Brush;
+        app.select_tool_shortcut('p', false);
+        assert_eq!(app.tool, Tool::Pencil);
+
+        // Zoom/Pan-Helfer.
+        app.canvas_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 300.0));
+        app.zoom = 1.0;
+        app.offset = egui::Vec2::ZERO;
+        app.pan_by(egui::vec2(10.0, -5.0));
+        assert_eq!(app.offset, egui::vec2(10.0, -5.0));
+        app.zoom_tool_at(egui::pos2(200.0, 150.0), 2.0);
+        assert!((app.zoom - 2.0).abs() < 1e-6);
+        assert_ne!(app.offset, egui::vec2(10.0, -5.0));
+
+        // Nicht unterstützte Paint.NET-Features sind dokumentiert.
+        assert!(!UNSUPPORTED_HOTKEY_FEATURES.is_empty());
+        assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Tabs"));
+        assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Acquire/Scanner"));
     }
 }

@@ -1728,6 +1728,9 @@ impl EditorApp {
     /// CPU-Referenz nutzen, mit der aktuellen Auswahl maskieren, DANN
     /// `record_before` und den Layer ersetzen.
     pub(crate) fn apply_effect_to_active_layer(&mut self, spec: EffectSpec) {
+        if !effect_is_noop(&spec) {
+            self.last_effect = Some(spec);
+        }
         if self.doc.active_layer().is_group() {
             self.status =
                 "Effekt: aktive Auswahl ist eine Gruppe — Effekte wirken nur auf Bitmap-Ebenen."
