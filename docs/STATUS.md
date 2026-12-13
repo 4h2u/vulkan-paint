@@ -6,12 +6,12 @@
 |---|---|
 | `cargo fmt --all -- --check` | PASS |
 | `cargo check --workspace --all-targets` | PASS |
-| `cargo test --workspace` | 727 passed, 0 failed |
-| QA-Suite `tests/qa` | 627 passed, 0 failed |
+| `cargo test --workspace` | 737 passed, 0 failed |
+| QA-Suite `tests/qa` | 633 passed, 0 failed |
 | `cargo clippy --workspace --all-targets -- -D warnings` | PASS |
-| `bash scripts/headless-gpu-check.sh` | PASS, 53/53 GPU-Tests |
+| `bash scripts/headless-gpu-check.sh` | PASS, 57/57 GPU-Tests |
 | Vulkan-Adapter | AMD Radeon 780M Graphics (RADV PHOENIX), Mesa 26.3.1, Vulkan 1.4.363 |
-| Release-Build | `target/release/vpaint` (23 MB), `--version` = 0.1.0, SHA256 `4af1bbfaec8064259cd3d6b995dba59c2643f9e5bb9ae9234446a181c232dfd1` |
+| Release-Build | `target/release/vpaint` (23 MB), `--version` = 0.1.0, SHA256 `24a78a528477996539dc45d0c514376226c1c8fb0fb049c1b13147a98db8a156` |
 
 ## Nicht verifiziert
 

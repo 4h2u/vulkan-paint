@@ -605,14 +605,14 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Schärfen…"))
+                        .add_enabled(has_active, egui::Button::new("Scharfzeichnen…"))
                         .clicked()
                     {
                         self.open_sharpen_dialog();
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Relief…"))
+                        .add_enabled(has_active, egui::Button::new("Prägen…"))
                         .clicked()
                     {
                         self.open_emboss_dialog();

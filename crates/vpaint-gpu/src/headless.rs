@@ -773,7 +773,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_twenty_nine_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_thirty_one_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -3695,4 +3695,285 @@ fn outline_gpu_matches_cpu() {
         pattern.pixels(),
         "color.a 0 -> Quelle unveraendert"
     );
+}
+
+#[test]
+fn sharpen_laplacian_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push(effect_surface_of(width, height));
+    }
+    surfaces.push(vertical_edge_surface(17, 9));
+    let mut impulse = Surface::new(17, 9, Rgba8::opaque(10, 20, 30));
+    impulse.set(Point::new(8, 4), Rgba8::new(255, 240, 200, 128));
+    surfaces.push(impulse);
+
+    for surface in &surfaces {
+        for amount in [
+            0.0f32,
+            0.25,
+            0.5,
+            1.0,
+            2.0,
+            5.0,
+            10.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -1.0,
+            20.0,
+        ] {
+            let spec = EffectSpec::SharpenLaplacian { amount };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+    }
+
+    // amount 0 is the byte-exact identity and flat images have no Laplacian.
+    let source = effect_surface_of(13, 7);
+    let out = engine
+        .apply_effect(&source, &EffectSpec::SharpenLaplacian { amount: 0.0 })
+        .expect("GPU sharpen laplacian identity");
+    assert_eq!(
+        out.pixels(),
+        source.pixels(),
+        "amount 0 muss Identitaet sein"
+    );
+    let flat = Surface::new(9, 4, Rgba8::opaque(120, 80, 40));
+    for amount in [0.5f32, 1.0, 10.0] {
+        let out = engine
+            .apply_effect(&flat, &EffectSpec::SharpenLaplacian { amount })
+            .expect("GPU sharpen laplacian flat");
+        assert_eq!(
+            out.pixels(),
+            flat.pixels(),
+            "Flatbild muss unveraendert bleiben"
+        );
+    }
+}
+
+#[test]
+fn directional_emboss_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push(effect_surface_of(width, height));
+    }
+    surfaces.push(vertical_edge_surface(17, 9));
+    let mut impulse = Surface::new(17, 9, Rgba8::opaque(10, 20, 30));
+    impulse.set(Point::new(8, 4), Rgba8::new(255, 240, 200, 128));
+    surfaces.push(impulse);
+
+    let angles = [
+        0.0f32,
+        30.0,
+        45.0,
+        60.0,
+        90.0,
+        135.0,
+        180.0,
+        270.0,
+        360.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -45.0,
+        720.0,
+    ];
+    let strengths = [
+        0.0f32,
+        0.5,
+        1.0,
+        2.0,
+        5.0,
+        10.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -1.0,
+        20.0,
+    ];
+    for surface in &surfaces {
+        for angle in angles {
+            let spec = EffectSpec::DirectionalEmboss {
+                angle,
+                strength: 1.0,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+        for strength in strengths {
+            let spec = EffectSpec::DirectionalEmboss {
+                angle: 45.0,
+                strength,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+        for (angle, strength) in [(30.0f32, 2.5f32), (135.0, 4.0), (270.0, 0.75)] {
+            let spec = EffectSpec::DirectionalEmboss { angle, strength };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+    }
+
+    // strength 0 is flat grey 128 (never an identity), for any input.
+    for (name, surface) in [
+        ("gradient", effect_surface_of(13, 7)),
+        ("flat", Surface::new(9, 4, Rgba8::opaque(200, 100, 50))),
+    ] {
+        let out = engine
+            .apply_effect(
+                &surface,
+                &EffectSpec::DirectionalEmboss {
+                    angle: 45.0,
+                    strength: 0.0,
+                },
+            )
+            .expect("GPU directional emboss strength 0");
+        for (index, pixel) in out.pixels().iter().enumerate() {
+            assert_eq!(
+                (pixel.r, pixel.g, pixel.b),
+                (128, 128, 128),
+                "{name}: strength 0 muss grau 128 sein (Pixel {index})"
+            );
+            assert_eq!(
+                pixel.a,
+                surface.pixels()[index].a,
+                "{name}: Alpha Pixel {index}"
+            );
+        }
+    }
+    // A flat image has no luma gradient: grey 128 for any strength.
+    let flat = Surface::new(9, 4, Rgba8::opaque(200, 100, 50));
+    for strength in [0.5f32, 3.0, 10.0] {
+        let out = engine
+            .apply_effect(
+                &flat,
+                &EffectSpec::DirectionalEmboss {
+                    angle: 135.0,
+                    strength,
+                },
+            )
+            .expect("GPU directional emboss flat");
+        assert!(
+            out.pixels()
+                .iter()
+                .all(|pixel| (pixel.r, pixel.g, pixel.b) == (128, 128, 128)),
+            "Flatbild muss grau 128 werden (strength {strength})"
+        );
+    }
+}
+
+#[test]
+fn sharpen_laplacian_reference_values() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    // 5x5 grey 128 with a white centre pixel (core reference).
+    let mut ramp = Surface::new(5, 5, Rgba8::opaque(128, 128, 128));
+    ramp.set(Point::new(2, 2), Rgba8::WHITE);
+    let out = engine
+        .apply_effect(&ramp, &EffectSpec::SharpenLaplacian { amount: 1.0 })
+        .expect("GPU sharpen laplacian reference");
+    assert_eq!(
+        out.get(Point::new(2, 2)).unwrap(),
+        Rgba8::WHITE,
+        "Mitte 255"
+    );
+    for (x, y) in [(2, 1), (1, 2), (3, 2), (2, 3)] {
+        let pixel = out.get(Point::new(x, y)).unwrap();
+        assert!(
+            (pixel.r as i16 - 1).abs() <= 1,
+            "Nachbar ({x},{y}) bei amount 1: 1, war {}",
+            pixel.r
+        );
+        assert_eq!(pixel.a, 255);
+    }
+    let out = engine
+        .apply_effect(&ramp, &EffectSpec::SharpenLaplacian { amount: 0.5 })
+        .expect("GPU sharpen laplacian reference 0.5");
+    let neighbour = out.get(Point::new(2, 1)).unwrap();
+    assert!(
+        (64..=66).contains(&neighbour.r),
+        "Nachbar bei amount 0.5: 65, war {}",
+        neighbour.r
+    );
+}
+
+#[test]
+fn directional_emboss_reference_values() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    // Horizontal grey ramp 0/64/128/192/255 (core reference).
+    let mut ramp = Surface::new(5, 1, Rgba8::TRANSPARENT);
+    for (x, value) in [0u8, 64, 128, 192, 255].into_iter().enumerate() {
+        ramp.set(Point::new(x as i32, 0), Rgba8::new(value, value, value, 77));
+    }
+    for (angle, expected) in [
+        (0.0f32, [64u8, 0, 0, 1, 65]),
+        (180.0, [192, 255, 255, 255, 191]),
+        (90.0, [128, 128, 128, 128, 128]),
+    ] {
+        let out = engine
+            .apply_effect(
+                &ramp,
+                &EffectSpec::DirectionalEmboss {
+                    angle,
+                    strength: 1.0,
+                },
+            )
+            .expect("GPU directional emboss ramp");
+        for (index, pixel) in out.pixels().iter().enumerate() {
+            assert!(
+                (i16::from(pixel.r) - i16::from(expected[index])).abs() <= 1,
+                "Winkel {angle}: Pixel {index} war {} erwartet {}",
+                pixel.r,
+                expected[index]
+            );
+            assert_eq!(pixel.a, 77, "Alpha Pixel {index}");
+        }
+    }
+
+    // 3x1 [100,110,120], angle 0: centre pixel depends on strength.
+    let mut three = Surface::new(3, 1, Rgba8::TRANSPARENT);
+    for (x, value) in [100u8, 110, 120].into_iter().enumerate() {
+        three.set(
+            Point::new(x as i32, 0),
+            Rgba8::new(value, value, value, 200),
+        );
+    }
+    for (strength, expected) in [(1.0f32, 108u8), (0.5, 118), (2.0, 88)] {
+        let out = engine
+            .apply_effect(
+                &three,
+                &EffectSpec::DirectionalEmboss {
+                    angle: 0.0,
+                    strength,
+                },
+            )
+            .expect("GPU directional emboss three");
+        let pixel = out.get(Point::new(1, 0)).unwrap();
+        assert!(
+            (i16::from(pixel.r) - i16::from(expected)).abs() <= 1,
+            "3x1 strength {strength}: Mitte {} erwartet {expected}",
+            pixel.r
+        );
+        assert_eq!(pixel.a, 200);
+    }
+
+    // 1x1 -> grey 128 with the source alpha.
+    let single = Surface::new(1, 1, Rgba8::new(10, 20, 30, 42));
+    let out = engine
+        .apply_effect(
+            &single,
+            &EffectSpec::DirectionalEmboss {
+                angle: 45.0,
+                strength: 5.0,
+            },
+        )
+        .expect("GPU directional emboss 1x1");
+    assert_eq!(out.pixels()[0].to_array(), [128, 128, 128, 42]);
 }

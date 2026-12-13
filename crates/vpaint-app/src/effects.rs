@@ -9,20 +9,24 @@
 use eframe::egui;
 use vpaint_core::effects::{
     CLOUDS_DEFAULT_SCALE as CORE_CLOUDS_DEFAULT_SCALE, CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE,
+    DIRECTIONAL_EMBOSS_ANGLE_MAX, DIRECTIONAL_EMBOSS_DEFAULT_ANGLE,
+    DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH, DIRECTIONAL_EMBOSS_STRENGTH_MAX,
     DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY, DROP_SHADOW_DEFAULT_RADIUS,
-    DROP_SHADOW_MAX_OFFSET, EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, GLOW_INTENSITY_DEFAULT,
-    GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
-    INK_SKETCH_DEFAULT_STRENGTH as CORE_INK_SKETCH_DEFAULT_STRENGTH, MAX_GAUSSIAN_RADIUS,
+    DROP_SHADOW_MAX_OFFSET, EXPOSURE_AMOUNT_MAX, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX,
+    GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
+    INK_SKETCH_DEFAULT_STRENGTH as CORE_INK_SKETCH_DEFAULT_STRENGTH, LAPLACIAN_SHARPEN_AMOUNT_MAX,
+    LAPLACIAN_SHARPEN_DEFAULT_AMOUNT, MAX_GAUSSIAN_RADIUS,
     MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
     MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
     NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
     OIL_PAINT_MIN_BRUSH_SIZE, OUTLINE_DEFAULT_WIDTH as CORE_OUTLINE_DEFAULT_WIDTH,
     OUTLINE_MAX_WIDTH, OUTLINE_MIN_WIDTH, PENCIL_SKETCH_DEFAULT_STRENGTH,
-    PENCIL_SKETCH_STRENGTH_MAX, SHARPEN_DEFAULT_AMOUNT, TEMPERATURE_TINT_MAX,
-    VIGNETTE_DEFAULT_AMOUNT, VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS,
-    sanitize_clouds_scale, sanitize_emboss_amount, sanitize_gaussian_radius,
-    sanitize_ink_sketch_strength, sanitize_noise_amount, sanitize_outline_width,
-    sanitize_sharpen_amount, sanitize_vignette_amount, sanitize_vignette_radius,
+    PENCIL_SKETCH_STRENGTH_MAX, TEMPERATURE_TINT_MAX, VIGNETTE_DEFAULT_AMOUNT,
+    VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, sanitize_clouds_scale,
+    sanitize_directional_emboss_angle, sanitize_directional_emboss_strength,
+    sanitize_gaussian_radius, sanitize_ink_sketch_strength, sanitize_laplacian_sharpen_amount,
+    sanitize_noise_amount, sanitize_outline_width, sanitize_vignette_amount,
+    sanitize_vignette_radius,
 };
 use vpaint_core::{
     EffectSpec, Rgba8, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -289,10 +293,21 @@ impl ThresholdParams {
 
 /// Rausch-Stärke (0..=1).
 pub(crate) const NOISE_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
-/// Schärfe-Stärke (0..=2).
-pub(crate) const SHARPEN_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
-/// Relief-Stärke (0..=2).
-pub(crate) const EMBOSS_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
+/// Schärfe-Stärke (0..=10).
+pub(crate) const SHARPEN_STRENGTH_RANGE: std::ops::RangeInclusive<f32> =
+    0.0..=LAPLACIAN_SHARPEN_AMOUNT_MAX;
+/// Default-Stärke des Scharfzeichnens.
+pub(crate) const SHARPEN_DEFAULT_STRENGTH: f32 = LAPLACIAN_SHARPEN_DEFAULT_AMOUNT;
+/// Prägen: Winkelbereich (0..=360).
+pub(crate) const EMBOSS_ANGLE_RANGE: std::ops::RangeInclusive<f32> =
+    0.0..=DIRECTIONAL_EMBOSS_ANGLE_MAX;
+/// Prägen: Stärkebereich (0..=10).
+pub(crate) const EMBOSS_STRENGTH_RANGE: std::ops::RangeInclusive<f32> =
+    0.0..=DIRECTIONAL_EMBOSS_STRENGTH_MAX;
+/// Default-Winkel des Prägens.
+pub(crate) const EMBOSS_DEFAULT_ANGLE: f32 = DIRECTIONAL_EMBOSS_DEFAULT_ANGLE;
+/// Default-Stärke des Prägens.
+pub(crate) const EMBOSS_DEFAULT_STRENGTH: f32 = DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH;
 
 /// Parameter des Rauschen-Dialogs (Stärke 0..=1, optional monochrom).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -327,7 +342,7 @@ impl NoiseParams {
     }
 }
 
-/// Parameter des Schärfen-Dialogs (Stärke 0..=2; 0 = keine Änderung).
+/// Parameter des Scharfzeichnen-Dialogs (Stärke 0..=10; 0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SharpenParams {
     pub(crate) amount: f32,
@@ -336,7 +351,7 @@ pub(crate) struct SharpenParams {
 impl Default for SharpenParams {
     fn default() -> Self {
         Self {
-            amount: SHARPEN_DEFAULT_AMOUNT,
+            amount: SHARPEN_DEFAULT_STRENGTH,
         }
     }
 }
@@ -344,27 +359,33 @@ impl Default for SharpenParams {
 impl SharpenParams {
     pub(crate) fn sanitized(self) -> Self {
         Self {
-            amount: sanitize_sharpen_amount(self.amount),
+            amount: sanitize_laplacian_sharpen_amount(self.amount),
         }
     }
 
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount < 1e-6
+    }
+
     pub(crate) fn into_spec(self) -> EffectSpec {
-        EffectSpec::Sharpen {
+        EffectSpec::SharpenLaplacian {
             amount: self.sanitized().amount,
         }
     }
 }
 
-/// Parameter des Relief-Dialogs (Stärke 0..=2; 0 = keine Änderung).
+/// Parameter des Prägen-Dialogs (Winkel 0..=360, Stärke 0..=10).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct EmbossParams {
-    pub(crate) amount: f32,
+    pub(crate) angle: f32,
+    pub(crate) strength: f32,
 }
 
 impl Default for EmbossParams {
     fn default() -> Self {
         Self {
-            amount: EMBOSS_DEFAULT_AMOUNT,
+            angle: EMBOSS_DEFAULT_ANGLE,
+            strength: EMBOSS_DEFAULT_STRENGTH,
         }
     }
 }
@@ -372,13 +393,16 @@ impl Default for EmbossParams {
 impl EmbossParams {
     pub(crate) fn sanitized(self) -> Self {
         Self {
-            amount: sanitize_emboss_amount(self.amount),
+            angle: sanitize_directional_emboss_angle(self.angle),
+            strength: sanitize_directional_emboss_strength(self.strength),
         }
     }
 
     pub(crate) fn into_spec(self) -> EffectSpec {
-        EffectSpec::Emboss {
-            amount: self.sanitized().amount,
+        let params = self.sanitized();
+        EffectSpec::DirectionalEmboss {
+            angle: params.angle,
+            strength: params.strength,
         }
     }
 }
@@ -1938,7 +1962,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Schärfen")
+        egui::Window::new("Scharfzeichnen")
             .id(egui::Id::new("vpaint_effect_sharpen_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -1958,14 +1982,21 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.sharpen_params.into_spec());
                 ui.add(
-                    egui::Slider::new(&mut self.sharpen_params.amount, SHARPEN_AMOUNT_RANGE)
-                        .text("Stärke")
-                        .fixed_decimals(2),
+                    egui::Slider::new(
+                        &mut self.sharpen_params.amount,
+                        SHARPEN_STRENGTH_RANGE,
+                    )
+                    .text("Stärke")
+                    .step_by(0.1)
+                    .fixed_decimals(1),
                 );
-                ui.label(
-                    "3×3-Schärfe-Kernel, mit dem Original gemischt; Stärke 0 = \
-                     keine Änderung (kein Undo-Schritt). Alpha bleibt erhalten.",
-                );
+                if self.sharpen_params.is_noop() {
+                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "3×3-Schärfe-Kernel (4c − Nachbarn), mit dem Original gewichtet; Alpha bleibt erhalten.",
+                    );
+                }
                 ui.label(
                     "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
                      Bildern kann „Anwenden“ kurz dauern.",
@@ -1994,12 +2025,12 @@ impl EditorApp {
         }
     }
 
-    /// Relief-Dialog: 3×3-Emboss, Stärke 0..=2 (0 = neutral).
+    /// Prägen-Dialog: Winkel 0..=360, Stärke 0..=10 (nie No-Op).
     fn show_emboss_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Relief")
+        egui::Window::new("Prägen")
             .id(egui::Id::new("vpaint_effect_emboss_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -2019,13 +2050,25 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.emboss_params.into_spec());
                 ui.add(
-                    egui::Slider::new(&mut self.emboss_params.amount, EMBOSS_AMOUNT_RANGE)
-                        .text("Stärke")
-                        .fixed_decimals(2),
+                    egui::Slider::new(
+                        &mut self.emboss_params.angle,
+                        EMBOSS_ANGLE_RANGE,
+                    )
+                    .text("Winkel")
+                    .suffix("°")
+                    .fixed_decimals(0),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.emboss_params.strength,
+                        EMBOSS_STRENGTH_RANGE,
+                    )
+                    .text("Stärke")
+                    .step_by(0.1)
+                    .fixed_decimals(1),
                 );
                 ui.label(
-                    "3×3-Relief auf Rec.601-Luma, um 0.5 zentriert und grau; \
-                     Stärke 0 = keine Änderung (kein Undo-Schritt). Alpha bleibt erhalten.",
+                    "Luma-Differenz entlang ±Richtung, um 128 zentriert und grau; nie ein No-Op (Stärke 0 = grau). Alpha bleibt erhalten.",
                 );
                 ui.label(
                     "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
@@ -3348,27 +3391,61 @@ mod tests {
         ));
         assert!(!effect_is_noop(&NoiseParams::default().into_spec()));
 
-        // Schärfen: Stärke 0..=2, Core-Default 1.0, NaN -> 1.0, 0 = neutral.
-        assert_eq!(SharpenParams::default().amount, SHARPEN_DEFAULT_AMOUNT);
-        assert_eq!(
-            SharpenParams { amount: f32::NAN }.sanitized().amount,
-            SHARPEN_DEFAULT_AMOUNT
-        );
+        // Scharfzeichnen: Stärke 0..=10, Default 1.0, NaN -> 0, 0 = neutral.
+        assert_eq!(SharpenParams::default().amount, SHARPEN_DEFAULT_STRENGTH);
+        assert_eq!(SharpenParams { amount: f32::NAN }.sanitized().amount, 0.0);
         assert_eq!(SharpenParams { amount: -3.0 }.sanitized().amount, 0.0);
-        assert_eq!(SharpenParams { amount: 9.0 }.sanitized().amount, 2.0);
+        assert_eq!(SharpenParams { amount: 99.0 }.sanitized().amount, 10.0);
+        assert!(SharpenParams { amount: 0.0 }.is_noop());
         assert!(effect_is_noop(&SharpenParams { amount: 0.0 }.into_spec()));
         assert!(!effect_is_noop(&SharpenParams::default().into_spec()));
 
-        // Relief: Stärke 0..=2, Core-Default 1.0, NaN -> 1.0, 0 = neutral.
-        assert_eq!(EmbossParams::default().amount, EMBOSS_DEFAULT_AMOUNT);
-        assert_eq!(
-            EmbossParams { amount: f32::NAN }.sanitized().amount,
-            EMBOSS_DEFAULT_AMOUNT
-        );
-        assert_eq!(EmbossParams { amount: -1.0 }.sanitized().amount, 0.0);
-        assert_eq!(EmbossParams { amount: 5.0 }.sanitized().amount, 2.0);
-        assert!(effect_is_noop(&EmbossParams { amount: 0.0 }.into_spec()));
-        assert!(!effect_is_noop(&EmbossParams::default().into_spec()));
+        // Prägen: Winkel 0..=360 (NaN->45), Stärke 0..=10 (NaN->1), nie No-Op.
+        let emboss = EmbossParams::default();
+        assert_eq!(emboss.angle, EMBOSS_DEFAULT_ANGLE);
+        assert_eq!(emboss.strength, EMBOSS_DEFAULT_STRENGTH);
+        assert!(!effect_is_noop(&emboss.into_spec()));
+        let nan = EmbossParams {
+            angle: f32::NAN,
+            strength: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(nan.angle, EMBOSS_DEFAULT_ANGLE);
+        assert_eq!(nan.strength, EMBOSS_DEFAULT_STRENGTH);
+        let clamped = EmbossParams {
+            angle: 999.0,
+            strength: 99.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.angle, 360.0);
+        assert_eq!(clamped.strength, 10.0);
+        let clamped = EmbossParams {
+            angle: -5.0,
+            strength: -3.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.angle, 0.0);
+        assert_eq!(clamped.strength, 0.0);
+        // Auch Stärke 0 bleibt ein Effekt (grau), nie Identity.
+        assert!(!effect_is_noop(
+            &EmbossParams {
+                angle: 0.0,
+                strength: 0.0
+            }
+            .into_spec()
+        ));
+        let spec = EmbossParams {
+            angle: 120.0,
+            strength: 2.5,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::DirectionalEmboss { angle, strength } => {
+                assert_eq!(angle, 120.0);
+                assert_eq!(strength, 2.5);
+            }
+            other => panic!("expected Emboss, got {other:?}"),
+        }
     }
 
     #[test]

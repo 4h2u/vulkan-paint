@@ -731,3 +731,16 @@ Zwei neue Effekte (Mode-IDs 25/26, `COUNT = 27`):
 - Identity: width 0 (wird auf 1 geklemmt, also nie Identity)
 - GPU: Neighborhood-Max-Pass + Combine; CPU/GPU ≤2 LSB
 - UI: „Kontur…“ mit Breite 1–64 und Farbe+Alpha, EffectPreview
+
+## Sharpen / Emboss (v1.38)
+
+Zwei Neighborhood-Effekte (Mode-IDs 29/30, `COUNT = 31`):
+
+- `SharpenLaplacian { amount: f32 }` — amount 0..=10 (NaN→0), Identity 0:
+  `c' = clamp(c + amount·(4c − links − rechts − oben − unten))`,
+  Per-Kanal, edge-repeat, Alpha exakt.
+- `DirectionalEmboss { angle: f32, strength: f32 }` — angle 0..360 (NaN→45),
+  strength 0..=10 (NaN→1); Luma-Differenz entlang ±Richtung,
+  `v = clamp(128 + (luma(−dir) − luma(+dir))·strength)`; RGB=v, Alpha exakt;
+  nie Identity (strength 0 = grau).
+- GPU neighborhood; CPU/GPU ≤2 LSB; UI-Dialoge mit Preview.

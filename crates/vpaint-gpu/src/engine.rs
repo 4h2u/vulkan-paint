@@ -1282,6 +1282,27 @@ impl GpuEngine {
             EffectSpec::Outline { width, color } => {
                 return self.apply_outline_effect(input, target, mode, width, color);
             }
+            EffectSpec::SharpenLaplacian { amount } => {
+                if amount <= 0.0 {
+                    return Ok(input.clone());
+                }
+                return self.apply_neighborhood_effect(input, target, mode, 0, amount, [0.0, 0.0]);
+            }
+            EffectSpec::DirectionalEmboss { angle, strength } => {
+                // The integer offset is CPU-computed so the GPU does not depend
+                // on its own round/sin/cos tie behaviour.
+                let (sin, cos) = angle.to_radians().sin_cos();
+                let offset_x = cos.round();
+                let offset_y = sin.round();
+                return self.apply_neighborhood_effect(
+                    input,
+                    target,
+                    mode,
+                    0,
+                    strength,
+                    [offset_x, offset_y],
+                );
+            }
             _ => {}
         }
 

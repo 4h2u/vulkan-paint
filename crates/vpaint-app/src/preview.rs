@@ -639,4 +639,47 @@ mod tests {
             "Quelle war dort transparent"
         );
     }
+    #[test]
+    fn sharpen_and_emboss_previews_match_cpu_reference() {
+        let base = gradient_surface(300, 120);
+        let small = {
+            let (w, h) = preview_dimensions(base.width(), base.height());
+            base.resampled(w, h, ResampleFilter::Bilinear)
+        };
+
+        let sharpen = EffectSpec::SharpenLaplacian { amount: 2.0 };
+        let sharpen_preview = build_preview(&base, None, &sharpen).expect("preview");
+        assert_eq!(sharpen_preview, apply_effect(&small, &sharpen));
+        // Stärke 0 = Identität -> reine Downscale-Basis.
+        let neutral = EffectSpec::SharpenLaplacian { amount: 0.0 };
+        assert_eq!(
+            build_preview(&base, None, &neutral).expect("preview"),
+            small
+        );
+
+        let emboss = EffectSpec::DirectionalEmboss {
+            angle: 45.0,
+            strength: 1.5,
+        };
+        let emboss_preview = build_preview(&base, None, &emboss).expect("preview");
+        assert_eq!(emboss_preview, apply_effect(&small, &emboss));
+        // Stärke 0 ist kein No-Op (graue Prägung).
+        let flat = EffectSpec::DirectionalEmboss {
+            angle: 45.0,
+            strength: 0.0,
+        };
+        assert_ne!(build_preview(&base, None, &flat).expect("preview"), small);
+        // Deterministisch pro Winkel/Stärke.
+        assert_eq!(
+            build_preview(&base, None, &emboss).expect("preview"),
+            emboss_preview
+        );
+
+        // Alpha bleibt bei beiden Effekten unverändert.
+        for preview in [&sharpen_preview, &emboss_preview] {
+            for (before, after) in small.pixels().iter().zip(preview.pixels().iter()) {
+                assert_eq!(before.a, after.a);
+            }
+        }
+    }
 }

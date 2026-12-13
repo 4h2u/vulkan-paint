@@ -172,6 +172,18 @@
 //!   `color.rgb` and scaled by `color.a`; the source is composed Normal over that
 //!   outline (`out = source over outline`). `width` is clamped to `[1, 64]`
 //!   (0 -> 1); never a parameter-level identity.
+//! * `SharpenLaplacian { amount }`: 4-neighbour Laplacian sharpening,
+//!   `c' = clamp(c + amount * (4c - left - right - up - down))` per RGB channel
+//!   (edge-repeat); `amount` clamped to `[0, 10]` (NaN -> 0), alpha
+//!   byte-identical; `amount == 0` is the identity. The older 3x3
+//!   [`EffectSpec::Sharpen`] (mode 11) is unchanged.
+//! * `DirectionalEmboss { angle, strength }`: luma difference along the direction
+//!   `(cos(angle), sin(angle))` (screen coordinates, `round`ed to an integer
+//!   offset): `v = clamp(128 + (L(p - dir) - L(p + dir)) * strength, 0, 255)` with
+//!   `L = 255 * Rec.601-luma`; RGB = v, alpha byte-identical. `angle` in
+//!   `[0, 360]` (NaN -> 45), `strength` in `[0, 10]` (NaN -> 1); never an
+//!   identity (strength 0 = grey 128). The older [`EffectSpec::Emboss`] (mode 12)
+//!   is unchanged.
 
 use serde::{Deserialize, Serialize};
 
@@ -262,6 +274,19 @@ pub const TEMPERATURE_TINT_MAX: f32 = 1.0;
 /// Minimum channel span for [`EffectSpec::AutoLevel`] to stretch a channel
 /// (`1/255`): a channel with a smaller range is copied unchanged.
 pub const AUTO_LEVEL_MIN_SPAN: f32 = 1.0 / 255.0;
+
+/// Largest accepted [`EffectSpec::SharpenLaplacian`] amount.
+pub const LAPLACIAN_SHARPEN_AMOUNT_MAX: f32 = 10.0;
+/// Default [`EffectSpec::SharpenLaplacian`] amount.
+pub const LAPLACIAN_SHARPEN_DEFAULT_AMOUNT: f32 = 1.0;
+/// Largest accepted [`EffectSpec::DirectionalEmboss`] angle in degrees.
+pub const DIRECTIONAL_EMBOSS_ANGLE_MAX: f32 = 360.0;
+/// Default [`EffectSpec::DirectionalEmboss`] angle in degrees.
+pub const DIRECTIONAL_EMBOSS_DEFAULT_ANGLE: f32 = 45.0;
+/// Largest accepted [`EffectSpec::DirectionalEmboss`] strength.
+pub const DIRECTIONAL_EMBOSS_STRENGTH_MAX: f32 = 10.0;
+/// Default [`EffectSpec::DirectionalEmboss`] strength.
+pub const DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH: f32 = 1.0;
 
 /// Smallest accepted [`EffectSpec::Outline`] width.
 pub const OUTLINE_MIN_WIDTH: u32 = 1;
@@ -896,6 +921,121 @@ pub fn outline(input: &Surface, width: u32, color: Rgba8) -> Surface {
                 BlendMode::Normal,
                 1.0,
             ));
+        }
+    }
+    out
+}
+
+/// Clamp a [`EffectSpec::SharpenLaplacian`] amount into `[0, 10]`; NaN -> `0`.
+pub fn sanitize_laplacian_sharpen_amount(amount: f32) -> f32 {
+    clamp_range_or(amount, 0.0, LAPLACIAN_SHARPEN_AMOUNT_MAX, 0.0)
+}
+
+/// Clamp a [`EffectSpec::DirectionalEmboss`] angle into `[0, 360]`; NaN -> `45`.
+pub fn sanitize_directional_emboss_angle(angle: f32) -> f32 {
+    clamp_range_or(
+        angle,
+        0.0,
+        DIRECTIONAL_EMBOSS_ANGLE_MAX,
+        DIRECTIONAL_EMBOSS_DEFAULT_ANGLE,
+    )
+}
+
+/// Clamp a [`EffectSpec::DirectionalEmboss`] strength into `[0, 10]`;
+/// NaN -> `1`.
+pub fn sanitize_directional_emboss_strength(strength: f32) -> f32 {
+    clamp_range_or(
+        strength,
+        0.0,
+        DIRECTIONAL_EMBOSS_STRENGTH_MAX,
+        DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH,
+    )
+}
+
+/// 4-neighbour Laplacian sharpening; alpha is copied byte-identically.
+///
+/// `c' = clamp(c + amount * (4c - left - right - up - down))` per RGB channel on
+/// normalized sRGB values (edge-repeat); `amount` clamps to `[0, 10]` (NaN -> 0)
+/// and `amount == 0` returns a byte-exact clone.
+pub fn sharpen_laplacian(input: &Surface, amount: f32) -> Surface {
+    let amount = sanitize_laplacian_sharpen_amount(amount);
+    let mut out = input.clone();
+    if amount <= 0.0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width() as usize;
+    let height = input.height() as usize;
+    let sample = |x: i64, y: i64| -> [f32; 3] {
+        let x = x.clamp(0, width as i64 - 1) as usize;
+        let y = y.clamp(0, height as i64 - 1) as usize;
+        let [r, g, b, _] = input.pixels()[y * width + x].to_f32();
+        [r, g, b]
+    };
+    for y in 0..height as i64 {
+        for x in 0..width as i64 {
+            let centre = sample(x, y);
+            let left = sample(x - 1, y);
+            let right = sample(x + 1, y);
+            let up = sample(x, y - 1);
+            let down = sample(x, y + 1);
+            let mut result = [0.0f32; 3];
+            for channel in 0..3 {
+                let laplacian = 4.0 * centre[channel]
+                    - left[channel]
+                    - right[channel]
+                    - up[channel]
+                    - down[channel];
+                result[channel] = (centre[channel] + amount * laplacian).clamp(0.0, 1.0);
+            }
+            let index = y as usize * width + x as usize;
+            let alpha = input.pixels()[index].a;
+            out.pixels_mut()[index] =
+                Rgba8::from_f32([result[0], result[1], result[2], f32::from(alpha) / 255.0])
+                    .with_alpha(alpha);
+        }
+    }
+    out
+}
+
+/// Directional emboss along `angle` degrees; alpha is copied byte-identically.
+///
+/// The direction is `(cos(angle), sin(angle))` in screen coordinates (y down),
+/// rounded to an integer offset with Rust `f32::round` (half away from zero).
+/// Luma is computed on the 0..=255 scale (`255 * Rec.601`); then
+/// `v = clamp(128 + (L(p - dir) - L(p + dir)) * strength, 0, 255)` and RGB = v.
+/// `angle` clamps to `[0, 360]` (NaN -> 45), `strength` to `[0, 10]` (NaN -> 1);
+/// `strength == 0` produces flat grey 128, so this is never an identity.
+pub fn directional_emboss(input: &Surface, angle: f32, strength: f32) -> Surface {
+    let angle = sanitize_directional_emboss_angle(angle);
+    let strength = sanitize_directional_emboss_strength(strength);
+    let mut out = input.clone();
+    if input.is_empty() {
+        return out;
+    }
+    let width = input.width() as usize;
+    let height = input.height() as usize;
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let offset_x = cos.round() as i64;
+    let offset_y = sin.round() as i64;
+    let luma_plane: Vec<f32> = input
+        .pixels()
+        .iter()
+        .map(|pixel| luma(*pixel) * 255.0)
+        .collect();
+    let sample = |x: i64, y: i64| -> f32 {
+        let x = x.clamp(0, width as i64 - 1) as usize;
+        let y = y.clamp(0, height as i64 - 1) as usize;
+        luma_plane[y * width + x]
+    };
+    for y in 0..height as i64 {
+        for x in 0..width as i64 {
+            let minus = sample(x - offset_x, y - offset_y);
+            let plus = sample(x + offset_x, y + offset_y);
+            let value = (128.0 + (minus - plus) * strength).clamp(0.0, 255.0);
+            let grey = value.round().clamp(0.0, 255.0) as u8;
+            let index = y as usize * width + x as usize;
+            let alpha = input.pixels()[index].a;
+            out.pixels_mut()[index] = Rgba8::new(grey, grey, grey, alpha);
         }
     }
     out
@@ -1751,6 +1891,15 @@ pub enum EffectSpec {
         width: u32,
         color: Rgba8,
     },
+    /// 4-neighbour Laplacian sharpening; `amount` in `[0, 10]`.
+    SharpenLaplacian {
+        amount: f32,
+    },
+    /// Directional emboss along `angle` degrees; `strength` in `[0, 10]`.
+    DirectionalEmboss {
+        angle: f32,
+        strength: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -1767,7 +1916,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 31] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -1855,6 +2004,13 @@ impl EffectSpec {
             width: OUTLINE_DEFAULT_WIDTH,
             color: Rgba8::BLACK,
         },
+        Self::SharpenLaplacian {
+            amount: LAPLACIAN_SHARPEN_DEFAULT_AMOUNT,
+        },
+        Self::DirectionalEmboss {
+            angle: DIRECTIONAL_EMBOSS_DEFAULT_ANGLE,
+            strength: DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -1865,7 +2021,8 @@ impl EffectSpec {
     /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow, 15 OilPaint,
     /// 16 MotionBlur, 17 PencilSketch, 18 HueSaturation, 19 Exposure,
     /// 20 TemperatureTint, 21 Desaturate, 22 InvertAlpha, 23 AutoLevel,
-    /// 24 Vignette, 25 InkSketch, 26 Clouds, 27 DropShadow, 28 Outline.
+    /// 24 Vignette, 25 InkSketch, 26 Clouds, 27 DropShadow, 28 Outline,
+    /// 29 SharpenLaplacian, 30 DirectionalEmboss.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -1897,6 +2054,8 @@ impl EffectSpec {
             Self::Clouds { .. } => 26,
             Self::DropShadow { .. } => 27,
             Self::Outline { .. } => 28,
+            Self::SharpenLaplacian { .. } => 29,
+            Self::DirectionalEmboss { .. } => 30,
         }
     }
 
@@ -1990,6 +2149,13 @@ impl EffectSpec {
                 width: OUTLINE_DEFAULT_WIDTH,
                 color: Rgba8::BLACK,
             }),
+            29 => Some(Self::SharpenLaplacian {
+                amount: LAPLACIAN_SHARPEN_DEFAULT_AMOUNT,
+            }),
+            30 => Some(Self::DirectionalEmboss {
+                angle: DIRECTIONAL_EMBOSS_DEFAULT_ANGLE,
+                strength: DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH,
+            }),
             _ => None,
         }
     }
@@ -2025,6 +2191,8 @@ impl EffectSpec {
             Self::Clouds { .. } => "Clouds",
             Self::DropShadow { .. } => "Drop Shadow",
             Self::Outline { .. } => "Outline",
+            Self::SharpenLaplacian { .. } => "Sharpen (Laplacian)",
+            Self::DirectionalEmboss { .. } => "Emboss (Directional)",
         }
     }
 
@@ -2104,6 +2272,13 @@ impl EffectSpec {
             Self::Outline { width, color } => Self::Outline {
                 width: sanitize_outline_width(width),
                 color,
+            },
+            Self::SharpenLaplacian { amount } => Self::SharpenLaplacian {
+                amount: sanitize_laplacian_sharpen_amount(amount),
+            },
+            Self::DirectionalEmboss { angle, strength } => Self::DirectionalEmboss {
+                angle: sanitize_directional_emboss_angle(angle),
+                strength: sanitize_directional_emboss_strength(strength),
             },
             Self::Levels {
                 black,
@@ -2201,6 +2376,11 @@ impl EffectSpec {
             Self::DropShadow {
                 radius, opacity, ..
             } => radius < 0.5 && opacity <= 0.0,
+            // Width 0 is clamped to 1, so an outline always draws.
+            Self::Outline { .. } => false,
+            Self::SharpenLaplacian { amount } => amount <= 0.0,
+            // Directional emboss always writes grey (strength 0 = grey 128).
+            Self::DirectionalEmboss { .. } => false,
             _ => false,
         }
     }
@@ -2430,6 +2610,9 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         EffectSpec::DropShadow { .. } => (r, g, b),
         // Outline needs the whole alpha mask: not pointwise.
         EffectSpec::Outline { .. } => (r, g, b),
+        // Laplacian sharpen / directional emboss need neighbours: not pointwise.
+        EffectSpec::SharpenLaplacian { .. } => (r, g, b),
+        EffectSpec::DirectionalEmboss { .. } => (r, g, b),
         EffectSpec::HueSaturation {
             hue,
             saturation,
@@ -2509,6 +2692,10 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
             return drop_shadow(input, offset_x, offset_y, radius, opacity, color);
         }
         EffectSpec::Outline { width, color } => return outline(input, width, color),
+        EffectSpec::SharpenLaplacian { amount } => return sharpen_laplacian(input, amount),
+        EffectSpec::DirectionalEmboss { angle, strength } => {
+            return directional_emboss(input, angle, strength);
+        }
         _ => {}
     }
     let mut out = input.clone();
@@ -2640,7 +2827,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(EffectSpec::from_mode_id(31), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -2818,6 +3005,11 @@ mod tests {
             EffectSpec::Outline {
                 width: 4,
                 color: Rgba8::new(1, 2, 3, 4),
+            },
+            EffectSpec::SharpenLaplacian { amount: 2.5 },
+            EffectSpec::DirectionalEmboss {
+                angle: 120.0,
+                strength: 3.0,
             },
         ];
         for spec in specs {
@@ -3150,6 +3342,11 @@ mod tests {
             EffectSpec::Vignette {
                 amount: 0.6,
                 radius: 0.25,
+            },
+            EffectSpec::SharpenLaplacian { amount: 1.0 },
+            EffectSpec::DirectionalEmboss {
+                angle: 45.0,
+                strength: 1.0,
             },
             EffectSpec::InkSketch { strength: 2.0 },
             EffectSpec::Clouds {
@@ -4283,6 +4480,11 @@ mod tests {
                 amount: 0.6,
                 radius: 0.25,
             },
+            EffectSpec::SharpenLaplacian { amount: 1.0 },
+            EffectSpec::DirectionalEmboss {
+                angle: 45.0,
+                strength: 1.0,
+            },
             EffectSpec::InkSketch { strength: 2.0 },
             EffectSpec::Clouds {
                 scale: 48.0,
@@ -4626,12 +4828,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(EffectSpec::COUNT, 31);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(EffectSpec::from_mode_id(31), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -4798,7 +5000,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(EffectSpec::COUNT, 31);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -4822,7 +5024,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(EffectSpec::from_mode_id(31), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -5256,13 +5458,25 @@ mod tests {
             .label(),
             "Outline"
         );
+        assert_eq!(
+            EffectSpec::SharpenLaplacian { amount: 1.0 }.label(),
+            "Sharpen (Laplacian)"
+        );
+        assert_eq!(
+            EffectSpec::DirectionalEmboss {
+                angle: 45.0,
+                strength: 1.0
+            }
+            .label(),
+            "Emboss (Directional)"
+        );
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(EffectSpec::COUNT, 31);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(EffectSpec::from_mode_id(31), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -5491,8 +5705,20 @@ mod tests {
             .label(),
             "Outline"
         );
+        assert_eq!(
+            EffectSpec::SharpenLaplacian { amount: 1.0 }.label(),
+            "Sharpen (Laplacian)"
+        );
+        assert_eq!(
+            EffectSpec::DirectionalEmboss {
+                angle: 45.0,
+                strength: 1.0
+            }
+            .label(),
+            "Emboss (Directional)"
+        );
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(EffectSpec::COUNT, 31);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -5506,7 +5732,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(EffectSpec::from_mode_id(31), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -5785,6 +6011,18 @@ mod tests {
             .label(),
             "Outline"
         );
+        assert_eq!(
+            EffectSpec::SharpenLaplacian { amount: 1.0 }.label(),
+            "Sharpen (Laplacian)"
+        );
+        assert_eq!(
+            EffectSpec::DirectionalEmboss {
+                angle: 45.0,
+                strength: 1.0
+            }
+            .label(),
+            "Emboss (Directional)"
+        );
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
         assert!(!EffectSpec::PencilSketch { strength: 0.0 }.is_identity());
         assert!(!EffectSpec::PencilSketch { strength: 4.0 }.is_identity());
@@ -5892,12 +6130,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(EffectSpec::COUNT, 31);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(EffectSpec::from_mode_id(31), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -6190,7 +6428,19 @@ mod tests {
             .label(),
             "Outline"
         );
-        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(
+            EffectSpec::SharpenLaplacian { amount: 1.0 }.label(),
+            "Sharpen (Laplacian)"
+        );
+        assert_eq!(
+            EffectSpec::DirectionalEmboss {
+                angle: 45.0,
+                strength: 1.0
+            }
+            .label(),
+            "Emboss (Directional)"
+        );
+        assert_eq!(EffectSpec::COUNT, 31);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -6209,7 +6459,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(EffectSpec::from_mode_id(31), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -6586,10 +6836,22 @@ mod tests {
             .label(),
             "Outline"
         );
+        assert_eq!(
+            EffectSpec::SharpenLaplacian { amount: 1.0 }.label(),
+            "Sharpen (Laplacian)"
+        );
+        assert_eq!(
+            EffectSpec::DirectionalEmboss {
+                angle: 45.0,
+                strength: 1.0
+            }
+            .label(),
+            "Emboss (Directional)"
+        );
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(EffectSpec::COUNT, 31);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(EffectSpec::from_mode_id(31), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -6771,7 +7033,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(EffectSpec::COUNT, 31);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -6779,7 +7041,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(EffectSpec::from_mode_id(31), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -6966,12 +7228,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(EffectSpec::COUNT, 31);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(EffectSpec::from_mode_id(31), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -7063,7 +7325,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(EffectSpec::COUNT, 31);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -7183,7 +7445,7 @@ mod tests {
             "Drop Shadow"
         );
         assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
-        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(EffectSpec::COUNT, 31);
         let defaults = EffectSpec::DropShadow {
             offset_x: DROP_SHADOW_DEFAULT_OFFSET,
             offset_y: DROP_SHADOW_DEFAULT_OFFSET,
@@ -7192,7 +7454,7 @@ mod tests {
             color: Rgba8::BLACK,
         };
         assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
-        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(EffectSpec::from_mode_id(31), None);
         assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
 
         // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
@@ -7419,12 +7681,12 @@ mod tests {
     fn outline_metadata_mode_and_serde() {
         assert_eq!(outline_spec(3, Rgba8::BLACK).label(), "Outline");
         assert_eq!(outline_spec(3, Rgba8::BLACK).mode_id(), 28);
-        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(EffectSpec::COUNT, 31);
         assert_eq!(
             EffectSpec::from_mode_id(28),
             Some(outline_spec(OUTLINE_DEFAULT_WIDTH, Rgba8::BLACK))
         );
-        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(EffectSpec::from_mode_id(31), None);
         assert_eq!(OUTLINE_MIN_WIDTH, 1);
         assert_eq!(OUTLINE_MAX_WIDTH, 64);
         assert_eq!(OUTLINE_DEFAULT_WIDTH, 3);
@@ -7585,5 +7847,268 @@ mod tests {
             assert_eq!(out.size(), empty.size());
             assert!(out.pixels().is_empty());
         }
+    }
+    // -----------------------------------------------------------------------
+    // Sharpen (Laplacian) and Directional Emboss
+    // -----------------------------------------------------------------------
+
+    fn laplacian_spec(amount: f32) -> EffectSpec {
+        EffectSpec::SharpenLaplacian { amount }
+    }
+
+    fn directional_spec(angle: f32, strength: f32) -> EffectSpec {
+        EffectSpec::DirectionalEmboss { angle, strength }
+    }
+
+    #[test]
+    fn laplacian_sharpen_metadata_mode_and_serde() {
+        assert_eq!(laplacian_spec(1.0).label(), "Sharpen (Laplacian)");
+        assert_eq!(laplacian_spec(1.0).mode_id(), 29);
+        assert_eq!(EffectSpec::COUNT, 31);
+        assert_eq!(
+            EffectSpec::from_mode_id(29),
+            Some(laplacian_spec(LAPLACIAN_SHARPEN_DEFAULT_AMOUNT))
+        );
+        assert_eq!(EffectSpec::from_mode_id(31), None);
+        assert_eq!(LAPLACIAN_SHARPEN_AMOUNT_MAX, 10.0);
+        // Sanitizing: [0,10], NaN -> 0.
+        assert_eq!(sanitize_laplacian_sharpen_amount(f32::NAN), 0.0);
+        assert_eq!(sanitize_laplacian_sharpen_amount(-3.0), 0.0);
+        assert_eq!(sanitize_laplacian_sharpen_amount(100.0), 10.0);
+        assert_eq!(sanitize_laplacian_sharpen_amount(2.5), 2.5);
+        assert_eq!(laplacian_spec(100.0).sanitized(), laplacian_spec(10.0));
+        // Identity only at amount <= 0.
+        assert!(laplacian_spec(0.0).is_identity());
+        assert!(laplacian_spec(-1.0).is_identity());
+        assert!(!laplacian_spec(0.01).is_identity());
+        assert_eq!(
+            serde_json::to_string(&laplacian_spec(2.5)).unwrap(),
+            "{\"sharpen_laplacian\":{\"amount\":2.5}}"
+        );
+        // The old 3x3 Sharpen (mode 11) is untouched.
+        assert_eq!(EffectSpec::Sharpen { amount: 1.0 }.mode_id(), 11);
+        assert_eq!(
+            serde_json::to_string(&EffectSpec::Sharpen { amount: 1.0 }).unwrap(),
+            "{\"sharpen\":{\"amount\":1.0}}"
+        );
+        assert!(!laplacian_spec(2.0).is_identity());
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &laplacian_spec(1.0)),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn laplacian_sharpen_flat_and_impulse_behaviour() {
+        // Flat images have a zero Laplacian and stay byte-exact.
+        for color in [
+            Rgba8::BLACK,
+            Rgba8::opaque(128, 128, 128),
+            Rgba8::opaque(200, 100, 50),
+        ] {
+            let flat = Surface::new(5, 4, color);
+            for amount in [0.5f32, 1.0, 10.0] {
+                assert_eq!(
+                    sharpen_laplacian(&flat, amount),
+                    flat,
+                    "flat {color:?} amount {amount}"
+                );
+            }
+        }
+
+        // 5x5 mid-grey with a white centre.
+        let mut surface = Surface::new(5, 5, Rgba8::opaque(128, 128, 128));
+        surface
+            .set(Point::new(2, 2), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let out = apply_effect(&surface, &laplacian_spec(1.0));
+        assert_eq!(out, sharpen_laplacian(&surface, 1.0));
+        // Centre: L = 4*1 - 4*(128/255) = 1.992 -> clamps to white.
+        assert_eq!(out.get(Point::new(2, 2)).unwrap(), Rgba8::WHITE);
+        // Direct neighbour: L = 4*(128/255) - (1 + 3*(128/255)) = -0.498
+        // -> c' = 128/255 - 0.498 = 0.004 -> 1.
+        let neighbour = out.get(Point::new(2, 1)).unwrap().r;
+        assert!(neighbour <= 2, "neighbour {neighbour}");
+        // Half amount leaves a light ring; double amount clamps to black.
+        let half = sharpen_laplacian(&surface, 0.5)
+            .get(Point::new(2, 1))
+            .unwrap()
+            .r;
+        assert!((64..=66).contains(&half), "half amount neighbour {half}");
+        let double = sharpen_laplacian(&surface, 2.0)
+            .get(Point::new(2, 1))
+            .unwrap()
+            .r;
+        assert_eq!(double, 0);
+        // Distant pixels have a zero Laplacian and stay unchanged.
+        assert_eq!(
+            out.get(Point::new(0, 0)).unwrap(),
+            Rgba8::opaque(128, 128, 128)
+        );
+        // Alpha byte-identical.
+        let pattern = oil_surface(6, 4, 91);
+        let out = apply_effect(&pattern, &laplacian_spec(3.0));
+        for (src, dst) in pattern.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+        }
+        // Clamps and zero sizes.
+        assert_eq!(
+            sharpen_laplacian(&pattern, 100.0),
+            sharpen_laplacian(&pattern, 10.0)
+        );
+        assert_eq!(sharpen_laplacian(&pattern, -1.0), pattern);
+        assert_eq!(sharpen_laplacian(&pattern, f32::NAN), pattern);
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = sharpen_laplacian(&empty, 2.0);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::opaque(10, 20, 30)]).unwrap();
+        assert_eq!(sharpen_laplacian(&single, 5.0), single);
+    }
+
+    #[test]
+    fn directional_emboss_metadata_mode_and_serde() {
+        assert_eq!(directional_spec(45.0, 1.0).label(), "Emboss (Directional)");
+        assert_eq!(directional_spec(45.0, 1.0).mode_id(), 30);
+        assert_eq!(EffectSpec::COUNT, 31);
+        assert_eq!(
+            EffectSpec::from_mode_id(30),
+            Some(directional_spec(
+                DIRECTIONAL_EMBOSS_DEFAULT_ANGLE,
+                DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH
+            ))
+        );
+        assert_eq!(EffectSpec::from_mode_id(31), None);
+        assert_eq!(DIRECTIONAL_EMBOSS_ANGLE_MAX, 360.0);
+        assert_eq!(DIRECTIONAL_EMBOSS_STRENGTH_MAX, 10.0);
+        // Sanitizing: angle [0,360] NaN->45; strength [0,10] NaN->1.
+        assert_eq!(sanitize_directional_emboss_angle(f32::NAN), 45.0);
+        assert_eq!(sanitize_directional_emboss_angle(-10.0), 0.0);
+        assert_eq!(sanitize_directional_emboss_angle(720.0), 360.0);
+        assert_eq!(sanitize_directional_emboss_strength(f32::NAN), 1.0);
+        assert_eq!(sanitize_directional_emboss_strength(-2.0), 0.0);
+        assert_eq!(sanitize_directional_emboss_strength(100.0), 10.0);
+        // Never an identity (strength 0 = flat grey).
+        assert!(!directional_spec(45.0, 0.0).is_identity());
+        assert!(!directional_spec(0.0, 1.0).is_identity());
+        let json = serde_json::to_string(&directional_spec(120.0, 3.0)).unwrap();
+        assert_eq!(
+            json,
+            "{\"directional_emboss\":{\"angle\":120.0,\"strength\":3.0}}"
+        );
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>(&json).unwrap(),
+            directional_spec(120.0, 3.0)
+        );
+        // The old 3x3 Emboss (mode 12) is untouched.
+        assert_eq!(EffectSpec::Emboss { amount: 1.0 }.mode_id(), 12);
+        assert_eq!(
+            serde_json::to_string(&EffectSpec::Emboss { amount: 1.0 }).unwrap(),
+            "{\"emboss\":{\"amount\":1.0}}"
+        );
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &directional_spec(45.0, 1.0)),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn directional_emboss_flat_images_become_grey_128() {
+        for color in [Rgba8::BLACK, Rgba8::WHITE, Rgba8::opaque(200, 100, 50)] {
+            let flat = Surface::new(4, 3, color);
+            for (angle, strength) in [(0.0f32, 1.0f32), (45.0, 10.0), (270.0, 0.0)] {
+                let out = apply_effect(&flat, &directional_spec(angle, strength));
+                for pixel in out.pixels() {
+                    assert_eq!(
+                        (pixel.r, pixel.g, pixel.b),
+                        (128, 128, 128),
+                        "flat {color:?} angle {angle} strength {strength}"
+                    );
+                    assert_eq!(pixel.a, 255);
+                }
+            }
+        }
+        // Strength 0 is always flat grey 128, regardless of the input.
+        let pattern = oil_surface(5, 4, 13);
+        let out = apply_effect(&pattern, &directional_spec(123.0, 0.0));
+        assert!(
+            out.pixels()
+                .iter()
+                .all(|pixel| (pixel.r, pixel.g, pixel.b) == (128, 128, 128))
+        );
+    }
+
+    #[test]
+    fn directional_emboss_samples_along_positive_and_negative_direction() {
+        // Grey ramp 0,64,128,192,255 along x. angle 0 -> offset (1,0),
+        // v = 128 + (L(x-1) - L(x+1)).
+        let ramp = Surface::from_pixels(
+            5,
+            1,
+            [0u8, 64, 128, 192, 255]
+                .into_iter()
+                .map(|value| Rgba8::opaque(value, value, value))
+                .collect(),
+        )
+        .unwrap();
+        let horizontal = apply_effect(&ramp, &directional_spec(0.0, 1.0));
+        let row: Vec<u8> = horizontal.pixels().iter().map(|p| p.r).collect();
+        // x=0: L(-1)->edge 0, L(1)=64 -> 64
+        // x=1: 0-128 -> 0 ; x=2: 64-192 -> 0 ; x=3: 128-255 -> 1
+        // x=4: 192 - edge 255 -> 65
+        assert_eq!(row, vec![64, 0, 0, 1, 65]);
+        // angle 180 flips the sign: v = 128 + (L(x+1) - L(x-1)).
+        let flipped = apply_effect(&ramp, &directional_spec(180.0, 1.0));
+        let row: Vec<u8> = flipped.pixels().iter().map(|p| p.r).collect();
+        assert_eq!(row, vec![192, 255, 255, 255, 191]);
+        // angle 90 samples vertically; a horizontal ramp has no vertical
+        // difference except at the clamped edges -> flat 128.
+        let vertical = apply_effect(&ramp, &directional_spec(90.0, 1.0));
+        assert!(vertical.pixels().iter().all(|p| p.r == 128));
+        // Strength scales the difference around 128 (3x1 ramp 100,110,120).
+        let small = Surface::from_pixels(
+            3,
+            1,
+            [100u8, 110, 120]
+                .into_iter()
+                .map(|value| Rgba8::opaque(value, value, value))
+                .collect(),
+        )
+        .unwrap();
+        let centre = |strength: f32| {
+            apply_effect(&small, &directional_spec(0.0, strength))
+                .get(Point::new(1, 0))
+                .unwrap()
+                .r
+        };
+        assert_eq!(centre(1.0), 108);
+        assert_eq!(centre(0.5), 118);
+        assert_eq!(centre(2.0), 88);
+        // Alpha byte-identical.
+        let pattern = oil_surface(6, 4, 23);
+        let out = apply_effect(&pattern, &directional_spec(45.0, 2.0));
+        for (src, dst) in pattern.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+        }
+        // Empty (transparent) alpha stays transparent, 0 sizes are safe.
+        let transparent = Surface::transparent(4, 4);
+        let out = apply_effect(&transparent, &directional_spec(45.0, 1.0));
+        assert!(out.pixels().iter().all(|p| p.a == 0));
+        for (w, h) in [(0, 0), (0, 2), (2, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = directional_emboss(&empty, 45.0, 1.0);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+        // 1x1: no neighbours -> grey 128 with the source alpha.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        let out = apply_effect(&single, &directional_spec(45.0, 1.0));
+        assert_eq!(
+            out.get(Point::new(0, 0)).unwrap(),
+            Rgba8::new(128, 128, 128, 77)
+        );
     }
 }

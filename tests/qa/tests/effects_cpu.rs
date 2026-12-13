@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 29);
+    assert_eq!(EffectSpec::COUNT, 31);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -73,7 +73,9 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Ink Sketch",
             "Clouds",
             "Drop Shadow",
-            "Outline"
+            "Outline",
+            "Sharpen (Laplacian)",
+            "Emboss (Directional)"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -187,6 +189,14 @@ fn effect_spec_identity_and_metadata_are_stable() {
                 color: Rgba8::RED,
             },
             28,
+        ),
+        (EffectSpec::SharpenLaplacian { amount: 2.5 }, 29),
+        (
+            EffectSpec::DirectionalEmboss {
+                angle: 120.0,
+                strength: 2.0,
+            },
+            30,
         ),
     ] {
         assert_eq!(spec.mode_id(), expected_id, "parameterized {spec:?}");
@@ -491,6 +501,28 @@ fn effect_spec_identity_and_metadata_are_stable() {
         }
         .is_identity()
     );
+    // SharpenLaplacian is an identity for amount <= 0; DirectionalEmboss is
+    // never a parameter-level identity (angle/strength are data dependent).
+    assert!(EffectSpec::SharpenLaplacian { amount: 0.0 }.is_identity());
+    assert!(
+        EffectSpec::SharpenLaplacian { amount: f32::NAN }.is_identity(),
+        "NaN amount sanitizes to 0"
+    );
+    assert!(!EffectSpec::SharpenLaplacian { amount: 0.01 }.is_identity());
+    assert!(
+        !EffectSpec::DirectionalEmboss {
+            angle: 45.0,
+            strength: 0.0,
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::DirectionalEmboss {
+            angle: 0.0,
+            strength: 1.0,
+        }
+        .is_identity()
+    );
     // Outline is never a parameter-level identity (width 0 sanitizes to 1) and
     // it changes the output alpha by composing the outline behind the source.
     assert!(
@@ -679,6 +711,17 @@ fn effect_spec_serialisation_schema_is_stable() {
                 color: Rgba8::BLACK,
             },
             "{\"outline\":{\"width\":3,\"color\":{\"r\":0,\"g\":0,\"b\":0,\"a\":255}}}",
+        ),
+        (
+            EffectSpec::SharpenLaplacian { amount: 2.0 },
+            "{\"sharpen_laplacian\":{\"amount\":2.0}}",
+        ),
+        (
+            EffectSpec::DirectionalEmboss {
+                angle: 120.0,
+                strength: 2.0,
+            },
+            "{\"directional_emboss\":{\"angle\":120.0,\"strength\":2.0}}",
         ),
     ];
     for (spec, expected) in cases {

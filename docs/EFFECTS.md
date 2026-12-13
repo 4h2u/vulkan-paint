@@ -233,3 +233,13 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - `is_identity()` immer false; Breite 0→1
 - GPU: Neighborhood-Max-Pass + DropShadow-Combine → **0 LSB bit-exakt**
 - UI: „Kontur…“ mit Breite/Farbe, EffectPreview
+
+## Sharpen (Laplacian) / Emboss (Directional) (v1.38)
+
+- **SharpenLaplacian** `{ amount }`, mode 29: `c' = clamp(c + amount·(4c − l − r − u − d))`,
+  4-Nachbarn edge-repeat, amount 0–10; Identity 0; Alpha exakt; GPU ≤1 LSB
+- **DirectionalEmboss** `{ angle, strength }`, mode 30: Luma 0–255 entlang
+  ±Richtung (Integer-Offset aus sin/cos), `v = clamp(128 + (L(−dir) − L(+dir))·strength)`,
+  Graustufen, Alpha exakt; nie Identity; GPU ≤1 LSB
+- UI: „Scharfzeichnen…“ / „Prägen…“ mit EffectPreview
+- Hinweis: additive Varianten; ältere `Sharpen` (11) / `Emboss` (12) bleiben

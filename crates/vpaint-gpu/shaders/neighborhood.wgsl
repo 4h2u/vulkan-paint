@@ -1,6 +1,7 @@
 // Neighborhood effects for Vulkan Paint: Pixelate (mode 7), EdgeDetect (mode 8),
 // Sharpen (11), Emboss (12), OilPaint (15), MotionBlur (16),
-// PencilSketch (17), InkSketch (25) and Outline mask dilation (28).
+// PencilSketch (17), InkSketch (25), Outline mask dilation (28),
+// SharpenLaplacian (29) and DirectionalEmboss (30).
 //
 // Unlike the pointwise effects (effect.wgsl) these need to read neighbouring
 // pixels, so they run as their own compute pass with an input texture. Both
@@ -38,6 +39,11 @@ struct NeighborhoodParams {
 
 fn luma(c: vec3<f32>) -> f32 {
     return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+}
+
+// Rec.601 luma on the 0..=255 scale (the CPU emboss compares these values).
+fn luma255(c: vec3<f32>) -> f32 {
+    return luma(c) * 255.0;
 }
 
 // Rust's `f32::round()` rounds half away from zero; WGSL's `round()` rounds
@@ -299,6 +305,27 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
         out = vec3<f32>(dilated, dilated, dilated);
+    } else if (params.mode == 29u) {
+        // 4-neighbour Laplacian sharpen: c' = clamp(c + amount*(4c-l-r-u-d)).
+        let centre = load_rgb(center);
+        let left = load_rgb(clamp(center - vec2<i32>(1, 0), vec2<i32>(0), max_coord));
+        let right = load_rgb(clamp(center + vec2<i32>(1, 0), vec2<i32>(0), max_coord));
+        let up = load_rgb(clamp(center - vec2<i32>(0, 1), vec2<i32>(0), max_coord));
+        let down = load_rgb(clamp(center + vec2<i32>(0, 1), vec2<i32>(0), max_coord));
+        let laplacian = 4.0 * centre - left - right - up - down;
+        out = clamp(
+            centre + params.strength * laplacian,
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
+    } else if (params.mode == 30u) {
+        // Directional emboss: luma difference along +-integer offset (angle
+        // direction rounded on the CPU), luma on the 0..=255 scale.
+        let offset = vec2<i32>(i32(params.direction.x), i32(params.direction.y));
+        let minus = luma255(load_rgb(clamp(center - offset, vec2<i32>(0), max_coord)));
+        let plus = luma255(load_rgb(clamp(center + offset, vec2<i32>(0), max_coord)));
+        let value = clamp(128.0 + (minus - plus) * params.strength, 0.0, 255.0);
+        out = vec3<f32>(value / 255.0);
     } else {
         // Unknown mode: leave the source pixels unchanged.
         out = load_rgb(center);
