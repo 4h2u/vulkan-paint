@@ -35,6 +35,11 @@ pub(crate) const MIN_GRID_SIZE: u32 = 4;
 pub(crate) const MAX_GRID_SIZE: u32 = 256;
 /// Default für die Lineale.
 pub(crate) const DEFAULT_SHOW_RULERS: bool = true;
+/// Default-Sichtbarkeit der Panels (F5–F8).
+pub(crate) const DEFAULT_SHOW_TOOLS_PANEL: bool = true;
+pub(crate) const DEFAULT_SHOW_HISTORY_PANEL: bool = true;
+pub(crate) const DEFAULT_SHOW_LAYERS_PANEL: bool = true;
+pub(crate) const DEFAULT_SHOW_COLORS_PANEL: bool = true;
 /// Default-Speicherlimit der History in MiB.
 pub(crate) const DEFAULT_UNDO_MEMORY_MB: u32 = 1024;
 /// Grenzen des History-Speicherlimits (MiB).
@@ -74,6 +79,11 @@ pub(crate) struct PersistedSettings {
     pub(crate) grid_size: u32,
     /// Lineale oben/links anzeigen.
     pub(crate) show_rulers: bool,
+    /// Panel-Sichtbarkeit (F5/F6/F7/F8).
+    pub(crate) show_tools_panel: bool,
+    pub(crate) show_history_panel: bool,
+    pub(crate) show_layers_panel: bool,
+    pub(crate) show_colors_panel: bool,
     /// Speicherlimit der History in MiB (64..=8192).
     pub(crate) undo_memory_mb: u32,
     /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
@@ -100,6 +110,10 @@ impl Default for PersistedSettings {
             show_grid: DEFAULT_SHOW_GRID,
             grid_size: DEFAULT_GRID_SIZE,
             show_rulers: DEFAULT_SHOW_RULERS,
+            show_tools_panel: DEFAULT_SHOW_TOOLS_PANEL,
+            show_history_panel: DEFAULT_SHOW_HISTORY_PANEL,
+            show_layers_panel: DEFAULT_SHOW_LAYERS_PANEL,
+            show_colors_panel: DEFAULT_SHOW_COLORS_PANEL,
             undo_memory_mb: DEFAULT_UNDO_MEMORY_MB,
             recent_files: Vec::new(),
             last_path: None,
@@ -304,6 +318,10 @@ mod tests {
         assert!(!settings.show_grid);
         assert_eq!(settings.grid_size, DEFAULT_GRID_SIZE);
         assert!(settings.show_rulers);
+        assert!(settings.show_tools_panel);
+        assert!(settings.show_history_panel);
+        assert!(settings.show_layers_panel);
+        assert!(settings.show_colors_panel);
         assert_eq!(settings.undo_memory_mb, DEFAULT_UNDO_MEMORY_MB);
         assert_eq!(settings.recent_files.len(), 0);
         assert!(settings.last_path.is_none());
@@ -325,6 +343,10 @@ mod tests {
             show_grid: true,
             grid_size: 64,
             show_rulers: false,
+            show_tools_panel: false,
+            show_history_panel: false,
+            show_layers_panel: false,
+            show_colors_panel: false,
             undo_memory_mb: 2048,
             brush_radius: 12.5,
             brush_hardness: 0.25,
@@ -348,6 +370,10 @@ mod tests {
         assert_eq!(loaded.grid_size, 64);
         assert!(!loaded.show_rulers);
         assert_eq!(loaded.undo_memory_mb, 2048);
+        assert!(!loaded.show_tools_panel);
+        assert!(!loaded.show_history_panel);
+        assert!(!loaded.show_layers_panel);
+        assert!(!loaded.show_colors_panel);
         assert_eq!(loaded.brush_radius, 12.5);
         assert_eq!(loaded.shape_style, ShapeStyle::Outline);
         assert_eq!(loaded.recent_files.len(), 2);

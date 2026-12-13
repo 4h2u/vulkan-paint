@@ -44,10 +44,21 @@
 - **Farbe/Pinsel:** X (Primär/Sekundär tauschen), `[`/`]` Pinselbreite
 - **Einstellungen:** Alt+X
 
+## Panels (F5–F8)
+
+| Taste | Aktion |
+|---|---|
+| F5 | Werkzeugleiste ein-/ausblenden |
+| F6 | Verlauf ein-/ausblenden |
+| F7 | Ebenen ein-/ausblenden |
+| F8 | Farben ein-/ausblenden |
+| Ctrl+Shift+F5..F8 | jeweiliges Panel sicher einblenden |
+
+Die Sichtbarkeit wird in den Einstellungen gespeichert.
+
 ## Noch nicht vorhanden
 
 - Tabs
 - Drucken
 - Acquire/Scanner-Import
-- F5–F8 (Panel-Toggles)
 - Alt-Menüzugriff (Alt+Unterstrich-Buchstaben der Menüs)

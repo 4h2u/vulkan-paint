@@ -783,6 +783,30 @@ impl super::app::EditorApp {
                 });
 
                 ui.menu_button("Ansicht", |ui| {
+                    for panel in crate::app::PanelKind::ALL {
+                        let mut visible = self.panel_visible(panel);
+                        let shortcut = panel.function_key();
+                        let label = format!(
+                            "{}    {:?}",
+                            panel.label(),
+                            shortcut
+                        );
+                        if ui
+                            .checkbox(&mut visible, label)
+                            .on_hover_text(format!(
+                                "Ctrl+Shift+{:?} = immer einblenden",
+                                shortcut
+                            ))
+                            .changed()
+                        {
+                            if visible {
+                                self.show_panel(panel);
+                            } else {
+                                self.toggle_panel(panel);
+                            }
+                        }
+                    }
+                    ui.separator();
                     if ui.button("Vergrößern    +").clicked() {
                         self.zoom_by(1.25);
                         ui.close_menu();
@@ -827,6 +851,9 @@ impl super::app::EditorApp {
     // ------------------------------------------------------------- Toolbar
 
     pub(crate) fn toolbar(&mut self, ctx: &egui::Context) {
+        if !self.show_tools_panel {
+            return;
+        }
         egui::SidePanel::left("vpaint_toolbar")
             .resizable(false)
             .exact_width(148.0)
@@ -882,14 +909,18 @@ impl super::app::EditorApp {
             .width_range(260.0..=520.0)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.layers_section(ui);
-                    ui.separator();
-                    self.layer_properties_section(ui);
-                    ui.separator();
-                    self.color_section(ui);
-                    ui.separator();
-                    self.gradient_section(ui);
-                    ui.separator();
+                    if self.show_layers_panel {
+                        self.layers_section(ui);
+                        ui.separator();
+                        self.layer_properties_section(ui);
+                        ui.separator();
+                    }
+                    if self.show_colors_panel {
+                        self.color_section(ui);
+                        ui.separator();
+                        self.gradient_section(ui);
+                        ui.separator();
+                    }
                     self.brush_section(ui);
                     ui.separator();
                     if self.tool == Tool::Recolor {
@@ -899,8 +930,10 @@ impl super::app::EditorApp {
                     self.shape_section(ui);
                     ui.separator();
                     self.selection_section(ui);
-                    ui.separator();
-                    self.history_section(ui);
+                    if self.show_history_panel {
+                        ui.separator();
+                        self.history_section(ui);
+                    }
                 });
             });
     }

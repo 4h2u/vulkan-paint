@@ -975,3 +975,12 @@ Zwei neue Werkzeuge (`Tool::COUNT = 18`):
 - Effekt-Dialoge behalten das Thumbnail optional; Canvas ist maßgeblich.
 - Tests: Live-Anwendung/Reset/Cancel, History unverändert während Vorschau,
   Apply genau ein Schritt, Gruppen/leere Specs, Throttle.
+
+## Panel-Toggles F5–F8 (v1.53)
+
+- `show_tools_panel`, `show_history_panel`, `show_layers_panel`,
+  `show_colors_panel` (Default true), persistiert in Settings.
+- F5 toggelt Werkzeugleiste, F6 Verlauf, F7 Ebenen, F8 Farben;
+  Ctrl+Shift+F5..F8 setzt den jeweiligen Toggle auf sichtbar (Reset).
+- Menü „Ansicht“ enthält die vier Toggles mit Shortcut-Labels.
+- Tests Toggle/Default/Settings-Roundtrip/Reset; kein Layout-Panik bei allen aus.

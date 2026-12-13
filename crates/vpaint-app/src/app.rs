@@ -162,6 +162,37 @@ pub(crate) enum DragState {
     },
 }
 
+/// Umschaltbare UI-Panels (F5–F8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelKind {
+    Tools,
+    History,
+    Layers,
+    Colors,
+}
+
+impl PanelKind {
+    pub(crate) const ALL: [Self; 4] = [Self::Tools, Self::History, Self::Layers, Self::Colors];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Tools => "Werkzeugleiste",
+            Self::History => "Verlauf",
+            Self::Layers => "Ebenen",
+            Self::Colors => "Farben",
+        }
+    }
+
+    pub(crate) const fn function_key(self) -> egui::Key {
+        match self {
+            Self::Tools => egui::Key::F5,
+            Self::History => egui::Key::F6,
+            Self::Layers => egui::Key::F7,
+            Self::Colors => egui::Key::F8,
+        }
+    }
+}
+
 /// Live-Effektvorschau: Basis-Dokument + zuletzt angewendete Spec.
 pub(crate) struct LiveEffectPreview {
     /// Zustand vor der Vorschau; wird bei Apply/Cancel wiederhergestellt.
@@ -1233,6 +1264,11 @@ pub(crate) struct EditorApp {
     pub(crate) show_grid: bool,
     pub(crate) grid_size: u32,
     pub(crate) show_rulers: bool,
+    /// Panel-Sichtbarkeit (F5–F8), persistiert.
+    pub(crate) show_tools_panel: bool,
+    pub(crate) show_history_panel: bool,
+    pub(crate) show_layers_panel: bool,
+    pub(crate) show_colors_panel: bool,
     /// Speicherlimit der History in MiB.
     pub(crate) undo_memory_mb: u32,
     /// 2×2-Schachbrett-Textur (Repeat) hinter transparenten Pixeln.
@@ -1537,6 +1573,10 @@ impl EditorApp {
             show_grid: settings.show_grid,
             grid_size: settings.grid_size,
             show_rulers: settings.show_rulers,
+            show_tools_panel: settings.show_tools_panel,
+            show_history_panel: settings.show_history_panel,
+            show_layers_panel: settings.show_layers_panel,
+            show_colors_panel: settings.show_colors_panel,
             undo_memory_mb: settings.undo_memory_mb,
             checker_texture: checkerboard_texture(ctx),
             layer_thumbnails: crate::thumbs::ThumbnailCache::default(),
@@ -1723,6 +1763,10 @@ impl EditorApp {
             show_grid: self.show_grid,
             grid_size: self.grid_size,
             show_rulers: self.show_rulers,
+            show_tools_panel: self.show_tools_panel,
+            show_history_panel: self.show_history_panel,
+            show_layers_panel: self.show_layers_panel,
+            show_colors_panel: self.show_colors_panel,
             undo_memory_mb: self.undo_memory_mb,
             brush_radius: self.brush.radius,
             brush_hardness: self.brush.hardness,
@@ -1776,6 +1820,41 @@ impl EditorApp {
         );
         self.zoom = zoom;
         self.offset = egui::vec2(offset.0, offset.1);
+    }
+
+    /// Sichtbarkeit eines Panels.
+    pub(crate) fn panel_visible(&self, panel: PanelKind) -> bool {
+        match panel {
+            PanelKind::Tools => self.show_tools_panel,
+            PanelKind::History => self.show_history_panel,
+            PanelKind::Layers => self.show_layers_panel,
+            PanelKind::Colors => self.show_colors_panel,
+        }
+    }
+
+    fn set_panel_visible(&mut self, panel: PanelKind, visible: bool) {
+        match panel {
+            PanelKind::Tools => self.show_tools_panel = visible,
+            PanelKind::History => self.show_history_panel = visible,
+            PanelKind::Layers => self.show_layers_panel = visible,
+            PanelKind::Colors => self.show_colors_panel = visible,
+        }
+        self.status = format!(
+            "{}: {}",
+            panel.label(),
+            if visible { "sichtbar" } else { "ausgeblendet" }
+        );
+    }
+
+    /// F5–F8: Panel ein-/ausblenden.
+    pub(crate) fn toggle_panel(&mut self, panel: PanelKind) {
+        let visible = !self.panel_visible(panel);
+        self.set_panel_visible(panel, visible);
+    }
+
+    /// Ctrl+Shift+F5–F8: Panel sicher einblenden (Reset).
+    pub(crate) fn show_panel(&mut self, panel: PanelKind) {
+        self.set_panel_visible(panel, true);
     }
 
     /// Passt das Dokument beim nächsten Frame ins Canvas ein (Ctrl+B).
@@ -2295,6 +2374,14 @@ impl EditorApp {
                 swap_colors: !cmd && !ctrl && !alt && key(egui::Key::X),
                 brush_smaller: !cmd && !ctrl && !alt && key(egui::Key::OpenBracket),
                 brush_larger: !cmd && !ctrl && !alt && key(egui::Key::CloseBracket),
+                tools_panel_toggle: !cmd && !ctrl && !alt && key(egui::Key::F5),
+                history_panel_toggle: !cmd && !ctrl && !alt && key(egui::Key::F6),
+                layers_panel_toggle: !cmd && !ctrl && !alt && key(egui::Key::F7),
+                colors_panel_toggle: !cmd && !ctrl && !alt && key(egui::Key::F8),
+                tools_panel_show: ctrl && shift && key(egui::Key::F5),
+                history_panel_show: ctrl && shift && key(egui::Key::F6),
+                layers_panel_show: ctrl && shift && key(egui::Key::F7),
+                colors_panel_show: ctrl && shift && key(egui::Key::F8),
                 tool_key,
                 tool_shift: shift,
             }
@@ -2480,6 +2567,30 @@ impl EditorApp {
         if shortcut.brush_larger {
             self.adjust_brush_radius(1.25);
         }
+        if shortcut.tools_panel_toggle {
+            self.toggle_panel(PanelKind::Tools);
+        }
+        if shortcut.history_panel_toggle {
+            self.toggle_panel(PanelKind::History);
+        }
+        if shortcut.layers_panel_toggle {
+            self.toggle_panel(PanelKind::Layers);
+        }
+        if shortcut.colors_panel_toggle {
+            self.toggle_panel(PanelKind::Colors);
+        }
+        if shortcut.tools_panel_show {
+            self.show_panel(PanelKind::Tools);
+        }
+        if shortcut.history_panel_show {
+            self.show_panel(PanelKind::History);
+        }
+        if shortcut.layers_panel_show {
+            self.show_panel(PanelKind::Layers);
+        }
+        if shortcut.colors_panel_show {
+            self.show_panel(PanelKind::Colors);
+        }
         if let Some(key) = shortcut.tool_key {
             self.select_tool_shortcut(key, shortcut.tool_shift);
         }
@@ -2538,13 +2649,8 @@ impl EditorApp {
 /// * Tabs, Drucken, Acquire/Scanner-Import.
 /// * F5–F8 (Panel-Toggles: es gibt keine andockbaren Panels).
 /// * Alt-Menüzugriff (Alt+Unterstrich-Buchstaben der Menüs).
-pub(crate) const UNSUPPORTED_HOTKEY_FEATURES: &[&str] = &[
-    "Tabs",
-    "Drucken",
-    "Acquire/Scanner",
-    "F5–F8 (Panel-Toggles)",
-    "Alt-Menüzugriff",
-];
+pub(crate) const UNSUPPORTED_HOTKEY_FEATURES: &[&str] =
+    &["Tabs", "Drucken", "Acquire/Scanner", "Alt-Menüzugriff"];
 
 /// Paint.NET-Menü-Shortcut-Tabelle (v1.51, korrigiertes Mapping).
 pub(crate) const PAINTNET_MENU_SHORTCUTS: &[(&str, &str)] = &[
@@ -2581,6 +2687,14 @@ pub(crate) const PAINTNET_MENU_SHORTCUTS: &[(&str, &str)] = &[
     ("F4", "Ebenen-Eigenschaften"),
     ("Alt+X", "Einstellungen"),
     ("Ctrl+,", "Aktive Ebene sichtbar/unsichtbar"),
+    ("F5", "Werkzeugleiste ein-/ausblenden"),
+    ("F6", "Verlauf ein-/ausblenden"),
+    ("F7", "Ebenen ein-/ausblenden"),
+    ("F8", "Farben ein-/ausblenden"),
+    ("Ctrl+Shift+F5", "Werkzeugleiste einblenden"),
+    ("Ctrl+Shift+F6", "Verlauf einblenden"),
+    ("Ctrl+Shift+F7", "Ebenen einblenden"),
+    ("Ctrl+Shift+F8", "Farben einblenden"),
     ("Ctrl+F", "Letzten Effekt wiederholen"),
     ("Ctrl+L", "Levels"),
     ("Ctrl+Shift+L", "Auto-Level"),
@@ -2657,6 +2771,14 @@ struct Shortcuts {
     swap_colors: bool,
     brush_smaller: bool,
     brush_larger: bool,
+    tools_panel_toggle: bool,
+    history_panel_toggle: bool,
+    layers_panel_toggle: bool,
+    colors_panel_toggle: bool,
+    tools_panel_show: bool,
+    history_panel_show: bool,
+    layers_panel_show: bool,
+    colors_panel_show: bool,
     tool_key: Option<char>,
     tool_shift: bool,
 }
@@ -3980,8 +4102,62 @@ mod tests {
         assert!(app.status.contains("Zoom auf Fenster"));
 
         // Unsupported-Liste exakt: Tabs, Druck, Acquire, F5–F8, Alt-Menüs.
-        assert_eq!(UNSUPPORTED_HOTKEY_FEATURES.len(), 5);
+        assert_eq!(UNSUPPORTED_HOTKEY_FEATURES.len(), 4);
         assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Tabs"));
-        assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"F5–F8 (Panel-Toggles)"));
+        assert!(!UNSUPPORTED_HOTKEY_FEATURES.contains(&"F5–F8 (Panel-Toggles)"));
+    }
+    #[test]
+    fn panel_toggles_defaults_reset_and_persistence() {
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        for panel in PanelKind::ALL {
+            assert!(app.panel_visible(panel), "Defaults: alle Panels sichtbar");
+        }
+
+        // F5–F8 toggeln (je false, dann wieder true).
+        for panel in PanelKind::ALL {
+            app.toggle_panel(panel);
+            assert!(
+                !app.panel_visible(panel),
+                "{panel:?} muss ausgeblendet sein"
+            );
+        }
+        assert!(!app.show_tools_panel);
+        assert!(!app.show_history_panel);
+        assert!(!app.show_layers_panel);
+        assert!(!app.show_colors_panel);
+        assert!(app.status.contains("ausgeblendet"));
+
+        // Ctrl+Shift+F5–F8 blendet sicher ein.
+        for panel in PanelKind::ALL {
+            app.show_panel(panel);
+            assert!(app.panel_visible(panel), "{panel:?} muss sichtbar sein");
+        }
+
+        // Persistenz: Flags landen in den Settings und überleben Roundtrip.
+        app.toggle_panel(PanelKind::History);
+        app.toggle_panel(PanelKind::Colors);
+        let settings = app.current_settings();
+        assert!(!settings.show_history_panel);
+        assert!(!settings.show_colors_panel);
+        assert!(settings.show_tools_panel);
+        assert!(settings.show_layers_panel);
+        let json = serde_json::to_vec(&settings).expect("json");
+        let loaded: crate::settings::PersistedSettings =
+            serde_json::from_slice(&json).expect("parse");
+        assert!(!loaded.show_history_panel);
+        assert!(!loaded.show_colors_panel);
+
+        // Tabelle enthält F5–F8-Toggles und Unsupported-Liste ohne F5–F8.
+        assert!(
+            PAINTNET_MENU_SHORTCUTS
+                .iter()
+                .any(|(keys, _)| *keys == "F5")
+        );
+        assert!(
+            PAINTNET_MENU_SHORTCUTS
+                .iter()
+                .any(|(keys, _)| *keys == "Ctrl+Shift+F8")
+        );
+        assert!(!UNSUPPORTED_HOTKEY_FEATURES.contains(&"F5–F8 (Panel-Toggles)"));
     }
 }

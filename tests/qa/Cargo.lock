@@ -1469,6 +1469,7 @@ dependencies = [
  "jflib-img-pdn",
  "libloading",
  "pollster",
+ "serde",
  "serde_json",
  "vpaint-color",
  "vpaint-core",
