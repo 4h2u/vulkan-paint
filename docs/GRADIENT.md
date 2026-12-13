@@ -34,3 +34,17 @@ paint_gradient(surface, selection, from, to, options)
 - QA: `tests/gradient_tool.rs` 14 Tests (unabhängige Linear-/Radial-Referenz,
   Extremkoordinaten-Regression)
 - Gesamt: 401 Workspace + 296 QA, 27 Headless-Vulkan-Tests
+
+## 7 Gradiententypen (v1.59)
+
+`GradientKind::COUNT = 7`:
+
+- **Linear** — Projektion entlang from→to
+- **Linear Reflected** — `|Projektion|` (symmetrisch um from)
+- **Diamond** — `(|dx|+|dy|)/|v|`
+- **Radial** — `|d|/|v|`
+- **Conical** — Winkel um from relativ zu from→to
+- **Spiral Clockwise / Anticlockwise** — Conical ± Radial, mod 1
+
+Alle: t clamp 0..1, straight-Alpha-Lerp, Selection-Coverage, `from==to` =
+Startfarbe. UI-ComboBox mit deutschen Labels; Settings-Roundtrip.

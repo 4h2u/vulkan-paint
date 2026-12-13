@@ -773,7 +773,12 @@ pub(crate) fn can_transform_layer(layers: &[Layer], path: &[usize]) -> bool {
 pub(crate) fn gradient_kind_label(kind: GradientKind) -> &'static str {
     match kind {
         GradientKind::Linear => "Linear",
+        GradientKind::LinearReflected => "Linear gespiegelt",
+        GradientKind::Diamond => "Raute",
         GradientKind::Radial => "Radial",
+        GradientKind::Conical => "Kegel",
+        GradientKind::SpiralClockwise => "Spirale im Uhrzeigersinn",
+        GradientKind::SpiralAnticlockwise => "Spirale gegen den Uhrzeigersinn",
     }
 }
 

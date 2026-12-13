@@ -1055,3 +1055,21 @@ Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
 - Helfer `screenshot_command(tool, path) -> (program,args)` rein/testbar;
   Pfade als getrennte Argumente, keine Shell, Temp-Datei wird aufgeräumt.
 - Tests: Command-Resolver, RGBA→Surface, Fehlerpfade, Menü-/Tab-Anbindung.
+
+## 7 Gradiententypen (v1.59)
+
+`GradientKind` erweitert (COUNT=7, Serde snake_case, Reihenfolge stabil):
+`Linear`, `LinearReflected`, `Diamond`, `Radial`, `Conical`,
+`SpiralClockwise`, `SpiralAnticlockwise`.
+
+- `v=(to−from)`, `len=|v|`, `d=(p−from)`.
+- Linear: `dot(d,v)/len²`
+- LinearReflected: `|dot(d,v)|/len²`
+- Diamond: `(|dx|+|dy|)/len`
+- Radial: `|d|/len`
+- Conical: `(atan2(dy,dx) − atan2(vy,vx)).rem_euclid(2π)/2π`
+- Spiral CW/CCW: `(conical ± radial).rem_euclid(1)` (CW +, CCW −)
+- jeweils clamp 0..1, Farb-Lerp/Selection/Alpha wie bisher; `from==to` = Startfarbe.
+- UI-Gradienten-Panel: alle 7 Typen im ComboBox, Labels deutsch/englisch.
+- Tests: t-Werte an Referenzpunkten, Rotation/Symmetrie, Serde-Altlasten,
+  from==to, Selection, alle 7.

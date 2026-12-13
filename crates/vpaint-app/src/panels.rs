@@ -1532,10 +1532,17 @@ impl super::app::EditorApp {
 
     fn gradient_section(&mut self, ui: &mut egui::Ui) {
         ui.heading("Farbverlauf (G)");
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut self.gradient_kind, GradientKind::Linear, "Linear");
-            ui.radio_value(&mut self.gradient_kind, GradientKind::Radial, "Radial");
-        });
+        egui::ComboBox::from_id_salt("vpaint_gradient_kind")
+            .selected_text(crate::app::gradient_kind_label(self.gradient_kind))
+            .show_ui(ui, |ui| {
+                for kind in GradientKind::ALL {
+                    ui.selectable_value(
+                        &mut self.gradient_kind,
+                        kind,
+                        crate::app::gradient_kind_label(kind),
+                    );
+                }
+            });
         ui.label("Startfarbe = aktuelle Primärfarbe, Endfarbe = zweite Farbe.");
         ui.horizontal(|ui| {
             ui.label("Zweite Farbe:");

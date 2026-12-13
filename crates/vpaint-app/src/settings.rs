@@ -579,4 +579,27 @@ mod tests {
         );
         assert_eq!(settings_path_from(None, None), None);
     }
+    #[test]
+    fn all_gradient_kinds_roundtrip_through_settings() {
+        let dir = temp_dir("gradients");
+        let path = dir.join("settings.json");
+        for kind in GradientKind::ALL {
+            let settings = PersistedSettings {
+                gradient_kind: kind,
+                ..PersistedSettings::default()
+            };
+            save_to(&path, &settings).expect("save");
+            let loaded = load_from(&path);
+            assert_eq!(loaded.gradient_kind, kind, "Roundtrip für {kind:?}");
+        }
+        // Alte Dateien mit Linear/Radial bleiben lesbar (Default-Serde).
+        let legacy = PersistedSettings {
+            gradient_kind: GradientKind::Radial,
+            ..PersistedSettings::default()
+        };
+        let json = serde_json::to_vec(&legacy).expect("json");
+        let parsed: PersistedSettings = serde_json::from_slice(&json).expect("parse");
+        assert_eq!(parsed.gradient_kind, GradientKind::Radial);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

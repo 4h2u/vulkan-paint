@@ -1,8 +1,18 @@
-//! Gradient tool: linear and radial color gradients painted with straight-alpha
-//! source-over blending.
+//! Gradient tool: seven gradient shapes painted with straight-alpha source-over
+//! blending.
 //!
-//! * Linear: `t = clamp(dot(p - from, to - from) / |to - from|^2, 0, 1)`.
-//! * Radial: `t = clamp(|p - from| / |to - from|, 0, 1)`.
+//! With `v = to - from`, `len = |v|`, `d = p - from` (pixel centers) and
+//! `conical = (atan2(dy, dx) - atan2(vy, vx)).rem_euclid(2*pi) / (2*pi)`,
+//! `radial = |d| / len`:
+//!
+//! * Linear: `t = clamp(dot(d, v) / len^2, 0, 1)`.
+//! * LinearReflected: `t = clamp(|dot(d, v)| / len^2, 0, 1)`.
+//! * Diamond: `t = clamp((|dx| + |dy|) / len, 0, 1)`.
+//! * Radial: `t = clamp(|d| / len, 0, 1)`.
+//! * Conical: `t = clamp(conical, 0, 1)`.
+//! * SpiralClockwise: `t = clamp((conical + radial).rem_euclid(1), 0, 1)`.
+//! * SpiralAnticlockwise: `t = clamp((conical - radial).rem_euclid(1), 0, 1)`.
+//!
 //! * Colors are interpolated per channel in straight RGBA space
 //!   ([`Rgba8::lerp`]); `from == to` fills the surface with `start`.
 //! * The optional selection coverage multiplies the source alpha, so partially
@@ -23,19 +33,42 @@ pub enum GradientKind {
     /// Projection along the `from -> to` axis.
     #[default]
     Linear,
+    /// Absolute projection along the `from -> to` axis (mirrored at the middle).
+    LinearReflected,
+    /// Manhattan distance from `from` in axes of the gradient direction.
+    Diamond,
     /// Distance from `from`, normalized by `|to - from|`.
     Radial,
+    /// Angle around `from`, rotated by the gradient direction.
+    Conical,
+    /// Conical angle plus radial distance (clockwise spiral).
+    SpiralClockwise,
+    /// Conical angle minus radial distance (anticlockwise spiral).
+    SpiralAnticlockwise,
 }
 
 impl GradientKind {
-    pub const ALL: [Self; 2] = [Self::Linear, Self::Radial];
+    pub const ALL: [Self; 7] = [
+        Self::Linear,
+        Self::LinearReflected,
+        Self::Diamond,
+        Self::Radial,
+        Self::Conical,
+        Self::SpiralClockwise,
+        Self::SpiralAnticlockwise,
+    ];
 
     pub const COUNT: usize = Self::ALL.len();
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Linear => "Linear",
+            Self::LinearReflected => "Linear Reflected",
+            Self::Diamond => "Diamond",
             Self::Radial => "Radial",
+            Self::Conical => "Conical",
+            Self::SpiralClockwise => "Spiral Clockwise",
+            Self::SpiralAnticlockwise => "Spiral Anticlockwise",
         }
     }
 }
@@ -68,6 +101,34 @@ impl GradientOptions {
     pub const fn new(kind: GradientKind, start: Rgba8, end: Rgba8) -> Self {
         Self { kind, start, end }
     }
+}
+
+/// Gradient parameter `t` for one pixel, following the contract formulas.
+///
+/// `len_sq = vx^2 + vy^2` (already checked `> f32::EPSILON`), `len = sqrt(len_sq)`.
+fn gradient_t(
+    kind: GradientKind,
+    dx: f32,
+    dy: f32,
+    vx: f32,
+    vy: f32,
+    len: f32,
+    len_sq: f32,
+) -> f32 {
+    let dot = dx * vx + dy * vy;
+    let radial = (dx * dx + dy * dy).sqrt() / len;
+    let conical =
+        (dy.atan2(dx) - vy.atan2(vx)).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+    let raw = match kind {
+        GradientKind::Linear => dot / len_sq,
+        GradientKind::LinearReflected => dot.abs() / len_sq,
+        GradientKind::Diamond => (dx.abs() + dy.abs()) / len,
+        GradientKind::Radial => radial,
+        GradientKind::Conical => conical,
+        GradientKind::SpiralClockwise => (conical + radial).rem_euclid(1.0),
+        GradientKind::SpiralAnticlockwise => (conical - radial).rem_euclid(1.0),
+    };
+    raw.clamp(0.0, 1.0)
 }
 
 /// Paint a gradient from `from` to `to` with `options`.
@@ -103,11 +164,15 @@ pub fn paint_gradient(
                 // `from == to`: fill with the start color.
                 0.0
             } else {
-                let raw = match options.kind {
-                    GradientKind::Linear => (dx * vector_x + dy * vector_y) / length_sq,
-                    GradientKind::Radial => (dx * dx + dy * dy).sqrt() / length_sq.sqrt(),
-                };
-                raw.clamp(0.0, 1.0)
+                gradient_t(
+                    options.kind,
+                    dx,
+                    dy,
+                    vector_x,
+                    vector_y,
+                    length_sq.sqrt(),
+                    length_sq,
+                )
             };
             let color = options.start.lerp(options.end, t);
             let coverage = selection.map_or(1.0, |mask| {
@@ -142,10 +207,52 @@ mod tests {
     #[test]
     fn gradient_metadata_and_serde() {
         assert_eq!(GradientKind::ALL.len(), GradientKind::COUNT);
-        assert_eq!(GradientKind::COUNT, 2);
+        assert_eq!(GradientKind::COUNT, 7);
         assert_eq!(GradientKind::default(), GradientKind::Linear);
-        assert_eq!(GradientKind::Linear.label(), "Linear");
+        // Stable order and labels.
+        assert_eq!(
+            GradientKind::ALL,
+            [
+                GradientKind::Linear,
+                GradientKind::LinearReflected,
+                GradientKind::Diamond,
+                GradientKind::Radial,
+                GradientKind::Conical,
+                GradientKind::SpiralClockwise,
+                GradientKind::SpiralAnticlockwise
+            ]
+        );
+        let labels: Vec<&str> = GradientKind::ALL.iter().map(|kind| kind.label()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Linear",
+                "Linear Reflected",
+                "Diamond",
+                "Radial",
+                "Conical",
+                "Spiral Clockwise",
+                "Spiral Anticlockwise"
+            ]
+        );
         assert_eq!(format!("{}", GradientKind::Radial), "Radial");
+        // Serde names are stable and the old `linear`/`radial` values still parse.
+        let expected_serde = [
+            ("linear", GradientKind::Linear),
+            ("linear_reflected", GradientKind::LinearReflected),
+            ("diamond", GradientKind::Diamond),
+            ("radial", GradientKind::Radial),
+            ("conical", GradientKind::Conical),
+            ("spiral_clockwise", GradientKind::SpiralClockwise),
+            ("spiral_anticlockwise", GradientKind::SpiralAnticlockwise),
+        ];
+        for (name, kind) in expected_serde {
+            assert_eq!(serde_json::to_string(&kind).unwrap(), format!("\"{name}\""));
+            assert_eq!(
+                serde_json::from_str::<GradientKind>(&format!("\"{name}\"")).unwrap(),
+                kind
+            );
+        }
         for kind in GradientKind::ALL {
             let json = serde_json::to_string(&kind).unwrap();
             assert_eq!(serde_json::from_str::<GradientKind>(&json).unwrap(), kind);
@@ -418,6 +525,222 @@ mod tests {
                 gradient(Rgba8::BLACK, Rgba8::WHITE, kind),
             );
             assert!(surface.pixels().iter().any(|pixel| pixel.a > 0));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Seven gradient kinds
+    // -----------------------------------------------------------------------
+
+    /// `gradient_t` with `v = (4, 0)`, so `len = 4`, `len_sq = 16`.
+    fn t_horizontal(kind: GradientKind, dx: f32, dy: f32) -> f32 {
+        gradient_t(kind, dx, dy, 4.0, 0.0, 4.0, 16.0)
+    }
+
+    #[test]
+    fn gradient_t_formulas_at_reference_points() {
+        let approx = |actual: f32, expected: f32| {
+            assert!((actual - expected).abs() < 1e-6, "t {actual} != {expected}");
+        };
+        // Linear: projection, clamped.
+        approx(t_horizontal(GradientKind::Linear, 2.0, 0.0), 0.5);
+        approx(t_horizontal(GradientKind::Linear, 0.0, 3.0), 0.0);
+        approx(t_horizontal(GradientKind::Linear, -1.0, 0.0), 0.0);
+        approx(t_horizontal(GradientKind::Linear, 6.0, 0.0), 1.0);
+        // LinearReflected: |projection|.
+        approx(t_horizontal(GradientKind::LinearReflected, -2.0, 0.0), 0.5);
+        approx(t_horizontal(GradientKind::LinearReflected, 2.0, 0.0), 0.5);
+        approx(t_horizontal(GradientKind::LinearReflected, 6.0, 0.0), 1.0);
+        // Diamond: (|dx| + |dy|) / len.
+        approx(t_horizontal(GradientKind::Diamond, 1.0, 1.0), 0.5);
+        approx(t_horizontal(GradientKind::Diamond, -1.0, 1.0), 0.5);
+        approx(t_horizontal(GradientKind::Diamond, 2.0, 2.0), 1.0);
+        // Radial: |d| / len, clamped.
+        approx(t_horizontal(GradientKind::Radial, 2.0, 0.0), 0.5);
+        approx(t_horizontal(GradientKind::Radial, 0.0, -2.0), 0.5);
+        approx(t_horizontal(GradientKind::Radial, 3.0, 4.0), 1.0);
+        // Conical: angle difference / 2pi (v points along +x = angle 0).
+        approx(t_horizontal(GradientKind::Conical, 0.0, 1.0), 0.25);
+        approx(t_horizontal(GradientKind::Conical, -1.0, 0.0), 0.5);
+        approx(t_horizontal(GradientKind::Conical, 0.0, -1.0), 0.75);
+        approx(t_horizontal(GradientKind::Conical, 1.0, 0.0), 0.0);
+        // Spirals: (conical +/- radial) rem_euclid 1.
+        approx(t_horizontal(GradientKind::SpiralClockwise, 0.0, 2.0), 0.75);
+        approx(t_horizontal(GradientKind::SpiralClockwise, 2.0, 0.0), 0.5);
+        approx(t_horizontal(GradientKind::SpiralClockwise, -2.0, 0.0), 0.0);
+        approx(
+            t_horizontal(GradientKind::SpiralAnticlockwise, 0.0, 2.0),
+            0.75,
+        );
+        approx(
+            t_horizontal(GradientKind::SpiralAnticlockwise, 2.0, 0.0),
+            0.5,
+        );
+        approx(
+            t_horizontal(GradientKind::SpiralAnticlockwise, -2.0, 0.0),
+            0.0,
+        );
+        // Angled point: conical 0.125, radial sqrt(8)/4.
+        let radial = 8.0f32.sqrt() / 4.0;
+        approx(
+            t_horizontal(GradientKind::SpiralClockwise, 2.0, 2.0),
+            (0.125 + radial).rem_euclid(1.0),
+        );
+        approx(
+            t_horizontal(GradientKind::SpiralAnticlockwise, 2.0, 2.0),
+            (0.125 - radial).rem_euclid(1.0),
+        );
+        // All kinds clamp their output into 0..=1 for extreme offsets.
+        for kind in GradientKind::ALL {
+            for (dx, dy) in [(0.0, 0.0), (-1e6, 3.0), (1e6, -1e6)] {
+                let t = t_horizontal(kind, dx, dy);
+                assert!((0.0..=1.0).contains(&t), "{kind:?} t {t} at ({dx},{dy})");
+            }
+        }
+    }
+
+    #[test]
+    fn gradient_t_symmetry_rotation_and_spiral_relation() {
+        let approx = |actual: f32, expected: f32| {
+            assert!((actual - expected).abs() < 1e-5, "t {actual} != {expected}");
+        };
+        // Reflected linear is symmetric around the midpoint.
+        for (dx, dy) in [(0.0f32, 0.0f32), (1.5, 2.0), (-3.0, 0.5), (2.0, -4.0)] {
+            approx(
+                t_horizontal(GradientKind::LinearReflected, dx, dy),
+                t_horizontal(GradientKind::LinearReflected, -dx, -dy),
+            );
+        }
+        // Rotating the gradient direction by 90 degrees shifts the conical
+        // parameter by -0.25 (atan2(0,4) = pi/2).
+        let rotated =
+            |kind: GradientKind, dx: f32, dy: f32| gradient_t(kind, dx, dy, 0.0, 4.0, 4.0, 16.0);
+        for (dx, dy) in [(1.0f32, 0.0f32), (0.0, 1.0), (-1.0, 1.0)] {
+            approx(
+                t_horizontal(GradientKind::Conical, dx, dy),
+                (rotated(GradientKind::Conical, dx, dy) + 0.25).rem_euclid(1.0),
+            );
+        }
+        // CW + CCW = 2 * conical (mod 1).
+        for (dx, dy) in [(1.0f32, 2.0f32), (3.0, -1.0), (-2.0, -2.0)] {
+            let cw = t_horizontal(GradientKind::SpiralClockwise, dx, dy);
+            let ccw = t_horizontal(GradientKind::SpiralAnticlockwise, dx, dy);
+            let conical = t_horizontal(GradientKind::Conical, dx, dy);
+            approx((cw + ccw).rem_euclid(1.0), (2.0 * conical).rem_euclid(1.0));
+            assert!((cw - ccw).abs() > 1e-6, "spirals differ at ({dx},{dy})");
+        }
+    }
+
+    #[test]
+    fn every_gradient_kind_paints_and_starts_at_the_start_color() {
+        let from = Point::new(4, 4);
+        let to = Point::new(8, 4);
+        let mut distinct = std::collections::HashSet::new();
+        for kind in GradientKind::ALL {
+            let mut surface = Surface::transparent(9, 9);
+            paint_gradient(
+                &mut surface,
+                None,
+                from,
+                to,
+                gradient(Rgba8::BLACK, Rgba8::WHITE, kind),
+            );
+            // The `from` pixel has t=0 for every kind -> start color.
+            assert_eq!(
+                surface.get(from).unwrap(),
+                Rgba8::BLACK,
+                "{kind:?} starts at the start color"
+            );
+            // Opaque endpoints -> alpha 255 everywhere painted.
+            assert!(
+                surface.pixels().iter().filter(|p| p.a > 0).count() > 4,
+                "{kind:?} paints"
+            );
+            assert!(surface.pixels().iter().all(|p| p.a == 0 || p.a == 255));
+            distinct.insert(surface.pixels().iter().map(|p| p.r).collect::<Vec<u8>>());
+        }
+        // The kinds produce genuinely different gradients.
+        assert_eq!(distinct.len(), GradientKind::COUNT);
+        // LinearReflected depends on |dot|, so it is symmetric around `from`.
+        let mut reflected = Surface::transparent(9, 9);
+        paint_gradient(
+            &mut reflected,
+            None,
+            from,
+            to,
+            gradient(Rgba8::BLACK, Rgba8::WHITE, GradientKind::LinearReflected),
+        );
+        for offset in 1..=3 {
+            assert_eq!(
+                reflected.get(Point::new(4 - offset, 4)),
+                reflected.get(Point::new(4 + offset, 4)),
+                "reflected symmetry offset {offset}"
+            );
+        }
+        // Rotating the direction rotates the conical gradient.
+        let mut rotated = Surface::transparent(9, 9);
+        paint_gradient(
+            &mut rotated,
+            None,
+            Point::new(4, 4),
+            Point::new(4, 8),
+            gradient(Rgba8::BLACK, Rgba8::WHITE, GradientKind::Conical),
+        );
+        let mut original = Surface::transparent(9, 9);
+        paint_gradient(
+            &mut original,
+            None,
+            from,
+            to,
+            gradient(Rgba8::BLACK, Rgba8::WHITE, GradientKind::Conical),
+        );
+        assert_ne!(rotated, original);
+    }
+
+    #[test]
+    fn gradient_from_equals_to_fills_with_the_start_color() {
+        for kind in GradientKind::ALL {
+            let mut surface = Surface::transparent(4, 3);
+            paint_gradient(
+                &mut surface,
+                None,
+                Point::new(2, 1),
+                Point::new(2, 1),
+                gradient(Rgba8::opaque(10, 20, 30), Rgba8::opaque(200, 100, 50), kind),
+            );
+            for pixel in surface.pixels() {
+                assert_eq!(*pixel, Rgba8::opaque(10, 20, 30), "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn gradient_selection_scales_alpha_and_zero_sizes_are_safe() {
+        let mut surface = Surface::transparent(5, 1);
+        let mut selection = Selection::empty(5, 1);
+        assert!(selection.set_coverage(Point::new(1, 0), 128));
+        assert!(selection.set_coverage(Point::new(2, 0), 255));
+        paint_gradient(
+            &mut surface,
+            Some(&selection),
+            Point::new(0, 0),
+            Point::new(4, 0),
+            gradient(Rgba8::WHITE, Rgba8::WHITE, GradientKind::Linear),
+        );
+        assert_eq!(alpha_at(&surface, 0, 0), 0, "unselected pixel untouched");
+        assert_eq!(alpha_at(&surface, 1, 0), 128, "128 coverage scales alpha");
+        assert_eq!(alpha_at(&surface, 2, 0), 255);
+        // Zero-sized surfaces never panic for any kind.
+        for kind in GradientKind::ALL {
+            let mut empty = Surface::transparent(0, 0);
+            paint_gradient(
+                &mut empty,
+                None,
+                Point::new(0, 0),
+                Point::new(1, 1),
+                gradient(Rgba8::BLACK, Rgba8::WHITE, kind),
+            );
+            assert!(empty.pixels().is_empty());
         }
     }
 }

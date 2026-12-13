@@ -891,7 +891,17 @@ mod api_contract {
             paint_pencil_line;
         let _: fn(f32) -> f32 = sanitize_stroke_width;
         let _: fn(&mut Surface, Option<&Selection>, Point, Point, GradientOptions) = paint_gradient;
-        let _gradient_kinds = [GradientKind::Linear, GradientKind::Radial];
+        let _gradient_kinds = [
+            GradientKind::Linear,
+            GradientKind::LinearReflected,
+            GradientKind::Diamond,
+            GradientKind::Radial,
+            GradientKind::Conical,
+            GradientKind::SpiralClockwise,
+            GradientKind::SpiralAnticlockwise,
+        ];
+        assert_eq!(GradientKind::COUNT, 7);
+        assert_eq!(GradientKind::ALL.len(), 7);
         let _gradient_options =
             GradientOptions::new(GradientKind::Radial, Rgba8::BLACK, Rgba8::WHITE);
         assert_eq!(GradientKind::ALL.len(), GradientKind::COUNT);
