@@ -1155,6 +1155,47 @@ impl EditorApp {
         }
     }
 
+    /// Wendet alle Eigenschaften (Name, Sichtbarkeit, Deckkraft, Blend-Modus)
+    /// auf einen Baumknoten an – als ein History-Schritt, wenn sich etwas ändert.
+    pub(crate) fn apply_layer_properties(
+        &mut self,
+        path: &[usize],
+        name: &str,
+        visible: bool,
+        opacity: f32,
+        blend: BlendMode,
+    ) {
+        let Some(name) = crate::app::sanitize_layer_name(name) else {
+            self.status = "Eigenschaften: Der Name darf nicht leer sein.".to_owned();
+            return;
+        };
+        let opacity = if opacity.is_nan() {
+            1.0
+        } else {
+            opacity.clamp(0.0, 1.0)
+        };
+        let Some(layer) = crate::app::layer_at_path(&self.doc, path) else {
+            self.status = "Eigenschaften: Ebene nicht gefunden.".to_owned();
+            return;
+        };
+        let unchanged = layer.name == name
+            && layer.visible == visible
+            && (layer.opacity - opacity).abs() < 1e-6
+            && layer.blend_mode == blend;
+        if unchanged {
+            self.status = "Eigenschaften: keine Änderung.".to_owned();
+            return;
+        }
+        self.record_before_labeled("Ebene: Eigenschaften");
+        if let Some(layer) = crate::app::layer_at_path_mut(&mut self.doc, path) {
+            layer.name = name.clone();
+            layer.visible = visible;
+            layer.set_opacity(opacity);
+            layer.set_blend_mode(blend);
+        }
+        self.status = format!("Eigenschaften von „{name}“ übernommen");
+    }
+
     // ------------------------------------------------------ Bildoperationen
 
     /// Aktive Ebene mit der darunterliegenden zusammenführen (Merge Down).
@@ -2276,5 +2317,32 @@ mod tests {
         app.resize_image_to_with_dpi(8, 8, ResampleFilter::Nearest, 96.0, 96.0);
         assert_eq!(app.history.undo_len(), 0);
         assert_eq!(app.doc.dpi(), (96.0, 96.0));
+    }
+    #[test]
+    fn layer_properties_apply_in_one_history_step_and_undo() {
+        let doc = Document::new(8, 8);
+        let top = doc.layers().len() - 1;
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.apply_layer_properties(&[top], "  Neuer Name  ", false, 0.5, BlendMode::Multiply);
+        let layer = &app.doc.layers()[top];
+        assert_eq!(layer.name, "Neuer Name");
+        assert!(!layer.visible);
+        assert!((layer.opacity - 0.5).abs() < 1e-6);
+        assert_eq!(layer.blend_mode, BlendMode::Multiply);
+        assert_eq!(app.history.undo_len(), 1);
+
+        app.undo();
+        let layer = &app.doc.layers()[top];
+        assert!(layer.visible);
+        assert_eq!(layer.blend_mode, BlendMode::Normal);
+
+        // Unveränderte Werte -> kein weiterer History-Eintrag.
+        app.apply_layer_properties(&[top], "Background", true, 1.0, BlendMode::Normal);
+        assert_eq!(app.history.undo_len(), 0);
+
+        // Leerer Name ändert nichts.
+        app.apply_layer_properties(&[top], "   ", true, 1.0, BlendMode::Normal);
+        assert_eq!(app.history.undo_len(), 0);
+        assert!(app.layer_properties.path.is_empty());
     }
 }

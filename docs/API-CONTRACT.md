@@ -585,3 +585,14 @@ pub fn srgb_profile_bytes() -> Option<Vec<u8>>; // lcms2-generiert, für Tests/E
 - Routing in `load_image` per Endung `.pdn`; Export bleibt `.vpaint`.
 - Tests: synthetische PDN (1 Chunk/mehrere Chunks, BGRA→RGBA, Alpha),
   Multi-Layer-Ablehnung, kaputte Magic/XML/GZip/Länge.
+
+## Layer Properties / Image Info (UI-only, v1.27)
+
+- **Ebene → Eigenschaften…**: Dialog für aktive Ebene/Gruppe: Name (nicht leer,
+  max. 128 Zeichen), Sichtbarkeit, Deckkraft 0–1, Blend-Modus (14). Anwenden als
+  ein History-Schritt „Ebene: Eigenschaften“; Abbrechen/Esc ohne Änderung.
+- **Bild → Informationen…**: read-only Dialog mit Breite×Höhe, DPI, Anzahl
+  Top-Level-/Gesamt-Ebenen, aktivem Pfad, Auswahlstatus, GPU-Backend und
+  Vulkan/CPU-Fallback.
+- Doppelklick auf Ebenenname öffnet die Eigenschaften.
+- Tests: Namens-Sanitizing/Default, Parameter, History/Undo, Info-Format.

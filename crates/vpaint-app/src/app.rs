@@ -8,6 +8,7 @@ use eframe::egui;
 use vpaint_core::{
     CanvasAnchor, Document, DocumentSnapshot, EffectSpec, GradientKind, History, Layer, LayerId,
     Point, Rect, Rgba8, SelectionCombineMode, ShapeStyle, Surface, Tool,
+    blend::BlendMode,
     brush::{BrushKind, BrushSettings},
     surface::ResampleFilter,
 };
@@ -256,6 +257,94 @@ impl ResizeDialogState {
     }
 }
 
+/// Zustand des Dialogs „Ebenen-Eigenschaften“.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LayerPropertiesState {
+    pub(crate) path: Vec<usize>,
+    pub(crate) name: String,
+    pub(crate) visible: bool,
+    pub(crate) opacity: f32,
+    pub(crate) blend: BlendMode,
+}
+
+impl Default for LayerPropertiesState {
+    fn default() -> Self {
+        Self {
+            path: Vec::new(),
+            name: String::new(),
+            visible: true,
+            opacity: 1.0,
+            blend: BlendMode::Normal,
+        }
+    }
+}
+
+impl LayerPropertiesState {
+    pub(crate) fn from_layer(path: &[usize], layer: &Layer) -> Self {
+        Self {
+            path: path.to_vec(),
+            name: layer.name.clone(),
+            visible: layer.visible,
+            opacity: layer.opacity,
+            blend: layer.blend_mode,
+        }
+    }
+
+    /// Getrimmter, auf 128 Zeichen begrenzter Name; `None`, wenn er leer wäre.
+    pub(crate) fn sanitized_name(&self) -> Option<String> {
+        sanitize_layer_name(&self.name)
+    }
+}
+
+/// Ebenen-Name: trimmen, auf 128 Zeichen begrenzen; leer -> `None`.
+pub(crate) fn sanitize_layer_name(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.chars().take(128).collect())
+}
+
+/// Menschenlesbarer aktiver Pfad, z. B. `Ebene 2` oder `Gruppe 2 / Kind 1`.
+pub(crate) fn format_active_path(path: &[usize]) -> String {
+    match path {
+        [] => "(keine)".to_owned(),
+        [top] => format!("Ebene {}", top + 1),
+        [top, child] => format!("Ebene {} / Kind {}", top + 1, child + 1),
+        _ => "(ungültig)".to_owned(),
+    }
+}
+
+/// Zeilen des read-only Dialogs „Bild → Informationen…“.
+pub(crate) fn image_info_rows(doc: &Document, gpu_backend: &str) -> Vec<(&'static str, String)> {
+    let selection = match doc.selection() {
+        None => "keine Auswahl".to_owned(),
+        Some(selection) => match selection.bounds() {
+            Some(bounds) => format!(
+                "{}×{} bei ({}, {})",
+                bounds.width, bounds.height, bounds.x, bounds.y
+            ),
+            None => "leere Auswahl".to_owned(),
+        },
+    };
+    let (dpi_x, dpi_y) = doc.dpi();
+    vec![
+        ("Maße", format!("{}×{} px", doc.width(), doc.height())),
+        ("Auflösung", format_dpi(dpi_x, dpi_y)),
+        (
+            "Ebenen",
+            format!(
+                "{} Top-Level, {} gesamt",
+                doc.layers().len(),
+                doc.total_layer_count()
+            ),
+        ),
+        ("Aktiver Pfad", format_active_path(doc.active_path())),
+        ("Auswahl", selection),
+        ("GPU-Backend", gpu_backend.to_owned()),
+    ]
+}
+
 // ------------------------------------------------------------ Ebenen-Baum
 
 /// Eine Zeile des Ebenen-Panels (Top-Level oben zuerst, Kinder eingerückt).
@@ -317,7 +406,6 @@ pub(crate) fn layer_tree_rows(
 }
 
 /// Löst einen Pfad (`[top]` oder `[top, child]`) unveränderlich auf.
-#[cfg(test)]
 pub(crate) fn layer_at_path<'a>(doc: &'a Document, path: &[usize]) -> Option<&'a Layer> {
     match path {
         [top] => doc.layers().get(*top),
@@ -938,6 +1026,10 @@ pub(crate) struct EditorApp {
     pub(crate) clone_source_anchor: Option<Point>,
     /// Laufender Kopierstempel-Strich.
     pub(crate) clone_stroke: Option<CloneStroke>,
+    /// Dialog „Ebenen-Eigenschaften“ und „Bild-Informationen“.
+    pub(crate) show_layer_properties_dialog: bool,
+    pub(crate) layer_properties: LayerPropertiesState,
+    pub(crate) show_image_info_dialog: bool,
     pub(crate) drag: Option<DragState>,
     pub(crate) cursor_doc: Option<Point>,
 
@@ -1145,6 +1237,9 @@ impl EditorApp {
             stroke: None,
             clone_source_anchor: None,
             clone_stroke: None,
+            show_layer_properties_dialog: false,
+            layer_properties: LayerPropertiesState::default(),
+            show_image_info_dialog: false,
             drag: None,
             cursor_doc: None,
             status,
@@ -1356,6 +1451,27 @@ impl EditorApp {
         self.show_layer_transform_dialog = true;
     }
 
+    /// Öffnet „Eigenschaften…“ für die aktive Ebene/Gruppe.
+    pub(crate) fn open_layer_properties_dialog(&mut self) {
+        let path = self.active_path();
+        if let Some(layer) = layer_at_path(&self.doc, &path) {
+            self.layer_properties = LayerPropertiesState::from_layer(&path, layer);
+            self.show_layer_properties_dialog = true;
+        }
+    }
+
+    /// Öffnet „Eigenschaften…“ für eine konkrete Baumzeile (Doppelklick).
+    pub(crate) fn open_layer_properties_for_path(&mut self, path: &[usize]) {
+        if let Some(layer) = layer_at_path(&self.doc, path) {
+            self.layer_properties = LayerPropertiesState::from_layer(path, layer);
+            self.show_layer_properties_dialog = true;
+        }
+    }
+
+    pub(crate) fn open_image_info_dialog(&mut self) {
+        self.show_image_info_dialog = true;
+    }
+
     /// Erneuert die Ebenen-Thumbnails (nur bei Dokumentänderungen aufrufen).
     pub(crate) fn refresh_layer_thumbnails(&mut self, ctx: &egui::Context) {
         crate::thumbs::refresh_thumbnail_cache(ctx, &self.doc, &mut self.layer_thumbnails);
@@ -1449,7 +1565,9 @@ impl EditorApp {
             || self.show_layer_transform_dialog
             || self.show_text_dialog
             || self.pending_direct_effect.is_some()
-            || self.show_pdf_dialog;
+            || self.show_pdf_dialog
+            || self.show_layer_properties_dialog
+            || self.show_image_info_dialog;
         if any {
             self.show_brightness_contrast = false;
             self.show_blur_dialog = false;
@@ -1477,6 +1595,8 @@ impl EditorApp {
             self.pending_direct_effect = None;
             self.show_pdf_dialog = false;
             self.pdf_path = None;
+            self.show_layer_properties_dialog = false;
+            self.show_image_info_dialog = false;
         }
         any
     }
@@ -2393,5 +2513,64 @@ mod tests {
         // Neues-Dokument-Dialog startet mit 96×96 DPI.
         let app = EditorApp::test_new(Document::new(8, 8));
         assert_eq!((app.new_dpi_x, app.new_dpi_y), (96.0, 96.0));
+    }
+    #[test]
+    fn layer_name_sanitizing_and_info_rows() {
+        assert_eq!(
+            sanitize_layer_name("  Ebene 1  ").as_deref(),
+            Some("Ebene 1")
+        );
+        assert_eq!(sanitize_layer_name("   "), None);
+        assert_eq!(sanitize_layer_name(""), None);
+        let long = "x".repeat(300);
+        let sanitized = sanitize_layer_name(&long).expect("name");
+        assert_eq!(sanitized.chars().count(), 128);
+
+        assert_eq!(format_active_path(&[]), "(keine)");
+        assert_eq!(format_active_path(&[0]), "Ebene 1");
+        assert_eq!(format_active_path(&[2, 1]), "Ebene 3 / Kind 2");
+
+        let mut doc = Document::new_with_dpi(8, 6, 300.0, 150.0);
+        doc.add_layer("Oben");
+        doc.set_selection(Some(vpaint_core::selection::Selection::rectangle(
+            8,
+            6,
+            Rect::new(1, 2, 3, 4),
+        )));
+        let rows = image_info_rows(&doc, "Vulkan · Test");
+        let find = |label: &str| {
+            rows.iter()
+                .find(|(key, _)| *key == label)
+                .map(|(_, value)| value.as_str())
+                .unwrap_or("")
+        };
+        assert_eq!(find("Maße"), "8×6 px");
+        assert_eq!(find("Auflösung"), "300×150 DPI");
+        assert_eq!(find("Ebenen"), "2 Top-Level, 2 gesamt");
+        assert_eq!(find("Aktiver Pfad"), "Ebene 2");
+        assert_eq!(find("Auswahl"), "3×4 bei (1, 2)");
+        assert_eq!(find("GPU-Backend"), "Vulkan · Test");
+
+        // Ohne Auswahl.
+        doc.set_selection(None);
+        let rows = image_info_rows(&doc, "CPU");
+        assert_eq!(
+            rows.iter()
+                .find(|(key, _)| *key == "Auswahl")
+                .map(|(_, value)| value.as_str()),
+            Some("keine Auswahl")
+        );
+
+        // Dialogzustand: Defaults und Übernahme aus Layer.
+        let state = LayerPropertiesState::default();
+        assert!(state.path.is_empty());
+        assert!(state.visible);
+        assert_eq!(state.opacity, 1.0);
+        assert_eq!(state.blend, BlendMode::Normal);
+        let layer = &doc.layers()[0];
+        let state = LayerPropertiesState::from_layer(&[0], layer);
+        assert_eq!(state.name, layer.name);
+        assert_eq!(state.path, vec![0]);
+        assert!(state.sanitized_name().is_some());
     }
 }

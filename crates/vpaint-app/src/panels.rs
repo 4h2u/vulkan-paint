@@ -216,6 +216,10 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     ui.separator();
+                    if ui.button("Informationen…").clicked() {
+                        self.open_image_info_dialog();
+                        ui.close_menu();
+                    }
                     ui.label(format!(
                         "Dokument: {}×{}",
                         self.doc.width(),
@@ -294,6 +298,10 @@ impl super::app::EditorApp {
                         .clicked()
                     {
                         self.open_layer_transform_dialog();
+                        ui.close_menu();
+                    }
+                    if ui.button("Eigenschaften…").clicked() {
+                        self.open_layer_properties_dialog();
                         ui.close_menu();
                     }
                     ui.separator();
@@ -819,6 +827,10 @@ impl super::app::EditorApp {
                         );
                         if response.clicked() {
                             self.set_active_path(&row.path);
+                        }
+                        if response.double_clicked() {
+                            // Doppelklick auf den Ebenennamen öffnet die Eigenschaften.
+                            self.open_layer_properties_for_path(&row.path);
                         }
                     });
                 }
@@ -1353,6 +1365,12 @@ impl super::app::EditorApp {
         if self.show_layer_transform_dialog {
             self.layer_transform_dialog(ctx);
         }
+        if self.show_layer_properties_dialog {
+            self.layer_properties_dialog(ctx);
+        }
+        if self.show_image_info_dialog {
+            self.image_info_dialog(ctx);
+        }
         if self.show_text_dialog {
             self.text_dialog(ctx);
         }
@@ -1364,6 +1382,127 @@ impl super::app::EditorApp {
         }
         if self.show_shortcuts {
             self.shortcuts_window(ctx);
+        }
+    }
+
+    fn layer_properties_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Ebenen-Eigenschaften")
+            .id(egui::Id::new("vpaint_layer_properties_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(440.0);
+                ui.label(format!(
+                    "Pfad: {}",
+                    crate::app::format_active_path(&self.layer_properties.path)
+                ));
+                ui.horizontal(|ui| {
+                    ui.label("Name:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.layer_properties.name)
+                            .desired_width(260.0)
+                            .char_limit(128),
+                    );
+                    ui.label(format!(
+                        "{}/128",
+                        self.layer_properties.name.chars().count()
+                    ));
+                });
+                let valid_name = self.layer_properties.sanitized_name().is_some();
+                if !valid_name {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(230, 120, 90),
+                        "Name darf nicht leer sein.",
+                    );
+                }
+                ui.checkbox(&mut self.layer_properties.visible, "Sichtbar");
+                ui.add(
+                    egui::Slider::new(&mut self.layer_properties.opacity, 0.0..=1.0)
+                        .text("Deckkraft")
+                        .fixed_decimals(2),
+                );
+                ui.horizontal(|ui| {
+                    ui.label("Blend-Modus:");
+                    egui::ComboBox::from_id_salt("vpaint_layer_properties_blend")
+                        .selected_text(self.layer_properties.blend.label())
+                        .show_ui(ui, |ui| {
+                            for mode in BlendMode::ALL {
+                                ui.selectable_value(
+                                    &mut self.layer_properties.blend,
+                                    mode,
+                                    mode.label(),
+                                );
+                            }
+                        });
+                });
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(valid_name, egui::Button::new("Übernehmen"))
+                        .clicked()
+                    {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            let state = self.layer_properties.clone();
+            self.apply_layer_properties(
+                &state.path,
+                &state.name,
+                state.visible,
+                state.opacity,
+                state.blend,
+            );
+            self.show_layer_properties_dialog = false;
+        } else if cancel || !window_open {
+            self.show_layer_properties_dialog = false;
+        }
+    }
+
+    fn image_info_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut close = false;
+        egui::Window::new("Bild-Informationen")
+            .id(egui::Id::new("vpaint_image_info_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(400.0);
+                egui::Grid::new("vpaint_image_info_grid")
+                    .num_columns(2)
+                    .spacing([18.0, 4.0])
+                    .show(ui, |ui| {
+                        for (label, value) in
+                            crate::app::image_info_rows(&self.doc, self.gpu.backend_info())
+                        {
+                            ui.label(label);
+                            ui.label(egui::RichText::new(value).monospace());
+                            ui.end_row();
+                        }
+                    });
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+                if ui.button("Schließen").clicked() {
+                    close = true;
+                }
+            });
+        if close || !window_open {
+            self.show_image_info_dialog = false;
         }
     }
 
