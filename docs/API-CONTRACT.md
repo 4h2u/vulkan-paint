@@ -458,3 +458,13 @@ Schachbrett.
   der Textposition aus; Zeilenabstand aus Font-Metriken.
 - `TextParams` erhält `bold`, `italic`, `align`; Dialog-Checkboxen + Ausrichtung.
 - Rendering weiterhin Glyph-Coverage × Selection × Alpha, blend_over.
+
+## Move Selected Pixels (UI, v1.17)
+
+- Move-Werkzeug mit aktiver Auswahl: nur die ausgewählten Pixel der aktiven
+  Bitmap-Ebene werden verschoben; der Rest bleibt stehen.
+- Lift: ausgewählte Pixel (Alpha × Selection-Coverage) in eine Floating-Surface,
+  Quelle um Coverage reduziert; Selection wird mitverschoben.
+- Drag: Base + Floating am Offset neu komponieren; Release committet, ein
+  History-Schritt, GPU dirty. Ohne Auswahl bleibt das bisherige Ebenen-Verschieben.
+- Gruppen-Auswahl blockt wie bisher; leere Auswahl = Ebenen-Verschieben.

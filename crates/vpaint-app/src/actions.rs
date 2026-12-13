@@ -1330,47 +1330,100 @@ impl EditorApp {
         }
         let path = self.active_path();
         let base: Surface = self.doc.active_layer().surface.clone();
+        // Aktive, nicht-leere Auswahl -> nur die ausgewählten Pixel liften.
+        let selection = self
+            .doc
+            .selection()
+            .cloned()
+            .filter(|sel| sel.bounds().is_some());
+        let lifted = selection
+            .as_ref()
+            .and_then(|sel| ops::lift_selection(&base, sel));
+        if selection.is_some() && lifted.is_none() {
+            self.status =
+                "Verschieben: Auswahl schneidet die aktive Ebene nicht — ganze Ebene wird verschoben."
+                    .to_owned();
+        } else if lifted.is_some() {
+            self.status = "Auswahl verschieben: Pixel angehoben.".to_owned();
+        }
         self.drag = Some(DragState::Move {
             start: p,
             path,
             base,
             recorded: false,
+            lifted,
         });
     }
 
     pub(crate) fn update_move(&mut self, p: Point) {
-        let (start, recorded) = match &mut self.drag {
-            Some(DragState::Move {
-                start, recorded, ..
-            }) => (*start, recorded),
-            _ => return,
+        let Some(mut drag) = self.drag.take() else {
+            return;
+        };
+        let DragState::Move {
+            start,
+            path,
+            base,
+            recorded,
+            lifted,
+        } = &mut drag
+        else {
+            self.drag = Some(drag);
+            return;
         };
         let (dx, dy) = (p.x - start.x, p.y - start.y);
-        if dx == 0 && dy == 0 {
-            return;
-        }
-        if !*recorded {
+        let moving = dx != 0 || dy != 0;
+        if moving && !*recorded {
             *recorded = true;
-            self.history
-                .record_labeled(self.doc.snapshot(), "Ebene: Verschieben");
+            let label = if lifted.is_some() {
+                "Auswahl verschieben"
+            } else {
+                "Ebene: Verschieben"
+            };
+            self.history.record_labeled(self.doc.snapshot(), label);
             self.dirty = true;
         }
-        let Some(DragState::Move { base, path, .. }) = &self.drag else {
-            return;
+        let surface = match lifted.as_ref() {
+            Some(lift) => ops::moved_selection_surface(base, lift, dx, dy),
+            None => ops::translated_surface(base, dx, dy),
         };
-        let translated = ops::translated_surface(base, dx, dy);
         let path = path.clone();
         if let Some(layer) = crate::app::layer_at_path_mut(&mut self.doc, &path) {
-            layer.surface = translated;
+            layer.surface = surface;
+        }
+        if let Some(lift) = lifted.as_ref() {
+            self.doc
+                .set_selection(Some(ops::translated_selection(&lift.selection, dx, dy)));
         }
         self.gpu_dirty = true;
-        self.status = format!("Ebene verschoben um ({dx}, {dy})");
+        if moving {
+            self.status = if lifted.is_some() {
+                format!("Auswahl verschoben um ({dx}, {dy})")
+            } else {
+                format!("Ebene verschoben um ({dx}, {dy})")
+            };
+        }
+        self.drag = Some(drag);
     }
 
     pub(crate) fn end_move(&mut self) {
-        if self.drag.take().is_some() {
-            self.status = "Verschieben beendet".to_owned();
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        if let DragState::Move {
+            recorded, lifted, ..
+        } = drag
+        {
+            if lifted.is_some() {
+                self.status = if recorded {
+                    "Auswahl verschoben (committet)".to_owned()
+                } else {
+                    "Auswahl verschieben: keine Bewegung.".to_owned()
+                };
+            } else {
+                self.status = "Verschieben beendet".to_owned();
+            }
         }
+        self.gpu_dirty = true;
     }
 
     // -------------------------------------------------------- Zwischenablage
@@ -2065,6 +2118,80 @@ mod tests {
         assert_eq!(
             doc.active_layer().surface.get(Point::new(0, 0)),
             Some(Rgba8::opaque(30, 0, 0))
+        );
+    }
+    #[test]
+    fn move_tool_groups_block_and_bitmap_children_lift() {
+        let mut doc = Document::new(8, 8);
+        let group = doc.add_group("Gruppe");
+        let child = doc.add_layer_to_group(group, "Kind").expect("child");
+        doc.layers_mut()[group].children_mut()[child]
+            .surface
+            .set(Point::new(2, 2), Rgba8::opaque(1, 2, 3));
+        assert!(doc.set_active_path(&[group]));
+        let mut app = crate::app::EditorApp::test_new(doc);
+
+        // Gruppen-Auswahl blockt das Verschieben (kein Drag, kein History).
+        app.begin_move(Point::new(1, 1));
+        assert!(app.drag.is_none(), "Gruppe darf keinen Drag starten");
+        assert!(app.status.contains("Gruppe"), "Status: {}", app.status);
+        assert_eq!(app.doc.active_layer().name, "Gruppe");
+        assert_eq!(app.history.undo_len(), 0);
+
+        // Gegenprobe: Bitmap-Kind einer Gruppe wird geliftet.
+        assert!(app.doc.set_active_path(&[group, 0]));
+        app.doc
+            .set_selection(Some(vpaint_core::selection::Selection::rectangle(
+                8,
+                8,
+                Rect::new(0, 0, 4, 4),
+            )));
+        app.begin_move(Point::new(1, 1));
+        assert!(
+            matches!(
+                app.drag,
+                Some(crate::app::DragState::Move {
+                    lifted: Some(_),
+                    ..
+                })
+            ),
+            "Bitmap-Kind muss geliftet werden"
+        );
+    }
+
+    #[test]
+    fn move_without_motion_records_no_history_and_keeps_original() {
+        let mut doc = Document::new(8, 8);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(2, 2), Rgba8::opaque(5, 5, 5));
+        let mut app = crate::app::EditorApp::test_new(doc);
+
+        // Ebenen-Move ohne Bewegung: kein History-Eintrag, Bild unverändert.
+        app.begin_move(Point::new(1, 1));
+        app.update_move(Point::new(1, 1));
+        app.end_move();
+        assert_eq!(app.history.undo_len(), 0);
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(2, 2)),
+            Some(Rgba8::opaque(5, 5, 5))
+        );
+
+        // Auswahl-Move ohne Bewegung: ebenfalls kein History-Eintrag.
+        app.doc
+            .set_selection(Some(vpaint_core::selection::Selection::rectangle(
+                8,
+                8,
+                Rect::new(2, 2, 1, 1),
+            )));
+        app.begin_move(Point::new(1, 1));
+        app.update_move(Point::new(1, 1));
+        app.end_move();
+        assert_eq!(app.history.undo_len(), 0);
+        assert_eq!(app.status, "Auswahl verschieben: keine Bewegung.");
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(2, 2)),
+            Some(Rgba8::opaque(5, 5, 5))
         );
     }
 }

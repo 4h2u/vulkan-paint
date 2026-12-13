@@ -109,6 +109,8 @@ pub(crate) enum DragState {
         path: Vec<usize>,
         base: Surface,
         recorded: bool,
+        /// Bei aktiver Auswahl: geliftete Pixel statt ganzem Ebenen-Move.
+        lifted: Option<crate::ops::LiftedSelection>,
     },
     Shape {
         start: Point,
@@ -933,7 +935,35 @@ impl EditorApp {
         let mut gpu = GpuBridge::new(cc, &doc);
         let texture_id = gpu.texture(&cc.egui_ctx, false, &doc);
 
-        let mut app = Self {
+        let mut app = Self::from_loaded(
+            doc,
+            gpu,
+            texture_id,
+            path,
+            status,
+            error,
+            settings,
+            &cc.egui_ctx,
+        );
+        if let Some(path) = app.path.clone() {
+            app.remember_recent(&path);
+        }
+        app
+    }
+
+    /// Baut den App-Zustand aus bereits geladenen Teilen (testbar ohne GPU).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_loaded(
+        doc: Document,
+        gpu: GpuBridge,
+        texture_id: Option<egui::TextureId>,
+        path: Option<PathBuf>,
+        status: String,
+        error: Option<String>,
+        settings: PersistedSettings,
+        ctx: &egui::Context,
+    ) -> Self {
+        Self {
             doc,
             history: History::new(settings.undo_limit.max(1)),
             gpu,
@@ -961,7 +991,7 @@ impl EditorApp {
             undo_limit: settings.undo_limit,
             checkerboard: settings.checkerboard,
             checker_size: settings.checker_size,
-            checker_texture: checkerboard_texture(&cc.egui_ctx),
+            checker_texture: checkerboard_texture(ctx),
             layer_thumbnails: crate::thumbs::ThumbnailCache::default(),
             show_pdf_dialog: false,
             pdf_page: vpaint_io::PdfPageSize::A4,
@@ -1046,11 +1076,23 @@ impl EditorApp {
             opacity_edit: false,
             allow_close: false,
             window_title: String::new(),
-        };
-        if let Some(path) = app.path.clone() {
-            app.remember_recent(&path);
         }
-        app
+    }
+
+    /// Test-Konstruktor ohne echten wgpu-RenderState (CPU-Stub).
+    #[cfg(test)]
+    pub(crate) fn test_new(doc: Document) -> Self {
+        let ctx = egui::Context::default();
+        Self::from_loaded(
+            doc,
+            GpuBridge::test_stub(),
+            None,
+            None,
+            "Test".to_owned(),
+            None,
+            PersistedSettings::default(),
+            &ctx,
+        )
     }
 
     // --------------------------------------------------------- Einstellungen

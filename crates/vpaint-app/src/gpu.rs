@@ -184,3 +184,19 @@ impl GpuBridge {
         )
     }
 }
+
+#[cfg(test)]
+impl GpuBridge {
+    /// CPU-Stub ohne wgpu-RenderState für App-Unit-Tests.
+    pub(crate) fn test_stub() -> Self {
+        Self {
+            state: None,
+            engine: None,
+            texture: None,
+            texture_size: (0, 0),
+            cpu_texture: None,
+            error: None,
+            backend: "Test (CPU-Stub)".to_owned(),
+        }
+    }
+}

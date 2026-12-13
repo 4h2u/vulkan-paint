@@ -5,7 +5,11 @@
 //! Dokument; hier liegen nur Bearbeitungen, die die UI als Werkzeug anbietet.
 
 use vpaint_core::{
-    BlendMode, Rgba8, blend::blend_over, geom::Point, selection::Selection, surface::Surface,
+    BlendMode, Rgba8,
+    blend::blend_over,
+    geom::{Point, Rect},
+    selection::Selection,
+    surface::Surface,
 };
 
 /// Kopiert `src` um `(dx, dy)` versetzt in eine neue transparente Surface.
@@ -221,6 +225,112 @@ pub(crate) fn doc_to_screen_math(
     )
 }
 
+// ------------------------------------------------- Verschieben ausgewählter Pixel
+
+/// Ergebnis eines Auswahl-Lifts für das Verschieben ausgewählter Pixel.
+#[derive(Clone, Debug)]
+pub(crate) struct LiftedSelection {
+    /// Nur die ausgewählten Pixel (Farbe, Alpha × Coverage), Bounds-groß.
+    pub(crate) floating: Surface,
+    /// Basis, bei der die ausgewählten Pixel um die Coverage reduziert sind.
+    pub(crate) cleared: Surface,
+    /// Bounding-Box der Auswahl zum Zeitpunkt des Lifts.
+    pub(crate) bounds: Rect,
+    /// Original-Auswahl (wird beim Drag mitverschoben).
+    pub(crate) selection: Selection,
+}
+
+/// Hebt die ausgewählten Pixel der aktiven Ebene in eine Floating-Surface und
+/// reduziert sie in der Basis um die Selection-Coverage.
+///
+/// Gibt `None` bei leerer Auswahl oder wenn die Auswahl die Surface nicht
+/// schneidet (dann bleibt das normale Ebenen-Verschieben aktiv).
+pub(crate) fn lift_selection(base: &Surface, selection: &Selection) -> Option<LiftedSelection> {
+    let bounds = selection.bounds()?.intersect(base.bounds())?;
+    if bounds.is_empty() {
+        return None;
+    }
+    let mut floating = Surface::transparent(bounds.width, bounds.height);
+    let mut cleared = base.clone();
+    for y in 0..bounds.height {
+        for x in 0..bounds.width {
+            let point = Point::new(bounds.x + x as i32, bounds.y + y as i32);
+            let Some(pixel) = base.get(point) else {
+                continue;
+            };
+            let coverage = u32::from(selection.coverage(point));
+            if coverage == 0 {
+                continue;
+            }
+            let lifted_alpha = (u32::from(pixel.a) * coverage / 255) as u8;
+            if lifted_alpha > 0 {
+                floating.set(
+                    Point::new(x as i32, y as i32),
+                    pixel.with_alpha(lifted_alpha),
+                );
+            }
+            let rest_alpha = (u32::from(pixel.a) * (255 - coverage) / 255) as u8;
+            cleared.set(point, pixel.with_alpha(rest_alpha));
+        }
+    }
+    Some(LiftedSelection {
+        floating,
+        cleared,
+        bounds,
+        selection: selection.clone(),
+    })
+}
+
+/// Komponiert die geleerte Basis mit der Floating-Surface am Drag-Offset.
+pub(crate) fn compose_lifted(
+    cleared: &Surface,
+    floating: &Surface,
+    bounds: Rect,
+    dx: i32,
+    dy: i32,
+) -> Surface {
+    let mut out = cleared.clone();
+    let at = Point::new(bounds.x.saturating_add(dx), bounds.y.saturating_add(dy));
+    let _ = out.blit(floating, at, BlendMode::Normal, 1.0);
+    out
+}
+
+/// Surface für den aktuellen Drag-Offset; bei `(0, 0)` exakt das Original.
+pub(crate) fn moved_selection_surface(
+    original: &Surface,
+    lifted: &LiftedSelection,
+    dx: i32,
+    dy: i32,
+) -> Surface {
+    if dx == 0 && dy == 0 {
+        original.clone()
+    } else {
+        compose_lifted(&lifted.cleared, &lifted.floating, lifted.bounds, dx, dy)
+    }
+}
+
+/// Verschiebt eine Auswahlmaske um `(dx, dy)`; außerhalb des Canvas wird sie
+/// abgeschnitten (Coverage 0).
+pub(crate) fn translated_selection(selection: &Selection, dx: i32, dy: i32) -> Selection {
+    let width = selection.width();
+    let height = selection.height();
+    if width == 0 || height == 0 {
+        return Selection::empty(width, height);
+    }
+    let mut mask = vec![0u8; width as usize * height as usize];
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let source = Point::new(x - dx, y - dy);
+            if source.x < 0 || source.y < 0 || source.x >= width as i32 || source.y >= height as i32
+            {
+                continue;
+            }
+            mask[(y as u32 * width + x as u32) as usize] = selection.coverage(source);
+        }
+    }
+    Selection::from_mask(width, height, mask).unwrap_or_else(|| Selection::empty(width, height))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +466,121 @@ mod tests {
                 "roundtrip failed for {p:?}"
             );
         }
+    }
+    #[test]
+    fn lift_full_coverage_moves_pixels_and_clears_source() {
+        let mut base = Surface::new(8, 8, Rgba8::BLACK);
+        base.set(Point::new(2, 2), Rgba8::opaque(10, 20, 30));
+        let selection = Selection::rectangle(8, 8, Rect::new(1, 1, 3, 3));
+        let lifted = lift_selection(&base, &selection).expect("lift");
+        assert_eq!(lifted.bounds, Rect::new(1, 1, 3, 3));
+        // Floating hat die Bounds-Größe; Pixel (2,2) liegt bei (1,1) darin.
+        assert_eq!((lifted.floating.width(), lifted.floating.height()), (3, 3));
+        assert_eq!(
+            lifted.floating.get(Point::new(1, 1)),
+            Some(Rgba8::opaque(10, 20, 30))
+        );
+        // Quelle ist an der Stelle transparent (Farbe bleibt erhalten),
+        // außerhalb unverändert.
+        let cleared_pixel = lifted.cleared.get(Point::new(2, 2)).expect("cleared");
+        assert_eq!(cleared_pixel.a, 0);
+        assert_eq!(
+            (cleared_pixel.r, cleared_pixel.g, cleared_pixel.b),
+            (10, 20, 30)
+        );
+        assert_eq!(lifted.cleared.get(Point::new(0, 0)), Some(Rgba8::BLACK));
+    }
+
+    #[test]
+    fn lift_partial_coverage_splits_alpha() {
+        let mut base = Surface::new(2, 2, Rgba8::opaque(200, 100, 50));
+        base.set(Point::new(1, 1), Rgba8::opaque(200, 100, 50));
+        let selection = Selection::from_mask(2, 2, vec![0, 0, 0, 128]).expect("mask");
+        let lifted = lift_selection(&base, &selection).expect("lift");
+        let floating = lifted.floating.get(Point::new(0, 0)).expect("floating");
+        let cleared = lifted.cleared.get(Point::new(1, 1)).expect("cleared");
+        assert_eq!(floating.a, (255 * 128 / 255) as u8);
+        assert_eq!(cleared.a, (255 * (255 - 128) / 255) as u8);
+        // Farbe bleibt in beiden Teilen erhalten.
+        assert_eq!((floating.r, floating.g, floating.b), (200, 100, 50));
+        assert_eq!((cleared.r, cleared.g, cleared.b), (200, 100, 50));
+    }
+
+    #[test]
+    fn compose_lifted_offsets_and_zero_offset_keeps_original() {
+        let mut base = Surface::new(8, 8, Rgba8::BLACK);
+        base.set(Point::new(2, 2), Rgba8::opaque(10, 20, 30));
+        let selection = Selection::rectangle(8, 8, Rect::new(2, 2, 1, 1));
+        let lifted = lift_selection(&base, &selection).expect("lift");
+
+        // Ohne Bewegung exakt das Original.
+        assert_eq!(moved_selection_surface(&base, &lifted, 0, 0), base);
+
+        let moved = moved_selection_surface(&base, &lifted, 2, 1);
+        assert_eq!(
+            moved.get(Point::new(4, 3)),
+            Some(Rgba8::opaque(10, 20, 30)),
+            "Pixel muss am Offset liegen"
+        );
+        let source = moved.get(Point::new(2, 2)).expect("source pixel");
+        assert_eq!(source.a, 0, "Quelle muss transparent sein");
+        assert_eq!(moved.get(Point::new(0, 0)), Some(Rgba8::BLACK));
+    }
+
+    #[test]
+    fn translated_selection_moves_and_clips_mask() {
+        let selection = Selection::rectangle(8, 8, Rect::new(2, 3, 1, 1));
+        let moved = translated_selection(&selection, 2, -1);
+        assert_eq!(moved.coverage(Point::new(4, 2)), 255);
+        assert_eq!(moved.coverage(Point::new(2, 3)), 0);
+        // Starke Verschiebung: Maske verlässt den Canvas -> leer.
+        let outside = translated_selection(&selection, 100, 100);
+        assert!(outside.is_empty());
+        assert!(outside.bounds().is_none());
+    }
+
+    #[test]
+    fn lift_empty_or_zero_sized_is_rejected() {
+        let base = Surface::new(8, 8, Rgba8::BLACK);
+        let empty = Selection::empty(8, 8);
+        assert!(lift_selection(&base, &empty).is_none());
+        let zero = Surface::new(0, 0, Rgba8::BLACK);
+        let selection = Selection::rectangle(0, 0, Rect::new(0, 0, 1, 1));
+        assert!(lift_selection(&zero, &selection).is_none());
+    }
+
+    #[test]
+    fn move_selection_commit_and_undo_restore_state() {
+        let mut doc = vpaint_core::Document::new(8, 8);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(2, 2), Rgba8::opaque(9, 9, 9));
+        let selection = Selection::rectangle(8, 8, Rect::new(2, 2, 1, 1));
+        doc.set_selection(Some(selection.clone()));
+
+        let before = doc.snapshot();
+        let original = doc.active_layer().surface.clone();
+        let lifted = lift_selection(&original, &selection).expect("lift");
+        let moved = moved_selection_surface(&original, &lifted, 2, 1);
+        doc.active_layer_mut().surface = moved;
+        doc.set_selection(Some(translated_selection(&selection, 2, 1)));
+
+        let mut history = vpaint_core::History::new(4);
+        history.record_labeled(before, "Auswahl verschieben");
+        assert_eq!(history.undo_len(), 1);
+
+        let snapshot = history.undo(&doc).expect("undo");
+        doc.restore(snapshot);
+        assert_eq!(
+            doc.active_layer().surface.get(Point::new(2, 2)),
+            Some(Rgba8::opaque(9, 9, 9)),
+            "Undo muss das Original wiederherstellen"
+        );
+        assert_eq!(
+            doc.selection()
+                .expect("selection")
+                .coverage(Point::new(2, 2)),
+            255
+        );
     }
 }
