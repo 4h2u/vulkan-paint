@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-vpaint">
+    <comment>Vulkan-Paint-Projekt</comment>
+    <comment xml:lang="en">Vulkan Paint project</comment>
+    <glob pattern="*.vpaint" case-sensitive="false"/>
+    <sub-class-of type="application/octet-stream"/>
+  </mime-type>
+</mime-info>

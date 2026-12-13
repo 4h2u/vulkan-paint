@@ -9,14 +9,14 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool),
 `task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow),
 `task-83` (neue Bildformate), `task-87` (Clone Stamp), `task-92`
-(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export), `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127` (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133` (Ebenen-Thumbnails), `task-136` (AVIF-Export), `task-139` (Text-Formatierung), `task-142` (Move Selected Pixels), `task-145` (Farbwahl HSV/Hex/Palette), `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale) und den
+(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export), `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127` (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133` (Ebenen-Thumbnails), `task-136` (AVIF-Export), `task-139` (Text-Formatierung), `task-142` (Move Selected Pixels), `task-145` (Farbwahl HSV/Hex/Palette), `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale), `task-158` (Linux-Packaging) und den
 Integrationslauf (`task-14`).
 
 ## Testebenen
 
 | Ebene | Ort | Inhalt |
 |---|---|---|
-| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Undo-Limit/Checkerboard/Grid-Lineale/Text-Formatierung/Effekt-Vorschau/Import-als-Ebene/Ebenen-Transform-UI/Ebenen-Thumbnails/Move-Selected-Pixels/Farbwahl/Partial-Upload-Recte (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Invert/Copy-Merged/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Ebenen-Transform/Brush/History+Labels/Document (core), Bild-/Projekt-/PDF-IO (io, inkl. TGA/TIFF/QOI/DDS-Export+DXT/AVIF/JXL/AVIF-Tools), wgpu-Compositor+Layer-Textur-Cache+Dirty-Rect-Uploads, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
+| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Undo-Limit/Checkerboard/Grid-Lineale/Linux-Packaging/Text-Formatierung/Effekt-Vorschau/Import-als-Ebene/Ebenen-Transform-UI/Ebenen-Thumbnails/Move-Selected-Pixels/Farbwahl/Partial-Upload-Recte (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Invert/Copy-Merged/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Ebenen-Transform/Brush/History+Labels/Document (core), Bild-/Projekt-/PDF-IO (io, inkl. TGA/TIFF/QOI/DDS-Export+DXT/AVIF/JXL/AVIF-Tools), wgpu-Compositor+Layer-Textur-Cache+Dirty-Rect-Uploads, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
 | Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Gradient/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation + Fill, aktive-Ebene-Rotation/Flip, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
 | Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
@@ -117,6 +117,7 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/gpu_partial_uploads.rs` | Dirty-Rect-Uploads headless (Vulkan): Full-Composite-Bytes (3 Layer), Partial 2×3 = 24 B/1 Upload, danach 0 Uploads/0 Bytes, wiederholtes Partial bleibt autoritativ; alle 4 Ecken + OOB/Teil-Clipping (Bytes = geclippte Fläche×4), OOB(-5,-3,9,8)→4×5; unbekannte ID/Gruppe/fehlender Cache/Größenwechsel → Full-Fallback, leer/komplett außerhalb → Full-Pfad bei geänderter Surface; geänderter nicht-deklarierter Layer = Full-Upload im selben Pass; Cache-Count stabil | 8 |
 | `tests/dirty_rect_ui_contract.rs` | UI-Dirty-Rect-Contract headless: Same-Layer-Rects → Bounding-Box-Union (überlappend/adjacent/disjoint), `take()` konsumiert; leere/fehlende Rects ignoriert, Ebenenwechsel ersetzt Akkumulation, nur Top-Level-Bitmaps aktivieren Partial (Gruppe/Kind deaktivieren), `clear`; Canvas-Clipping → Byte-Accounting (`area*4`), leere Canvas clip't alles | 4 |
 | `tests/grid_ruler_contract.rs` | Grid/Lineale (Spez-Contract, unabhängige Referenz): Rasterlinien = Vielfache des Schritts im Bereich (inkl. negativer/unsortierter Bereiche, 0-Schritt→1, 4096-Cap, Spacing exakt), Origin 0/negative Koordinaten; Ruler-Step-Formel (Zoom 0.01…100, min_px 10…200, NaN-Defaults, Monotonie, ≥min_px/Step), Ticks = Rasterlinien/Labels verbatim; Settings-Defaults (`show_grid=false`, `grid_size=32`, `show_rulers=true`), Clamp 4…256, Reset-Werte, `RULER_THICKNESS=18` | 7 |
+| `tests/packaging_linux.rs` | Linux-Packaging: `.desktop`-Schlüssel (Type/Name/Exec `vpaint %F`/TryExec/Icon/Terminal=false/Categories Graphics/MimeType) + `desktop-file-validate`; MIME-XML (`application/x-vpaint`, `*.vpaint`, case-insensitive) und SVG (`<svg>/viewBox`, keine externen Refs) + `xmllint --noout`; `bash -n` + Executable-Bits; `--help` Exit 0 / unbekanntes Argument Exit 2; Install/Uninstall in temporärem `PREFIX` (Binary-Copy + Symlink `../lib/vpaint/vpaint`, Icon/Desktop/MIME byte-gleich, **Fremddateien bleiben**, idempotentes Uninstall, `--uninstall`-Flag); README-Abschnitt | 7 |
 | `tests/oil_paint_tool.rs` | Oil Paint/Kuwahara: unabhängige Referenz (r=clamp 1..8, vier (r+1)²-Quadranten inkl. Zentrum/edge-repeat, Rec.601-Luma-Populationsvarianz, Epsilon-Tie-Break TL→TR→BL→BR, RGB-Mittel), Parity über Größen 1x1…12x7 × brush 0…10, Flatbild byte-exakt, Impuls 9x9 r2 Zentrum=28, 1×N TL-Sieg, brush-Clamp 0→1/9+→8, Alpha byte-identisch, Maskierung, Undo, Serde/Mode 15/COUNT | 9 |
 
 Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
@@ -124,7 +125,7 @@ Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **525 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **532 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -186,8 +187,8 @@ Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export)
 , `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127`
 (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133`
 (Ebenen-Thumbnails), `task-136` (AVIF-Export), `task-139` (Text-Formatierung), `task-142` (Move Selected Pixels), `task-145` (Farbwahl HSV/Hex/Palette)
-, `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads) und
-`task-155` (Grid/Lineale).
+, `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale) und
+`task-158` (Linux-Packaging).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -200,7 +201,7 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
 | `cargo test --workspace --no-fail-fast` | **590 Tests grün, 0 rot** — `vpaint-app` 137 (2 Grid-/Lineal-Tests, 2 Partial-Upload-Rect-Tests, 7 Farbwahl-Tests, 7 Lift/Move-Tests, 17 Text-Formatierungs-Tests, 5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-core` 315, `vpaint-gpu` 45 (6 Gruppen-Tests + 5 Layer-Cache- + 5 Dirty-Rect-Tests), `vpaint-io` 92 (Formate inkl. JXL/AVIF-Tools/PDF/DDS) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **525 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
+| QA-Suite `tests/qa` | **532 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **45/45 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -805,6 +806,22 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     `step·zoom ≥ min_px` (Default 50, NaN→50, Zoom <0.01/NaN→1); Ticks sind die
     Rasterlinien dieser Schrittweite, Labels die Dokumentkoordinate als Ganzzahl.
 
+75. **Linux-Packaging (lokal, ohne Root).** `scripts/install-local.sh` baut bei
+    Bedarf `target/release/vpaint` und installiert nach `$PREFIX` (Default
+    `~/.local`): Binary unter `lib/vpaint/vpaint`, Symlink
+    `bin/vpaint -> ../lib/vpaint/vpaint`, SVG-Icon unter
+    `share/icons/hicolor/scalable/apps/vpaint.svg`, Desktop-Datei unter
+    `share/applications/vpaint.desktop` (`Exec=vpaint %F`, Icon `vpaint`) und
+    MIME-XML unter `share/mime/packages/vpaint.xml` (`*.vpaint` =
+    `application/x-vpaint`, case-insensitiv). Caches
+    (`update-desktop-database`/`update-mime-database`/`gtk-update-icon-cache`/
+    `xdg-mime`) sind best effort. `--help` → Exit 0, unbekanntes Argument →
+    Exit 2; `--uninstall`/`uninstall-local.sh` entfernen ausschließlich die
+    eigenen Dateien (Fremddateien bleiben, leere Verzeichnisse werden nur dann
+    entfernt), wiederholtes Uninstall ist idempotent. Die QA-Suite validiert
+    Desktop/MIME/SVG mit den System-Tools (sofern installiert) und führt einen
+    vollständigen Install/Uninstall-Zyklus in einem temporären `PREFIX` aus.
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -1344,6 +1361,16 @@ Die Helfer (`grid_lines_doc`, `ruler_step_doc`, `ruler_ticks`, `ruler_label`,
 | Ticks == Rasterlinien des Schritts, Labels = Dokumentkoordinaten (inkl. negativ/0), `RULER_THICKNESS=18` | `tests/grid_ruler_contract.rs` | grün |
 | Settings: Defaults `show_grid=false`, `grid_size=32`, `show_rulers=true`; Clamp 4…256 (0→4, >256→256); Reset-Werte; App-Tests `grid_and_ruler_helpers`, `grid_settings_clamp` | `tests/grid_ruler_contract.rs` + `cargo test -p vpaint-app grid` | grün |
 
+## Linux-Packaging (task-158)
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| `.desktop`: `Type=Application`, `Name`, `Exec=vpaint %F`, `TryExec=vpaint`, `Icon=vpaint`, `Terminal=false`, `Categories` mit Graphics, `MimeType` mit `application/x-vpaint`/`image/png`/`image/jpeg`; `desktop-file-validate` (sofern installiert) | `tests/packaging_linux.rs` | grün |
+| MIME-XML: `application/x-vpaint`, Glob `*.vpaint` (case-insensitive), `sub-class-of`; SVG: `<svg>`, `viewBox`, `<title>`, keine externen Refs; beide `xmllint --noout` (sofern installiert) | `tests/packaging_linux.rs` | grün |
+| Shell: `bash -n` für Installer/Uninstaller + Executable-Bits; `--help` Exit 0 mit Nutzungstext, unbekanntes Argument Exit 2 für beide Skripte | `tests/packaging_linux.rs` | grün |
+| Install/Uninstall im temporären `PREFIX` (Release-Binary vorhanden): Binary nach `lib/vpaint/vpaint` (executable, >1 MB), Symlink `bin/vpaint -> ../lib/vpaint/vpaint` (auflösbar), Icon/Desktop/MIME byte-gleich zur Quelle; **Fremddateien in `share/applications`, Icons und `lib` bleiben erhalten**; zweites Uninstall idempotent (Exit 0); `install-local.sh --uninstall` delegiert korrekt | `tests/packaging_linux.rs` | grün |
+| README dokumentiert Installation (`## Linux-Installation`, Installer, `PREFIX`, `~/.local`, Zielpfade, `--uninstall`, `$PREFIX/bin`, `Exec=vpaint %F`) | `tests/packaging_linux.rs` | grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -1370,6 +1397,7 @@ QA nachverifiziert):
 | Curves (task-72/73/74) | QA deckte keinen funktionalen Defekt auf; LUT == unabhängige Referenz (alle 256), S-Kurve/Spanne-63 korrekt, GPU bit-exakt, Alpha exakt | – | **grün ohne Befund**; 7 Curves-CPU-Tests + 1 GPU-Paritäts-/Ramp-Test; `EffectSpec::COUNT`/Label/GPU-Toleranz im Bestand nachgezogen |
 | Glow (task-77/78/79) | QA deckte keinen Core-Defekt auf; ein rotes QA-Testdetail (`intensity 0.001` „must change pixels“) war eine **zu strenge Erwartung** (≤0.255 LSB, rundet immer auf 0) — von core-dev bestätigt, Test auf sichtbare Intensität umgestellt | – | **grün**; 10 Glow-CPU-Tests + 1 GPU-Paritätstest (bit-exakt 0), `EffectSpec::COUNT=15`/Label/Mode 14 nachgezogen |
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
+| Linux-Packaging (task-157) | QA deckte keinen Defekt auf: Desktop-/MIME-/SVG-Dateien valide, Shell-Syntax und CLI-Exit-Codes korrekt, Install/Uninstall im Temp-Prefix mit Fremddatei-Erhalt und idempotentem Uninstall | – | **grün ohne Befund**; 7 neue Packaging-Tests |
 | Grid/Lineale (task-154) | QA deckte keinen Defekt auf: Rasterlinien-/Step-/Tick-/Label-Formeln und Settings-Defaults/Clamps korrekt (App-Tests); QA-Spez-Contract (7 Tests) pinnt die Formeln unabhängig | – | **grün ohne Befund**; 7 neue Spez-Contract-Tests |
 | Dirty-Rect-Uploads (task-150/151) | QA deckte keinen Defekt auf: Partial-Bytes/Uploads, Clipping/Ecken, Full-Fallbacks, Cache-Signatur (0 danach) und UI-Rect-Union/-Reset/Group-Guard korrekt; Rendering bit-identisch (Engine-Tests) | – | **grün ohne Befund**; 12 neue Vulkan-/Contract-Tests, `vpaint-gpu` jetzt 45 Lib-Tests |
 | GPU-Layer-Textur-Cache (task-147) | QA deckte keinen Defekt auf: Upload-Zahlen (0/1/2), Prune, hidden-Cache, Größenwechsel und Gruppen-Synthese korrekt; Rendering bit-identisch (Engine-Tests). Kein Readback des Display-Textures öffentlich → visuelle Parität über `cargo test -p vpaint-gpu`, Cache-Verhalten über QA-Accessoren | – | **grün ohne Befund**; 8 neue Vulkan-Cache-Tests, `vpaint-gpu` jetzt 40 Lib-Tests |

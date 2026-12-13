@@ -57,7 +57,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 - **Farbwahl** mit HSV-Slidern, Hex-Feld und 24-Farben-Palette für Primär/Sekundär
 - **Canvas-Overlays:** optionales Dokumentraster, Lineale mit Ticks/Labels und
   Mauspositions-Marker
-- 1115 automatisierte Tests (590 Workspace + 525 QA), Clippy/Fmt clean
+- 1122 automatisierte Tests (590 Workspace + 532 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -86,6 +86,46 @@ cargo build --release -p vpaint-app
 Die App nutzt **ausschließlich den Vulkan-Backend** (`wgpu::Backends::VULKAN`);
 ohne Vulkan-Adapter startet sie mit einer klaren Fehlermeldung und ohne
 stillen GL-/CPU-Fallback der Anzeige.
+
+## Linux-Installation (lokal, ohne Root)
+
+Für Startmenü, Icon und die Zuordnung von `*.vpaint`-Dateien gibt es ein
+lokales Installationsskript. Standardpräfix ist `~/.local`:
+
+```bash
+scripts/install-local.sh
+```
+
+Das Skript baut bei Bedarf `target/release/vpaint` (`cargo build --release -p
+vpaint-app`) und installiert:
+
+| Inhalt | Ziel unter `$PREFIX` (Default `~/.local`) |
+|---|---|
+| Binary | `lib/vpaint/vpaint` mit Symlink `bin/vpaint` |
+| Icon (SVG) | `share/icons/hicolor/scalable/apps/vpaint.svg` |
+| Desktop-Datei | `share/applications/vpaint.desktop` (`Exec=vpaint %F`, Icon `vpaint`, `application/x-vpaint` + Bildformate) |
+| MIME-Typ | `share/mime/packages/vpaint.xml` (`*.vpaint` = `application/x-vpaint`) |
+
+`update-desktop-database`, `update-mime-database`, `gtk-update-icon-cache` und
+`xdg-mime` werden **best effort** ausgeführt; fehlende Werkzeuge brechen die
+Installation nicht ab. Ein anderes (schreibbares) Präfix lässt sich über die
+Umgebungsvariable `PREFIX` wählen:
+
+```bash
+PREFIX="$HOME/.local" scripts/install-local.sh   # Standard
+PREFIX=/tmp/vpaint-test scripts/install-local.sh # z. B. zum Testen
+```
+
+Deinstallieren entfernt ausschließlich die eigenen Dateien (fremde Inhalte in
+den Zielverzeichnissen bleiben unangetastet):
+
+```bash
+scripts/install-local.sh --uninstall
+# alternativ: PREFIX=/tmp/vpaint-test scripts/uninstall-local.sh
+```
+
+Damit `vpaint` direkt im Terminal startet, muss `$PREFIX/bin` im `PATH` liegen
+(z. B. `export PATH="$HOME/.local/bin:$PATH"`). Aufruf: `vpaint [DATEI]`.
 
 ## Steuerung
 
@@ -138,7 +178,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **590 Workspace-Tests + 525 QA-Tests grün**, 45 Headless-Vulkan-Tests,
+Aktuell: **590 Workspace-Tests + 532 QA-Tests grün**, 45 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

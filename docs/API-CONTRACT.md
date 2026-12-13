@@ -516,3 +516,13 @@ GpuEngine::composite_with_partial(&mut self, doc: &Document, partial: Option<Par
 - Lineale: 18-px-Bänder oben/links im Canvas, Ticks in Dokumentpixeln,
   Labels alle `50 * 10^k` px (zoomabhängig), Mauspositions-Marker.
 - Einstellungen-Dialog erweitert; Canvas-Zeichnung unabhängig von Bilddaten.
+
+## Linux-Packaging (v1.22)
+
+- `packaging/vpaint.desktop` (Exec `vpaint %F`, MIME `image/png;...;application/x-vpaint`),
+  `packaging/vpaint-mime.xml` (`application/x-vpaint` mit Magic/Glob `*.vpaint`),
+  `assets/vpaint.svg` Icon.
+- `scripts/install-local.sh [--uninstall]`: User-Install unter `$PREFIX`
+  (Default `$HOME/.local`), Binary + Desktop + Icon + MIME, Desktop-Datenbank/
+  Icon-Cache best-effort; Uninstall entfernt genau diese Dateien.
+- README-Abschnitt „Linux-Installation“; keine Root-Rechte.
