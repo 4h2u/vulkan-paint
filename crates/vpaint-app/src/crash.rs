@@ -1,0 +1,125 @@
+//! Crash-Log: Panic-Hook schreibt Meldung, Location und Backtrace nach
+//! `$XDG_STATE_HOME/vpaint/crash-<unix_ts>.log` (Fallback
+//! `~/.local/state/vpaint`). Schreibfehler werden ignoriert; der vorherige
+//! Panic-Hook wird immer noch aufgerufen.
+
+use std::backtrace::Backtrace;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Zustandsverzeichnis für Crash-Logs.
+pub(crate) fn state_dir() -> PathBuf {
+    if let Some(state_home) = std::env::var_os("XDG_STATE_HOME") {
+        PathBuf::from(state_home).join("vpaint")
+    } else if let Some(home) = std::env::var_os("HOME") {
+        PathBuf::from(home)
+            .join(".local")
+            .join("state")
+            .join("vpaint")
+    } else {
+        std::env::temp_dir().join("vpaint-state")
+    }
+}
+
+/// Pfad eines Crash-Logs für den gegebenen Unix-Zeitstempel.
+pub(crate) fn crash_log_path(timestamp: u64) -> PathBuf {
+    state_dir().join(format!("crash-{timestamp}.log"))
+}
+
+/// Aktueller Unix-Zeitstempel (Sekunden).
+pub(crate) fn unix_timestamp() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+/// Formatierter Crash-Log-Inhalt (Message, Location, Backtrace).
+pub(crate) fn format_crash_log(
+    message: &str,
+    location: Option<&str>,
+    backtrace: &Backtrace,
+) -> String {
+    format!(
+        "Vulkan Paint crash log\n\
+         =====================\n\
+         Message: {message}\n\
+         Location: {}\n\
+         Time (unix): {}\n\
+         Backtrace:\n{backtrace}\n",
+        location.unwrap_or("<unbekannt>"),
+        unix_timestamp()
+    )
+}
+
+/// Schreibt das Log (legt das Verzeichnis an); Fehler werden ignoriert.
+pub(crate) fn write_crash_log(path: &Path, content: &str) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, content)
+}
+
+/// Installiert den Panic-Hook (verkettet den vorherigen Hook).
+pub(crate) fn install_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_owned())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "<nicht-String-Panic>".to_owned());
+        let location = info.location().map(|location| location.to_string());
+        let backtrace = Backtrace::force_capture();
+        let content = format_crash_log(&message, location.as_deref(), &backtrace);
+        // Schreibfehler nie fatal: Crash-Log ist Diagnose, kein Muss.
+        let _ = write_crash_log(&crash_log_path(unix_timestamp()), &content);
+        previous(info);
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crash_log_path_uses_state_dir_and_timestamp() {
+        let path = crash_log_path(1_700_000_000);
+        assert!(path.starts_with(state_dir()));
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        assert_eq!(name, "crash-1700000000.log");
+    }
+
+    #[test]
+    fn format_contains_message_location_and_backtrace() {
+        let content = format_crash_log(
+            "Test-Panic",
+            Some("src/main.rs:42:7"),
+            &Backtrace::force_capture(),
+        );
+        assert!(content.contains("Test-Panic"));
+        assert!(content.contains("src/main.rs:42:7"));
+        assert!(content.contains("Backtrace:"));
+    }
+
+    #[test]
+    fn write_crash_log_ignores_or_reports_errors_without_panicking() {
+        let dir = std::env::temp_dir().join(format!("vpaint-crash-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("crash-1.log");
+        write_crash_log(&path, "Inhalt").expect("write");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "Inhalt");
+        let _ = std::fs::remove_dir_all(&dir);
+        // Unschreibbarer Pfad: Err statt Panik.
+        assert!(write_crash_log(Path::new("/dev/null/nope/crash.log"), "x").is_err());
+    }
+
+    #[test]
+    fn unix_timestamp_is_plausible() {
+        assert!(unix_timestamp() > 1_600_000_000);
+    }
+}

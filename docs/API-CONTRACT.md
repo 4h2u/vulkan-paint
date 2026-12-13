@@ -1085,3 +1085,18 @@ Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
   Alpha byte-identisch.
 - Flache/volle Alpha → keine Änderung (Bevel nur an Kanten).
 - GPU/CPU ≤2 LSB; UI „Abgeschrägt…“ (Winkel/Stärke) mit Live-Preview.
+
+## Single-Instance + Crash-Log (v1.61)
+
+- **Socket:** `$XDG_RUNTIME_DIR/vpaint.sock` (Fallback `/tmp/vpaint-<uid>.sock`).
+- Beim Start: verbindet sich eine zweite Instanz, sendet sie die Dateiargumente
+  (NUL-getrennt) an die erste und beendet sich mit 0.
+- Erste Instanz bindet den Socket, lauscht in einem Thread und reicht Pfade per
+  `mpsc` an die App; App öffnet sie in neuen Tabs. Stale-Socket (Connection
+  refused) wird entfernt und neu gebunden; Fehler blockieren den Start nicht.
+- **Crash-Log:** Panic-Hook schreibt
+  `$XDG_STATE_HOME/vpaint/crash-<unix_ts>.log` (Fallback
+  `~/.local/state/vpaint`) mit Zeit, Message, Location, Backtrace (falls
+  verfügbar); Schreibfehler werden ignoriert; Hook ruft den vorherigen Hook.
+- Tests: Socket-Pfad/Fallback, NUL-Message-Roundtrip (Temp-Socket), stale
+  socket, crash log path/content, keine Panics bei fehlenden Rechten.

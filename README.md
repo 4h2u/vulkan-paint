@@ -67,6 +67,8 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 - **Drucken / PDF-Vorschau** über CUPS (`lp`) bzw. `xdg-open`
 - **Acquire** aus Screenshot (spectacle/gnome-screenshot/grim/scrot) oder
   Zwischenablage als neuer Tab
+- **Single-Instance** via Unix-Socket (Pfade an laufende Instanz) und
+  **Crash-Log** unter `~/.local/state/vpaint`
 - **Settings-Persistenz** (XDG JSON, atomar), **Einstellungen-Dialog**
   (Undo-Limit, Undo-Speicher, Checkerboard), **MRU** (max. 10) und **Clipboard**
   Copy/Cut/Paste (Ctrl+C/X/V)
@@ -82,7 +84,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Parameter-Dialoge, Sample-Plugin Sepia
 - **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
   (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
-- 1648 automatisierte Tests (901 Workspace + 747 QA), Clippy/Fmt clean
+- 1662 automatisierte Tests (910 Workspace + 752 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -203,7 +205,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **901 Workspace-Tests + 747 QA-Tests grün**, 74 Headless-Vulkan-Tests,
+Aktuell: **910 Workspace-Tests + 752 QA-Tests grün**, 74 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

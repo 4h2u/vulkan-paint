@@ -1636,10 +1636,18 @@ pub(crate) struct EditorApp {
     /// die Session `active_session`.
     pub(crate) sessions: Vec<DocumentSession>,
     pub(crate) active_session: usize,
+    /// Pfad-Batches weiterer Instanzen (Single-Instance-Socket).
+    pub(crate) instance_rx: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
 }
 
 impl EditorApp {
-    pub(crate) fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self {
+    pub(crate) fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial: Vec<PathBuf>,
+        instance_rx: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
+    ) -> Self {
+        let mut initial_paths = initial.into_iter();
+        let initial = initial_paths.next();
         let settings = crate::settings::load();
         let mut doc = Document::new(1280, 800);
         doc.name = "Unbenannt".to_owned();
@@ -1675,6 +1683,10 @@ impl EditorApp {
         );
         if let Some(path) = app.path.clone() {
             app.remember_recent(&path);
+        }
+        app.instance_rx = instance_rx;
+        for path in initial_paths {
+            app.load_path(path);
         }
         app
     }
@@ -1895,6 +1907,7 @@ impl EditorApp {
             window_title: String::new(),
             sessions: Vec::new(),
             active_session: 0,
+            instance_rx: None,
         };
         app.sessions.push(app.snapshot_active_session());
         app
@@ -3008,6 +3021,21 @@ impl EditorApp {
         }
     }
 
+    /// Verarbeitet Pfad-Batches weiterer Instanzen (öffnet sie in neuen Tabs).
+    fn drain_instance_messages(&mut self) {
+        let Some(receiver) = self.instance_rx.take() else {
+            return;
+        };
+        let mut paths = Vec::new();
+        while let Ok(batch) = receiver.try_recv() {
+            paths.extend(batch);
+        }
+        self.instance_rx = Some(receiver);
+        for path in paths {
+            self.load_path(path);
+        }
+    }
+
     fn update_title(&mut self, ctx: &egui::Context) {
         let name = self
             .path
@@ -3173,6 +3201,7 @@ struct Shortcuts {
 
 impl eframe::App for EditorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.drain_instance_messages();
         self.handle_shortcuts(ctx);
         self.handle_close_request(ctx);
         self.handle_dropped_files(ctx);

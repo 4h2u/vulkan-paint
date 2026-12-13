@@ -11,8 +11,10 @@ mod app;
 mod canvas;
 mod clipboard;
 mod color_ui;
+mod crash;
 mod effects;
 mod gpu;
+mod instance;
 mod ops;
 mod panels;
 mod plugins;
@@ -36,10 +38,11 @@ const APP_NAME: &str = "Vulkan Paint";
 enum CliAction {
     Help,
     Version,
-    Open(PathBuf),
+    Open(Vec<PathBuf>),
 }
 
 fn main() -> ExitCode {
+    crash::install_hook();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,vpaint=info"))
         .init();
 
@@ -52,8 +55,8 @@ fn main() -> ExitCode {
             println!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
-        Ok(Some(CliAction::Open(path))) => Some(path),
-        Ok(None) => None,
+        Ok(Some(CliAction::Open(paths))) => paths,
+        Ok(None) => Vec::new(),
         Err(message) => {
             eprintln!("vpaint: {message}");
             eprintln!("Nutze `vpaint --help` für Hilfe.");
@@ -61,7 +64,23 @@ fn main() -> ExitCode {
         }
     };
 
-    if let Err(err) = run(initial) {
+    let instance_rx = match instance::acquire(&initial) {
+        instance::InstanceAcquire::Secondary => {
+            // Argumente wurden an die laufende Instanz übergeben.
+            return ExitCode::SUCCESS;
+        }
+        instance::InstanceAcquire::Primary(listener) => {
+            log::info!(
+                "Single-Instance-Socket: {}",
+                listener.socket_path().display()
+            );
+            let (receiver, _socket) = listener.into_parts();
+            Some(receiver)
+        }
+        instance::InstanceAcquire::Unavailable => None,
+    };
+
+    if let Err(err) = run(initial, instance_rx) {
         eprintln!("vpaint: {err}");
         eprintln!(
             "Hinweis: Vulkan Paint fordert explizit den Vulkan-Backend von wgpu an. \
@@ -73,7 +92,10 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn run(initial: Option<PathBuf>) -> eframe::Result {
+fn run(
+    initial: Vec<PathBuf>,
+    instance_rx: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
+) -> eframe::Result {
     let viewport = egui::ViewportBuilder::default()
         .with_title(APP_NAME)
         .with_inner_size([1440.0, 900.0])
@@ -86,8 +108,9 @@ fn run(initial: Option<PathBuf>) -> eframe::Result {
         ..Default::default()
     };
 
-    let creator: eframe::AppCreator<'_> =
-        Box::new(move |cc| Ok(Box::new(app::EditorApp::new(cc, initial)) as Box<dyn eframe::App>));
+    let creator: eframe::AppCreator<'_> = Box::new(move |cc| {
+        Ok(Box::new(app::EditorApp::new(cc, initial, instance_rx)) as Box<dyn eframe::App>)
+    });
 
     eframe::run_native(APP_NAME, native_options, creator)
 }
@@ -125,7 +148,7 @@ fn parse_args<I>(args: I) -> Result<Option<CliAction>, String>
 where
     I: IntoIterator<Item = String>,
 {
-    let mut open: Option<PathBuf> = None;
+    let mut open: Vec<PathBuf> = Vec::new();
     for arg in args {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Some(CliAction::Help)),
@@ -133,23 +156,18 @@ where
             flag if flag.starts_with('-') && flag != "-" => {
                 return Err(format!("Unbekannte Option `{flag}`"));
             }
-            path => {
-                if open.is_some() {
-                    return Err("Es darf nur ein Bildpfad angegeben werden.".to_owned());
-                }
-                open = Some(PathBuf::from(path));
-            }
+            path => open.push(PathBuf::from(path)),
         }
     }
-    Ok(open.map(CliAction::Open))
+    Ok((!open.is_empty()).then_some(CliAction::Open(open)))
 }
 
 fn print_help() {
     println!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"));
     println!();
-    println!("Aufruf: vpaint [OPTIONEN] [PFAD]");
+    println!("Aufruf: vpaint [OPTIONEN] [PFAD …]");
     println!();
-    println!("  PFAD                  Bild (.png/.jpg/.jpeg/.webp/.bmp/.gif)");
+    println!("  PFAD …                Bild (.png/.jpg/.jpeg/.webp/.bmp/.gif)");
     println!("                        oder Projekt (.vpaint) öffnen");
     println!("  -h, --help            Diese Hilfe anzeigen");
     println!("  -V, --version         Version anzeigen");
@@ -170,7 +188,15 @@ mod tests {
     fn parses_single_path() {
         assert_eq!(
             parse_args(args(&["bild.png"])).unwrap(),
-            Some(CliAction::Open(PathBuf::from("bild.png")))
+            Some(CliAction::Open(vec![PathBuf::from("bild.png")]))
+        );
+        // Mehrere Pfade werden als Tabs geöffnet.
+        assert_eq!(
+            parse_args(args(&["a.png", "b.png"])).unwrap(),
+            Some(CliAction::Open(vec![
+                PathBuf::from("a.png"),
+                PathBuf::from("b.png")
+            ]))
         );
         assert_eq!(parse_args(args(&[])).unwrap(), None);
     }
@@ -188,8 +214,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_option_and_extra_paths() {
+    fn rejects_unknown_option_only() {
         assert!(parse_args(args(&["--wat"])).is_err());
-        assert!(parse_args(args(&["a.png", "b.png"])).is_err());
+        assert!(parse_args(args(&["a.png", "b.png"])).is_ok());
     }
 }
