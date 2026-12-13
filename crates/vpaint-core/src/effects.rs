@@ -93,6 +93,11 @@
 //!   c' = clamp(c + (g - c) * amount, 0, 1)
 //!   ```
 //!   `amount = 1` yields a grey relief (`c' = g`), `amount = 0` is the identity.
+//! * `Curves { points }`: five control points `y` at `x = 0, 64, 128, 192, 255`
+//!   (identity `[0, 64, 128, 192, 255]`). A 256-entry LUT interpolates linearly
+//!   per segment with the endpoints clamped, then the LUT is applied to R, G and
+//!   B; alpha is copied byte-identically. `curves_lut`/`curve_channel` are the
+//!   exact CPU reference and are shared with the GPU pass (bit-exact).
 
 use serde::{Deserialize, Serialize};
 
@@ -144,6 +149,10 @@ pub const EMBOSS_DEFAULT_AMOUNT: f32 = 1.0;
 /// Seed used for monochrome noise (all channels) and for the red channel of
 /// coloured noise. Green uses `1`, blue uses `2`.
 pub const NOISE_SEED_MONO: u32 = 0;
+/// Control-point x positions for [`EffectSpec::Curves`].
+pub const CURVE_KNOTS: [u8; 5] = [0, 64, 128, 192, 255];
+/// Neutral [`EffectSpec::Curves`] control points (identity mapping).
+pub const CURVES_IDENTITY: [u8; 5] = [0, 64, 128, 192, 255];
 
 #[inline]
 fn unit_or(value: f32, fallback: f32) -> f32 {
@@ -380,6 +389,38 @@ pub fn sanitize_emboss_amount(amount: f32) -> f32 {
     clamp_range_or(amount, 0.0, EMBOSS_AMOUNT_MAX, EMBOSS_DEFAULT_AMOUNT)
 }
 
+/// Apply the Curves LUT to one channel value: piecewise-linear interpolation
+/// between the five control points at `x = 0, 64, 128, 192, 255`, rounded half
+/// away from zero and clamped to `0..=255`.
+pub fn curve_channel(input: u8, points: [u8; 5]) -> u8 {
+    let x = u32::from(input);
+    let mut segment = CURVE_KNOTS.len() - 2;
+    for index in 0..CURVE_KNOTS.len() - 1 {
+        if x <= u32::from(CURVE_KNOTS[index + 1]) {
+            segment = index;
+            break;
+        }
+    }
+    let x0 = f64::from(CURVE_KNOTS[segment]);
+    let x1 = f64::from(CURVE_KNOTS[segment + 1]);
+    let y0 = f64::from(points[segment]);
+    let y1 = f64::from(points[segment + 1]);
+    let t = (f64::from(x) - x0) / (x1 - x0);
+    let value = y0 + (y1 - y0) * t;
+    value.round().clamp(0.0, 255.0) as u8
+}
+
+/// 256-entry lookup table for [`EffectSpec::Curves`].
+///
+/// The GPU pass uploads exactly this table, so CPU and GPU are bit-exact.
+pub fn curves_lut(points: [u8; 5]) -> [u8; 256] {
+    let mut lut = [0u8; 256];
+    for (value, slot) in lut.iter_mut().enumerate() {
+        *slot = curve_channel(value as u8, points);
+    }
+    lut
+}
+
 /// Deterministic per-pixel noise hash over absolute surface coordinates.
 ///
 /// Pure wrapping `u32` arithmetic, so the exact same function can be written in
@@ -592,6 +633,11 @@ pub enum EffectSpec {
     Emboss {
         amount: f32,
     },
+    /// Five control points `y` at `x = 0, 64, 128, 192, 255` applied as a
+    /// piecewise-linear 256-entry LUT on R, G and B; alpha is preserved.
+    Curves {
+        points: [u8; 5],
+    },
 }
 
 impl Default for EffectSpec {
@@ -608,7 +654,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -644,6 +690,9 @@ impl EffectSpec {
         Self::Emboss {
             amount: EMBOSS_DEFAULT_AMOUNT,
         },
+        Self::Curves {
+            points: CURVES_IDENTITY,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -651,7 +700,7 @@ impl EffectSpec {
     /// Stable numeric id shared with the GPU effect shader (`effect.wgsl`):
     /// 0 Invert, 1 Grayscale, 2 BrightnessContrast, 3 Sepia, 4 GaussianBlur,
     /// 5 Levels, 6 Posterize, 7 Pixelate, 8 EdgeDetect, 9 Threshold,
-    /// 10 Noise, 11 Sharpen, 12 Emboss.
+    /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -667,6 +716,7 @@ impl EffectSpec {
             Self::Noise { .. } => 10,
             Self::Sharpen { .. } => 11,
             Self::Emboss { .. } => 12,
+            Self::Curves { .. } => 13,
         }
     }
 
@@ -708,6 +758,9 @@ impl EffectSpec {
             12 => Some(Self::Emboss {
                 amount: EMBOSS_DEFAULT_AMOUNT,
             }),
+            13 => Some(Self::Curves {
+                points: CURVES_IDENTITY,
+            }),
             _ => None,
         }
     }
@@ -727,6 +780,7 @@ impl EffectSpec {
             Self::Noise { .. } => "Noise",
             Self::Sharpen { .. } => "Sharpen",
             Self::Emboss { .. } => "Emboss",
+            Self::Curves { .. } => "Curves",
         }
     }
 
@@ -811,6 +865,7 @@ impl EffectSpec {
             Self::Noise { amount, .. } => amount <= 0.0,
             Self::Sharpen { amount } => amount <= 0.0,
             Self::Emboss { amount } => amount <= 0.0,
+            Self::Curves { points } => points == CURVES_IDENTITY,
             _ => false,
         }
     }
@@ -997,6 +1052,11 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
             let value = threshold_luma(luma(pixel), level);
             (value, value, value)
         }
+        EffectSpec::Curves { points } => (
+            f32::from(curve_channel(pixel.r, points)) / 255.0,
+            f32::from(curve_channel(pixel.g, points)) / 255.0,
+            f32::from(curve_channel(pixel.b, points)) / 255.0,
+        ),
         // Not pointwise; see the doc comment above.
         EffectSpec::GaussianBlur { .. }
         | EffectSpec::Pixelate { .. }
@@ -1027,6 +1087,7 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         EffectSpec::Noise { amount, monochrome } => return noise(input, amount, monochrome),
         EffectSpec::Sharpen { amount } => return sharpen(input, amount),
         EffectSpec::Emboss { amount } => return emboss(input, amount),
+        EffectSpec::Curves { points } => return apply_lut(input, &curves_lut(points)),
         _ => {}
     }
     let mut out = input.clone();
@@ -1143,7 +1204,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(13), None);
+        assert_eq!(EffectSpec::from_mode_id(14), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -1220,6 +1281,19 @@ mod tests {
             EffectSpec::from_mode_id(12),
             Some(EffectSpec::Emboss { amount: 1.0 })
         );
+        assert_eq!(
+            EffectSpec::Curves {
+                points: CURVES_IDENTITY
+            }
+            .mode_id(),
+            13
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(13),
+            Some(EffectSpec::Curves {
+                points: CURVES_IDENTITY
+            })
+        );
     }
 
     #[test]
@@ -1248,6 +1322,9 @@ mod tests {
             },
             EffectSpec::Sharpen { amount: 1.5 },
             EffectSpec::Emboss { amount: 1.2 },
+            EffectSpec::Curves {
+                points: [0, 32, 128, 224, 255],
+            },
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -1551,6 +1628,9 @@ mod tests {
             },
             EffectSpec::Sharpen { amount: 1.0 },
             EffectSpec::Emboss { amount: 1.0 },
+            EffectSpec::Curves {
+                points: [0, 32, 128, 224, 255],
+            },
         ] {
             let out = apply_effect(&input, &spec);
             assert_eq!(out.size(), input.size());
@@ -2649,6 +2729,9 @@ mod tests {
             },
             EffectSpec::Sharpen { amount: 1.0 },
             EffectSpec::Emboss { amount: 1.0 },
+            EffectSpec::Curves {
+                points: [0, 32, 128, 224, 255],
+            },
         ] {
             let json = serde_json::to_string(&spec).unwrap();
             assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
@@ -2972,5 +3055,181 @@ mod tests {
             apply_effect_pixel(pixel(1, 2, 3, 4), &EffectSpec::Emboss { amount: 2.0 }),
             pixel(1, 2, 3, 4)
         );
+    }
+    // -----------------------------------------------------------------------
+    // Curves
+    // -----------------------------------------------------------------------
+
+    fn curves_spec(points: [u8; 5]) -> EffectSpec {
+        EffectSpec::Curves { points }
+    }
+
+    #[test]
+    fn curves_metadata_mode_and_serde() {
+        assert_eq!(CURVES_IDENTITY, [0, 64, 128, 192, 255]);
+        assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
+        assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
+        assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
+        assert_eq!(EffectSpec::COUNT, 14);
+        assert_eq!(
+            EffectSpec::from_mode_id(13),
+            Some(curves_spec(CURVES_IDENTITY))
+        );
+        assert_eq!(EffectSpec::from_mode_id(14), None);
+        assert!(curves_spec(CURVES_IDENTITY).is_identity());
+        assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
+        // `sanitized` is a no-op: five u8 control points are always valid.
+        let custom = curves_spec([0, 32, 128, 224, 255]);
+        assert_eq!(custom.sanitized(), custom);
+
+        let json = serde_json::to_string(&custom).unwrap();
+        assert_eq!(json, "{\"curves\":{\"points\":[0,32,128,224,255]}}");
+        assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), custom);
+    }
+
+    #[test]
+    fn curves_identity_lut_is_the_identity_mapping() {
+        let lut = curves_lut(CURVES_IDENTITY);
+        for value in 0..=255u8 {
+            assert_eq!(lut[value as usize], value, "identity LUT at {value}");
+            assert_eq!(curve_channel(value, CURVES_IDENTITY), value);
+        }
+        // Applying the identity curve is byte-exact and a no-op for the UI.
+        let ramp: Vec<Rgba8> = (0..=255u8)
+            .map(|v| Rgba8::new(v, 255 - v, v / 2, 255))
+            .collect();
+        let surface = Surface::from_pixels(256, 1, ramp.clone()).unwrap();
+        assert_eq!(
+            apply_effect(&surface, &curves_spec(CURVES_IDENTITY)),
+            surface
+        );
+        assert!(curves_spec(CURVES_IDENTITY).is_identity());
+        for pixel in ramp.iter().take(16) {
+            assert_eq!(
+                apply_effect_pixel(*pixel, &curves_spec(CURVES_IDENTITY)),
+                *pixel
+            );
+        }
+    }
+
+    #[test]
+    fn curves_piecewise_linear_interpolation_matches_the_formula() {
+        // Brightening curve, checked at knots and midpoints.
+        let points = [0, 80, 160, 220, 255];
+        let expected = [
+            (0u8, 0u8),
+            (32, 40), // mid of 0..64: 0 + 80 * 0.5
+            (64, 80),
+            (96, 120), // mid of 64..128: 80 + 80 * 0.5
+            (128, 160),
+            (160, 190), // mid of 128..192: 160 + 60 * 0.5
+            (192, 220),
+            (224, 238), // 32/63 of 220..255: 220 + 35 * 32/63 ~= 237.78
+            (255, 255),
+        ];
+        for (input, output) in expected {
+            assert_eq!(curve_channel(input, points), output, "curve at x={input}");
+        }
+
+        // Classic S-curve: darkens shadows and brightens highlights.
+        let s_curve = [0, 32, 128, 224, 255];
+        let expected = [
+            (32u8, 16u8),
+            (64, 32),
+            (96, 80),
+            (128, 128),
+            (160, 176),
+            (192, 224),
+            (255, 255),
+        ];
+        for (input, output) in expected {
+            assert_eq!(curve_channel(input, s_curve), output, "S-curve x={input}");
+        }
+    }
+
+    #[test]
+    fn curves_endpoints_clamp_and_inverted_curves_work() {
+        // Constant curves clamp to the single control value everywhere.
+        assert!(curves_lut([255; 5]).iter().all(|&v| v == 255));
+        assert!(curves_lut([0; 5]).iter().all(|&v| v == 0));
+        assert!(curves_lut([42; 5]).iter().all(|&v| v == 42));
+
+        // Inverted curve: 255 - x.
+        let inverted = [255, 192, 128, 64, 0];
+        assert_eq!(curve_channel(0, inverted), 255);
+        assert_eq!(curve_channel(64, inverted), 192);
+        assert_eq!(curve_channel(128, inverted), 128);
+        assert_eq!(curve_channel(192, inverted), 64);
+        assert_eq!(curve_channel(255, inverted), 0);
+        assert_eq!(curve_channel(32, inverted), 224); // round(223.5) half away
+
+        // Non-monotonic control points are allowed and stay in range.
+        let zigzag = [0, 255, 0, 255, 0];
+        let lut = curves_lut(zigzag);
+        assert_eq!(curve_channel(32, zigzag), 128);
+        assert_eq!(curve_channel(96, zigzag), 128);
+        assert_eq!(lut[64], 255);
+        assert_eq!(lut[128], 0);
+        assert_eq!(lut[192], 255);
+        assert_eq!(lut[255], 0);
+    }
+
+    #[test]
+    fn curves_lut_matches_curve_channel_and_applies_to_rgb_only() {
+        let points = [0, 32, 128, 224, 255];
+        let lut = curves_lut(points);
+        for value in 0..=255u8 {
+            assert_eq!(lut[value as usize], curve_channel(value, points));
+        }
+        // A single pixel uses each channel's own LUT entry; alpha is unchanged.
+        let pixel = Rgba8::new(10, 64, 200, 77);
+        let out = apply_effect_pixel(pixel, &curves_spec(points));
+        assert_eq!(
+            (out.r, out.g, out.b, out.a),
+            (lut[10], lut[64], lut[200], 77)
+        );
+        // Full surface: every channel maps through the LUT.
+        let surface = Surface::from_pixels(
+            3,
+            1,
+            vec![
+                Rgba8::new(0, 64, 128, 0),
+                Rgba8::new(10, 128, 200, 1),
+                Rgba8::new(255, 0, 32, 255),
+            ],
+        )
+        .unwrap();
+        let out = apply_effect(&surface, &curves_spec(points));
+        for (src, dst) in surface.pixels().iter().zip(out.pixels()) {
+            assert_eq!(dst.r, lut[src.r as usize]);
+            assert_eq!(dst.g, lut[src.g as usize]);
+            assert_eq!(dst.b, lut[src.b as usize]);
+            assert_eq!(dst.a, src.a, "alpha must be byte-identical");
+        }
+    }
+
+    #[test]
+    fn curves_handle_empty_surfaces_and_alpha_exactly() {
+        for (w, h) in [(0, 0), (0, 5), (5, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = apply_effect(&empty, &curves_spec([0, 32, 128, 224, 255]));
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+        let surface = Surface::from_pixels(
+            4,
+            1,
+            vec![
+                Rgba8::new(1, 2, 3, 0),
+                Rgba8::new(4, 5, 6, 1),
+                Rgba8::new(7, 8, 9, 128),
+                Rgba8::new(10, 11, 12, 255),
+            ],
+        )
+        .unwrap();
+        let out = apply_effect(&surface, &curves_spec([0, 80, 160, 220, 255]));
+        for (src, dst) in surface.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+        }
     }
 }

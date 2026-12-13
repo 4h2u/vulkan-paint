@@ -12,8 +12,8 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 
 use vpaint_core::{
-    Document, EffectSpec, Layer, MAX_GAUSSIAN_RADIUS, Rgba8, Surface, gaussian_kernel, levels_lut,
-    posterize_lut,
+    Document, EffectSpec, Layer, MAX_GAUSSIAN_RADIUS, Rgba8, Surface, curves_lut, gaussian_kernel,
+    levels_lut, posterize_lut,
 };
 
 use crate::error::GpuError;
@@ -161,6 +161,7 @@ fn effect_lut(spec: &EffectSpec) -> Option<[u8; EFFECT_LUT_ENTRIES]> {
             gamma,
         } => Some(levels_lut(black, white, gamma)),
         EffectSpec::Posterize { levels } => Some(posterize_lut(levels)),
+        EffectSpec::Curves { points } => Some(curves_lut(points)),
         _ => None,
     }
 }

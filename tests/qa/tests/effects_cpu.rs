@@ -36,7 +36,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 
 #[test]
 fn effect_spec_identity_and_metadata_are_stable() {
-    assert_eq!(EffectSpec::COUNT, 13);
+    assert_eq!(EffectSpec::COUNT, 14);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -55,7 +55,8 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Threshold",
             "Noise",
             "Sharpen",
-            "Emboss"
+            "Emboss",
+            "Curves"
         ]
     );
 
@@ -65,7 +66,7 @@ fn effect_spec_identity_and_metadata_are_stable() {
         assert_eq!(spec.mode_id(), expected_id as u32);
         assert_eq!(EffectSpec::from_mode_id(expected_id as u32), Some(spec));
     }
-    assert_eq!(EffectSpec::from_mode_id(13), None);
+    assert_eq!(EffectSpec::from_mode_id(14), None);
     for (spec, expected_id) in [
         (
             EffectSpec::BrightnessContrast {
@@ -96,6 +97,12 @@ fn effect_spec_identity_and_metadata_are_stable() {
         ),
         (EffectSpec::Sharpen { amount: 1.5 }, 11),
         (EffectSpec::Emboss { amount: 0.7 }, 12),
+        (
+            EffectSpec::Curves {
+                points: [0, 32, 128, 224, 255],
+            },
+            13,
+        ),
     ] {
         assert_eq!(spec.mode_id(), expected_id, "parameterized {spec:?}");
     }
@@ -194,6 +201,19 @@ fn effect_spec_identity_and_metadata_are_stable() {
     assert!(!EffectSpec::Sharpen { amount: 0.001 }.is_identity());
     assert!(EffectSpec::Emboss { amount: 0.0 }.is_identity());
     assert!(!EffectSpec::Emboss { amount: 0.001 }.is_identity());
+    // Curves is an identity exactly for the neutral control points.
+    assert!(
+        EffectSpec::Curves {
+            points: vpaint_core::CURVES_IDENTITY
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::Curves {
+            points: [0, 32, 128, 224, 255]
+        }
+        .is_identity()
+    );
 }
 
 #[test]
@@ -251,6 +271,12 @@ fn effect_spec_serialisation_schema_is_stable() {
         (
             EffectSpec::Emboss { amount: 1.5 },
             "{\"emboss\":{\"amount\":1.5}}",
+        ),
+        (
+            EffectSpec::Curves {
+                points: [0, 64, 128, 192, 255],
+            },
+            "{\"curves\":{\"points\":[0,64,128,192,255]}}",
         ),
     ];
     for (spec, expected) in cases {

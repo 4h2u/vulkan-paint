@@ -15,8 +15,8 @@ use vpaint_core::{
 use crate::{
     actions,
     effects::{
-        BlurParams, BrightnessContrastParams, EdgeDetectParams, EmbossParams, LevelsParams,
-        NoiseParams, PixelateParams, PosterizeParams, SharpenParams, ThresholdParams,
+        BlurParams, BrightnessContrastParams, CurvesParams, EdgeDetectParams, EmbossParams,
+        LevelsParams, NoiseParams, PixelateParams, PosterizeParams, SharpenParams, ThresholdParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -508,6 +508,39 @@ pub(crate) fn gradient_is_degenerate(from: Point, to: Point) -> bool {
     from == to
 }
 
+// ------------------------------------------------------------ Kurven-Graph
+
+/// Bildschirmpositionen der fünf Kurven-Kontrollpunkte im Graph-Rechteck.
+pub(crate) fn curve_graph_points(rect: egui::Rect, points: &[u8; 5]) -> [egui::Pos2; 5] {
+    std::array::from_fn(|index| {
+        let x = rect.left() + (f32::from(crate::effects::CURVES_X[index]) / 255.0) * rect.width();
+        let y = rect.bottom() - (f32::from(points[index]) / 255.0) * rect.height();
+        egui::pos2(x, y)
+    })
+}
+
+/// y-Wert (0..=255) aus einer Graph-y-Position (außerhalb geklemmt).
+pub(crate) fn curve_graph_value_from_y(rect: egui::Rect, y: f32) -> u8 {
+    let normalized = ((rect.bottom() - y) / rect.height().max(f32::EPSILON)).clamp(0.0, 1.0);
+    (normalized * 255.0).round() as u8
+}
+
+/// Nächstgelegener Kontrollpunkt (nach x-Abstand) für Klick/Drag im Graphen.
+pub(crate) fn curves_nearest_index(rect: egui::Rect, pos: egui::Pos2) -> usize {
+    let fraction = ((pos.x - rect.left()) / rect.width().max(f32::EPSILON)).clamp(0.0, 1.0);
+    let mut best_index = 0usize;
+    let mut best_distance = f32::INFINITY;
+    for (index, x) in crate::effects::CURVES_X.iter().enumerate() {
+        let target = f32::from(*x) / 255.0;
+        let distance = (fraction - target).abs();
+        if distance < best_distance {
+            best_distance = distance;
+            best_index = index;
+        }
+    }
+    best_index
+}
+
 /// Winkel auf `-180..=180` klemmen, auf 0,1° runden; NaN/Inf -> 0.
 pub(crate) fn sanitize_rotation_degrees(degrees: f32) -> f32 {
     if degrees.is_finite() {
@@ -616,6 +649,11 @@ pub(crate) struct EditorApp {
     /// Relief-Dialog offen (Effekte-Menü).
     pub(crate) show_emboss_dialog: bool,
     pub(crate) emboss_params: EmbossParams,
+    /// Kurven-Dialog offen (Effekte-Menü).
+    pub(crate) show_curves_dialog: bool,
+    pub(crate) curves_params: CurvesParams,
+    /// Aktuell gezogener Kurven-Kontrollpunkt.
+    pub(crate) curves_drag: Option<usize>,
     /// Feather-Dialog offen (Auswahl weichzeichnen).
     pub(crate) show_feather_dialog: bool,
     pub(crate) feather_radius: f32,
@@ -736,6 +774,9 @@ impl EditorApp {
             sharpen_params: SharpenParams::default(),
             show_emboss_dialog: false,
             emboss_params: EmbossParams::default(),
+            show_curves_dialog: false,
+            curves_params: CurvesParams::default(),
+            curves_drag: None,
             show_feather_dialog: false,
             feather_radius: DEFAULT_FEATHER_RADIUS,
             magic_wand_tolerance: 24,
@@ -892,6 +933,7 @@ impl EditorApp {
             || self.show_noise_dialog
             || self.show_sharpen_dialog
             || self.show_emboss_dialog
+            || self.show_curves_dialog
             || self.show_feather_dialog
             || self.show_canvas_size_dialog
             || self.show_rotate_dialog
@@ -909,6 +951,8 @@ impl EditorApp {
             self.show_noise_dialog = false;
             self.show_sharpen_dialog = false;
             self.show_emboss_dialog = false;
+            self.show_curves_dialog = false;
+            self.curves_drag = None;
             self.show_feather_dialog = false;
             self.show_canvas_size_dialog = false;
             self.show_rotate_dialog = false;
@@ -1500,5 +1544,34 @@ mod tests {
             gradient_kind_label(GradientKind::Linear),
             gradient_kind_label(GradientKind::Radial)
         );
+    }
+
+    #[test]
+    fn curve_graph_mapping_and_nearest_point() {
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(100.0, 100.0));
+        let points = curve_graph_points(rect, &crate::effects::CURVES_IDENTITY);
+        // Identity: (0,255),(64,192),(128,128) usw. -> Bildschirmpunkte.
+        assert!((points[0].x - 10.0).abs() < 1e-3);
+        assert!((points[0].y - 120.0).abs() < 1e-3);
+        assert!((points[2].x - (10.0 + 100.0 * 128.0 / 255.0)).abs() < 1e-3);
+        assert!((points[2].y - (120.0 - 100.0 * 128.0 / 255.0)).abs() < 1e-3);
+        assert!((points[4].x - 110.0).abs() < 1e-3);
+        assert!((points[4].y - 20.0).abs() < 1e-3);
+
+        // y-Position -> Kurvenwert (geklemmt).
+        assert_eq!(curve_graph_value_from_y(rect, 120.0), 0);
+        assert_eq!(curve_graph_value_from_y(rect, 20.0), 255);
+        assert_eq!(curve_graph_value_from_y(rect, 70.0), 128);
+        assert_eq!(curve_graph_value_from_y(rect, 500.0), 0);
+        assert_eq!(curve_graph_value_from_y(rect, -500.0), 255);
+
+        // Nächster Kontrollpunkt nach x (inkl. Klemmen am Rand).
+        assert_eq!(curves_nearest_index(rect, egui::pos2(10.0, 70.0)), 0);
+        assert_eq!(curves_nearest_index(rect, egui::pos2(35.0, 70.0)), 1);
+        assert_eq!(curves_nearest_index(rect, egui::pos2(60.0, 70.0)), 2);
+        assert_eq!(curves_nearest_index(rect, egui::pos2(85.0, 70.0)), 3);
+        assert_eq!(curves_nearest_index(rect, egui::pos2(110.0, 70.0)), 4);
+        assert_eq!(curves_nearest_index(rect, egui::pos2(-100.0, 70.0)), 0);
+        assert_eq!(curves_nearest_index(rect, egui::pos2(500.0, 70.0)), 4);
     }
 }

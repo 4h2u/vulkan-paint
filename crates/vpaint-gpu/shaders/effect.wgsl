@@ -13,12 +13,13 @@
 // Mode ids (must match `EffectParams::from_spec` in `src/engine.rs`):
 // 0 Invert, 1 Grayscale (Rec. 601), 2 BrightnessContrast, 3 Sepia,
 // 4 GaussianBlur (handled by blur.wgsl and never dispatched here),
-// 5 Levels, 6 Posterize.
+// 5 Levels, 6 Posterize, 13 Curves.
 //
-// Levels and Posterize are pure per-channel u8 -> u8 maps: their 256-entry LUTs
-// are computed by vpaint-core (`levels_lut` / `posterize_lut`) and uploaded as a
-// read-only storage buffer. Indexing the CPU LUT keeps the GPU output bit-exact
-// with the CPU reference (no `pow()` / `floor()` drift).
+// Levels, Posterize and Curves are pure per-channel u8 -> u8 maps: their
+// 256-entry LUTs are computed by vpaint-core (`levels_lut` / `posterize_lut` /
+// `curves_lut`) and uploaded as a read-only storage buffer. Indexing the CPU LUT
+// keeps the GPU output bit-exact with the CPU reference (no `pow()`/`floor()`
+// drift).
 
 struct EffectParams {
     mode: u32,
@@ -106,8 +107,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             0.349 * c.r + 0.686 * c.g + 0.168 * c.b,
             0.272 * c.r + 0.534 * c.g + 0.131 * c.b,
         );
-    } else if (params.mode == 5u || params.mode == 6u) {
-        // Levels and Posterize: identical per-channel LUT path.
+    } else if (params.mode == 5u || params.mode == 6u || params.mode == 13u) {
+        // Levels, Posterize and Curves: identical per-channel LUT path.
         out = vec3<f32>(
             lut_channel(c.r),
             lut_channel(c.g),

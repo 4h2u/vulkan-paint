@@ -173,6 +173,28 @@ fn effect_specs() -> Vec<EffectSpec> {
         EffectSpec::Emboss {
             amount: f32::INFINITY,
         },
+        // Curves: identity, S-curve, inverted, flat/non-monotonic extremes.
+        EffectSpec::Curves {
+            points: vpaint_core::CURVES_IDENTITY,
+        },
+        EffectSpec::Curves {
+            points: [0, 32, 128, 224, 255],
+        },
+        EffectSpec::Curves {
+            points: [255, 191, 127, 63, 0],
+        },
+        EffectSpec::Curves {
+            points: [0, 0, 0, 0, 0],
+        },
+        EffectSpec::Curves {
+            points: [255, 255, 255, 255, 255],
+        },
+        EffectSpec::Curves {
+            points: [255, 0, 255, 0, 255],
+        },
+        EffectSpec::Curves {
+            points: [0, 64, 128, 192, 192],
+        },
     ]);
     specs
 }
@@ -399,6 +421,53 @@ fn gpu_noise_sharpen_emboss_match_cpu_on_padding_sizes() {
 }
 
 #[test]
+fn gpu_curves_are_bit_exact_on_padding_sizes_and_full_byte_ramp() {
+    let Some(mut engine) = headless_engine("curves") else {
+        return;
+    };
+    let point_sets: [[u8; 5]; 7] = [
+        vpaint_core::CURVES_IDENTITY,
+        [0, 32, 128, 224, 255],
+        [255, 191, 127, 63, 0],
+        [0, 0, 0, 0, 0],
+        [255, 255, 255, 255, 255],
+        [255, 0, 255, 0, 255],
+        [0, 64, 128, 192, 192],
+    ];
+    // Padding sizes (70 px = 280-byte rows -> 512 aligned).
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for points in point_sets {
+            let spec = EffectSpec::Curves { points };
+            let gpu = engine
+                .apply_effect(&surface, &spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {points:?}: {error}"));
+            let cpu = apply_effect(&surface, &spec);
+            assert_effect_parity(
+                &gpu,
+                &cpu,
+                0,
+                &format!("{width}x{height} curves {points:?}"),
+            );
+        }
+    }
+    // 256x1 ramp with every input byte in all channels and every alpha value.
+    let mut ramp = Surface::transparent(256, 1);
+    for x in 0..256u32 {
+        ramp.set(
+            vpaint_core::Point::new(x as i32, 0),
+            vpaint_core::Rgba8::new(x as u8, (255 - x) as u8, (x * 7 % 256) as u8, x as u8),
+        );
+    }
+    for points in point_sets {
+        let spec = EffectSpec::Curves { points };
+        let gpu = engine.apply_effect(&ramp, &spec).expect("gpu curves ramp");
+        let cpu = apply_effect(&ramp, &spec);
+        assert_effect_parity(&gpu, &cpu, 0, &format!("256x1 ramp curves {points:?}"));
+    }
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -486,6 +555,9 @@ fn gpu_masked_effect_matches_the_cpu_pipeline() {
         },
         EffectSpec::Sharpen { amount: 1.0 },
         EffectSpec::Emboss { amount: 1.0 },
+        EffectSpec::Curves {
+            points: [0, 32, 128, 224, 255],
+        },
     ] {
         let gpu_effected = engine.apply_effect(&surface, &spec).expect("gpu effect");
         let cpu_effected = apply_effect(&surface, &spec);

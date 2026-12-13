@@ -263,3 +263,15 @@ pub fn paint_gradient(surface: &mut Surface, selection: Option<&Selection>,
 - `from == to`: Füllung mit `start`
 - straight alpha, Selection-Coverage multipliziert Alpha, Clipping
 - `Tool::Gradient` mit Shortcut `G` (Tool-Enum erweitern)
+
+## Curves (additiv, v0.8)
+
+```rust
+EffectSpec::Curves { points: [u8; 5] }   // y-Werte an x = 0, 64, 128, 192, 255
+```
+
+- 5 Kontrollpunkte, y 0..=255; Identität = `[0, 64, 128, 192, 255]`
+- 256er-LUT: piecewise lineare Interpolation zwischen den Kontrollpunkten,
+  Endpunkte konstant; Alpha byte-identisch
+- CPU und GPU laden dieselbe LUT → bit-exakt
+- UI: Kurvengraph mit 5 ziehbaren Punkten, Vorschau, Reset/Anwenden/Abbrechen

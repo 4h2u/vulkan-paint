@@ -747,7 +747,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_thirteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_fourteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -756,15 +756,16 @@ fn all_thirteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
     for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
         let surface = effect_surface_of(width, height);
         for spec in EffectSpec::ALL {
-            // Levels/Posterize run through the exact CPU LUT, Threshold only
-            // switches 0/255, and Noise uses the identical integer hash ->
+            // Levels/Posterize/Curves run through the exact CPU LUT, Threshold
+            // only switches 0/255, and Noise uses the identical integer hash ->
             // bit-exact. Pixelate/EdgeDetect/Sharpen/Emboss match the CPU
             // formulas (unorm rounding may differ by one unit per channel).
             let tolerance = match spec {
                 EffectSpec::Levels { .. }
                 | EffectSpec::Posterize { .. }
                 | EffectSpec::Threshold { .. }
-                | EffectSpec::Noise { .. } => 0,
+                | EffectSpec::Noise { .. }
+                | EffectSpec::Curves { .. } => 0,
                 _ => 2,
             };
             assert_effect_matches_cpu(&mut engine, &surface, &spec, tolerance);
@@ -1238,4 +1239,67 @@ fn group_between_top_level_layers_matches_cpu() {
     let doc = Document::from_layers(width, height, "order", vec![background, group, top])
         .expect("Gruppe zwischen Ebenen");
     assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Gruppe zwischen Ebenen");
+}
+
+#[test]
+fn curves_gpu_matches_cpu_bit_exact() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let specs = [
+        // Identity mapping.
+        EffectSpec::Curves {
+            points: [0, 64, 128, 192, 255],
+        },
+        // S-curve: darker shadows, brighter highlights.
+        EffectSpec::Curves {
+            points: [0, 32, 128, 224, 255],
+        },
+        // Inverted ramp.
+        EffectSpec::Curves {
+            points: [255, 191, 127, 63, 0],
+        },
+        // All black / all white.
+        EffectSpec::Curves {
+            points: [0, 0, 0, 0, 0],
+        },
+        EffectSpec::Curves {
+            points: [255, 255, 255, 255, 255],
+        },
+        // Flattened mid-tones and a non-monotonic curve (control points are
+        // interpolated per segment, so no monotonicity is required).
+        EffectSpec::Curves {
+            points: [0, 64, 64, 192, 255],
+        },
+        EffectSpec::Curves {
+            points: [10, 240, 50, 200, 100],
+        },
+        // Endpoints are constant outside the first/last knot.
+        EffectSpec::Curves {
+            points: [100, 100, 128, 192, 200],
+        },
+    ];
+    // Widths include 256-byte row padding (4 B, 12 B, 52 B, 280 B).
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = effect_surface_of(width, height);
+        for spec in specs {
+            assert_effect_matches_cpu(&mut engine, &surface, &spec, 0);
+        }
+    }
+
+    // Every possible input byte goes through the LUT exactly once.
+    let mut ramp = Surface::new(256, 1, Rgba8::TRANSPARENT);
+    for (index, pixel) in ramp.pixels_mut().iter_mut().enumerate() {
+        let value = index as u8;
+        *pixel = Rgba8::new(value, value, value, index as u8);
+    }
+    for points in [
+        [0, 64, 128, 192, 255],
+        [0, 32, 128, 224, 255],
+        [255, 191, 127, 63, 0],
+        [10, 240, 50, 200, 100],
+    ] {
+        let spec = EffectSpec::Curves { points };
+        assert_effect_matches_cpu(&mut engine, &ramp, &spec, 0);
+    }
 }

@@ -371,6 +371,42 @@ impl EmbossParams {
     }
 }
 
+/// X-Positionen (Pixel) der fünf Curves-Kontrollpunkte.
+pub(crate) const CURVES_X: [u8; 5] = [0, 64, 128, 192, 255];
+/// Identitätskurve: y = x an allen fünf Stützstellen.
+pub(crate) const CURVES_IDENTITY: [u8; 5] = [0, 64, 128, 192, 255];
+
+/// Parameter des Kurven-Dialogs: fünf y-Werte an x = 0/64/128/192/255.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CurvesParams {
+    pub(crate) points: [u8; 5],
+}
+
+impl Default for CurvesParams {
+    fn default() -> Self {
+        Self {
+            points: CURVES_IDENTITY,
+        }
+    }
+}
+
+impl CurvesParams {
+    /// `true`, wenn die Kurve die Identität ist (kein Effekt, kein Undo).
+    pub(crate) fn is_identity(&self) -> bool {
+        self.points == CURVES_IDENTITY
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.points = CURVES_IDENTITY;
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Curves {
+            points: self.points,
+        }
+    }
+}
+
 /// Maskierte Anwendung: außerhalb der Auswahl bleibt `base` erhalten, innerhalb
 /// wird per Coverage zwischen `base` und `effected` gemischt.
 ///
@@ -395,6 +431,7 @@ pub(crate) fn compose_masked_effect(
 pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
     match spec {
         EffectSpec::GaussianBlur { radius } => *radius < 0.5,
+        EffectSpec::Curves { points } => *points == CURVES_IDENTITY,
         other => other.is_identity(),
     }
 }
@@ -508,6 +545,12 @@ impl EditorApp {
         self.show_emboss_dialog = true;
     }
 
+    pub(crate) fn open_curves_dialog(&mut self) {
+        self.curves_params = CurvesParams::default();
+        self.curves_drag = None;
+        self.show_curves_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -541,6 +584,9 @@ impl EditorApp {
         }
         if self.show_emboss_dialog {
             self.show_emboss_window(ctx);
+        }
+        if self.show_curves_dialog {
+            self.show_curves_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -1278,6 +1324,149 @@ impl EditorApp {
             self.show_emboss_dialog = false;
         }
     }
+
+    /// Kurven-Dialog: interaktiver Graph mit fünf ziehbaren Kontrollpunkten.
+    fn show_curves_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Kurven")
+            .id(egui::Id::new("vpaint_effect_curves_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(480.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.curves_params.into_spec());
+                ui.separator();
+
+                ui.label("Kurve: fünf Kontrollpunkte an x = 0, 64, 128, 192, 255 ziehen.");
+                let (response, painter) =
+                    ui.allocate_painter(egui::vec2(280.0, 190.0), egui::Sense::click_and_drag());
+                let rect = response.rect;
+                painter.rect_filled(rect, 2.0, egui::Color32::from_gray(24));
+                let grid_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_gray(58));
+                for step in 0..=4 {
+                    let t = step as f32 / 4.0;
+                    let x = rect.left() + t * rect.width();
+                    let y = rect.top() + t * rect.height();
+                    painter.line_segment(
+                        [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                        grid_stroke,
+                    );
+                    painter.line_segment(
+                        [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                        grid_stroke,
+                    );
+                }
+                // Identitäts-Referenz (Diagonale).
+                painter.line_segment(
+                    [
+                        egui::pos2(rect.left(), rect.bottom()),
+                        egui::pos2(rect.right(), rect.top()),
+                    ],
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_gray(90)),
+                );
+                let graph_points = crate::app::curve_graph_points(rect, &self.curves_params.points);
+                painter.add(egui::Shape::line(
+                    graph_points.to_vec(),
+                    egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(120, 190, 255)),
+                ));
+                for (index, point) in graph_points.iter().enumerate() {
+                    let active = self.curves_drag == Some(index);
+                    painter.circle_filled(
+                        *point,
+                        if active { 6.0 } else { 4.5 },
+                        if active {
+                            egui::Color32::WHITE
+                        } else {
+                            egui::Color32::from_rgb(190, 215, 255)
+                        },
+                    );
+                    painter.text(
+                        *point + egui::vec2(5.0, -14.0),
+                        egui::Align2::LEFT_TOP,
+                        format!("{}", self.curves_params.points[index]),
+                        egui::FontId::monospace(10.0),
+                        egui::Color32::from_gray(200),
+                    );
+                }
+
+                // Interaktion: Klick/Drag setzt den nächstgelegenen Punkt.
+                if (response.drag_started() || response.clicked())
+                    && let Some(pos) = response.interact_pointer_pos()
+                {
+                    let index = crate::app::curves_nearest_index(rect, pos);
+                    self.curves_drag = Some(index);
+                    self.curves_params.points[index] =
+                        crate::app::curve_graph_value_from_y(rect, pos.y);
+                } else if response.dragged()
+                    && let (Some(index), Some(pos)) =
+                        (self.curves_drag, response.interact_pointer_pos())
+                    && index < self.curves_params.points.len()
+                {
+                    self.curves_params.points[index] =
+                        crate::app::curve_graph_value_from_y(rect, pos.y);
+                }
+                if response.drag_stopped() {
+                    self.curves_drag = None;
+                }
+
+                ui.horizontal(|ui| {
+                    for (index, x) in CURVES_X.iter().enumerate() {
+                        ui.vertical(|ui| {
+                            ui.label(format!("x={x}"));
+                            let mut value = u32::from(self.curves_params.points[index]);
+                            if ui
+                                .add(egui::DragValue::new(&mut value).range(0..=255).speed(1.0))
+                                .changed()
+                            {
+                                self.curves_params.points[index] = value as u8;
+                            }
+                        });
+                    }
+                });
+                if self.curves_params.is_identity() {
+                    ui.label("Identitätskurve: keine Änderung (kein Undo-Schritt).");
+                }
+
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.curves_params.reset();
+                        self.curves_drag = None;
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_curves_dialog = false;
+            self.curves_drag = None;
+            self.apply_effect_to_active_layer(self.curves_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_curves_dialog = false;
+            self.curves_drag = None;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1538,6 +1727,33 @@ mod tests {
         assert_eq!(EmbossParams { amount: 5.0 }.sanitized().amount, 2.0);
         assert!(effect_is_noop(&EmbossParams { amount: 0.0 }.into_spec()));
         assert!(!effect_is_noop(&EmbossParams::default().into_spec()));
+    }
+
+    #[test]
+    fn curves_params_identity_and_noop() {
+        let params = CurvesParams::default();
+        assert_eq!(params.points, CURVES_IDENTITY);
+        assert!(params.is_identity());
+        assert!(effect_is_noop(&params.into_spec()));
+        match params.into_spec() {
+            EffectSpec::Curves { points } => assert_eq!(points, CURVES_IDENTITY),
+            other => panic!("expected Curves, got {other:?}"),
+        }
+
+        // Ein veränderter Punkt ist kein No-op mehr.
+        let mut custom = params;
+        custom.points[2] = 200;
+        assert!(!custom.is_identity());
+        assert!(!effect_is_noop(&custom.into_spec()));
+        match custom.into_spec() {
+            EffectSpec::Curves { points } => assert_eq!(points, [0, 64, 200, 192, 255]),
+            other => panic!("expected Curves, got {other:?}"),
+        }
+
+        // Reset stellt die Identität wieder her.
+        custom.reset();
+        assert!(custom.is_identity());
+        assert_eq!(custom.points, CURVES_IDENTITY);
     }
 
     #[test]

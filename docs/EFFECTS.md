@@ -113,3 +113,13 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   Graustufen/Sepia nutzen bei aktivierter Vorschau einen Bestätigungs-Dialog.
 - Anwenden selbst bleibt Full-Res und GPU-first mit CPU-Fallback; die Vorschau
   ist rein CPU und panikt nicht bei leerer/0-Größe-Ebene.
+
+## Curves (v0.8)
+
+- `EffectSpec::Curves { points: [u8;5] }`, mode 13, `COUNT = 14`
+- 5 Kontrollpunkte an x = 0/64/128/192/255, y 0..=255
+- 256er-LUT piecewise linear (letztes Segment Spanne 63), Endpunkte geklemmt;
+  Identity `[0,64,128,192,255]`
+- RGB über LUT, Alpha byte-identisch; CPU/GPU laden dieselbe LUT → **bit-exakt**
+- UI: interaktiver Kurvengraph (5 ziehbare Punkte, Gitter/Achsen, numerische
+  DragValues), EffectPreview, Reset/Anwenden/Abbrechen
