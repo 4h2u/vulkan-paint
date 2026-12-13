@@ -173,6 +173,36 @@ pub(crate) fn empty_group_document() -> Document {
     Document::from_layers(3, 2, "Leer", vec![base, group]).expect("layers match document size")
 }
 
+/// 4x4 solid red DXT1 DDS fixture (generated with ImageMagick).
+///
+/// DDS is import-only; there is no encoder in `image`.
+pub(crate) const DDS_FIXTURE: &[u8] = include_bytes!("testdata/tiny.dds");
+
+/// 2x2 lossless AVIF fixture of a solid `rgb(200, 60, 30)` image, generated
+/// with `avifenc --lossless`.
+pub(crate) const AVIF_FIXTURE: &[u8] = include_bytes!("testdata/tiny.avif");
+
+/// An 18-byte TGA header for an uncompressed true-color image without payload.
+pub(crate) fn tga_header(width: u16, height: u16) -> Vec<u8> {
+    let mut header = vec![0u8; 18];
+    header[2] = 2; // uncompressed true-color image
+    header[12..14].copy_from_slice(&width.to_le_bytes());
+    header[14..16].copy_from_slice(&height.to_le_bytes());
+    header[16] = 32; // bits per pixel
+    header[17] = 0x08; // 8 alpha bits in the descriptor
+    header
+}
+
+/// A 14-byte QOI header (magic, dimensions, channels, colorspace) without data.
+pub(crate) fn qoi_header(width: u32, height: u32) -> Vec<u8> {
+    let mut header = b"qoif".to_vec();
+    header.extend_from_slice(&width.to_be_bytes());
+    header.extend_from_slice(&height.to_be_bytes());
+    header.push(4); // channels: RGBA
+    header.push(0); // colorspace: sRGB
+    header
+}
+
 /// Encode a surface as PNG using the crate's own encoder.
 pub(crate) fn png_bytes(surface: &Surface) -> Vec<u8> {
     crate::image_io::encode_png(surface).expect("encode png")

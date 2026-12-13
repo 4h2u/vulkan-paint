@@ -33,16 +33,19 @@ pub enum IoError {
         source: io::Error,
     },
 
-    /// The image content is not one of the supported formats.
-    #[error("unsupported image format in `{path:?}` (supported: PNG, JPEG, WebP, BMP)")]
+    /// The image content is not a supported import format (or the decoder
+    /// feature is disabled, see [`crate`] for the format matrix).
+    #[error("unsupported or disabled image format in `{path:?}`")]
     UnsupportedFormat {
         /// Offending path.
         path: PathBuf,
     },
 
-    /// `save_image` could not derive a supported format from the file extension.
+    /// `save_image` could not derive a writable format from the file extension.
+    ///
+    /// DDS and AVIF are import-only; there is no writable extension for them.
     #[error(
-        "unsupported image extension in `{path:?}` (supported: .png, .jpg, .jpeg, .webp, .bmp)"
+        "unsupported image extension in `{path:?}` (writable: .png, .jpg, .jpeg, .webp, .bmp, .tga, .tif, .tiff, .qoi)"
     )]
     UnsupportedExtension {
         /// Offending path.

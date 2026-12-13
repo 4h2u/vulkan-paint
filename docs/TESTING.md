@@ -7,14 +7,14 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold),
 `task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56` (Layer-Gruppen),
 `task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool),
-`task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow) und den
-Integrationslauf (`task-14`).
+`task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow),
+`task-83` (neue Bildformate) und den Integrationslauf (`task-14`).
 
 ## Testebenen
 
 | Ebene | Ort | Inhalt |
 |---|---|---|
-| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text/Effekt-Vorschau (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
+| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text/Effekt-Vorschau (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io, inkl. TGA/TIFF/QOI/DDS/AVIF), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
 | Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Gradient/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation + Fill, aktive-Ebene-Rotation/Flip, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
 | Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
@@ -150,7 +150,8 @@ sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (E
 `task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56`
 (Layer-Gruppen), `task-59` (Settings/MRU/Clipboard), `task-63`
 (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool) und
-`task-70` (Effekt-Vorschau), `task-75` (Curves) und `task-80` (Glow).
+`task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow) und
+`task-83` (neue Bildformate).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -162,8 +163,8 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **428 Tests grün, 0 rot** — `vpaint-app` 87 (9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-Tests), `vpaint-core` 266, `vpaint-gpu` 29 (6 Gruppen-Tests), `vpaint-io` 45 + 1 Doc-Test |
-| QA-Suite `tests/qa` | **319 grün, 0 rot** (davon 18 GPU-vs-CPU-Paritätstests auf Vulkan: 11 Effekt-Testgruppen inkl. Glow, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
+| `cargo test --workspace --no-fail-fast` | **440 Tests grün, 0 rot** — `vpaint-app` 87 (9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-Tests), `vpaint-core` 266, `vpaint-gpu` 29 (6 Gruppen-Tests), `vpaint-io` 57 (neue Formate inkl. DDS/AVIF-Fixtures) + 1 Doc-Test |
+| QA-Suite `tests/qa` | **336 grün, 0 rot** (davon 18 GPU-vs-CPU-Paritätstests auf Vulkan: 11 Effekt-Testgruppen inkl. Glow, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **29/29 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -494,6 +495,21 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     `Rgba8::from_f32`; QA/GPU messen Toleranz 0, Alpha byte-identisch.
     `EffectSpec::COUNT`/`ALL` sind jetzt **15** (mode 14, Label „Glow“).
 
+44. **Bildformat-Matrix.** Import: PNG, JPEG, WebP, BMP, TGA, TIFF, QOI, DDS
+    (DXT) und — bei aktivem Default-Feature `avif` über System-libdav1d — AVIF;
+    Export: dieselben außer DDS/AVIF (import-only, `.dds`/`.avif` wird als
+    `UnsupportedExtension` abgelehnt). TGA hat keine Magic-Bytes und benötigt die
+    Endung `.tga`; alle anderen Formate werden am Content erkannt (Endung nur als
+    Hinweis). Exporte schreiben atomar (Temp + Rename). `--no-default-features`
+    entfernt AVIF-Decoding und die libdav1d-Build-Abhängigkeit.
+45. **Export schreibt den sichtbaren Composite.** `save_image` komponiert die
+    Layer und schreibt dieses Bild; `blend_over` normalisiert RGB-Werte unter
+    Alpha 0 (transparente Pixel bleiben transparent, ihre RGB-Information geht
+    verloren). Das gilt einheitlich für alle Exportformate und ist in den
+    Roundtrip-Tests berücksichtigt. Größen-/Byte-Limits (`MAX_IMAGE_DIMENSION`,
+    `MAX_DECODED_BYTES`) greifen bereits beim Header-Lesen, vor jeder
+    Pixel-Allokation; kaputte Dateien liefern `IoError` statt Panics.
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -690,6 +706,23 @@ der Pipeline:
 | **GPU-vs-CPU bit-exakt (Toleranz 0)**: 8 Radius-/Intensity-Sets inkl. NaN/Inf auf 1x1/3x2/13x7/70x5 (Pad-Grenzen) plus Impuls- und Flachgrau-Referenz; f32-Blur + quantisierter Screen-Combine; Alpha exakt | `tests/effects_gpu.rs` | **29/29 GPU-Tests grün** auf RADV PHOENIX (Mesa 26.3.1) |
 | UI-nah: `GlowParams`-Clamp/No-Op, Glow-Vorschau == CPU-Referenz/Identity | `cargo test -p vpaint-app glow` | 2 App-Tests grün |
 
+## Neue Bildformate (task-83)
+
+Import: PNG/JPEG/WebP/BMP **+ TGA/TIFF/QOI/DDS/AVIF**; Export: PNG/JPEG/WebP/BMP
+**+ TGA/TIFF/QOI**; DDS/AVIF sind import-only (kein Encoder). Format-Erkennung
+läuft über Content-Magic mit Dateiendung als Hinweis; TGA hat keine Magic-Bytes
+und braucht zwingend `.tga`. Alle Exporte schreiben atomar (Temp + Rename).
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| TGA/TIFF/QOI Roundtrip pixel- und alpha-exakt (5x4-Muster mit sichtbaren Alphas, .tif/.tiff/Uppercase, 1x1, atomare Writes ohne Temp-Reste) | `tests/image_formats.rs` | grün |
+| Import-only DDS (4x4-DXT1-Fixture, rotes Pixel) und AVIF (2x2-Fixture, rgb(200,60,30) ±12, Default-Feature `avif`/libdav1d) | `tests/image_formats.rs` (Fixtures in `tests/qa/testdata/`) | grün |
+| DDS/AVIF-Export wird als `UnsupportedExtension` abgelehnt, ohne Datei anzulegen | `tests/image_formats.rs` | grün |
+| Content-Detection: TIFF/QOI/DDS-Magic in `.dat` lädt; TGA ohne `.tga` → `UnsupportedFormat`; Endungs-Case-Insensitivity | `tests/image_formats.rs` | grün |
+| Fehlerpfade: korrupte/trunkierte/fehlende Dateien → `IoError` ohne Panic; Oversize-Header (QOI/TGA/DDS) → `DimensionTooLarge` **vor** Decode; `.exr`-Export → `UnsupportedExtension` | `tests/image_formats.rs` + `tests/io_roundtrip.rs` | grün |
+| Regression PNG/WebP/BMP pixel-exakt, JPEG opak/dimensionsstabil; Projekt-PNG-Payload unverändert | `tests/image_formats.rs` | grün |
+| Hinweis: `save_image` schreibt den **Composite**; `blend_over` normalisiert RGB unter Alpha 0 (transparente Pixel bleiben transparent, RGB geht verloren) — für alle Exportformate gleich, in den Roundtrip-Tests berücksichtigt | `tests/image_formats.rs` | dokumentiert |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -715,6 +748,7 @@ QA nachverifiziert):
 | Effekt-Vorschau (task-69) | QA deckte keinen funktionalen Defekt auf; 9 App-Preview-Tests grün (Downscale/Aspect/CPU-Parität/Selection/Cache/Zero-Size) | – | **grün ohne Befund**; 4 Core-Contract-Tests in `tests/effect_preview_contract.rs` ergänzt |
 | Curves (task-72/73/74) | QA deckte keinen funktionalen Defekt auf; LUT == unabhängige Referenz (alle 256), S-Kurve/Spanne-63 korrekt, GPU bit-exakt, Alpha exakt | – | **grün ohne Befund**; 7 Curves-CPU-Tests + 1 GPU-Paritäts-/Ramp-Test; `EffectSpec::COUNT`/Label/GPU-Toleranz im Bestand nachgezogen |
 | Glow (task-77/78/79) | QA deckte keinen Core-Defekt auf; ein rotes QA-Testdetail (`intensity 0.001` „must change pixels“) war eine **zu strenge Erwartung** (≤0.255 LSB, rundet immer auf 0) — von core-dev bestätigt, Test auf sichtbare Intensität umgestellt | – | **grün**; 10 Glow-CPU-Tests + 1 GPU-Paritätstest (bit-exakt 0), `EffectSpec::COUNT=15`/Label/Mode 14 nachgezogen |
+| Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
 
 ## Test-Metriken und Logs
 

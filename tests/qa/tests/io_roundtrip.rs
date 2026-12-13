@@ -405,8 +405,8 @@ fn corrupt_image_reports_decode_error() {
 #[test]
 fn unsupported_output_extension_is_rejected_without_writing() {
     let dir = TempDir::new("bad-extension");
-    let path = dir.file("out.tiff");
-    let error = save_image(&patterned_document(), &path).expect_err("tiff is unsupported");
+    let path = dir.file("out.exr");
+    let error = save_image(&patterned_document(), &path).expect_err("exr is unsupported");
     assert!(matches!(
         downcast_io_error(error),
         IoError::UnsupportedExtension { .. }
