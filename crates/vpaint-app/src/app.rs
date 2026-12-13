@@ -92,8 +92,8 @@ impl FileDialog {
 /// Aktion, die wegen ungespeicherter Änderungen noch bestätigt werden muss.
 #[derive(Clone, Debug)]
 pub(crate) enum PendingAction {
-    New,
-    Open(PathBuf),
+    OpenInActiveTab(PathBuf),
+    CloseTab(usize),
     Quit,
 }
 
@@ -192,6 +192,19 @@ impl PanelKind {
             Self::Colors => egui::Key::F8,
         }
     }
+}
+
+/// Ein Dokument-Tab: Dokument, History und Ansichts-/Datei-Metadaten.
+#[derive(Clone)]
+pub(crate) struct DocumentSession {
+    pub(crate) doc: Document,
+    pub(crate) history: History,
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) dirty: bool,
+    pub(crate) zoom: f32,
+    pub(crate) offset: egui::Vec2,
+    pub(crate) fit_pending: bool,
+    pub(crate) name: String,
 }
 
 /// Live-Effektvorschau: Basis-Dokument + zuletzt angewendete Spec.
@@ -1484,6 +1497,10 @@ pub(crate) struct EditorApp {
     /// Erlaubt das Schließen des Fensters (nach bestätigtem Verwerfen).
     pub(crate) allow_close: bool,
     pub(crate) window_title: String,
+    /// Alle offenen Dokument-Tabs; die aktiven Felder (doc/history/...) spiegeln
+    /// die Session `active_session`.
+    pub(crate) sessions: Vec<DocumentSession>,
+    pub(crate) active_session: usize,
 }
 
 impl EditorApp {
@@ -1542,7 +1559,7 @@ impl EditorApp {
         let color_hex_input = crate::color_ui::format_hex(settings.color());
         let mut history = History::new(settings.undo_limit.max(1));
         history.set_memory_limit(undo_memory_limit_bytes(settings.undo_memory_mb));
-        Self {
+        let mut app = Self {
             doc,
             history,
             gpu,
@@ -1736,7 +1753,11 @@ impl EditorApp {
             opacity_edit: false,
             allow_close: false,
             window_title: String::new(),
-        }
+            sessions: Vec::new(),
+            active_session: 0,
+        };
+        app.sessions.push(app.snapshot_active_session());
+        app
     }
 
     /// Test-Konstruktor ohne echten wgpu-RenderState (CPU-Stub).
@@ -2177,7 +2198,7 @@ impl EditorApp {
         self.gpu_dirty = true;
     }
 
-    fn close_transient_dialogs(&mut self) -> bool {
+    pub(crate) fn close_transient_dialogs(&mut self) -> bool {
         let any = self.show_brightness_contrast
             || self.show_blur_dialog
             || self.show_resize_dialog
@@ -2341,7 +2362,8 @@ impl EditorApp {
                 save_as: cmd && shift && key(egui::Key::S),
                 open: cmd && !shift && key(egui::Key::O),
                 new: cmd && !shift && key(egui::Key::N),
-                quit: ctrl && (key(egui::Key::W) || key(egui::Key::Q)),
+                close_tab: ctrl && !shift && key(egui::Key::W),
+                quit: ctrl && !shift && key(egui::Key::Q),
                 delete: !cmd && !ctrl && !alt && !shift && key(egui::Key::Delete),
                 delete_layer: cmd && shift && key(egui::Key::Delete),
                 fill_selection_primary: !cmd && !ctrl && !alt && key(egui::Key::Backspace),
@@ -2430,6 +2452,9 @@ impl EditorApp {
             && ctx.input(|i| i.key_pressed(egui::Key::Enter))
         {
             self.close_freeform_shape();
+        }
+        if shortcut.close_tab {
+            self.close_session(self.active_session);
         }
         if shortcut.quit {
             self.request_quit(ctx);
@@ -2616,7 +2641,7 @@ impl EditorApp {
         if let Some(file) = dropped.into_iter().next() {
             match file.path {
                 Some(path) if import_as_layer => self.import_layer_from_path(&path),
-                Some(path) => self.request_open(path),
+                Some(path) => self.request_open_in_active_tab(path),
                 None => {
                     self.status = format!(
                         "Drag&Drop von „{}“ ohne lokalen Pfad wird nicht unterstützt.",
@@ -2632,9 +2657,207 @@ impl EditorApp {
         if self.allow_close {
             return;
         }
-        if ctx.input(|i| i.viewport().close_requested()) && self.dirty && self.pending.is_none() {
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.any_dirty_session()
+            && self.pending.is_none()
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.pending = Some(PendingAction::Quit);
+        }
+    }
+
+    // ------------------------------------------------------------- Tabs
+
+    /// Frische History mit Count- und Speicherlimit.
+    pub(crate) fn fresh_history(&self) -> History {
+        let mut history = History::new(self.undo_limit.max(1));
+        history.set_memory_limit(undo_memory_limit_bytes(self.undo_memory_mb));
+        history
+    }
+
+    /// Kopie der aktiven Arbeitsfelder als Session.
+    pub(crate) fn snapshot_active_session(&self) -> DocumentSession {
+        DocumentSession {
+            doc: self.doc.clone(),
+            history: self.history.clone(),
+            path: self.path.clone(),
+            dirty: self.dirty,
+            zoom: self.zoom,
+            offset: self.offset,
+            fit_pending: self.fit_pending,
+            name: self.doc.name.clone(),
+        }
+    }
+
+    /// Schreibt die aktiven Felder in den Session-Vektor zurück.
+    pub(crate) fn stash_active_session(&mut self) {
+        let mut session = self.snapshot_active_session();
+        // Beim Reaktivieren soll der Tab wieder eingepasst werden.
+        session.fit_pending = true;
+        if let Some(slot) = self.sessions.get_mut(self.active_session) {
+            *slot = session;
+        } else {
+            self.sessions.push(session);
+            self.active_session = self.sessions.len().saturating_sub(1);
+        }
+    }
+
+    /// Übernimmt die aktive Session aus dem Vektor in die Arbeitsfelder.
+    pub(crate) fn load_active_session(&mut self) {
+        let undo_limit = self.undo_limit.max(1);
+        let Some(session) = self.sessions.get_mut(self.active_session) else {
+            return;
+        };
+        self.doc = std::mem::replace(&mut session.doc, Document::new(1, 1));
+        self.history = std::mem::replace(&mut session.history, History::new(undo_limit));
+        self.path = session.path.clone();
+        self.dirty = session.dirty;
+        self.zoom = session.zoom;
+        self.offset = session.offset;
+        self.fit_pending = session.fit_pending;
+        session.fit_pending = false;
+        if !session.name.is_empty() {
+            self.doc.name = session.name.clone();
+        }
+        self.gpu_dirty = true;
+        self.clear_partial_upload();
+        self.stroke = None;
+        self.drag = None;
+        self.pencil_last = None;
+        self.recolor_stroke = None;
+        self.error = None;
+        self.status = format!("Tab {}: {}", self.active_session + 1, self.doc.name);
+    }
+
+    /// Wechselt zu Tab `index` (stasht die aktive Session zuerst).
+    pub(crate) fn switch_session(&mut self, index: usize) {
+        if index == self.active_session || index >= self.sessions.len() {
+            return;
+        }
+        self.discard_live_effect_preview();
+        self.close_transient_dialogs();
+        self.stash_active_session();
+        self.active_session = index;
+        self.load_active_session();
+    }
+
+    /// `true`, wenn die aktive Session ein unbenutztes leeres Dokument ist.
+    pub(crate) fn active_session_is_unused_empty(&self) -> bool {
+        self.path.is_none()
+            && !self.dirty
+            && !self.history.can_undo()
+            && !self.history.can_redo()
+            && self.doc.total_layer_count() <= 1
+    }
+
+    /// Öffnet `doc` als neuen Tab; eine unbenutzte leere aktive Session wird ersetzt.
+    pub(crate) fn open_document_in_tab(
+        &mut self,
+        mut doc: Document,
+        path: Option<PathBuf>,
+        status: String,
+    ) {
+        self.discard_live_effect_preview();
+        self.close_transient_dialogs();
+        let name = path
+            .as_ref()
+            .and_then(|path| path.file_stem())
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| doc.name.clone());
+        doc.name = name.clone();
+        let history = self.fresh_history();
+        let session = DocumentSession {
+            doc,
+            history,
+            path,
+            dirty: false,
+            zoom: self.zoom,
+            offset: self.offset,
+            fit_pending: true,
+            name,
+        };
+        if self.active_session_is_unused_empty() {
+            self.sessions[self.active_session] = session;
+        } else {
+            self.stash_active_session();
+            self.sessions.push(session);
+            self.active_session = self.sessions.len() - 1;
+        }
+        self.load_active_session();
+        self.status = status;
+        self.error = None;
+    }
+
+    /// Neuer leerer Tab (`+`, Ctrl+N ohne Dialog).
+    pub(crate) fn new_empty_tab(&mut self) {
+        let mut doc = Document::new(1280, 800);
+        doc.name = "Unbenannt".to_owned();
+        self.open_document_in_tab(doc, None, "Neuer Tab".to_owned());
+    }
+
+    /// Entfernt eine Session ohne Rückfrage.
+    pub(crate) fn remove_session(&mut self, index: usize) {
+        if index >= self.sessions.len() {
+            return;
+        }
+        self.discard_live_effect_preview();
+        self.close_transient_dialogs();
+        if index == self.active_session {
+            self.sessions.remove(index);
+            if self.sessions.is_empty() {
+                let mut doc = Document::new(1280, 800);
+                doc.name = "Unbenannt".to_owned();
+                self.sessions.push(DocumentSession {
+                    doc,
+                    history: self.fresh_history(),
+                    path: None,
+                    dirty: false,
+                    zoom: 1.0,
+                    offset: egui::Vec2::ZERO,
+                    fit_pending: true,
+                    name: "Unbenannt".to_owned(),
+                });
+                self.active_session = 0;
+            } else {
+                self.active_session = index.min(self.sessions.len() - 1);
+            }
+            self.load_active_session();
+        } else {
+            self.sessions.remove(index);
+            if index < self.active_session {
+                self.active_session -= 1;
+            }
+        }
+        self.status = "Tab geschlossen".to_owned();
+    }
+
+    /// Schließt Tab `index`; bei ungespeicherten Änderungen mit Bestätigungsdialog.
+    pub(crate) fn close_session(&mut self, index: usize) {
+        if index >= self.sessions.len() {
+            return;
+        }
+        let dirty = if index == self.active_session {
+            self.dirty
+        } else {
+            self.sessions[index].dirty
+        };
+        if dirty {
+            self.pending = Some(PendingAction::CloseTab(index));
+            return;
+        }
+        self.remove_session(index);
+    }
+
+    /// `true`, wenn die aktive Session oder eine andere ungespeichert ist.
+    pub(crate) fn any_dirty_session(&self) -> bool {
+        self.dirty || self.sessions.iter().any(|session| session.dirty)
+    }
+
+    /// Aktualisiert die Metadaten der aktiven Session (nach Speichern).
+    pub(crate) fn sync_active_session_metadata(&mut self) {
+        if self.sessions.get(self.active_session).is_some() {
+            let session = self.snapshot_active_session();
+            self.sessions[self.active_session] = session;
         }
     }
 
@@ -2672,7 +2895,8 @@ pub(crate) const PAINTNET_MENU_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+O", "Öffnen"),
     ("Ctrl+S", "Speichern"),
     ("Ctrl+Shift+S", "Speichern unter"),
-    ("Ctrl+W", "Beenden"),
+    ("Ctrl+W", "Tab schließen"),
+    ("Ctrl+Q", "Beenden"),
     ("Ctrl+Z", "Rückgängig"),
     ("Ctrl+Y", "Wiederholen"),
     ("Ctrl+X", "Ausschneiden"),
@@ -2739,6 +2963,7 @@ struct Shortcuts {
     open: bool,
     new: bool,
     quit: bool,
+    close_tab: bool,
     delete: bool,
     delete_layer: bool,
     fill_selection_primary: bool,
@@ -2815,6 +3040,7 @@ impl eframe::App for EditorApp {
         }
 
         self.menu_bar(ctx);
+        self.tab_bar(ctx);
         self.toolbar(ctx);
         self.side_panel(ctx);
         self.status_bar(ctx);
@@ -4107,6 +4333,8 @@ mod tests {
         assert_eq!(action("Ctrl+Alt+Shift+PgUp"), Some("Ebene ganz nach oben"));
         assert_eq!(action("Ctrl+Alt+Shift+PgDn"), Some("Ebene ganz nach unten"));
         assert_eq!(action("Ctrl+Shift+Delete"), Some("Ebene löschen"));
+        assert_eq!(action("Ctrl+W"), Some("Tab schließen"));
+        assert_eq!(action("Ctrl+Q"), Some("Beenden"));
 
         // Zoom-Fenster-Helfer.
         let mut app = EditorApp::test_new(Document::new(8, 8));
@@ -4173,5 +4401,106 @@ mod tests {
                 .any(|(keys, _)| *keys == "Ctrl+Shift+F8")
         );
         assert!(!UNSUPPORTED_HOTKEY_FEATURES.contains(&"F5–F8 (Panel-Toggles)"));
+    }
+    #[test]
+    fn sessions_stash_load_and_keep_separate_history() {
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        assert_eq!(app.sessions.len(), 1);
+        assert_eq!(app.active_session, 0);
+
+        // Session A bekommt einen History-Eintrag und einen eigenen Namen.
+        app.doc.name = "A".to_owned();
+        app.record_before_labeled("A1");
+        app.doc
+            .active_layer_mut()
+            .surface
+            .set(Point::new(0, 0), Rgba8::opaque(10, 0, 0));
+        let zoom_a = app.zoom;
+
+        // Neuer Tab (aktive Session ist nicht mehr unbenutzt → neuer Tab).
+        app.new_empty_tab();
+        assert_eq!(app.sessions.len(), 2);
+        assert_eq!(app.active_session, 1);
+        assert_eq!(app.doc.name, "Unbenannt");
+        assert_eq!(app.history.undo_len(), 0);
+        app.doc.name = "B".to_owned();
+        app.record_before_labeled("B1");
+        let _ = app.doc.add_layer("B-Ebene");
+
+        // Zurück zu A: Dokument + History getrennt, Zoom/Offset geladen.
+        app.switch_session(0);
+        assert_eq!(app.doc.name, "A");
+        assert_eq!(app.history.undo_len(), 1);
+        assert_eq!(app.history.undo_label(), Some("A1"));
+        assert!((app.zoom - zoom_a).abs() < 1e-6);
+        assert!(app.gpu_dirty);
+
+        // Undo in A verändert B nicht.
+        app.undo();
+        app.switch_session(1);
+        assert_eq!(app.doc.name, "B");
+        assert_eq!(app.doc.total_layer_count(), 2);
+        assert_eq!(app.history.undo_len(), 1);
+        assert_eq!(app.history.undo_label(), Some("B1"));
+    }
+
+    #[test]
+    fn sessions_new_open_close_and_last_tab() {
+        // Unbenutzte leere Session wird durch „Neu“ ersetzt.
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        app.new_empty_tab();
+        assert_eq!(app.sessions.len(), 1);
+
+        // Benutzte Session bleibt beim Neu-Öffnen erhalten.
+        app.record_before_labeled("X");
+        app.new_empty_tab();
+        assert_eq!(app.sessions.len(), 2);
+
+        // Dirty-Tab schließt nur über Prompt.
+        app.dirty = true;
+        app.close_session(1);
+        assert_eq!(app.sessions.len(), 2);
+        assert!(matches!(app.pending, Some(PendingAction::CloseTab(1))));
+        app.pending = None;
+
+        // Nicht-dirty Tab direkt schließen.
+        app.dirty = false;
+        app.remove_session(1);
+        assert_eq!(app.sessions.len(), 1);
+        assert_eq!(app.active_session, 0);
+
+        // Letzten Tab schließen → neues leeres Dokument.
+        app.remove_session(0);
+        assert_eq!(app.sessions.len(), 1);
+        assert_eq!(app.active_session, 0);
+        assert_eq!(app.doc.name, "Unbenannt");
+        assert_eq!(app.history.undo_len(), 0);
+
+        // any_dirty_session berücksichtigt gestashte Tabs.
+        app.record_before_labeled("Y");
+        app.new_empty_tab();
+        app.dirty = true;
+        assert!(app.any_dirty_session());
+    }
+
+    #[test]
+    fn session_save_updates_name_path_and_dirty() {
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        app.record_before_labeled("Änderung");
+        app.dirty = true;
+        let dir = std::env::temp_dir().join(format!("vpaint-tab-save-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("tab.doc.png");
+        app.save_to(&path);
+        assert!(app.error.is_none(), "Fehler: {:?}", app.error);
+        assert!(!app.dirty);
+        assert_eq!(app.path.as_deref(), Some(path.as_path()));
+        assert_eq!(app.doc.name, "tab.doc");
+        let session = &app.sessions[app.active_session];
+        assert_eq!(session.path.as_deref(), Some(path.as_path()));
+        assert_eq!(session.name, "tab.doc");
+        assert!(!session.dirty);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

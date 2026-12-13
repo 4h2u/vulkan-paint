@@ -2210,11 +2210,32 @@ impl EditorApp {
 
     // ----------------------------------------------------------- Datei-I/O
 
+    /// Öffnet eine Datei als **neuen Tab** (Datei-Menü/MRU).
     pub(crate) fn load_path(&mut self, path: PathBuf) {
         match load_document(&path) {
             Ok(doc) => {
+                let status = format!("Geöffnet: {}", path.display());
+                self.open_document_in_tab(doc, Some(path.clone()), status);
+                self.remember_recent(&path);
+            }
+            Err(err) => {
+                self.status = "Öffnen fehlgeschlagen.".to_owned();
+                self.error = Some(format!(
+                    "Öffnen fehlgeschlagen ({}): {err:#}",
+                    path.display()
+                ));
+            }
+        }
+    }
+
+    /// Öffnet eine Datei im **aktiven Tab** (Drag&Drop/CLI).
+    pub(crate) fn load_path_into_active_tab(&mut self, path: PathBuf) {
+        match load_document(&path) {
+            Ok(doc) => {
+                self.discard_live_effect_preview();
+                self.close_transient_dialogs();
                 self.doc = doc;
-                self.history.clear();
+                self.history = self.fresh_history();
                 self.path = Some(path.clone());
                 self.dirty = false;
                 self.gpu_dirty = true;
@@ -2222,6 +2243,7 @@ impl EditorApp {
                 self.stroke = None;
                 self.drag = None;
                 self.clear_partial_upload();
+                self.sync_active_session_metadata();
                 self.error = None;
                 self.status = format!("Geöffnet: {}", path.display());
                 self.remember_recent(&path);
@@ -2259,6 +2281,7 @@ impl EditorApp {
                 if let Some(stem) = path.file_stem() {
                     self.doc.name = stem.to_string_lossy().into_owned();
                 }
+                self.sync_active_session_metadata();
                 self.status = format!("Gespeichert: {}", path.display());
                 self.remember_recent(path);
             }
@@ -2540,23 +2563,16 @@ impl EditorApp {
     ) {
         let width = width.clamp(1, 16384);
         let height = height.clamp(1, 16384);
-        self.doc = Document::new_with_dpi(
+        let mut doc = Document::new_with_dpi(
             width,
             height,
             crate::app::sanitize_dpi(dpi_x),
             crate::app::sanitize_dpi(dpi_y),
         );
-        self.doc.name = "Unbenannt".to_owned();
-        self.history.clear();
-        self.path = None;
-        self.dirty = false;
-        self.gpu_dirty = true;
-        self.fit_pending = true;
-        self.stroke = None;
-        self.drag = None;
-        self.clear_partial_upload();
+        doc.name = "Unbenannt".to_owned();
+        let status = format!("Neues Dokument {width}×{height}");
+        self.open_document_in_tab(doc, None, status);
         self.error = None;
-        self.status = format!("Neues Dokument {width}×{height}");
     }
 
     pub(crate) fn open_new_dialog(&mut self) {
@@ -2567,24 +2583,27 @@ impl EditorApp {
 
     // ------------------------------------------- Ungespeicherte Änderungen
 
+    /// Datei → Neu: öffnet den Dokumentdialog; das Ergebnis wird ein neuer Tab
+    /// (die aktive Session bleibt erhalten, daher keine Rückfrage nötig).
     pub(crate) fn request_new(&mut self) {
-        if self.dirty {
-            self.pending = Some(PendingAction::New);
-        } else {
-            self.open_new_dialog();
-        }
+        self.open_new_dialog();
     }
 
+    /// Datei → Öffnen/MRU: öffnet als neuen Tab (kein Verwerfen der aktiven Session).
     pub(crate) fn request_open(&mut self, path: PathBuf) {
+        self.load_path(path);
+    }
+
+    pub(crate) fn request_open_in_active_tab(&mut self, path: PathBuf) {
         if self.dirty {
-            self.pending = Some(PendingAction::Open(path));
+            self.pending = Some(PendingAction::OpenInActiveTab(path));
         } else {
-            self.load_path(path);
+            self.load_path_into_active_tab(path);
         }
     }
 
     pub(crate) fn request_quit(&mut self, ctx: &egui::Context) {
-        if self.dirty {
+        if self.any_dirty_session() {
             self.pending = Some(PendingAction::Quit);
         } else {
             self.allow_close = true;
@@ -2594,8 +2613,8 @@ impl EditorApp {
 
     pub(crate) fn perform_pending(&mut self, ctx: &egui::Context) {
         match self.pending.take() {
-            Some(PendingAction::New) => self.open_new_dialog(),
-            Some(PendingAction::Open(path)) => self.load_path(path),
+            Some(PendingAction::OpenInActiveTab(path)) => self.load_path_into_active_tab(path),
+            Some(PendingAction::CloseTab(index)) => self.remove_session(index),
             Some(PendingAction::Quit) => {
                 self.allow_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

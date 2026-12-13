@@ -999,3 +999,20 @@ Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
   `dx = depth·(noise1−0.5)`, `dy = depth·(noise2−0.5)`; Sample `p+(dx,dy)`
   nearest+Bias+clamp; RGBA.
 - GPU/CPU ≤2 LSB; UI „Linse…“ (Stärke), „Dellen…“ (Skala/Tiefe) mit Preview.
+
+## Multi-Dokument-Tabs (v1.55)
+
+- `DocumentSession { doc, history, path, dirty, zoom, offset, fit_pending, name }`.
+- App hält `sessions: Vec<DocumentSession>` + `active_session`; die bestehenden
+  Arbeitsfelder (`doc/history/path/dirty/zoom/offset/fit_pending`) bleiben die
+  aktive Session. Beim Wechsel: aktive Felder in Session stashen, Ziel laden,
+  GPU dirty/fit; History/Undo bleibt pro Tab.
+- Tab-Leiste unter der Menüleiste: Name (Dateiname/„Unbenannt N"), Dirty-Marker,
+  aktiver Tab, `×` schließen, `+` neuer Tab.
+- **Neu/Öffnen** erzeugt neuen Tab (bestehende unbenutzte leere Session wird
+  ersetzt); CLI/Drag&Drop öffnet im aktiven Tab.
+- **Ctrl+W** schließt aktiven Tab (mit Dirty-Prompt); **Ctrl+Q** beendet.
+- Schließen des letzten Tabs erzeugt ein neues leeres Dokument.
+- Save/Save As/Export wirken auf aktiven Tab; Fenstertitel/Session-Name aktualisiert.
+- Tests Session-Stash/Load, Tab-Wechsel (Dokument+History getrennt), Neu/Öffnen,
+  Close/Prompt, letzter Tab, Dirty-Marker, Save-Name.

@@ -864,6 +864,72 @@ impl super::app::EditorApp {
 
     // ------------------------------------------------------------- Toolbar
 
+    /// Tab-Leiste unter der Menüleiste: Name, Dirty-Marker, ×, +.
+    pub(crate) fn tab_bar(&mut self, ctx: &egui::Context) {
+        let tabs: Vec<(usize, String, bool)> = self
+            .sessions
+            .iter()
+            .enumerate()
+            .map(|(index, session)| {
+                let dirty = if index == self.active_session {
+                    self.dirty
+                } else {
+                    session.dirty
+                };
+                let name = if session.name.is_empty() {
+                    format!("Unbenannt {}", index + 1)
+                } else {
+                    session.name.clone()
+                };
+                (index, name, dirty)
+            })
+            .collect();
+        let mut switch_to = None;
+        let mut close_tab = None;
+        let mut new_tab = false;
+        egui::TopBottomPanel::top("vpaint_tabbar").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                for (index, name, dirty) in &tabs {
+                    let label = if *dirty {
+                        format!("{name} •")
+                    } else {
+                        name.clone()
+                    };
+                    if ui
+                        .selectable_label(*index == self.active_session, label)
+                        .clicked()
+                    {
+                        switch_to = Some(*index);
+                    }
+                    if ui
+                        .small_button("×")
+                        .on_hover_text("Tab schließen (Ctrl+W)")
+                        .clicked()
+                    {
+                        close_tab = Some(*index);
+                    }
+                    ui.separator();
+                }
+                if ui
+                    .small_button("+")
+                    .on_hover_text("Neuer Tab (Ctrl+N)")
+                    .clicked()
+                {
+                    new_tab = true;
+                }
+            });
+        });
+        if new_tab {
+            self.new_empty_tab();
+        }
+        if let Some(index) = switch_to {
+            self.switch_session(index);
+        }
+        if let Some(index) = close_tab {
+            self.close_session(index);
+        }
+    }
+
     pub(crate) fn toolbar(&mut self, ctx: &egui::Context) {
         if !self.show_tools_panel {
             return;
@@ -2958,13 +3024,22 @@ impl super::app::EditorApp {
             return;
         };
         let (title, detail) = match &pending {
-            PendingAction::New => (
+            PendingAction::OpenInActiveTab(path) => (
                 "Ungespeicherte Änderungen",
-                "Neues Dokument erstellen und Änderungen verwerfen?".to_owned(),
+                format!(
+                    "Änderungen verwerfen und „{}“ im aktiven Tab öffnen?",
+                    path.display()
+                ),
             ),
-            PendingAction::Open(path) => (
-                "Ungespeicherte Änderungen",
-                format!("Änderungen verwerfen und „{}“ öffnen?", path.display()),
+            PendingAction::CloseTab(index) => (
+                "Tab schließen",
+                format!(
+                    "Tab „{}“ hat ungespeicherte Änderungen. Verwerfen und schließen?",
+                    self.sessions
+                        .get(*index)
+                        .map(|session| session.name.as_str())
+                        .unwrap_or("Unbenannt")
+                ),
             ),
             PendingAction::Quit => (
                 "Ungespeicherte Änderungen",
