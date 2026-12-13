@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use vpaint_core::{
-    CanvasAnchor, Document, EffectSpec, GradientKind, History, Layer, Point, Rgba8,
-    SelectionCombineMode, ShapeStyle, Surface, Tool,
+    CanvasAnchor, Document, DocumentSnapshot, EffectSpec, GradientKind, History, Layer, Point,
+    Rgba8, SelectionCombineMode, ShapeStyle, Surface, Tool,
     brush::{BrushKind, BrushSettings},
     surface::ResampleFilter,
 };
@@ -69,6 +69,19 @@ pub(crate) struct Stroke {
     pub(crate) last: Point,
     pub(crate) kind: BrushKind,
     pub(crate) color: Rgba8,
+}
+
+/// Laufender Kopierstempel-Strich: Quelle ist ein Snapshot der aktiven Ebene
+/// zu Strichbeginn (kein Feedback durch die eigenen Stempel).
+pub(crate) struct CloneStroke {
+    pub(crate) source: Surface,
+    /// Source-Anker minus erster Zielpunkt; bleibt für den Strich konstant.
+    pub(crate) offset: Point,
+    /// Letzter gemalter Zielpunkt.
+    pub(crate) last: Point,
+    /// Snapshot vor dem ersten tatsächlich ändernden Stempel (für History);
+    /// bleibt `None`, sobald der Undo-Schritt bereits geschrieben wurde.
+    pub(crate) before: Option<DocumentSnapshot>,
 }
 
 /// Laufende Drag-Operation auf dem Canvas.
@@ -384,6 +397,7 @@ pub(crate) fn tool_from_key(key: egui::Key) -> Option<Tool> {
         egui::Key::L => Some(Tool::LineShape),
         egui::Key::T => Some(Tool::Text),
         egui::Key::G => Some(Tool::Gradient),
+        egui::Key::S => Some(Tool::CloneStamp),
         _ => None,
     }
 }
@@ -509,6 +523,26 @@ pub(crate) fn gradient_is_degenerate(from: Point, to: Point) -> bool {
     from == to
 }
 
+// -------------------------------------------------------- Kopierstempel
+
+/// Offset eines Kopierstempel-Strichs: Source-Anker minus erster Zielpunkt.
+pub(crate) fn clone_stroke_offset(anchor: Point, first_destination: Point) -> Point {
+    Point::new(
+        anchor.x - first_destination.x,
+        anchor.y - first_destination.y,
+    )
+}
+
+/// Quellposition im Dokument für einen Zielpunkt (`destination + offset`).
+pub(crate) fn clone_source_position(destination: Point, offset: Point) -> Point {
+    Point::new(destination.x + offset.x, destination.y + offset.y)
+}
+
+/// `true`, wenn per Alt+Klick eine Quelle gesetzt wurde.
+pub(crate) fn clone_source_ready(anchor: Option<Point>) -> bool {
+    anchor.is_some()
+}
+
 // ------------------------------------------------------------ Kurven-Graph
 
 /// Bildschirmpositionen der fünf Kurven-Kontrollpunkte im Graph-Rechteck.
@@ -603,6 +637,10 @@ pub(crate) struct EditorApp {
     pub(crate) path: Option<PathBuf>,
 
     pub(crate) stroke: Option<Stroke>,
+    /// Alt+Klick-Quelle des Kopierstempels (Dokumentkoordinaten).
+    pub(crate) clone_source_anchor: Option<Point>,
+    /// Laufender Kopierstempel-Strich.
+    pub(crate) clone_stroke: Option<CloneStroke>,
     pub(crate) drag: Option<DragState>,
     pub(crate) cursor_doc: Option<Point>,
 
@@ -744,6 +782,8 @@ impl EditorApp {
             gpu_dirty: true,
             path,
             stroke: None,
+            clone_source_anchor: None,
+            clone_stroke: None,
             drag: None,
             cursor_doc: None,
             status,
@@ -1040,6 +1080,7 @@ impl EditorApp {
                         egui::Key::L,
                         egui::Key::T,
                         egui::Key::G,
+                        egui::Key::S,
                     ]
                     .into_iter()
                     .find(|candidate| key(*candidate))
@@ -1581,5 +1622,35 @@ mod tests {
         assert_eq!(curves_nearest_index(rect, egui::pos2(110.0, 70.0)), 4);
         assert_eq!(curves_nearest_index(rect, egui::pos2(-100.0, 70.0)), 0);
         assert_eq!(curves_nearest_index(rect, egui::pos2(500.0, 70.0)), 4);
+    }
+    #[test]
+    fn clone_stroke_offset_state_and_enabled() {
+        // Offset = Anker - erster Zielpunkt; Quelle des ersten Punkts == Anker.
+        let anchor = Point::new(100, 50);
+        let first = Point::new(70, 20);
+        let offset = clone_stroke_offset(anchor, first);
+        assert_eq!(offset, Point::new(30, 30));
+        assert_eq!(clone_source_position(first, offset), anchor);
+        // Folgende Ziele behalten den Offset.
+        assert_eq!(
+            clone_source_position(Point::new(71, 21), offset),
+            Point::new(101, 51)
+        );
+
+        // State: ohne Anker keine Quelle, mit Anker bereit.
+        assert!(!clone_source_ready(None));
+        assert!(clone_source_ready(Some(Point::ZERO)));
+
+        // Enabled: nur Bitmap-Ebenen (Gruppen blocken).
+        let doc = sample_group_document();
+        assert!(can_paint_bitmap_layer(doc.layers(), &[1]));
+        assert!(can_paint_bitmap_layer(doc.layers(), &[2, 0]));
+        assert!(!can_paint_bitmap_layer(doc.layers(), &[2]));
+
+        // Tool-Mapping: S -> CloneStamp.
+        assert_eq!(Tool::CloneStamp.shortcut(), Some('s'));
+        assert_eq!(Tool::from_shortcut('s'), Some(Tool::CloneStamp));
+        assert_eq!(tool_from_key(egui::Key::S), Some(Tool::CloneStamp));
+        assert!(Tool::CloneStamp.is_paint());
     }
 }

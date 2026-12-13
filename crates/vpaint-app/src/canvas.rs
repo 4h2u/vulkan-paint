@@ -163,6 +163,40 @@ impl EditorApp {
             );
         }
 
+        // Kopierstempel: Anker-Marker + Source-Crosshair (Quelle des Strichs).
+        if self.tool == Tool::CloneStamp {
+            if let Some(anchor) = self.clone_source_anchor {
+                let anchor_screen = self.doc_to_screen(anchor);
+                painter.circle_stroke(
+                    anchor_screen,
+                    6.0,
+                    egui::Stroke::new(
+                        1.0_f32,
+                        egui::Color32::from_rgba_unmultiplied(130, 230, 140, 170),
+                    ),
+                );
+            }
+            if let Some(clone) = &self.clone_stroke {
+                let source = crate::app::clone_source_position(clone.last, clone.offset);
+                let pos = self.doc_to_screen(source);
+                let crosshair = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(130, 255, 150));
+                painter.line_segment(
+                    [
+                        egui::pos2(pos.x - 8.0, pos.y),
+                        egui::pos2(pos.x + 8.0, pos.y),
+                    ],
+                    crosshair,
+                );
+                painter.line_segment(
+                    [
+                        egui::pos2(pos.x, pos.y - 8.0),
+                        egui::pos2(pos.x, pos.y + 8.0),
+                    ],
+                    crosshair,
+                );
+            }
+        }
+
         // Drag&Drop-Overlay.
         let hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if hovering_files {
@@ -220,6 +254,7 @@ impl EditorApp {
                     | Tool::EllipseSelect
                     | Tool::LassoSelect
                     | Tool::MagicWand
+                    | Tool::CloneStamp
                     | Tool::Fill => egui::CursorIcon::Crosshair,
                     Tool::RectangleShape | Tool::EllipseShape | Tool::LineShape => {
                         egui::CursorIcon::Crosshair
@@ -382,6 +417,24 @@ impl EditorApp {
                     self.paint_gradient_drag(doc_point, doc_point);
                 }
             }
+            Tool::CloneStamp => {
+                let alt = ctx.input(|i| i.modifiers.alt);
+                if alt && (response.drag_started_by(primary) || response.clicked_by(primary)) {
+                    // Alt+Klick setzt nur die Quelle, es wird nicht gemalt.
+                    self.set_clone_source(doc_point);
+                } else if response.drag_started_by(primary) {
+                    self.begin_clone_stroke(doc_point);
+                } else if response.dragged_by(primary) {
+                    self.continue_clone_stroke(doc_point);
+                }
+                if response.drag_stopped_by(primary) {
+                    self.end_clone_stroke();
+                } else if response.clicked_by(primary) && !alt {
+                    // Klick ohne Ziehen = ein Stempel-Tupfer.
+                    self.begin_clone_stroke(doc_point);
+                    self.end_clone_stroke();
+                }
+            }
             Tool::Move => {
                 if response.drag_started_by(primary) {
                     self.begin_move(doc_point);
@@ -407,7 +460,10 @@ impl EditorApp {
 
         // Rechtsklick pipettiert bei allen Werkzeugen außer Pinsel/Radierer.
         if !self.tool.is_selection()
-            && !matches!(self.tool, Tool::Brush | Tool::Eraser | Tool::MagicWand)
+            && !matches!(
+                self.tool,
+                Tool::Brush | Tool::Eraser | Tool::MagicWand | Tool::CloneStamp
+            )
             && response.clicked_by(secondary)
         {
             self.pick_color_at(doc_point);
@@ -437,6 +493,9 @@ impl EditorApp {
             self.commit_shape();
         } else if matches!(self.drag, Some(DragState::Gradient { .. })) {
             self.commit_gradient();
+        }
+        if self.clone_stroke.is_some() {
+            self.end_clone_stroke();
         }
     }
 

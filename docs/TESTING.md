@@ -8,7 +8,8 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56` (Layer-Gruppen),
 `task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool),
 `task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow),
-`task-83` (neue Bildformate) und den Integrationslauf (`task-14`).
+`task-83` (neue Bildformate), `task-87` (Clone Stamp) und den
+Integrationslauf (`task-14`).
 
 ## Testebenen
 
@@ -89,13 +90,20 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/shapes_tools.rs` | Shapes: `ShapeStyle`/`ShapeOptions`-Metadaten + Stroke-Clamps, Rect filled/outline (inkl. fraktionaler AA-Innenkante, Outline > Form = gefüllt) gegen unabhängige Overlap-Referenz, Ellipse gegen unabhängige 4×4-Supersampling-Referenz, Linie gegen unabhängige Distanz-zu-Segment-Referenz (Breiten 1/2/3.5, Dot, Diagonale), Clipping/Selection-Masken/Alpha-Blending, Extremkoordinaten/NaN/Inf ohne Panic, Dokument/Undo; Tools: 13er-Enum inkl. Rectangle/Ellipse/Line/Text, `is_shape`/`is_text`, Shortcuts U/O/L/T, Serde-Namen, Dispatch-Mapping der Zeichenwerkzeuge | 22 |
 | `tests/layer_groups.rs` | Gruppen: Konstruktion/Flattening verschachtelter Gruppen, rekursive LayerMeta+Serde, Komposition gegen unabhängige rekursive Referenz (alle BlendModes × Opacity × Visibility, versteckte Kinder, leere Gruppen), `render_layers()`-Synthetik (GPU-Contract), add/group/ungroup/move/add-child inkl. Guards, `active_path`-Validierung/Tiefe 2, Snapshot/Undo mit tiefen Kopien, rekursive Canvas-Transformationen (Rotate/Flip/Crop/Resize auf Kinder), Flatten/Merge-Down–Reduktion, Duplicate mit frischen IDs, UI-Enabled-Regeln headless, GPU akzeptiert Gruppen-Dokument | 21 |
 | `tests/project_groups_io.rs` | Projekt-v2-Roundtrip (Gruppen-Tree, Metadaten, Pixelverlustfreiheit, Composite), `kind`-JSON-Schema (Layer/Group, flache Kinder), v1-Kompatibilität für gruppenfreie Dokumente, leere/versteckte Gruppen, Ablehnung verschachtelter Gruppen mit Pfad, Child-Fehler (Base64/Nicht-PNG/Größenmismatch), Versionsfehler, atomares Speichern, Undo nach Group/Ungroup | 8 |
+| `tests/layer_transform_ops.rs` | Canvas-Fill `resize_canvas_anchored_with_fill` gegen unabhängige Referenz (9 Anker × grow/shrink/odd × Fill-Alpha 0/128/255, Gruppen rekursiv), Fill-Alpha/`TRANSPARENT`-Äquivalenz, Clamps/No-Op/Undo; aktive-Ebene-Rotation 90/180/270 exakt+zentriert, freie Winkel gegen inverse-bilineare Referenz, Group-Guards, Selection-Erhalt, Flip, UI-Enabled-Regel gespiegelt | 13 |
+| `tests/gradient_tool.rs` | Gradient: `GradientKind`/`GradientOptions`-Metadaten+Serde, Literal-Referenzzeilen (Linear `[0,64,128,191,255]`, Radial `[255,128,0,128,255]`), unabhängige Linear/Radial-Referenz (Größen/Richtungen/Farben inkl. Alpha), from==to, Selection/Alpha/Clipping, Extremkoordinaten (Regression i32-Overflow), Tool-Mapping (COUNT, Shortcut G), UI-Degenerate-Regel | 14 |
+| `tests/effect_preview_contract.rs` | Core-Contract der Effekt-Vorschau: Preview-Dimensionen-Regel (max. 256/Aspect/0→0) als Referenz, CPU-Effekte auf bilinear verkleinerter Surface deterministisch, maskierte Vorschau (Selection/None/leer), 0-/1-px-/huge-Inputs panic-frei | 4 |
+| `tests/curves_tool.rs` | Curves: 256er-LUT gegen unabhängige piecewise-lineare Referenz (10 Kontrollpunkt-Sets), Spanne-63-Diskriminator x=254, Endpunkt-Clamps, alle 256 auf Rampe, Alpha byte-identisch, Maskierung, Identity-No-Op, Undo | 7 |
+| `tests/glow_tool.rs` | Glow: unabhängige Blur+Screen-Referenz (Größen/Radien/Intensitäten inkl. NaN/Inf), Literal-Referenz 51-Grau (r5/i1=92, i2=133), Screen-Tonkurve, Identity/Grenzen/NaN-Intensität, Alpha, Impuls-Halo, Maskierung, Undo, UI-NoOp | 10 |
+| `tests/image_formats.rs` | Neue Bildformate: TGA/TIFF/QOI-Roundtrip pixel-/alpha-exakt, import-only DDS/AVIF-Fixtures, DDS/AVIF-Export abgelehnt, Content-Detection vs. TGA-Endung, Case-Insensitivity, korrupt/fehlend/Oversize → `IoError`/`DimensionTooLarge`, PNG/WebP/BMP/JPEG-Regression, Projekt-PNG unverändert | 17 |
+| `tests/clone_stamp_tool.rs` | Clone Stamp: Offset-Mapping/kein Feedback, unabhängige Dab-Referenz (Radien/Härte/Opacity/Selections/Offsets), Falloff/Opacity, Selection, Source-Alpha, Line-Stamps/Degenerate/OOB, dirty Rect exakt, Extremkoordinaten, Tool COUNT 15/Shortcut S, Undo/leere History-Schritte, UI-Offset-State | 13 |
 
 Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`text`, `settings`, `clipboard`): Sie werden headless über die App-Unit-Tests
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **269 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **349 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -151,7 +159,7 @@ sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (E
 (Layer-Gruppen), `task-59` (Settings/MRU/Clipboard), `task-63`
 (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool) und
 `task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow) und
-`task-83` (neue Bildformate).
+`task-83` (neue Bildformate) und `task-87` (Clone Stamp).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -163,8 +171,8 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **440 Tests grün, 0 rot** — `vpaint-app` 87 (9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-Tests), `vpaint-core` 266, `vpaint-gpu` 29 (6 Gruppen-Tests), `vpaint-io` 57 (neue Formate inkl. DDS/AVIF-Fixtures) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **336 grün, 0 rot** (davon 18 GPU-vs-CPU-Paritätstests auf Vulkan: 11 Effekt-Testgruppen inkl. Glow, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
+| `cargo test --workspace --no-fail-fast` | **450 Tests grün, 0 rot** — `vpaint-app` 88 (9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-, 1 Clone-State-Test), `vpaint-core` 275, `vpaint-gpu` 29 (6 Gruppen-Tests), `vpaint-io` 57 (neue Formate inkl. DDS/AVIF-Fixtures) + 1 Doc-Test |
+| QA-Suite `tests/qa` | **349 grün, 0 rot** (davon 18 GPU-vs-CPU-Paritätstests auf Vulkan: 11 Effekt-Testgruppen inkl. Glow, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **29/29 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -448,11 +456,12 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     Startfarbe, Selection-Coverage skaliert das Quell-Alpha, außerhalb der
     Surface wird geclippt. Extreme Koordinaten sind seit dem QA-Fix
     overflow-sicher (Cast vor Subtraktion).
-38. **Tool-Vertrag nach Gradient:** `Tool::COUNT`/`ALL` sind jetzt **14**
-    (Gradient an Position vor Eyedropper), `Tool::Gradient` hat Shortcut `G`,
-    ist `is_paint()` (aber kein Shape-/Selection-/Text-Tool) und serialisiert als
-    `"gradient"`. Die UI prüft Degenerate-Drags über `gradient_is_degenerate`
-    (`from == to`) und zeigt eindeutige Kind-Labels (Linear/Radial).
+38. **Tool-Vertrag nach Gradient/Clone Stamp:** `Tool::COUNT`/`ALL` sind jetzt
+    **15** (Gradient, Clone Stamp); `Tool::Gradient` hat Shortcut `G`, ist
+    `is_paint()` und serialisiert als `"gradient"`; `Tool::CloneStamp` hat
+    Shortcut `S` und serialisiert als `"clone_stamp"`. Die UI prüft
+    Degenerate-Drags über `gradient_is_degenerate` (`from == to`) und zeigt
+    eindeutige Kind-Labels (Linear/Radial).
 
 39. **Die Effekt-Vorschau ist CPU-only und app-privat.** Sie verkleinert die
     aktive Bitmap-Ebene bilinear auf max. 256 px lange Kante (Seitenverhältnis
@@ -509,6 +518,25 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     Roundtrip-Tests berücksichtigt. Größen-/Byte-Limits (`MAX_IMAGE_DIMENSION`,
     `MAX_DECODED_BYTES`) greifen bereits beim Header-Lesen, vor jeder
     Pixel-Allokation; kaputte Dateien liefern `IoError` statt Panics.
+
+46. **Clone Stamp arbeitet gegen einen unveränderlichen Snapshot.** Der Offset
+    ist `Quellanker − erster Zielpunkt` und bleibt für den gesamten Strich
+    konstant; Zielpixel `p` sampelt `source[p + offset]`. Die Quelle wird als
+    `&Surface`-Snapshot übergeben, daher kann der Stempel nie seine eigenen
+    frisch gemalten Pixel lesen (kein Smearing). Compositing = Dab-Coverage
+    (`falloff * opacity`, Falloff 1 innerhalb `radius*hardness`, linear auf 0 bei
+    `radius`) × Selection-Coverage, straight-alpha `Normal`; Source-Pixel mit
+    Alpha 0 werden übersprungen, OOB-Ziel-/Quellpixel ebenfalls. Bei opaker
+    Quelle und Coverage 1 entspricht jeder bemalte Pixel exakt `source[p+offset]`.
+    Das dirty Rect ist die exakte Bounding-Box der tatsächlich geänderten Pixel.
+47. **Clone-Line-Stempel und UI-Status.** `clone_line` setzt Stempel alle
+    `radius * spacing` Pixel (mindestens 1 px, Gesamtzahl auf 100 000 gedeckelt)
+    und stempelt beide Endpunkte, sofern sie in der Surface liegen und die
+    Quellpixel im Snapshot vorhanden sind; überlappende Dabs addieren partielle
+    Coverage. Die UI setzt die Quelle per Alt+Klick **innerhalb** der Canvas,
+    hält den Offset pro Strich konstant und schreibt den Undo-Snapshot nur,
+    wenn der Stempel tatsächlich Pixel ändert (OOB/Opacity 0 = kein leerer
+    History-Schritt).
 
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
@@ -723,6 +751,25 @@ und braucht zwingend `.tga`. Alle Exporte schreiben atomar (Temp + Rename).
 | Regression PNG/WebP/BMP pixel-exakt, JPEG opak/dimensionsstabil; Projekt-PNG-Payload unverändert | `tests/image_formats.rs` | grün |
 | Hinweis: `save_image` schreibt den **Composite**; `blend_over` normalisiert RGB unter Alpha 0 (transparente Pixel bleiben transparent, RGB geht verloren) — für alle Exportformate gleich, in den Roundtrip-Tests berücksichtigt | `tests/image_formats.rs` | dokumentiert |
 
+## Clone Stamp (task-87)
+
+Der Clone Stamp kopiert Pixel aus einem **unveränderlichen Source-Snapshot**:
+Zielpixel `p` sampelt `source[p + offset]` (Offset = Quellanker − erster
+Zielpunkt, bleibt pro Strich konstant). Compositing = Brush-Dab
+(`falloff * opacity`) × Selection-Coverage, straight-alpha Normal; transparente
+Source-Pixel werden übersprungen, OOB-Ziel-/Quellpixel ebenfalls. Kein Feedback
+ist durch die Snapshot-Übergabe konstruktiv ausgeschlossen.
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Offset-Mapping `source[p+offset]` für alle bemalten Pixel (opake Quelle, volle Coverage) | `tests/clone_stamp_tool.rs` | grün |
+| Exakte unabhängige Referenz: Dab-Geometrie (Falloff/Opacity) × Selection, Normal-Blending über 5 Radien × 4 Härte-/Opazitäts-Paare × 3 Selections × 3 Offsets = 180 Kombinationen, plus dirty Rect | `tests/clone_stamp_tool.rs` | grün |
+| Kein Feedback: überlappende Stempel auf opakem Input bleiben reine Source-Mappings (Snapshot wird nie gelesen, nachdem er bemalt wurde) | `tests/clone_stamp_tool.rs` | grün |
+| Falloff/Opacity: Zentrum > Rand, Opacity 0.5 ≈ halbe Alpha, Opacity 0 = No-Op/`None`; Source-Alpha: transparent überspringt, halbtransparent blendet über Bestand, opak ersetzt | `tests/clone_stamp_tool.rs` | grün |
+| Selection (hart/leer/weich), Line-Stamps (Endpunkte, Referenzzentren, Degenerate, OOB), dirty Rect = exakte BBox der geänderten Pixel, Extremkoordinaten (`i32::MIN/MAX`, Offset-Mapping über i64) ohne Panic | `tests/clone_stamp_tool.rs` | grün |
+| Tool-Metadaten: `Tool::COUNT == 15`, Shortcut **S**, `is_paint`, Serde `"clone_stamp"`, Settings-Sanitizing (Radius ≤ 4096) | `tests/clone_stamp_tool.rs` | grün |
+| Editor: Undo nach Stempel, kein leerer History-Schritt bei OOB (nur bei `Some(dirty)` gespeichert), UI-Offset-State (Anker→Offset konstant, `source_position(first)==anchor`) | `tests/clone_stamp_tool.rs` + `cargo test -p vpaint-app clone` | grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -749,6 +796,7 @@ QA nachverifiziert):
 | Curves (task-72/73/74) | QA deckte keinen funktionalen Defekt auf; LUT == unabhängige Referenz (alle 256), S-Kurve/Spanne-63 korrekt, GPU bit-exakt, Alpha exakt | – | **grün ohne Befund**; 7 Curves-CPU-Tests + 1 GPU-Paritäts-/Ramp-Test; `EffectSpec::COUNT`/Label/GPU-Toleranz im Bestand nachgezogen |
 | Glow (task-77/78/79) | QA deckte keinen Core-Defekt auf; ein rotes QA-Testdetail (`intensity 0.001` „must change pixels“) war eine **zu strenge Erwartung** (≤0.255 LSB, rundet immer auf 0) — von core-dev bestätigt, Test auf sichtbare Intensität umgestellt | – | **grün**; 10 Glow-CPU-Tests + 1 GPU-Paritätstest (bit-exakt 0), `EffectSpec::COUNT=15`/Label/Mode 14 nachgezogen |
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
+| Clone Stamp (task-85/86) | QA deckte keinen Core-Defekt auf; ein QA-Testdetail („beide Line-Endpunkte immer exakt = Quelle“) war zu streng: bei OOB-Source bleibt der Endpunkt bewusst unangetastet, und überlappende Folge-Dabs addieren partielle Coverage. Test präzisiert (OOB-Skip + dirty-Rect + Referenzvergleich). | – | **grün**; 13 neue Clone-Stamp-Tests |
 
 ## Test-Metriken und Logs
 

@@ -11,6 +11,7 @@ use vpaint_core::{
     Surface, Tool,
     blend::BlendMode,
     brush::{BrushKind, paint_line},
+    clone_line, clone_stamp,
     geom::Rect,
     paint_ellipse, paint_gradient, paint_line_shape, paint_rect,
     selection::Selection,
@@ -489,6 +490,135 @@ impl EditorApp {
             return;
         };
         self.paint_gradient_drag(start, current);
+    }
+
+    // ---------------------------------------------------------- Kopierstempel
+
+    /// Alt+Klick: setzt den Source-Anker des Kopierstempels (nur Bitmap-Ebenen).
+    pub(crate) fn set_clone_source(&mut self, position: Point) {
+        if self.active_bitmap_layer_mut("Kopierstempel").is_none() {
+            return;
+        }
+        if position.x < 0
+            || position.y < 0
+            || position.x >= self.doc.width() as i32
+            || position.y >= self.doc.height() as i32
+        {
+            self.status = "Kopierstempel: die Quelle muss innerhalb des Canvas liegen.".to_owned();
+            return;
+        }
+        self.clone_source_anchor = Some(position);
+        self.clone_stroke = None;
+        self.status = format!(
+            "Kopierstempel-Quelle gesetzt: ({}, {}) — jetzt ziehen zum Malen.",
+            position.x, position.y
+        );
+    }
+
+    /// Startet einen Kopierstempel-Strich (Snapshot der aktiven Ebene zu Beginn).
+    pub(crate) fn begin_clone_stroke(&mut self, destination: Point) {
+        if self.active_bitmap_layer_mut("Kopierstempel").is_none() {
+            return;
+        }
+        if !crate::app::clone_source_ready(self.clone_source_anchor) {
+            self.status =
+                "Kopierstempel: keine Quelle — Alt+Klick setzt zuerst den Anker.".to_owned();
+            return;
+        }
+        let Some(anchor) = self.clone_source_anchor else {
+            return;
+        };
+        let offset = crate::app::clone_stroke_offset(anchor, destination);
+        let source = self.doc.active_layer().surface.clone();
+        let selection = self.doc.selection().cloned();
+        // Snapshot erst in die History legen, wenn der Stempel wirklich Pixel
+        // ändert (OOB/Opazität 0 -> kein leerer Undo-Schritt).
+        let before = self.doc.snapshot();
+        let settings = self.brush.clone();
+        let rect = {
+            let surface = &mut self.doc.active_layer_mut().surface;
+            clone_stamp(
+                surface,
+                selection.as_ref(),
+                &source,
+                offset,
+                &settings,
+                destination,
+            )
+        };
+        let pending_before = if rect.is_some() {
+            self.history.record(before);
+            self.dirty = true;
+            self.gpu_dirty = true;
+            None
+        } else {
+            Some(before)
+        };
+        self.clone_stroke = Some(crate::app::CloneStroke {
+            source,
+            offset,
+            last: destination,
+            before: pending_before,
+        });
+        let source_position = crate::app::clone_source_position(destination, offset);
+        self.status = format!(
+            "Kopierstempel: Quelle ({}, {}), Offset ({}, {})",
+            source_position.x, source_position.y, offset.x, offset.y
+        );
+    }
+
+    /// Setzt einen laufenden Kopierstempel-Strich fort (Offset bleibt konstant).
+    pub(crate) fn continue_clone_stroke(&mut self, destination: Point) {
+        let (offset, last) = match self.clone_stroke.as_ref() {
+            Some(clone) => (clone.offset, clone.last),
+            None => return,
+        };
+        if destination == last {
+            return;
+        }
+        let settings = self.brush.clone();
+        let selection = self.doc.selection().cloned();
+        let rect = {
+            let Some(clone) = self.clone_stroke.as_ref() else {
+                return;
+            };
+            let surface = &mut self.doc.active_layer_mut().surface;
+            clone_line(
+                surface,
+                selection.as_ref(),
+                &clone.source,
+                offset,
+                &settings,
+                last,
+                destination,
+            )
+        };
+        let changed = rect.is_some();
+        if let Some(clone) = self.clone_stroke.as_mut() {
+            clone.last = destination;
+        }
+        if changed {
+            let pending = self
+                .clone_stroke
+                .as_mut()
+                .and_then(|clone| clone.before.take());
+            if let Some(before) = pending {
+                self.history.record(before);
+            }
+            self.dirty = true;
+            self.gpu_dirty = true;
+        }
+    }
+
+    /// Beendet den Kopierstempel-Strich.
+    pub(crate) fn end_clone_stroke(&mut self) {
+        if let Some(clone) = self.clone_stroke.take() {
+            let source = crate::app::clone_source_position(clone.last, clone.offset);
+            self.status = format!(
+                "Kopierstempel: Strich beendet (zuletzt Quelle ({}, {})).",
+                source.x, source.y
+            );
+        }
     }
 
     pub(crate) fn deselect(&mut self) {

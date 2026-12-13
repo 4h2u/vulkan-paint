@@ -13,9 +13,9 @@ pub const MAX_BRUSH_RADIUS: f32 = 4096.0;
 /// Hard cap for the number of stamps per line segment. A line across the largest
 /// supported canvas at radius 1 needs far fewer, so this only guards degenerate
 /// input (for example `i32::MIN`-to-`i32::MAX` drags).
-const MAX_LINE_STAMPS: u64 = 100_000;
+pub(crate) const MAX_LINE_STAMPS: u64 = 100_000;
 
-const MIN_RADIUS: f32 = 0.1;
+pub(crate) const MIN_RADIUS: f32 = 0.1;
 const MIN_SPACING: f32 = 0.01;
 const MAX_SPACING: f32 = 10.0;
 
@@ -53,6 +53,73 @@ impl BrushSettings {
             opacity: finite_or(self.opacity, 0.0).clamp(0.0, 1.0),
             spacing: finite_or(self.spacing, 0.25).clamp(MIN_SPACING, MAX_SPACING),
         }
+    }
+}
+
+/// Precomputed dab geometry shared by the brush and the clone-stamp tools.
+///
+/// The falloff is `1` inside `radius * hardness` and falls linearly to `0` at
+/// `radius`; the coverage also includes the brush opacity.
+pub(crate) struct DabGeometry {
+    radius: f32,
+    inner: f32,
+    edge_span: f32,
+    opacity: f32,
+}
+
+impl DabGeometry {
+    pub(crate) fn new(settings: &BrushSettings) -> Self {
+        let settings = settings.sanitized();
+        let radius = settings.radius.max(MIN_RADIUS);
+        let inner = radius * settings.hardness;
+        Self {
+            radius,
+            inner,
+            edge_span: (radius - inner).max(0.001),
+            opacity: settings.opacity,
+        }
+    }
+
+    pub(crate) fn opacity(&self) -> f32 {
+        self.opacity
+    }
+
+    pub(crate) fn radius(&self) -> f32 {
+        self.radius
+    }
+
+    /// Brush coverage (`falloff * opacity`) for one destination pixel, or
+    /// `None` when the pixel lies outside the dab.
+    pub(crate) fn coverage(&self, center: Point, point: Point) -> Option<f32> {
+        if self.opacity <= 0.0 {
+            return None;
+        }
+        let dx = point.x as f32 + 0.5 - (center.x as f32 + 0.5);
+        let dy = point.y as f32 + 0.5 - (center.y as f32 + 0.5);
+        let distance = (dx * dx + dy * dy).sqrt();
+        if distance > self.radius {
+            return None;
+        }
+        let falloff = if distance <= self.inner {
+            1.0
+        } else {
+            1.0 - ((distance - self.inner) / self.edge_span).clamp(0.0, 1.0)
+        };
+        Some((falloff * self.opacity).clamp(0.0, 1.0))
+    }
+
+    /// Inclusive destination bounding box of the dab in document coordinates
+    /// (not clipped to any surface).
+    pub(crate) fn bounds(&self, center: Point) -> Rect {
+        let reach = self.radius.ceil() as i64;
+        let reach = reach.clamp(0, i64::from(i32::MAX)) as i32;
+        let size = 2u32.saturating_mul(reach as u32).saturating_add(1);
+        Rect::new(
+            center.x.saturating_sub(reach),
+            center.y.saturating_sub(reach),
+            size,
+            size,
+        )
     }
 }
 
@@ -112,47 +179,24 @@ fn stamp_impl(
     if surface.is_empty() {
         return None;
     }
-    let settings = settings.sanitized();
-    if settings.opacity <= 0.0 {
+    let geometry = DabGeometry::new(settings);
+    if geometry.opacity() <= 0.0 {
         return None;
     }
-    let radius = settings.radius.max(MIN_RADIUS);
-    let inner = radius * settings.hardness;
-    let edge_span = (radius - inner).max(0.001);
-
-    let reach = radius.ceil() as i64;
-    let cx = i64::from(center.x);
-    let cy = i64::from(center.y);
-    let x0 = (cx - reach).max(0);
-    let x1 = (cx + reach + 1).min(i64::from(surface.width()));
-    let y0 = (cy - reach).max(0);
-    let y1 = (cy + reach + 1).min(i64::from(surface.height()));
-    if x1 <= x0 || y1 <= y0 {
-        return None;
-    }
+    let clip = geometry.bounds(center).intersect(surface.bounds())?;
 
     let mut dirty: Option<Rect> = None;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let dx = x as f32 + 0.5 - (center.x as f32 + 0.5);
-            let dy = y as f32 + 0.5 - (center.y as f32 + 0.5);
-            let d = (dx * dx + dy * dy).sqrt();
-            if d > radius {
+    for y in clip.y..clip.bottom() {
+        for x in clip.x..clip.right() {
+            let p = Point::new(x, y);
+            let Some(brush_coverage) = geometry.coverage(center, p) else {
                 continue;
-            }
-            let falloff = if d <= inner {
-                1.0
-            } else {
-                1.0 - ((d - inner) / edge_span).clamp(0.0, 1.0)
             };
-            let selection_coverage = selection.map_or(1.0, |s| {
-                f32::from(s.coverage(Point::new(x as i32, y as i32))) / 255.0
-            });
-            let coverage = (falloff * settings.opacity * selection_coverage).clamp(0.0, 1.0);
+            let selection_coverage = selection.map_or(1.0, |s| f32::from(s.coverage(p)) / 255.0);
+            let coverage = (brush_coverage * selection_coverage).clamp(0.0, 1.0);
             if coverage <= 0.0 {
                 continue;
             }
-            let p = Point::new(x as i32, y as i32);
             let touched = match kind {
                 BrushKind::Paint => {
                     if color.a == 0 {
@@ -175,7 +219,7 @@ fn stamp_impl(
                 }
             };
             if touched {
-                let dab = Rect::new(x as i32, y as i32, 1, 1);
+                let dab = Rect::new(x, y, 1, 1);
                 dirty = Some(match dirty {
                     Some(acc) => acc.union(dab).unwrap_or(acc),
                     None => dab,

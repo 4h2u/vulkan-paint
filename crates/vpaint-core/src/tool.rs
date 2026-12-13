@@ -17,6 +17,8 @@ pub enum Tool {
     Fill,
     /// Linear/radial gradient tool (see [`crate::gradient::paint_gradient`]).
     Gradient,
+    /// Clone-stamp tool (see [`crate::clone_stamp`]).
+    CloneStamp,
     Eyedropper,
     /// Filled/outlined rectangle shape tool (see [`crate::shapes::paint_rect`]).
     RectangleShape,
@@ -29,7 +31,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Brush,
         Self::Eraser,
         Self::RectSelect,
@@ -39,6 +41,7 @@ impl Tool {
         Self::Move,
         Self::Fill,
         Self::Gradient,
+        Self::CloneStamp,
         Self::Eyedropper,
         Self::RectangleShape,
         Self::EllipseShape,
@@ -59,6 +62,7 @@ impl Tool {
             Self::Move => "Move",
             Self::Fill => "Fill",
             Self::Gradient => "Gradient",
+            Self::CloneStamp => "Clone Stamp",
             Self::Eyedropper => "Eyedropper",
             Self::RectangleShape => "Rectangle",
             Self::EllipseShape => "Ellipse",
@@ -77,7 +81,7 @@ impl Tool {
     pub const fn is_paint(self) -> bool {
         matches!(
             self,
-            Self::Brush | Self::Eraser | Self::Fill | Self::Gradient
+            Self::Brush | Self::Eraser | Self::Fill | Self::Gradient | Self::CloneStamp
         )
     }
 
@@ -103,6 +107,7 @@ impl Tool {
             Self::Move => Some('m'),
             Self::Fill => Some('f'),
             Self::Gradient => Some('g'),
+            Self::CloneStamp => Some('s'),
             Self::Eyedropper => Some('i'),
             Self::RectangleShape => Some('u'),
             Self::EllipseShape => Some('o'),
@@ -120,6 +125,7 @@ impl Tool {
             'm' => Some(Self::Move),
             'f' => Some(Self::Fill),
             'g' => Some(Self::Gradient),
+            's' => Some(Self::CloneStamp),
             'i' => Some(Self::Eyedropper),
             'u' => Some(Self::RectangleShape),
             'o' => Some(Self::EllipseShape),
@@ -160,6 +166,8 @@ mod tests {
         assert!(Tool::Eraser.is_paint());
         assert!(Tool::Fill.is_paint());
         assert!(Tool::Gradient.is_paint());
+        assert!(Tool::CloneStamp.is_paint());
+        assert!(!Tool::CloneStamp.is_selection());
         assert!(!Tool::Gradient.is_selection());
         assert!(!Tool::Gradient.is_shape());
         assert!(!Tool::Move.is_paint());

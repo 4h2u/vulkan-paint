@@ -1721,6 +1721,7 @@ impl super::app::EditorApp {
                     ("Ctrl+N", "Neu"),
                     ("Ctrl+C / Ctrl+X", "Kopieren / Ausschneiden"),
                     ("Ctrl+V", "Als neue Ebene einfügen"),
+                    ("Alt+Klick (Kopierstempel)", "Quelle setzen"),
                     ("Entf", "Auswahl löschen"),
                     ("Esc", "Auswahl aufheben / Dialog schließen"),
                     ("+ / −", "Zoom"),

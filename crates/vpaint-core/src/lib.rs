@@ -11,6 +11,7 @@
 
 pub mod blend;
 pub mod brush;
+pub mod clone_stamp;
 pub mod color;
 pub mod document;
 pub mod effects;
@@ -27,6 +28,7 @@ pub use blend::{BlendMode, blend_channel, blend_over, blend_over_f32};
 pub use brush::{
     BrushKind, BrushSettings, MAX_BRUSH_RADIUS, paint_line, paint_line_dirty, stamp, stamp_dirty,
 };
+pub use clone_stamp::{clone_line, clone_stamp};
 pub use color::Rgba8;
 pub use document::{
     CanvasAnchor, Document, DocumentSnapshot, MAX_IMAGE_DIMENSION, rotated_canvas_size,
@@ -233,6 +235,27 @@ mod api_contract {
             GradientOptions::new(GradientKind::Radial, Rgba8::BLACK, Rgba8::WHITE);
         assert_eq!(GradientKind::ALL.len(), GradientKind::COUNT);
 
+        // Clone stamp
+        type CloneStampFn = fn(
+            &mut Surface,
+            Option<&Selection>,
+            &Surface,
+            Point,
+            &BrushSettings,
+            Point,
+        ) -> Option<Rect>;
+        type CloneLineFn = fn(
+            &mut Surface,
+            Option<&Selection>,
+            &Surface,
+            Point,
+            &BrushSettings,
+            Point,
+            Point,
+        ) -> Option<Rect>;
+        let _: CloneStampFn = clone_stamp;
+        let _: CloneLineFn = clone_line;
+
         let _styles = [ShapeStyle::Filled, ShapeStyle::Outline];
         let _shape_options = ShapeOptions::outline(2.0);
         assert_eq!(ShapeStyle::ALL.len(), ShapeStyle::COUNT);
@@ -330,8 +353,10 @@ mod api_contract {
         assert!(Tool::ALL.contains(&Tool::EllipseShape));
         assert!(Tool::ALL.contains(&Tool::LineShape));
         assert!(Tool::ALL.contains(&Tool::Text));
-        assert_eq!(Tool::COUNT, 14);
+        assert_eq!(Tool::COUNT, 15);
         assert!(Tool::ALL.contains(&Tool::Gradient));
+        assert!(Tool::ALL.contains(&Tool::CloneStamp));
+        assert_eq!(Tool::CloneStamp.shortcut(), Some('s'));
         assert_eq!(Tool::Gradient.shortcut(), Some('g'));
     }
 

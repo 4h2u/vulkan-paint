@@ -288,3 +288,20 @@ EffectSpec::Glow { radius: f32, intensity: f32 }
 - `intensity <= 0` oder `radius <= 0` = Identität
 - GPU: Blur-Pass + Screen-Combine-Pass; CPU/GPU-Parität ≤2 LSB
 - UI: Dialog mit Radius/Intensität, EffectPreview
+
+## Clone Stamp (additiv, v1.2)
+
+```rust
+Tool::CloneStamp  // Shortcut S, Tool::COUNT = 15
+pub fn clone_stamp(surface: &mut Surface, selection: Option<&Selection>,
+                   source: &Surface, offset: Point,
+                   settings: &BrushSettings, center: Point) -> Option<Rect>;
+pub fn clone_line(surface: &mut Surface, selection: Option<&Selection>,
+                  source: &Surface, offset: Point,
+                  settings: &BrushSettings, from: Point, to: Point) -> Option<Rect>;
+```
+
+- Sample `source[center + offset]` (out of bounds → skip); stamp with the normal
+  brush falloff/opacity/selection coverage, Normal blending, source alpha respected.
+- `offset` = source anchor − first destination point; UI sets it via Alt+click.
+- Source surface is the active layer snapshot at stroke start; no feedback.
