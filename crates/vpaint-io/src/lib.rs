@@ -5,8 +5,8 @@
 //!
 //! - [`load_image`] / [`save_image`]: flat raster images. Import reads PNG,
 //!   JPEG, WebP, BMP, TGA, TIFF, QOI, DDS and (default `avif` feature) AVIF;
-//!   export writes PNG, JPEG, WebP, BMP, TGA, TIFF and QOI. DDS/AVIF are
-//!   import-only (no enabled encoder) and are rejected by `save_image`.
+//!   export writes PNG, JPEG, WebP, BMP, TGA, TIFF, QOI and uncompressed DDS.
+//!   AVIF is import-only (no enabled encoder) and is rejected by `save_image`.
 //! - [`load_project`] / [`save_project`]: the native JSON project format with one
 //!   Base64 PNG per bitmap layer. [`PROJECT_FILE_VERSION_V1`] is the flat schema;
 //!   [`PROJECT_FILE_VERSION`] (2) adds one level of layer groups. Loading accepts
@@ -21,7 +21,7 @@
 //! | TGA | yes (requires the `.tga` extension, the format has no magic bytes) | yes |
 //! | TIFF | yes | yes |
 //! | QOI | yes | yes |
-//! | DDS | yes (DXT compressed) | no, `image` has no DDS encoder |
+//! | DDS | yes (DXT via `image`; uncompressed BGRA via built-in fallback) | yes (uncompressed 32-bit BGRA) |
 //! | AVIF | yes if the default `avif` feature is enabled (system libdav1d) | no, the encoder is not built |
 //!
 //! Building with `--no-default-features` disables AVIF decoding and drops the

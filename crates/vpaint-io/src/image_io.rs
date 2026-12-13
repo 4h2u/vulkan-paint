@@ -5,10 +5,13 @@
 //!   content ([`image::ImageFormat`]); TGA has no magic bytes and therefore
 //!   relies on the `.tga` file extension. Animated formats (GIF, AVIF) are
 //!   imported as their first frame; GIF is not a supported import format.
-//! * Export: PNG, JPEG, WebP, BMP, TGA, TIFF, QOI.
-//! * DDS and AVIF are import-only: `image` ships no DDS encoder, and the AVIF
-//!   encoder (ravif/rav1e) is deliberately not built. Saving to `.dds`/`.avif`
-//!   is rejected with [`crate::IoError::UnsupportedExtension`].
+//! * Export: PNG, JPEG, WebP, BMP, TGA, TIFF, QOI and uncompressed DDS.
+//! * DDS: the `image` crate decodes only DXT-compressed files, so export writes
+//!   an uncompressed 32-bit BGRA file and import falls back to a small built-in
+//!   reader for exactly that layout. DXT-compressed DDS import still goes
+//!   through `image` unchanged.
+//! * AVIF is import-only: the encoder (ravif/rav1e) is deliberately not built.
+//!   Saving to `.avif` is rejected with [`crate::IoError::UnsupportedExtension`].
 //!
 //! Import always yields a single-layer [`Document`] with straight-alpha RGBA8
 //! pixels; metadata such as ICC profiles or EXIF is ignored. Export writes the
@@ -18,7 +21,7 @@
 //! they do not turn black.
 
 use std::fs::File;
-use std::io::{BufReader, Cursor};
+use std::io::{BufReader, Cursor, Read};
 use std::path::Path;
 
 use image::codecs::bmp::BmpEncoder;
@@ -38,6 +41,27 @@ use crate::limits::{MAX_DECODED_BYTES, surface_bytes, validate_dimensions};
 
 /// JPEG quality used by [`save_image`].
 const JPEG_QUALITY: u8 = 90;
+
+// DDS container constants for the uncompressed BGRA layout written below.
+// See https://learn.microsoft.com/windows/win32/direct3ddds/dds-header.
+const DDS_MAGIC: [u8; 4] = *b"DDS ";
+/// Magic (4 bytes) plus the fixed 124-byte `DDS_HEADER`.
+const DDS_FILE_HEADER_SIZE: usize = 128;
+const DDS_HEADER_SIZE: u32 = 124;
+const DDS_PIXELFORMAT_SIZE: u32 = 32;
+const DDSD_CAPS: u32 = 0x1;
+const DDSD_HEIGHT: u32 = 0x2;
+const DDSD_WIDTH: u32 = 0x4;
+const DDSD_PITCH: u32 = 0x8;
+const DDSD_PIXELFORMAT: u32 = 0x1000;
+const DDPF_ALPHAPIXELS: u32 = 0x1;
+const DDPF_FOURCC: u32 = 0x4;
+const DDPF_RGB: u32 = 0x40;
+const DDSCAPS_TEXTURE: u32 = 0x1000;
+const DDS_R_MASK: u32 = 0x00ff_0000;
+const DDS_G_MASK: u32 = 0x0000_ff00;
+const DDS_B_MASK: u32 = 0x0000_00ff;
+const DDS_A_MASK: u32 = 0xff00_0000;
 
 /// Whether [`load_image`] accepts this container format.
 ///
@@ -67,6 +91,7 @@ enum OutputFormat {
     Tga,
     Tiff,
     Qoi,
+    Dds,
 }
 
 /// Load an image file into a one-layer document.
@@ -75,7 +100,28 @@ enum OutputFormat {
 /// TGA has no magic bytes and requires a `.tga` extension. The document is named
 /// after the file stem. Pixels are interpreted as sRGB; ICC profiles and EXIF
 /// orientation are not applied (v0.1).
+///
+/// DXT-compressed DDS files are decoded by `image`; the uncompressed BGRA files
+/// written by [`save_image`] are read by a small built-in fallback reader.
 pub fn load_image(path: &Path) -> anyhow::Result<Document> {
+    match load_image_with_image_crate(path) {
+        Ok(document) => Ok(document),
+        Err(error) => {
+            // `image` only decodes DXT/BC compressed DDS. If the header is the
+            // uncompressed BGRA layout that `save_image` writes, decode it here.
+            let is_decode_error = matches!(
+                error.downcast_ref::<IoError>(),
+                Some(IoError::DecodeImage { .. })
+            );
+            if is_decode_error && uncompressed_dds_header(path).is_some() {
+                return load_uncompressed_dds(path);
+            }
+            Err(error)
+        }
+    }
+}
+
+fn load_image_with_image_crate(path: &Path) -> anyhow::Result<Document> {
     let dimensions_reader = open_supported_reader(path)?;
     let (width, height) =
         dimensions_reader
@@ -111,9 +157,9 @@ pub fn load_image(path: &Path) -> anyhow::Result<Document> {
 /// Save the visible composite of `doc` to an image file.
 ///
 /// Supported extensions: `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tga`,
-/// `.tif`, `.tiff`, `.qoi`. The file is written atomically (temp file + rename).
-/// Pixel values are written as sRGB, without an embedded ICC profile. DDS and
-/// AVIF are import-only and have no writable extension.
+/// `.tif`, `.tiff`, `.qoi`, `.dds`. The file is written atomically (temp file +
+/// rename). Pixel values are written as sRGB, without an embedded ICC profile.
+/// DDS is written as an uncompressed 32-bit BGRA texture; AVIF is import-only.
 pub fn save_image(doc: &Document, path: &Path) -> anyhow::Result<()> {
     validate_dimensions(doc.width(), doc.height())?;
     let format = output_format_from_extension(path)?;
@@ -188,6 +234,7 @@ fn output_format_from_extension(path: &Path) -> Result<OutputFormat, IoError> {
         Some("tga") => Ok(OutputFormat::Tga),
         Some("tif" | "tiff") => Ok(OutputFormat::Tiff),
         Some("qoi") => Ok(OutputFormat::Qoi),
+        Some("dds") => Ok(OutputFormat::Dds),
         _ => Err(IoError::UnsupportedExtension {
             path: path.to_path_buf(),
         }),
@@ -255,6 +302,9 @@ fn encode_surface(surface: &Surface, format: OutputFormat) -> image::ImageResult
                 ExtendedColorType::Rgba8,
             )?;
         }
+        OutputFormat::Dds => {
+            out = encode_dds(surface);
+        }
         OutputFormat::Jpeg => {
             let rgb = flatten_over_white(surface);
             JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY).write_image(
@@ -279,6 +329,158 @@ fn flatten_over_white(surface: &Surface) -> Vec<u8> {
         out.push(flattened.b);
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// DDS (uncompressed BGRA export + matching fallback import)
+// ---------------------------------------------------------------------------
+
+/// Dimensions of an uncompressed DDS that matches the layout [`encode_dds`] writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct UncompressedDds {
+    width: u32,
+    height: u32,
+}
+
+/// Encode a surface as an uncompressed 32-bit BGRA DDS texture.
+///
+/// Layout: `DDS_HEADER` with `DDSD_CAPS|HEIGHT|WIDTH|PITCH|PIXELFORMAT`,
+/// `DDPF_RGB|DDPF_ALPHAPIXELS`, 32 bpp, standard BGRA masks, pitch `width*4`,
+/// one mip level and `DDSCAPS_TEXTURE`. Pixels follow the surface row order with
+/// straight (non-premultiplied) alpha.
+fn encode_dds(surface: &Surface) -> Vec<u8> {
+    let (width, height) = (surface.width(), surface.height());
+    let mut out = Vec::with_capacity(DDS_FILE_HEADER_SIZE + surface.pixels().len() * 4);
+    out.extend_from_slice(&DDS_MAGIC);
+    out.extend_from_slice(&DDS_HEADER_SIZE.to_le_bytes());
+    out.extend_from_slice(
+        &(DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PITCH | DDSD_PIXELFORMAT).to_le_bytes(),
+    );
+    out.extend_from_slice(&height.to_le_bytes());
+    out.extend_from_slice(&width.to_le_bytes());
+    out.extend_from_slice(&width.saturating_mul(4).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes()); // depth
+    out.extend_from_slice(&0u32.to_le_bytes()); // mip map count
+    out.extend_from_slice(&[0u8; 44]); // reserved1[11]
+    out.extend_from_slice(&DDS_PIXELFORMAT_SIZE.to_le_bytes());
+    out.extend_from_slice(&(DDPF_RGB | DDPF_ALPHAPIXELS).to_le_bytes());
+    out.extend_from_slice(&[0u8; 4]); // fourCC: none, uncompressed RGB
+    out.extend_from_slice(&32u32.to_le_bytes()); // RGB bit count
+    out.extend_from_slice(&DDS_R_MASK.to_le_bytes());
+    out.extend_from_slice(&DDS_G_MASK.to_le_bytes());
+    out.extend_from_slice(&DDS_B_MASK.to_le_bytes());
+    out.extend_from_slice(&DDS_A_MASK.to_le_bytes());
+    out.extend_from_slice(&DDSCAPS_TEXTURE.to_le_bytes());
+    out.extend_from_slice(&[0u8; 16]); // caps2, caps3, caps4, reserved2
+    for pixel in surface.pixels() {
+        out.extend_from_slice(&[pixel.b, pixel.g, pixel.r, pixel.a]);
+    }
+    out
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
+}
+
+/// Recognize the uncompressed BGRA layout [`encode_dds`] writes.
+///
+/// DXT/FourCC files are deliberately not matched so they keep going through the
+/// `image` decoder.
+fn uncompressed_dds_info(header: &[u8; DDS_FILE_HEADER_SIZE]) -> Option<UncompressedDds> {
+    if header[..4] != DDS_MAGIC {
+        return None;
+    }
+    if read_u32_le(header, 4) != DDS_HEADER_SIZE {
+        return None;
+    }
+    let required = DDSD_CAPS | DDSD_HEIGHT | DDSD_WIDTH | DDSD_PIXELFORMAT;
+    if read_u32_le(header, 8) & required != required {
+        return None;
+    }
+    if read_u32_le(header, 76) != DDS_PIXELFORMAT_SIZE {
+        return None;
+    }
+    let pixel_flags = read_u32_le(header, 80);
+    if pixel_flags & DDPF_FOURCC != 0 || pixel_flags & DDPF_RGB == 0 {
+        return None;
+    }
+    if read_u32_le(header, 88) != 32 {
+        return None;
+    }
+    let masks = (
+        read_u32_le(header, 92),
+        read_u32_le(header, 96),
+        read_u32_le(header, 100),
+        read_u32_le(header, 104),
+    );
+    if masks != (DDS_R_MASK, DDS_G_MASK, DDS_B_MASK, DDS_A_MASK) {
+        return None;
+    }
+    if read_u32_le(header, 28) > 1 {
+        return None;
+    }
+    Some(UncompressedDds {
+        width: read_u32_le(header, 16),
+        height: read_u32_le(header, 12),
+    })
+}
+
+fn uncompressed_dds_header(path: &Path) -> Option<UncompressedDds> {
+    let mut header = [0u8; DDS_FILE_HEADER_SIZE];
+    let mut file = File::open(path).ok()?;
+    file.read_exact(&mut header).ok()?;
+    uncompressed_dds_info(&header)
+}
+
+fn dds_decode_error(path: &Path, error: std::io::Error) -> IoError {
+    IoError::DecodeImage {
+        path: path.to_path_buf(),
+        source: image::ImageError::IoError(error),
+    }
+}
+
+fn load_uncompressed_dds(path: &Path) -> anyhow::Result<Document> {
+    let file = File::open(path).map_err(|source| IoError::ReadFile {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut reader = BufReader::new(file);
+    let mut header = [0u8; DDS_FILE_HEADER_SIZE];
+    reader
+        .read_exact(&mut header)
+        .map_err(|source| dds_decode_error(path, source))?;
+    let info = uncompressed_dds_info(&header).ok_or_else(|| {
+        dds_decode_error(
+            path,
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "unsupported uncompressed DDS layout",
+            ),
+        )
+    })?;
+    validate_dimensions(info.width, info.height)?;
+
+    let expected = usize::try_from(surface_bytes(info.width, info.height)).unwrap_or(usize::MAX);
+    let mut bgra = vec![0u8; expected];
+    reader
+        .read_exact(&mut bgra)
+        .map_err(|source| dds_decode_error(path, source))?;
+    let pixels = bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| Rgba8::new(pixel[2], pixel[1], pixel[0], pixel[3]))
+        .collect::<Vec<_>>();
+    let surface =
+        Surface::from_pixels(info.width, info.height, pixels).ok_or(IoError::InvalidDocument {
+            reason: "DDS pixel buffer does not match its dimensions",
+        })?;
+    Ok(Document::from_surface(surface, document_name(path)))
 }
 
 #[cfg(test)]
@@ -587,17 +789,165 @@ mod tests {
         );
     }
 
+    fn word(bytes: &[u8], offset: usize) -> u32 {
+        u32::from_le_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ])
+    }
+
     #[test]
-    fn dds_export_is_rejected_as_import_only() {
-        let dir = TestDir::new("dds-save");
-        let path = dir.file("out.dds");
-        let error =
-            io_error(save_image(&pixel_document("x"), &path).expect_err("dds is import-only"));
+    fn dds_export_header_matches_uncompressed_bgra_layout() {
+        let dir = TestDir::new("dds-header");
+        let path = dir.file("header.dds");
+        save_image(&pixel_document("header"), &path).expect("save dds");
+        let bytes = fs::read(&path).expect("read dds");
+
+        assert_eq!(&bytes[..4], b"DDS ");
+        assert_eq!(bytes.len(), 128 + 4 * 3 * 4, "128-byte header + 4x3x4 RGBA");
+        assert_eq!(word(&bytes, 4), 124, "DDS_HEADER length");
+        assert_eq!(
+            word(&bytes, 8),
+            0x100f,
+            "DDSD_CAPS|HEIGHT|WIDTH|PITCH|PIXELFORMAT"
+        );
+        assert_eq!(word(&bytes, 12), 3, "height");
+        assert_eq!(word(&bytes, 16), 4, "width");
+        assert_eq!(word(&bytes, 20), 16, "pitch = width * 4");
+        assert_eq!(word(&bytes, 24), 0, "depth");
+        assert_eq!(word(&bytes, 28), 0, "no mip maps");
+        assert_eq!(word(&bytes, 76), 32, "DDS_PIXELFORMAT size");
+        assert_eq!(word(&bytes, 80), 0x41, "DDPF_RGB|DDPF_ALPHAPIXELS");
+        assert_eq!(word(&bytes, 84), 0, "fourCC: uncompressed");
+        assert_eq!(word(&bytes, 88), 32, "RGB bit count");
+        assert_eq!(word(&bytes, 92), 0x00ff_0000, "R mask");
+        assert_eq!(word(&bytes, 96), 0x0000_ff00, "G mask");
+        assert_eq!(word(&bytes, 100), 0x0000_00ff, "B mask");
+        assert_eq!(word(&bytes, 104), 0xff00_0000, "A mask");
+        assert_eq!(word(&bytes, 108), 0x1000, "DDSCAPS_TEXTURE");
+        for offset in [112, 116, 120, 124] {
+            assert_eq!(word(&bytes, offset), 0, "caps2..4/reserved2 at {offset}");
+        }
+
+        // Pixels are BGRA in the surface row order, straight alpha.
+        for (index, color) in SAMPLE_COLORS.iter().enumerate() {
+            let offset = 128 + index * 4;
+            assert_eq!(
+                &bytes[offset..offset + 4],
+                &[color[2], color[1], color[0], color[3]],
+                "pixel {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn dds_roundtrip_export_import_keeps_pixels_alpha_and_size() {
+        let dir = TestDir::new("dds-roundtrip");
+        let path = dir.file("roundtrip.dds");
+        save_image(&pixel_document("roundtrip"), &path).expect("save dds");
+
+        let loaded = load_image(&path).expect("load own dds export");
+        assert_eq!((loaded.width(), loaded.height()), (4, 3));
+        assert_eq!(loaded.name, "roundtrip");
+        assert_surface_matches(&loaded, &SAMPLE_COLORS);
+    }
+
+    #[test]
+    fn dds_export_1x1() {
+        let dir = TestDir::new("dds-1x1");
+        let path = dir.file("pixel.dds");
+        let mut doc = Document::new(1, 1);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(0, 0), Rgba8::new(12, 34, 56, 78));
+        save_image(&doc, &path).expect("save dds");
+
+        let bytes = fs::read(&path).expect("read dds");
+        assert_eq!(bytes.len(), 128 + 4);
+        assert_eq!(word(&bytes, 12), 1, "height");
+        assert_eq!(word(&bytes, 16), 1, "width");
+        assert_eq!(word(&bytes, 20), 4, "pitch");
+        assert_eq!(&bytes[128..132], &[56, 34, 12, 78], "BGRA pixel");
+
+        let loaded = load_image(&path).expect("load dds");
+        assert_eq!(
+            loaded.layers()[0].surface.get(Point::new(0, 0)),
+            Some(Rgba8::new(12, 34, 56, 78))
+        );
+    }
+
+    #[test]
+    fn dds_export_wide_surface() {
+        let width = 16_384u32;
+        let mut surface = Surface::transparent(width, 1);
+        for x in [0u32, 1, 4_096, 8_191, width - 1] {
+            surface.set(
+                Point::new(x as i32, 0),
+                Rgba8::new((x % 251) as u8, 17, 33, if x % 2 == 0 { 255 } else { 128 }),
+            );
+        }
+        let doc = Document::from_surface(surface.clone(), "wide");
+        let dir = TestDir::new("dds-wide");
+        let path = dir.file("wide.dds");
+        save_image(&doc, &path).expect("save wide dds");
+
+        let bytes = fs::read(&path).expect("read dds");
+        assert_eq!(word(&bytes, 16), width, "width");
+        assert_eq!(word(&bytes, 20), width * 4, "pitch");
+
+        let loaded = load_image(&path).expect("load wide dds");
+        assert_eq!(loaded.layers()[0].surface, surface);
+    }
+
+    #[test]
+    fn dds_export_rejects_zero_sized_document() {
+        let dir = TestDir::new("dds-zero");
+        let path = dir.file("zero.dds");
+        let doc = Document::from_surface(Surface::transparent(0, 0), "zero");
+        let error = io_error(save_image(&doc, &path).expect_err("must reject"));
         assert!(
-            matches!(error, IoError::UnsupportedExtension { .. }),
+            matches!(
+                error,
+                IoError::InvalidDimensions {
+                    width: 0,
+                    height: 0
+                }
+            ),
             "unexpected error: {error:?}"
         );
         assert!(!path.exists(), "no file may be created on error");
+    }
+
+    #[test]
+    fn truncated_uncompressed_dds_is_rejected() {
+        let dir = TestDir::new("dds-truncated");
+        let full = dir.file("full.dds");
+        save_image(&pixel_document("truncated"), &full).expect("save dds");
+        let mut bytes = fs::read(&full).expect("read dds");
+        bytes.truncate(bytes.len() - 2);
+        let truncated = dir.file("truncated.dds");
+        fs::write(&truncated, bytes).expect("write truncated");
+
+        let error = io_error(load_image(&truncated).expect_err("must reject"));
+        assert!(
+            matches!(error, IoError::DecodeImage { .. }),
+            "unexpected error: {error:?}"
+        );
+    }
+
+    #[test]
+    fn dds_content_detection_works_without_extension() {
+        let dir = TestDir::new("dds-magic");
+        let path = dir.file("texture.dds");
+        save_image(&pixel_document("magic"), &path).expect("save dds");
+        let disguised = dir.file("texture.bin");
+        fs::copy(&path, &disguised).expect("copy");
+
+        let loaded = load_image(&disguised).expect("load DDS by magic bytes");
+        assert_eq!((loaded.width(), loaded.height()), (4, 3));
+        assert_surface_matches(&loaded, &SAMPLE_COLORS);
     }
 
     #[cfg(feature = "avif")]
@@ -706,14 +1056,14 @@ mod tests {
     fn new_formats_export_atomically() {
         let dir = TestDir::new("atomic-new");
         let doc = pixel_document("atomic");
-        for extension in ["tga", "tif", "qoi"] {
+        for extension in ["tga", "tif", "qoi", "dds"] {
             let path = dir.file(&format!("atomic.{extension}"));
             save_image(&doc, &path).expect("first save");
             save_image(&doc, &path).expect("second save");
             assert_surface_matches(&load_image(&path).expect("reload"), &SAMPLE_COLORS);
         }
         let entries = fs::read_dir(dir.path()).expect("read dir").count();
-        assert_eq!(entries, 3, "no temp files may be left behind");
+        assert_eq!(entries, 4, "no temp files may be left behind");
     }
 
     #[test]

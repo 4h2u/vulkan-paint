@@ -43,9 +43,9 @@ pub enum IoError {
 
     /// `save_image` could not derive a writable format from the file extension.
     ///
-    /// DDS and AVIF are import-only; there is no writable extension for them.
+    /// AVIF is import-only; there is no writable extension for it.
     #[error(
-        "unsupported image extension in `{path:?}` (writable: .png, .jpg, .jpeg, .webp, .bmp, .tga, .tif, .tiff, .qoi)"
+        "unsupported image extension in `{path:?}` (writable: .png, .jpg, .jpeg, .webp, .bmp, .tga, .tif, .tiff, .qoi, .dds)"
     )]
     UnsupportedExtension {
         /// Offending path.

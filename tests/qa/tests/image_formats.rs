@@ -1,7 +1,7 @@
 //! Cross-crate tests: extended image formats.
 //!
 //! Covers the new lossless export/import formats (TGA, TIFF, QOI), the
-//! import-only formats (DDS via fixture, AVIF via fixture + default feature),
+//! DXT-compressed DDS via fixture and import-only AVIF (default feature),
 //! content-vs-extension detection, atomic writes, corrupt/oversized input
 //! handling and regressions for the pre-existing PNG/JPEG/WebP/BMP support.
 
@@ -176,7 +176,7 @@ fn new_format_export_is_atomic_and_has_no_leftovers() {
 }
 
 // ---------------------------------------------------------------------------
-// Import-only formats: DDS + AVIF fixtures
+// Fixture-based DDS (DXT) + import-only AVIF
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -219,8 +219,9 @@ fn avif_import_fixture_is_decoded() {
 
 #[test]
 fn import_only_formats_reject_export_without_writing() {
+    // DDS export is supported since task-106; AVIF remains import-only.
     let dir = TempDir::new("import-only-save");
-    for extension in ["dds", "avif", "DDS", "AVIF"] {
+    for extension in ["avif", "AVIF"] {
         let path = dir.file(&format!("out.{extension}"));
         let error = save_image(&pattern_document(), &path)
             .expect_err("import-only format must not be writable");
