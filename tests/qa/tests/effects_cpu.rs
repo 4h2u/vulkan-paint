@@ -36,7 +36,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 
 #[test]
 fn effect_spec_identity_and_metadata_are_stable() {
-    assert_eq!(EffectSpec::COUNT, 14);
+    assert_eq!(EffectSpec::COUNT, 15);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -56,17 +56,18 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Noise",
             "Sharpen",
             "Emboss",
-            "Curves"
+            "Curves",
+            "Glow"
         ]
     );
 
     // Shader mode ids are part of the GPU contract (effect.wgsl / blur.wgsl /
-    // neighborhood.wgsl).
+    // neighborhood.wgsl / glow.wgsl).
     for (expected_id, spec) in EffectSpec::ALL.into_iter().enumerate() {
         assert_eq!(spec.mode_id(), expected_id as u32);
         assert_eq!(EffectSpec::from_mode_id(expected_id as u32), Some(spec));
     }
-    assert_eq!(EffectSpec::from_mode_id(14), None);
+    assert_eq!(EffectSpec::from_mode_id(15), None);
     for (spec, expected_id) in [
         (
             EffectSpec::BrightnessContrast {
@@ -102,6 +103,13 @@ fn effect_spec_identity_and_metadata_are_stable() {
                 points: [0, 32, 128, 224, 255],
             },
             13,
+        ),
+        (
+            EffectSpec::Glow {
+                radius: 5.0,
+                intensity: 2.0,
+            },
+            14,
         ),
     ] {
         assert_eq!(spec.mode_id(), expected_id, "parameterized {spec:?}");
@@ -214,6 +222,35 @@ fn effect_spec_identity_and_metadata_are_stable() {
         }
         .is_identity()
     );
+    // Glow is an identity for radius <= 0 OR intensity <= 0 (NaN radius -> 0).
+    assert!(
+        EffectSpec::Glow {
+            radius: 0.0,
+            intensity: 1.0
+        }
+        .is_identity()
+    );
+    assert!(
+        EffectSpec::Glow {
+            radius: vpaint_core::GLOW_RADIUS_DEFAULT,
+            intensity: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        EffectSpec::Glow {
+            radius: f32::NAN,
+            intensity: 1.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::Glow {
+            radius: 1.0,
+            intensity: 0.001
+        }
+        .is_identity()
+    );
 }
 
 #[test]
@@ -277,6 +314,13 @@ fn effect_spec_serialisation_schema_is_stable() {
                 points: [0, 64, 128, 192, 255],
             },
             "{\"curves\":{\"points\":[0,64,128,192,255]}}",
+        ),
+        (
+            EffectSpec::Glow {
+                radius: 5.0,
+                intensity: 2.0,
+            },
+            "{\"glow\":{\"radius\":5.0,\"intensity\":2.0}}",
         ),
     ];
     for (spec, expected) in cases {
@@ -487,6 +531,27 @@ fn effect_spec_sanitizing_clamps_and_neutralizes_non_finite_values() {
             EffectSpec::Emboss { amount }.sanitized(),
             EffectSpec::Emboss { amount: expected },
             "sanitizing emboss amount {amount}"
+        );
+    }
+
+    // Glow: radius via the Gaussian clamp [0, 64] (NaN -> 0), intensity clamped
+    // to [0, 4] with NaN -> 1.
+    for (radius, intensity, expected_radius, expected_intensity) in [
+        (f32::NAN, f32::NAN, 0.0f32, 1.0f32),
+        (-3.0, -1.0, 0.0, 0.0),
+        (0.0, 0.5, 0.0, 0.5),
+        (5.0, 2.0, 5.0, 2.0),
+        (100.0, 100.0, 64.0, 4.0),
+        (f32::INFINITY, f32::INFINITY, 64.0, 4.0),
+        (1.0, f32::NEG_INFINITY, 1.0, 0.0),
+    ] {
+        assert_eq!(
+            EffectSpec::Glow { radius, intensity }.sanitized(),
+            EffectSpec::Glow {
+                radius: expected_radius,
+                intensity: expected_intensity
+            },
+            "sanitizing glow radius {radius} intensity {intensity}"
         );
     }
 }

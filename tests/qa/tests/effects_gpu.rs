@@ -195,6 +195,47 @@ fn effect_specs() -> Vec<EffectSpec> {
         EffectSpec::Curves {
             points: [0, 64, 128, 192, 192],
         },
+        // Glow: default, radius/intensity clamps, NaN/infinity and identity edges.
+        EffectSpec::Glow {
+            radius: vpaint_core::GLOW_RADIUS_DEFAULT,
+            intensity: vpaint_core::GLOW_INTENSITY_DEFAULT,
+        },
+        EffectSpec::Glow {
+            radius: 0.0,
+            intensity: 1.0,
+        },
+        EffectSpec::Glow {
+            radius: 1.0,
+            intensity: 0.5,
+        },
+        EffectSpec::Glow {
+            radius: 3.0,
+            intensity: 2.0,
+        },
+        EffectSpec::Glow {
+            radius: 64.0,
+            intensity: 4.0,
+        },
+        EffectSpec::Glow {
+            radius: 100.0,
+            intensity: 5.0,
+        },
+        EffectSpec::Glow {
+            radius: f32::NAN,
+            intensity: 1.0,
+        },
+        EffectSpec::Glow {
+            radius: 5.0,
+            intensity: 0.0,
+        },
+        EffectSpec::Glow {
+            radius: 5.0,
+            intensity: f32::NAN,
+        },
+        EffectSpec::Glow {
+            radius: f32::INFINITY,
+            intensity: f32::INFINITY,
+        },
     ]);
     specs
 }
@@ -468,6 +509,70 @@ fn gpu_curves_are_bit_exact_on_padding_sizes_and_full_byte_ramp() {
 }
 
 #[test]
+fn gpu_glow_matches_cpu_on_padding_sizes() {
+    let Some(mut engine) = headless_engine("glow") else {
+        return;
+    };
+    let specs = [
+        EffectSpec::Glow {
+            radius: 0.0,
+            intensity: 1.0,
+        },
+        EffectSpec::Glow {
+            radius: 1.0,
+            intensity: 0.5,
+        },
+        EffectSpec::Glow {
+            radius: 3.0,
+            intensity: 1.0,
+        },
+        EffectSpec::Glow {
+            radius: 5.0,
+            intensity: 2.0,
+        },
+        EffectSpec::Glow {
+            radius: 8.0,
+            intensity: 1.0,
+        },
+        EffectSpec::Glow {
+            radius: 64.0,
+            intensity: 4.0,
+        },
+        EffectSpec::Glow {
+            radius: f32::NAN,
+            intensity: 1.0,
+        },
+        EffectSpec::Glow {
+            radius: f32::INFINITY,
+            intensity: f32::INFINITY,
+        },
+    ];
+    // Padding sizes (70 px = 280-byte rows -> 512 aligned).
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in &specs {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_effect_parity(&gpu, &cpu, 0, &format!("{width}x{height} {spec:?}"));
+        }
+    }
+    // Impulse + flat-grey reference surfaces exercise the blur spread and the
+    // screen tone curve deterministically.
+    let mut impulse = Surface::new(9, 9, vpaint_core::Rgba8::BLACK);
+    impulse.set(vpaint_core::Point::new(4, 4), vpaint_core::Rgba8::WHITE);
+    let flat = Surface::new(6, 5, vpaint_core::Rgba8::opaque(51, 51, 51));
+    for surface in [&impulse, &flat] {
+        for spec in &specs {
+            let gpu = engine.apply_effect(surface, spec).expect("gpu glow");
+            let cpu = apply_effect(surface, spec);
+            assert_effect_parity(&gpu, &cpu, 0, &format!("glow {spec:?}"));
+        }
+    }
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -557,6 +662,10 @@ fn gpu_masked_effect_matches_the_cpu_pipeline() {
         EffectSpec::Emboss { amount: 1.0 },
         EffectSpec::Curves {
             points: [0, 32, 128, 224, 255],
+        },
+        EffectSpec::Glow {
+            radius: 3.0,
+            intensity: 1.0,
         },
     ] {
         let gpu_effected = engine.apply_effect(&surface, &spec).expect("gpu effect");

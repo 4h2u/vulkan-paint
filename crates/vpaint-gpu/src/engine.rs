@@ -30,6 +30,8 @@ const EFFECT_LUT_SIZE: u64 = (EFFECT_LUT_ENTRIES as u64) * 4;
 const BLUR_PARAMS_SIZE: u64 = 16;
 /// Size of the `NeighborhoodParams` uniform struct (`u32`, `u32`, `f32`, `u32`).
 const NEIGHBORHOOD_PARAMS_SIZE: u64 = 16;
+/// Size of the `GlowParams` uniform struct (`f32` + 3x pad).
+const GLOW_PARAMS_SIZE: u64 = 16;
 /// Must match `@workgroup_size(8, 8)` in `shaders/blend.wgsl`/`effect.wgsl`.
 const WORKGROUP_SIZE: u32 = 8;
 /// Hard upper bound from `docs/API-CONTRACT.md` (vpaint-io max. image size).
@@ -38,7 +40,9 @@ const MAX_CANVAS_DIMENSION: u32 = 16_384;
 const SHADER_SRC: &str = include_str!("../shaders/blend.wgsl");
 const EFFECT_SHADER_SRC: &str = include_str!("../shaders/effect.wgsl");
 const BLUR_SHADER_SRC: &str = include_str!("../shaders/blur.wgsl");
+const BLUR32_SHADER_SRC: &str = include_str!("../shaders/blur32.wgsl");
 const NEIGHBORHOOD_SHADER_SRC: &str = include_str!("../shaders/neighborhood.wgsl");
+const GLOW_SHADER_SRC: &str = include_str!("../shaders/glow.wgsl");
 
 const ACCUMULATOR_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::STORAGE_BINDING
     .union(wgpu::TextureUsages::TEXTURE_BINDING)
@@ -54,6 +58,9 @@ const EFFECT_PING_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::STORAGE_BIND
     .union(wgpu::TextureUsages::TEXTURE_BINDING)
     .union(wgpu::TextureUsages::COPY_DST)
     .union(wgpu::TextureUsages::COPY_SRC);
+// f32 blur accumulators for Glow (no copy needed).
+const GLOW_BLUR_USAGE: wgpu::TextureUsages =
+    wgpu::TextureUsages::STORAGE_BINDING.union(wgpu::TextureUsages::TEXTURE_BINDING);
 // `Rgba8UnormSrgb` is an egui requirement (see docs/API-CONTRACT.md).
 // `COPY_SRC` is only used by the headless read-back tests.
 const DISPLAY_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::TEXTURE_BINDING
@@ -192,6 +199,15 @@ struct NeighborhoodParams {
     _padding: u32,
 }
 
+/// `std140`-compatible uniform block; must match `GlowParams` in glow.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct GlowParams {
+    /// Screen-blend intensity, sanitized by the CPU side to `0..=4`.
+    intensity: f32,
+    _padding: [u32; 3],
+}
+
 /// Geometry and readback layout shared by the GPU effect compute paths.
 #[derive(Clone, Copy, Debug)]
 struct EffectTarget {
@@ -262,9 +278,14 @@ pub struct GpuEngine {
     blur_uniform_buffer: wgpu::Buffer,
     // Normalized 1-D Gaussian taps uploaded by the CPU reference.
     blur_weights_buffer: wgpu::Buffer,
+    blur32_pipeline: wgpu::ComputePipeline,
+    blur32_bind_group_layout: wgpu::BindGroupLayout,
     neighborhood_pipeline: wgpu::ComputePipeline,
     neighborhood_bind_group_layout: wgpu::BindGroupLayout,
     neighborhood_uniform_buffer: wgpu::Buffer,
+    glow_pipeline: wgpu::ComputePipeline,
+    glow_bind_group_layout: wgpu::BindGroupLayout,
+    glow_uniform_buffer: wgpu::Buffer,
     uniform_stride: u64,
     uniform_buffer: wgpu::Buffer,
     uniform_capacity: usize,
@@ -515,6 +536,78 @@ impl GpuEngine {
         });
         pop_error_scope(&device, GpuError::Pipeline)?;
 
+        // f32 blur pipeline for Glow (stores the raw f32 accumulator so the
+        // intensity-scaled screen blend matches the CPU reference).
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let blur32_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vpaint gaussian blur f32"),
+            source: wgpu::ShaderSource::Wgsl(BLUR32_SHADER_SRC.into()),
+        });
+        pop_error_scope(&device, GpuError::Shader)?;
+
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let blur32_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("vpaint blur f32 bind group layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: true,
+                            min_binding_size: wgpu::BufferSize::new(BLUR_PARAMS_SIZE),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::Rgba32Float,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let blur32_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("vpaint blur f32 pipeline layout"),
+                bind_group_layouts: &[&blur32_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+        let blur32_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("vpaint blur f32 pipeline"),
+            layout: Some(&blur32_pipeline_layout),
+            module: &blur32_shader,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        pop_error_scope(&device, GpuError::Pipeline)?;
+
         // Neighborhood effect pipeline (Pixelate / EdgeDetect).
         device.push_error_scope(wgpu::ErrorFilter::Validation);
         let neighborhood_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -577,6 +670,76 @@ impl GpuEngine {
             });
         pop_error_scope(&device, GpuError::Pipeline)?;
 
+        // Glow combine pipeline (blur runs through the existing blur pipeline).
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let glow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vpaint glow combine"),
+            source: wgpu::ShaderSource::Wgsl(GLOW_SHADER_SRC.into()),
+        });
+        pop_error_scope(&device, GpuError::Shader)?;
+
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let glow_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("vpaint glow bind group layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(GLOW_PARAMS_SIZE),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let glow_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("vpaint glow pipeline layout"),
+            bind_group_layouts: &[&glow_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+        let glow_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("vpaint glow pipeline"),
+            layout: Some(&glow_pipeline_layout),
+            module: &glow_shader,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        pop_error_scope(&device, GpuError::Pipeline)?;
+
         let uniform_stride = uniform_stride(&device);
         let uniform_buffer = create_uniform_buffer(&device, uniform_stride, 1);
         // Two uniformly aligned blocks: horizontal pass and vertical pass.
@@ -592,6 +755,12 @@ impl GpuEngine {
         let neighborhood_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vpaint neighborhood params"),
             size: NEIGHBORHOOD_PARAMS_SIZE,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let glow_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vpaint glow params"),
+            size: GLOW_PARAMS_SIZE,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -638,9 +807,14 @@ impl GpuEngine {
             blur_bind_group_layout,
             blur_uniform_buffer,
             blur_weights_buffer,
+            blur32_pipeline,
+            blur32_bind_group_layout,
             neighborhood_pipeline,
             neighborhood_bind_group_layout,
             neighborhood_uniform_buffer,
+            glow_pipeline,
+            glow_bind_group_layout,
+            glow_uniform_buffer,
             uniform_stride,
             uniform_buffer,
             uniform_capacity: 1,
@@ -779,6 +953,9 @@ impl GpuEngine {
             }
             EffectSpec::Emboss { amount } => {
                 return self.apply_neighborhood_effect(input, target, mode, 0, amount);
+            }
+            EffectSpec::Glow { radius, intensity } => {
+                return self.apply_glow_effect(input, target, radius, intensity);
             }
             _ => {}
         }
@@ -1106,6 +1283,192 @@ impl GpuEngine {
         self.read_texture_into_surface(&output.texture, width, height, padded_row, readback_size)
     }
 
+    /// Glow effect: Gaussian blur of the RGB channels (existing blur pipeline)
+    /// followed by the screen-combine pass in glow.wgsl.
+    ///
+    /// `radius <= 0` or `intensity <= 0` is the identity (matching
+    /// `vpaint_core::glow`); all real work runs on the GPU.
+    fn apply_glow_effect(
+        &mut self,
+        input: &Surface,
+        target: EffectTarget,
+        radius: f32,
+        intensity: f32,
+    ) -> Result<Surface, GpuError> {
+        if radius <= 0.0 || intensity <= 0.0 {
+            return Ok(input.clone());
+        }
+        let EffectTarget {
+            width,
+            height,
+            padded_row,
+            readback_size,
+        } = target;
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let kernel = gaussian_kernel(radius);
+        let integer_radius = kernel.len().saturating_sub(1);
+
+        // The base texture holds the original pixels; it is both the blur
+        // source and the base of the screen combine.
+        let base = GpuTexture::new(
+            &self.device,
+            "vpaint glow base",
+            width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            EFFECT_SOURCE_USAGE,
+        );
+        self.queue.write_texture(
+            base.texture.as_image_copy(),
+            input.as_bytes(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: None,
+            },
+            extent,
+        );
+        // f32 blur accumulators: horizontal into temp 0, vertical into temp 1.
+        // Both stay unquantized, so the combine pass can apply the exact CPU
+        // rounding to the blur result before the intensity-scaled screen blend.
+        let temp = [
+            GpuTexture::new(
+                &self.device,
+                "vpaint glow blur temp 0",
+                width,
+                height,
+                wgpu::TextureFormat::Rgba32Float,
+                GLOW_BLUR_USAGE,
+            ),
+            GpuTexture::new(
+                &self.device,
+                "vpaint glow blur temp 1",
+                width,
+                height,
+                wgpu::TextureFormat::Rgba32Float,
+                GLOW_BLUR_USAGE,
+            ),
+        ];
+
+        // Upload the same normalized CPU Gaussian taps the blur path uses.
+        let mut tap_bytes = vec![0u8; (MAX_GAUSSIAN_RADIUS as usize + 1) * 4];
+        for (slot, weight) in kernel.iter().enumerate() {
+            tap_bytes[slot * 4..slot * 4 + 4].copy_from_slice(&weight.to_le_bytes());
+        }
+        self.queue
+            .write_buffer(&self.blur_weights_buffer, 0, &tap_bytes[..kernel.len() * 4]);
+
+        let stride = self.uniform_stride as usize;
+        let horizontal = BlurParams {
+            direction: [1, 0],
+            radius: integer_radius as i32,
+            _padding: 0,
+        };
+        let vertical = BlurParams {
+            direction: [0, 1],
+            radius: integer_radius as i32,
+            _padding: 0,
+        };
+        let mut uniform_bytes = vec![0u8; stride * 2];
+        uniform_bytes[..BLUR_PARAMS_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&horizontal));
+        uniform_bytes[stride..stride + BLUR_PARAMS_SIZE as usize]
+            .copy_from_slice(bytemuck::bytes_of(&vertical));
+        self.queue
+            .write_buffer(&self.blur_uniform_buffer, 0, &uniform_bytes);
+
+        let weights_size = (kernel.len() * 4) as u64;
+        let bind_group_horizontal =
+            self.create_blur32_bind_group(&base.view, &temp[0].view, weights_size);
+        let bind_group_vertical =
+            self.create_blur32_bind_group(&temp[0].view, &temp[1].view, weights_size);
+
+        let output = GpuTexture::new(
+            &self.device,
+            "vpaint glow output",
+            width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            EFFECT_OUTPUT_USAGE,
+        );
+        let glow_params = GlowParams {
+            intensity,
+            _padding: [0; 3],
+        };
+        self.queue.write_buffer(
+            &self.glow_uniform_buffer,
+            0,
+            bytemuck::bytes_of(&glow_params),
+        );
+        let glow_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vpaint glow bind group"),
+            layout: &self.glow_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.glow_uniform_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(GLOW_PARAMS_SIZE),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&base.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&temp[1].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&output.view),
+                },
+            ],
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vpaint glow"),
+            });
+        for (bind_group, offset) in [
+            (&bind_group_horizontal, 0u32),
+            (&bind_group_vertical, self.uniform_stride as u32),
+        ] {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("vpaint glow blur pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.blur32_pipeline);
+            pass.set_bind_group(0, bind_group, &[offset]);
+            pass.dispatch_workgroups(
+                width.div_ceil(WORKGROUP_SIZE),
+                height.div_ceil(WORKGROUP_SIZE),
+                1,
+            );
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("vpaint glow combine pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.glow_pipeline);
+            pass.set_bind_group(0, &glow_bind_group, &[]);
+            pass.dispatch_workgroups(
+                width.div_ceil(WORKGROUP_SIZE),
+                height.div_ceil(WORKGROUP_SIZE),
+                1,
+            );
+        }
+        self.queue.submit(Some(encoder.finish()));
+
+        self.read_texture_into_surface(&output.texture, width, height, padded_row, readback_size)
+    }
+
     /// Builds the per-pass blur bind group (uniform + taps + source + target).
     fn create_blur_bind_group(
         &self,
@@ -1116,6 +1479,45 @@ impl GpuEngine {
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("vpaint blur bind group"),
             layout: &self.blur_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.blur_uniform_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(BLUR_PARAMS_SIZE),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.blur_weights_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(weights_size),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(source),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(target),
+                },
+            ],
+        })
+    }
+
+    /// Builds a Glow f32-blur bind group (uniform + taps + source + target).
+    fn create_blur32_bind_group(
+        &self,
+        source: &wgpu::TextureView,
+        target: &wgpu::TextureView,
+        weights_size: u64,
+    ) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vpaint blur f32 bind group"),
+            layout: &self.blur32_bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,

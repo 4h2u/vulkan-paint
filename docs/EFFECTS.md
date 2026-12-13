@@ -123,3 +123,14 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - RGB über LUT, Alpha byte-identisch; CPU/GPU laden dieselbe LUT → **bit-exakt**
 - UI: interaktiver Kurvengraph (5 ziehbare Punkte, Gitter/Achsen, numerische
   DragValues), EffectPreview, Reset/Anwenden/Abbrechen
+
+## Glow (v0.9)
+
+- `EffectSpec::Glow { radius, intensity }`, mode 14, `COUNT = 15`
+- Radius 0–64 (NaN→0), Intensität 0–4 (NaN→1)
+- CPU: Gauß-Blur RGB (bestehender Kernel), dann Screen
+  `1 − (1 − c)(1 − glow·intensity)`, Alpha byte-identisch
+- GPU: separabler Blur in `Rgba32Float` + quantisierter Screen-Combine →
+  **bit-exakt (0 LSB)** zur CPU
+- Identity: `radius <= 0 || intensity <= 0`
+- UI: „Glühen…“-Dialog mit Radius/Intensität, EffectPreview

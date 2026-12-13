@@ -364,4 +364,23 @@ mod tests {
         preview.clear();
         assert!(!preview.is_cached_for(&base, None, &EffectSpec::Grayscale));
     }
+    #[test]
+    fn glow_preview_matches_cpu_reference_and_identity() {
+        let base = gradient_surface(300, 120);
+        let spec = EffectSpec::Glow {
+            radius: 4.0,
+            intensity: 2.0,
+        };
+        let preview = build_preview(&base, None, &spec).expect("preview");
+        let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
+        assert_eq!(preview, apply_effect(&small, &spec));
+
+        // Identity-Glow (Radius 0) -> reine Downscale-Basis.
+        let neutral = EffectSpec::Glow {
+            radius: 0.0,
+            intensity: 1.0,
+        };
+        let neutral_preview = build_preview(&base, None, &neutral).expect("preview");
+        assert_eq!(neutral_preview, small);
+    }
 }

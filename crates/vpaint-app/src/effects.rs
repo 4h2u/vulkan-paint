@@ -8,9 +8,9 @@
 
 use eframe::egui;
 use vpaint_core::effects::{
-    EMBOSS_DEFAULT_AMOUNT, MAX_GAUSSIAN_RADIUS, NOISE_DEFAULT_AMOUNT, SHARPEN_DEFAULT_AMOUNT,
-    sanitize_emboss_amount, sanitize_gaussian_radius, sanitize_noise_amount,
-    sanitize_sharpen_amount,
+    EMBOSS_DEFAULT_AMOUNT, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT,
+    MAX_GAUSSIAN_RADIUS, NOISE_DEFAULT_AMOUNT, SHARPEN_DEFAULT_AMOUNT, sanitize_emboss_amount,
+    sanitize_gaussian_radius, sanitize_noise_amount, sanitize_sharpen_amount,
 };
 use vpaint_core::{
     EffectSpec, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -407,6 +407,58 @@ impl CurvesParams {
     }
 }
 
+/// Glow-Radius (0..=64).
+pub(crate) const GLOW_RADIUS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=64.0;
+/// Glow-Intensität (0..=4; 0 = neutral).
+pub(crate) const GLOW_INTENSITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=GLOW_INTENSITY_MAX;
+/// Default-Radius des Glow-Dialogs.
+pub(crate) const GLOW_DEFAULT_RADIUS: f32 = GLOW_RADIUS_DEFAULT;
+/// Default-Intensität des Glow-Dialogs.
+pub(crate) const GLOW_DEFAULT_INTENSITY: f32 = GLOW_INTENSITY_DEFAULT;
+
+/// Parameter des Glow-Dialogs (Radius 0..=64, Intensität 0..=4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GlowParams {
+    pub(crate) radius: f32,
+    pub(crate) intensity: f32,
+}
+
+impl Default for GlowParams {
+    fn default() -> Self {
+        Self {
+            radius: GLOW_DEFAULT_RADIUS,
+            intensity: GLOW_DEFAULT_INTENSITY,
+        }
+    }
+}
+
+impl GlowParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            radius: if self.radius.is_nan() {
+                0.0
+            } else {
+                self.radius
+                    .clamp(*GLOW_RADIUS_RANGE.start(), *GLOW_RADIUS_RANGE.end())
+            },
+            intensity: if self.intensity.is_nan() {
+                GLOW_DEFAULT_INTENSITY
+            } else {
+                self.intensity
+                    .clamp(*GLOW_INTENSITY_RANGE.start(), *GLOW_INTENSITY_RANGE.end())
+            },
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Glow {
+            radius: params.radius,
+            intensity: params.intensity,
+        }
+    }
+}
+
 /// Maskierte Anwendung: außerhalb der Auswahl bleibt `base` erhalten, innerhalb
 /// wird per Coverage zwischen `base` und `effected` gemischt.
 ///
@@ -432,6 +484,7 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
     match spec {
         EffectSpec::GaussianBlur { radius } => *radius < 0.5,
         EffectSpec::Curves { points } => *points == CURVES_IDENTITY,
+        EffectSpec::Glow { radius, intensity } => *radius < 0.5 || *intensity <= 0.0,
         other => other.is_identity(),
     }
 }
@@ -551,6 +604,11 @@ impl EditorApp {
         self.show_curves_dialog = true;
     }
 
+    pub(crate) fn open_glow_dialog(&mut self) {
+        self.glow_params = GlowParams::default();
+        self.show_glow_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -587,6 +645,9 @@ impl EditorApp {
         }
         if self.show_curves_dialog {
             self.show_curves_window(ctx);
+        }
+        if self.show_glow_dialog {
+            self.show_glow_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -1467,6 +1528,67 @@ impl EditorApp {
             self.curves_drag = None;
         }
     }
+
+    /// Glow-Dialog: Radius 0..=64, Intensität 0..=4.
+    fn show_glow_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Glühen")
+            .id(egui::Id::new("vpaint_effect_glow_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.glow_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.glow_params.radius, GLOW_RADIUS_RANGE)
+                        .text("Radius")
+                        .fixed_decimals(1),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.glow_params.intensity, GLOW_INTENSITY_RANGE)
+                        .text("Intensität")
+                        .fixed_decimals(2),
+                );
+                ui.label("Radius 0 oder Intensität 0 = keine Änderung (kein Undo-Schritt).");
+                ui.label("Gauß-Blur der RGB-Kanäle, dann Screen-Blend; Alpha bleibt erhalten.");
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.glow_params = GlowParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_glow_dialog = false;
+            self.apply_effect_to_active_layer(self.glow_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_glow_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1754,6 +1876,56 @@ mod tests {
         custom.reset();
         assert!(custom.is_identity());
         assert_eq!(custom.points, CURVES_IDENTITY);
+    }
+
+    #[test]
+    fn glow_params_clamp_and_noop() {
+        let defaults = GlowParams::default();
+        assert_eq!(defaults.radius, GLOW_DEFAULT_RADIUS);
+        assert_eq!(defaults.intensity, GLOW_DEFAULT_INTENSITY);
+        assert_eq!(defaults.sanitized(), defaults);
+        assert!(!effect_is_noop(&defaults.into_spec()));
+
+        // Radius NaN -> 0, Intensity NaN -> Default 1; Ranges geklemmt.
+        let nan = GlowParams {
+            radius: f32::NAN,
+            intensity: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(nan.radius, 0.0);
+        assert_eq!(nan.intensity, GLOW_DEFAULT_INTENSITY);
+        assert!(effect_is_noop(&nan.into_spec()), "Radius 0 = Identität");
+
+        let out_of_range = GlowParams {
+            radius: -5.0,
+            intensity: 99.0,
+        }
+        .sanitized();
+        assert_eq!(out_of_range.radius, 0.0);
+        assert_eq!(out_of_range.intensity, *GLOW_INTENSITY_RANGE.end());
+        assert!(effect_is_noop(&out_of_range.into_spec()));
+
+        // Intensität 0 = Identität; Radius 64/Intensität 4 = voller Effekt.
+        assert!(effect_is_noop(
+            &GlowParams {
+                radius: 8.0,
+                intensity: 0.0
+            }
+            .into_spec()
+        ));
+        let full = GlowParams {
+            radius: 64.0,
+            intensity: 4.0,
+        }
+        .into_spec();
+        match full {
+            EffectSpec::Glow { radius, intensity } => {
+                assert_eq!(radius, 64.0);
+                assert_eq!(intensity, 4.0);
+            }
+            other => panic!("expected Glow, got {other:?}"),
+        }
+        assert!(!effect_is_noop(&full));
     }
 
     #[test]

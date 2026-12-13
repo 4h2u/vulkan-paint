@@ -747,7 +747,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_fourteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_fifteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -757,15 +757,16 @@ fn all_fourteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
         let surface = effect_surface_of(width, height);
         for spec in EffectSpec::ALL {
             // Levels/Posterize/Curves run through the exact CPU LUT, Threshold
-            // only switches 0/255, and Noise uses the identical integer hash ->
-            // bit-exact. Pixelate/EdgeDetect/Sharpen/Emboss match the CPU
-            // formulas (unorm rounding may differ by one unit per channel).
+            // only switches 0/255, Noise uses the identical integer hash and
+            // Glow the exact f32 blur + CPU rounding -> bit-exact. Pixelate/
+            // EdgeDetect/Sharpen/Emboss allow one unit of unorm rounding slack.
             let tolerance = match spec {
                 EffectSpec::Levels { .. }
                 | EffectSpec::Posterize { .. }
                 | EffectSpec::Threshold { .. }
                 | EffectSpec::Noise { .. }
-                | EffectSpec::Curves { .. } => 0,
+                | EffectSpec::Curves { .. }
+                | EffectSpec::Glow { .. } => 0,
                 _ => 2,
             };
             assert_effect_matches_cpu(&mut engine, &surface, &spec, tolerance);
@@ -1301,5 +1302,78 @@ fn curves_gpu_matches_cpu_bit_exact() {
     ] {
         let spec = EffectSpec::Curves { points };
         assert_effect_matches_cpu(&mut engine, &ramp, &spec, 0);
+    }
+}
+
+#[test]
+fn glow_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let specs = [
+        // Identity: radius 0 or intensity 0 (both short-circuit on the CPU too).
+        EffectSpec::Glow {
+            radius: 0.0,
+            intensity: 1.0,
+        },
+        EffectSpec::Glow {
+            radius: 8.0,
+            intensity: 0.0,
+        },
+        // Real glow: different radii/intensities.
+        EffectSpec::Glow {
+            radius: 1.0,
+            intensity: 0.5,
+        },
+        EffectSpec::Glow {
+            radius: 3.0,
+            intensity: 1.0,
+        },
+        EffectSpec::Glow {
+            radius: 8.0,
+            intensity: 2.0,
+        },
+        EffectSpec::Glow {
+            radius: 64.0,
+            intensity: 4.0,
+        },
+        // Sanitizing: NaN radius -> 0 (identity), infinite/negative intensity
+        // saturate/clamp, oversized radius clamps to 64.
+        EffectSpec::Glow {
+            radius: f32::NAN,
+            intensity: f32::NAN,
+        },
+        EffectSpec::Glow {
+            radius: 100.0,
+            intensity: -2.0,
+        },
+        EffectSpec::Glow {
+            radius: 5.0,
+            intensity: f32::INFINITY,
+        },
+        EffectSpec::Glow {
+            radius: 2.0,
+            intensity: 0.25,
+        },
+    ];
+    // Widths include 256-byte row padding (4 B, 12 B, 52 B, 280 B).
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = effect_surface_of(width, height);
+        for spec in specs {
+            // Glow is bit-exact: the f32 blur accumulator plus CPU-style
+            // rounding reproduces `vpaint_core::effects::glow` exactly.
+            assert_effect_matches_cpu(&mut engine, &surface, &spec, 0);
+        }
+    }
+
+    // Impulse: a single bright pixel must produce a halo equal to the CPU blur.
+    let mut impulse = Surface::new(17, 9, Rgba8::BLACK);
+    impulse.set(Point::new(8, 4), Rgba8::new(255, 255, 255, 200));
+    for radius in [1.0f32, 3.0, 7.0] {
+        let spec = EffectSpec::Glow {
+            radius,
+            intensity: 1.5,
+        };
+        assert_effect_matches_cpu(&mut engine, &impulse, &spec, 0);
     }
 }

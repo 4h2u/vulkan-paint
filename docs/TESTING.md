@@ -7,7 +7,8 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold),
 `task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56` (Layer-Gruppen),
 `task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool),
-`task-70` (Effekt-Vorschau), `task-75` (Curves) und den Integrationslauf (`task-14`).
+`task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow) und den
+Integrationslauf (`task-14`).
 
 ## Testebenen
 
@@ -76,8 +77,8 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/core_history.rs` | Undo/Redo-Kette, Redo-Invalidierung bei neuem Edit, History-Limit/Eviction, Default-Limit 64, Canvas-/Selection-Restore, `clear` | 8 |
 | `tests/core_selection_brush.rs` | Rect-/Ellipse-/Polygon-Selection, Subtract/Invert, Brush-Kontinuität (horizontal/diagonal), Selection-Clipping, Erase/Opacity/Falloff, `fill_area`, Tool-Enum, `Document::paint_stroke` | 19 |
 | `tests/io_roundtrip.rs` | PNG-Roundtrip (verlustfrei für sichtbare Pixel), Export = Composite, Format-Erkennung am Inhalt, `.vpaint`-Roundtrip inkl. Layer-Metadaten und aller 8 BlendModes, JSON-Schema v1, atomares Schreiben, Fehlerfälle (fehlende Datei, korruptes PNG, falsche Version, leeres Projekt, kaputtes Base64, Nicht-PNG-Layer, Layer-Größenmismatch, Dimensions-/Byte-Budget) | 21 |
-| `tests/effects_cpu.rs` | `EffectSpec`-Metadaten/Serde-Schema (14 Varianten inkl. Curves), Formeln für Invert/Grayscale (Rec. 601)/Sepia/Brightness-Contrast/Levels (LUT)/Posterize (LUT), Alpha-Erhalt, Parameter-Sanitizing (Clamp/NaN/Inf/Swap/Zero-Span/Band-/Block-/Strength-/Level-/Amount-Clamps), `apply_masked` mit voller/leerer/teilweiser/weicher Selection, Maskierung auf Dokument-Layer + Undo, Effekt-Layer im Projekt-Roundtrip | 21 |
-| `tests/effects_gpu.rs` | headless Vulkan-Parität `GpuEngine::apply_effect` vs. CPU: alle 14 Specs inkl. NaN/Inf/Clamp-Parameter, Levels/Posterize/Threshold/Noise/**Curves bit-exakt (Toleranz 0)** inkl. 256×1-Byte-Ramp, Emboss ≤1/Sharpen ≤2/Pixelate+Edge ≤2 LSB, Noise-Determinismus über GPU-Aufrufe, Größen 1x1…70x5 inkl. 256-Byte-Row-Padding-Grenzen, Alpha byte-identisch, Input unvermutet, ungültige Größen als `GpuError::InvalidSize`, Engine danach weiter nutzbar, maskierte Komposition (Editor-Pfad) | 10 |
+| `tests/effects_cpu.rs` | `EffectSpec`-Metadaten/Serde-Schema (15 Varianten inkl. Curves/Glow), Formeln für Invert/Grayscale (Rec. 601)/Sepia/Brightness-Contrast/Levels (LUT)/Posterize (LUT), Alpha-Erhalt, Parameter-Sanitizing (Clamp/NaN/Inf/Swap/Zero-Span/Band-/Block-/Strength-/Level-/Amount-Clamps), `apply_masked` mit voller/leerer/teilweiser/weicher Selection, Maskierung auf Dokument-Layer + Undo, Effekt-Layer im Projekt-Roundtrip | 21 |
+| `tests/effects_gpu.rs` | headless Vulkan-Parität `GpuEngine::apply_effect` vs. CPU: alle 15 Specs inkl. NaN/Inf/Clamp-Parameter, Levels/Posterize/Threshold/Noise/Curves/**Glow bit-exakt (Toleranz 0)** inkl. 256×1-Byte-Ramp und Impuls/Flachgrau, Emboss ≤1/Sharpen ≤2/Pixelate+Edge ≤2 LSB, Noise-Determinismus über GPU-Aufrufe, Größen 1x1…70x5 inkl. 256-Byte-Row-Padding-Grenzen, Alpha byte-identisch, Input unvermutet, ungültige Größen als `GpuError::InvalidSize`, Engine danach weiter nutzbar, maskierte Komposition (Editor-Pfad) | 11 |
 | `tests/blur_combine_cpu.rs` | Gauß-Blur: Kernel/Sigma/Radius-Regeln gegen unabhängige Formel-Reimplementierung, exakte Identität bei Radius ≤0/NaN, separable Faltung vs. **unabhängige Referenzimplementierung** (Größen 1x1…70x5, Radien 0…64), Alpha byte-identisch, Impuls-Symmetrie + Edge-Repeat, Radien > Bildgröße, Masken-Komposition, Dokument/Undo. Selection-Combine: alle 5 Modi gegen dokumentierte 8-bit-Coverage-Formeln (Raster 0…255), Rechteck-Shapes, leer/voll, AA-Ellipsen-Kanten, Dimensionsmismatch, Editor-Flow + Undo | 20 |
 | `tests/blur_gpu.rs` | headless Vulkan-Parität des separablen Blur-Shaders vs. CPU: Radien 0/0.4/0.5/1/2/2.5/5/12/64 auf 1x1, 3x2, 13x7, 9x9, 70x5 (Pad-Grenzen), Identität bei Radius ≤0/NaN, Uniform-Fläche ohne Randabdunklung (Edge-Repeat), Eckimpuls, Riesenradien auf 2x1, ungültige Größen → `GpuError::InvalidSize`, maskierter Blur-Pfad | 7 |
 | `tests/layer_canvas_ops.rs` | Merge Down (Composite-Gleichheit für Normal-Unterlage über alle 8 BlendModes × Opacity-Kombinationen, Formel vs. `blend_over`, Opacity-Baking, Guard-Rejects, gemischte Sichtbarkeit, beide unsichtbar, Identität/Active-Index, Undo), Crop/Crop-to-Selection (alle Layer, Bounds-Clipping, Miss/leer, Selection-Clear, Undo), Rotate 90° CW/CCW + Flip (unabhängige Pixel-Mapping-Referenzen, Dimensions-Swap, Inversen/4×-Identität, Flip×2 = 180°, Undo), Resize Nearest/Bilinear (unabhängige Pixel-Center-/Premultiplied-Referenz, keine dunklen Fransen, Clamps [1, 16384], Same-Size-No-op, alle Layer, Selection-Clear, Undo, Filter-Metadaten), UI-Vertrag headless (UI-Predikat vs. Core-Guard für alle Sichtbarkeits-Kombinationen, Resize-Dialog-Limits) | 26 |
@@ -149,7 +150,7 @@ sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (E
 `task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56`
 (Layer-Gruppen), `task-59` (Settings/MRU/Clipboard), `task-63`
 (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool) und
-`task-70` (Effekt-Vorschau) und `task-75` (Curves).
+`task-70` (Effekt-Vorschau), `task-75` (Curves) und `task-80` (Glow).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -161,11 +162,11 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **419 Tests grün, 0 rot** — `vpaint-app` 85 (9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-Tests), `vpaint-core` 260, `vpaint-gpu` 28 (6 Gruppen-Tests), `vpaint-io` 45 + 1 Doc-Test |
-| QA-Suite `tests/qa` | **308 grün, 0 rot** (davon 17 GPU-vs-CPU-Paritätstests auf Vulkan: 10 Effekt-Testgruppen inkl. Curves, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
+| `cargo test --workspace --no-fail-fast` | **428 Tests grün, 0 rot** — `vpaint-app` 87 (9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-Tests), `vpaint-core` 266, `vpaint-gpu` 29 (6 Gruppen-Tests), `vpaint-io` 45 + 1 Doc-Test |
+| QA-Suite `tests/qa` | **319 grün, 0 rot** (davon 18 GPU-vs-CPU-Paritätstests auf Vulkan: 11 Effekt-Testgruppen inkl. Glow, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
-| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **28/28 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
+| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **29/29 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
 
 Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
 `target/qa/test-workspace.log`, `target/qa/test-qa.log`,
@@ -478,6 +479,21 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     (`CurvesParams`) lebt in der Bin-Crate und ist über
     `cargo test -p vpaint-app curves` abgedeckt.
 
+42. **Glow = Blur + Screen-Composition.** Die RGB-Kanäle werden mit demselben
+    Gauß-Kernel wie `GaussianBlur` (Edge-Repeat) geblurrt, mit `intensity`
+    skaliert/geklemmt und per Screen über das Original gelegt:
+    `c' = clamp(1-(1-c)*(1-clamp(blur*intensity,0,1)), 0, 1)`; Alpha bleibt
+    byte-identisch. `radius <= 0 || intensity <= 0` ist Identität; Radius wird
+    auf `[0, 64]` (NaN→0), Intensität auf `[0, 4]` (NaN→1) geklemmt. Daraus
+    folgt: eine Intensität < ~0.002 (≤0.5/255 LSB) ist nicht-identisch, kann
+    aber keinen sichtbaren Byte ändern — die UI-NoOp-Regel nutzt die
+    parameterbasierte `is_identity()`-Definition.
+43. **Glow ist auf der GPU bit-exakt.** Der GPU-Pfad nutzt einen f32-Gauß
+    (`blur32.wgsl`, Rgba32Float-Zwischenpuffer, Taps aus `gaussian_kernel`) und
+    einen Screen-Combine (`glow.wgsl`) mit identischer Quantisierung wie
+    `Rgba8::from_f32`; QA/GPU messen Toleranz 0, Alpha byte-identisch.
+    `EffectSpec::COUNT`/`ALL` sind jetzt **15** (mode 14, Label „Glow“).
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -663,6 +679,17 @@ der Pipeline:
 | **GPU-vs-CPU bit-exakt (Toleranz 0)**: 7 Kontrollpunkt-Sets (inkl. nicht-monoton/konstant) auf 1x1/3x2/13x7/70x5 (Pad-Grenzen) plus 256×1-Byte-Rampe | `tests/effects_gpu.rs` | **28/28 GPU-Tests grün** auf RADV PHOENIX (Mesa 26.3.1) |
 | UI-nah: Graph-Mapping/Kontrollpunkt-Auswahl (`curve_graph_mapping_and_nearest_point`), Identity/No-Op der `CurvesParams`, Label „Curves“/mode 13/`EffectSpec::COUNT=14` | `cargo test -p vpaint-app curves` + `tests/effects_cpu.rs` | grün |
 
+## Glow (task-80)
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| CPU-Glow == unabhängige **Blur+Screen-Referenz** (Größen 5x3…7x5, Radien 0.5/1/2/5/12/64, Intensitäten 0.25/0.5/1/2/4/NaN/−1/9), Alpha byte-identisch, Input unmutiert | `tests/glow_tool.rs` | grün |
+| Literal-Referenz: flaches 51-Grau, Radius 5 → Intensität 1 = **92**, Intensität 2 = **133**; Screen-Tonkurve für Uniform-Level 0…255 × Intensitäten | `tests/glow_tool.rs` | grün |
+| Identity/Grenzen: `radius<=0` (inkl. NaN→0) OR `intensity<=0` = byte-exakt; NaN-Intensität→1 ist **nicht** identisch; Radius-Clamp [0,64], Intensität [0,4]; winzige Intensität (<0.5 LSB) ist nicht-identisch, kann aber unsichtbar sein (dokumentierte Test-Erwartung, von core-dev bestätigt) | `tests/glow_tool.rs` | grün |
+| Impuls-Halo (Radius-Streuung, Zentrum bleibt weiß, weit außen schwarz), Maskierung mit weicher Selection + Alpha, Undo auf Dokument-Ebene, UI-NoOp-Regel | `tests/glow_tool.rs` | grün |
+| **GPU-vs-CPU bit-exakt (Toleranz 0)**: 8 Radius-/Intensity-Sets inkl. NaN/Inf auf 1x1/3x2/13x7/70x5 (Pad-Grenzen) plus Impuls- und Flachgrau-Referenz; f32-Blur + quantisierter Screen-Combine; Alpha exakt | `tests/effects_gpu.rs` | **29/29 GPU-Tests grün** auf RADV PHOENIX (Mesa 26.3.1) |
+| UI-nah: `GlowParams`-Clamp/No-Op, Glow-Vorschau == CPU-Referenz/Identity | `cargo test -p vpaint-app glow` | 2 App-Tests grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -687,6 +714,7 @@ QA nachverifiziert):
 | Gradient-Tool (task-65/66) | **Panic** in `paint_gradient` bei Extremkoordinaten (`i32::MIN`/`MAX`): `attempt to subtract with overflow` an `(to.x - from.x)` | i32-Subtraktion vor dem f32-Cast | **behoben** (core-dev): Cast vor Subtraktion + Core-Regressionstest; QA-Regressionstest (`gradient_clips_to_the_surface_and_handles_extreme_coordinates`) grün; `Tool::COUNT` 14/Gradient im QA-Tooltest nachgezogen |
 | Effekt-Vorschau (task-69) | QA deckte keinen funktionalen Defekt auf; 9 App-Preview-Tests grün (Downscale/Aspect/CPU-Parität/Selection/Cache/Zero-Size) | – | **grün ohne Befund**; 4 Core-Contract-Tests in `tests/effect_preview_contract.rs` ergänzt |
 | Curves (task-72/73/74) | QA deckte keinen funktionalen Defekt auf; LUT == unabhängige Referenz (alle 256), S-Kurve/Spanne-63 korrekt, GPU bit-exakt, Alpha exakt | – | **grün ohne Befund**; 7 Curves-CPU-Tests + 1 GPU-Paritäts-/Ramp-Test; `EffectSpec::COUNT`/Label/GPU-Toleranz im Bestand nachgezogen |
+| Glow (task-77/78/79) | QA deckte keinen Core-Defekt auf; ein rotes QA-Testdetail (`intensity 0.001` „must change pixels“) war eine **zu strenge Erwartung** (≤0.255 LSB, rundet immer auf 0) — von core-dev bestätigt, Test auf sichtbare Intensität umgestellt | – | **grün**; 10 Glow-CPU-Tests + 1 GPU-Paritätstest (bit-exakt 0), `EffectSpec::COUNT=15`/Label/Mode 14 nachgezogen |
 
 ## Test-Metriken und Logs
 

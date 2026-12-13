@@ -275,3 +275,16 @@ EffectSpec::Curves { points: [u8; 5] }   // y-Werte an x = 0, 64, 128, 192, 255
   Endpunkte konstant; Alpha byte-identisch
 - CPU und GPU laden dieselbe LUT → bit-exakt
 - UI: Kurvengraph mit 5 ziehbaren Punkten, Vorschau, Reset/Anwenden/Abbrechen
+
+## Glow (additiv, v0.9)
+
+```rust
+EffectSpec::Glow { radius: f32, intensity: f32 }
+```
+
+- `radius` clamp 0..=64 (NaN→0), `intensity` clamp 0..=4 (NaN→1)
+- CPU: Gauß-Blur der RGB-Kanäle (bestehender Kernel), dann Screen-Blend:
+  `c' = 1 − (1 − c)·(1 − glow·intensity)`, clamp; Alpha byte-identisch
+- `intensity <= 0` oder `radius <= 0` = Identität
+- GPU: Blur-Pass + Screen-Combine-Pass; CPU/GPU-Parität ≤2 LSB
+- UI: Dialog mit Radius/Intensität, EffectPreview

@@ -33,16 +33,18 @@ pub use document::{
 };
 pub use effects::{
     CURVE_KNOTS, CURVES_IDENTITY, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX, EMBOSS_AMOUNT_MAX,
-    EMBOSS_DEFAULT_AMOUNT, EffectSpec, LEVELS_GAMMA_MAX, LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN,
-    LUMA_RED, MAX_GAUSSIAN_RADIUS, NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, PIXELATE_DEFAULT_SIZE,
+    EMBOSS_DEFAULT_AMOUNT, EffectSpec, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX,
+    GLOW_RADIUS_DEFAULT, LEVELS_GAMMA_MAX, LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN, LUMA_RED,
+    MAX_GAUSSIAN_RADIUS, NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, PIXELATE_DEFAULT_SIZE,
     PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS, POSTERIZE_MAX_LEVELS, POSTERIZE_MIN_LEVELS,
     SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT, THRESHOLD_LEVEL_DEFAULT, apply_effect,
     apply_effect_pixel, apply_masked, clamp_unit_signed, curve_channel, curves_lut, edge_detect,
-    emboss, gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma, levels_channel,
+    emboss, gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma, glow, levels_channel,
     levels_lut, luma, noise, noise_hash, noise_unit, pixelate, posterize_channel, posterize_lut,
-    sanitize_edge_strength, sanitize_emboss_amount, sanitize_gaussian_radius, sanitize_levels,
-    sanitize_noise_amount, sanitize_pixelate_size, sanitize_posterize_levels,
-    sanitize_sharpen_amount, sanitize_threshold_level, sharpen, threshold_luma,
+    sanitize_edge_strength, sanitize_emboss_amount, sanitize_gaussian_radius,
+    sanitize_glow_intensity, sanitize_levels, sanitize_noise_amount, sanitize_pixelate_size,
+    sanitize_posterize_levels, sanitize_sharpen_amount, sanitize_threshold_level, sharpen,
+    threshold_luma,
 };
 pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
@@ -250,7 +252,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 8);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 14);
+        assert_eq!(EffectSpec::COUNT, 15);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {
@@ -274,6 +276,16 @@ mod api_contract {
             .mode_id(),
             13
         );
+        assert_eq!(
+            EffectSpec::Glow {
+                radius: 8.0,
+                intensity: 1.0
+            }
+            .mode_id(),
+            14
+        );
+        let _: fn(&Surface, f32, f32) -> Surface = glow;
+        let _: fn(f32) -> f32 = sanitize_glow_intensity;
         assert_eq!(
             EffectSpec::Noise {
                 amount: 0.25,

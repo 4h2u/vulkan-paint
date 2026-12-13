@@ -16,7 +16,8 @@ use crate::{
     actions,
     effects::{
         BlurParams, BrightnessContrastParams, CurvesParams, EdgeDetectParams, EmbossParams,
-        LevelsParams, NoiseParams, PixelateParams, PosterizeParams, SharpenParams, ThresholdParams,
+        GlowParams, LevelsParams, NoiseParams, PixelateParams, PosterizeParams, SharpenParams,
+        ThresholdParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -654,6 +655,9 @@ pub(crate) struct EditorApp {
     pub(crate) curves_params: CurvesParams,
     /// Aktuell gezogener Kurven-Kontrollpunkt.
     pub(crate) curves_drag: Option<usize>,
+    /// Glow-Dialog offen (Effekte-Menü).
+    pub(crate) show_glow_dialog: bool,
+    pub(crate) glow_params: GlowParams,
     /// Feather-Dialog offen (Auswahl weichzeichnen).
     pub(crate) show_feather_dialog: bool,
     pub(crate) feather_radius: f32,
@@ -777,6 +781,8 @@ impl EditorApp {
             show_curves_dialog: false,
             curves_params: CurvesParams::default(),
             curves_drag: None,
+            show_glow_dialog: false,
+            glow_params: GlowParams::default(),
             show_feather_dialog: false,
             feather_radius: DEFAULT_FEATHER_RADIUS,
             magic_wand_tolerance: 24,
@@ -934,6 +940,7 @@ impl EditorApp {
             || self.show_sharpen_dialog
             || self.show_emboss_dialog
             || self.show_curves_dialog
+            || self.show_glow_dialog
             || self.show_feather_dialog
             || self.show_canvas_size_dialog
             || self.show_rotate_dialog
@@ -953,6 +960,7 @@ impl EditorApp {
             self.show_emboss_dialog = false;
             self.show_curves_dialog = false;
             self.curves_drag = None;
+            self.show_glow_dialog = false;
             self.show_feather_dialog = false;
             self.show_canvas_size_dialog = false;
             self.show_rotate_dialog = false;

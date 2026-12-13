@@ -98,6 +98,15 @@
 //!   per segment with the endpoints clamped, then the LUT is applied to R, G and
 //!   B; alpha is copied byte-identically. `curves_lut`/`curve_channel` are the
 //!   exact CPU reference and are shared with the GPU pass (bit-exact).
+//! * `Glow { radius, intensity }`: Gaussian-blur the RGB channels (same kernel
+//!   as [`gaussian_blur`]), then screen-blend the blurred image scaled by
+//!   `intensity` over the original:
+//!   ```text
+//!   s  = clamp(blur(c) * intensity, 0, 1)
+//!   c' = clamp(1 - (1 - c) * (1 - s), 0, 1)
+//!   ```
+//!   `radius <= 0` or `intensity <= 0` is an identity; alpha is copied
+//!   byte-identically.
 
 use serde::{Deserialize, Serialize};
 
@@ -153,6 +162,12 @@ pub const NOISE_SEED_MONO: u32 = 0;
 pub const CURVE_KNOTS: [u8; 5] = [0, 64, 128, 192, 255];
 /// Neutral [`EffectSpec::Curves`] control points (identity mapping).
 pub const CURVES_IDENTITY: [u8; 5] = [0, 64, 128, 192, 255];
+/// Largest accepted [`EffectSpec::Glow`] intensity.
+pub const GLOW_INTENSITY_MAX: f32 = 4.0;
+/// Default [`EffectSpec::Glow`] intensity.
+pub const GLOW_INTENSITY_DEFAULT: f32 = 1.0;
+/// Default [`EffectSpec::Glow`] radius (same bounds as the Gaussian blur).
+pub const GLOW_RADIUS_DEFAULT: f32 = 8.0;
 
 #[inline]
 fn unit_or(value: f32, fallback: f32) -> f32 {
@@ -387,6 +402,48 @@ pub fn sanitize_sharpen_amount(amount: f32) -> f32 {
 /// Clamp an [`EffectSpec::Emboss`] amount to `[0, 2]`; NaN -> `1`.
 pub fn sanitize_emboss_amount(amount: f32) -> f32 {
     clamp_range_or(amount, 0.0, EMBOSS_AMOUNT_MAX, EMBOSS_DEFAULT_AMOUNT)
+}
+
+/// Clamp a [`EffectSpec::Glow`] intensity into `[0, 4]`; NaN -> `1`,
+/// infinities saturate.
+pub fn sanitize_glow_intensity(intensity: f32) -> f32 {
+    clamp_range_or(intensity, 0.0, GLOW_INTENSITY_MAX, GLOW_INTENSITY_DEFAULT)
+}
+
+/// Gaussian glow on the RGB channels; alpha is copied byte-identically.
+///
+/// The RGB channels are blurred with [`gaussian_blur`] (same kernel, edge
+/// repeat), scaled by `intensity` and screen-blended over the original:
+/// `c' = clamp(1 - (1 - c) * (1 - clamp(blur * intensity, 0, 1)), 0, 1)`.
+/// `radius <= 0` or `intensity <= 0` returns a clone.
+pub fn glow(input: &Surface, radius: f32, intensity: f32) -> Surface {
+    let radius = sanitize_gaussian_radius(radius);
+    let intensity = sanitize_glow_intensity(intensity);
+    let mut out = input.clone();
+    if radius <= 0.0 || intensity <= 0.0 || input.is_empty() {
+        return out;
+    }
+    let blurred = gaussian_blur(input, radius);
+    for (destination, (source, blur)) in out
+        .pixels_mut()
+        .iter_mut()
+        .zip(input.pixels().iter().zip(blurred.pixels()))
+    {
+        let [r, g, b, _] = source.to_f32();
+        let [br, bg, bb, _] = blur.to_f32();
+        let glow_channel = |channel: f32, blur_channel: f32| {
+            let screen_source = (blur_channel * intensity).clamp(0.0, 1.0);
+            (1.0 - (1.0 - channel) * (1.0 - screen_source)).clamp(0.0, 1.0)
+        };
+        *destination = Rgba8::from_f32([
+            glow_channel(r, br),
+            glow_channel(g, bg),
+            glow_channel(b, bb),
+            f32::from(source.a) / 255.0,
+        ])
+        .with_alpha(source.a);
+    }
+    out
 }
 
 /// Apply the Curves LUT to one channel value: piecewise-linear interpolation
@@ -638,6 +695,12 @@ pub enum EffectSpec {
     Curves {
         points: [u8; 5],
     },
+    /// Gaussian glow: blur the RGB channels and screen-blend them back with
+    /// `intensity`. `radius` in `[0, 64]`, `intensity` in `[0, 4]`.
+    Glow {
+        radius: f32,
+        intensity: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -654,7 +717,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -693,6 +756,10 @@ impl EffectSpec {
         Self::Curves {
             points: CURVES_IDENTITY,
         },
+        Self::Glow {
+            radius: GLOW_RADIUS_DEFAULT,
+            intensity: GLOW_INTENSITY_DEFAULT,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -700,7 +767,7 @@ impl EffectSpec {
     /// Stable numeric id shared with the GPU effect shader (`effect.wgsl`):
     /// 0 Invert, 1 Grayscale, 2 BrightnessContrast, 3 Sepia, 4 GaussianBlur,
     /// 5 Levels, 6 Posterize, 7 Pixelate, 8 EdgeDetect, 9 Threshold,
-    /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves.
+    /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -717,6 +784,7 @@ impl EffectSpec {
             Self::Sharpen { .. } => 11,
             Self::Emboss { .. } => 12,
             Self::Curves { .. } => 13,
+            Self::Glow { .. } => 14,
         }
     }
 
@@ -761,6 +829,10 @@ impl EffectSpec {
             13 => Some(Self::Curves {
                 points: CURVES_IDENTITY,
             }),
+            14 => Some(Self::Glow {
+                radius: GLOW_RADIUS_DEFAULT,
+                intensity: GLOW_INTENSITY_DEFAULT,
+            }),
             _ => None,
         }
     }
@@ -781,6 +853,7 @@ impl EffectSpec {
             Self::Sharpen { .. } => "Sharpen",
             Self::Emboss { .. } => "Emboss",
             Self::Curves { .. } => "Curves",
+            Self::Glow { .. } => "Glow",
         }
     }
 
@@ -797,6 +870,10 @@ impl EffectSpec {
             },
             Self::GaussianBlur { radius } => Self::GaussianBlur {
                 radius: sanitize_gaussian_radius(radius),
+            },
+            Self::Glow { radius, intensity } => Self::Glow {
+                radius: sanitize_gaussian_radius(radius),
+                intensity: sanitize_glow_intensity(intensity),
             },
             Self::Levels {
                 black,
@@ -866,6 +943,7 @@ impl EffectSpec {
             Self::Sharpen { amount } => amount <= 0.0,
             Self::Emboss { amount } => amount <= 0.0,
             Self::Curves { points } => points == CURVES_IDENTITY,
+            Self::Glow { radius, intensity } => radius <= 0.0 || intensity <= 0.0,
             _ => false,
         }
     }
@@ -1063,7 +1141,8 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         | EffectSpec::EdgeDetect { .. }
         | EffectSpec::Noise { .. }
         | EffectSpec::Sharpen { .. }
-        | EffectSpec::Emboss { .. } => (r, g, b),
+        | EffectSpec::Emboss { .. }
+        | EffectSpec::Glow { .. } => (r, g, b),
     };
     Rgba8::from_f32([nr, ng, nb, pixel.a as f32 / 255.0]).with_alpha(pixel.a)
 }
@@ -1088,6 +1167,7 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         EffectSpec::Sharpen { amount } => return sharpen(input, amount),
         EffectSpec::Emboss { amount } => return emboss(input, amount),
         EffectSpec::Curves { points } => return apply_lut(input, &curves_lut(points)),
+        EffectSpec::Glow { radius, intensity } => return glow(input, radius, intensity),
         _ => {}
     }
     let mut out = input.clone();
@@ -1184,6 +1264,21 @@ mod tests {
             "Gaussian Blur"
         );
         assert_eq!(
+            EffectSpec::Curves {
+                points: CURVES_IDENTITY
+            }
+            .label(),
+            "Curves"
+        );
+        assert_eq!(
+            EffectSpec::Glow {
+                radius: 4.0,
+                intensity: 1.0
+            }
+            .label(),
+            "Glow"
+        );
+        assert_eq!(
             EffectSpec::Levels {
                 black: 0.0,
                 white: 1.0,
@@ -1204,7 +1299,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(14), None);
+        assert_eq!(EffectSpec::from_mode_id(15), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -1294,6 +1389,21 @@ mod tests {
                 points: CURVES_IDENTITY
             })
         );
+        assert_eq!(
+            EffectSpec::Glow {
+                radius: 8.0,
+                intensity: 1.0
+            }
+            .mode_id(),
+            14
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(14),
+            Some(EffectSpec::Glow {
+                radius: 8.0,
+                intensity: 1.0
+            })
+        );
     }
 
     #[test]
@@ -1324,6 +1434,10 @@ mod tests {
             EffectSpec::Emboss { amount: 1.2 },
             EffectSpec::Curves {
                 points: [0, 32, 128, 224, 255],
+            },
+            EffectSpec::Glow {
+                radius: 5.0,
+                intensity: 2.5,
             },
         ];
         for spec in specs {
@@ -1630,6 +1744,10 @@ mod tests {
             EffectSpec::Emboss { amount: 1.0 },
             EffectSpec::Curves {
                 points: [0, 32, 128, 224, 255],
+            },
+            EffectSpec::Glow {
+                radius: 6.0,
+                intensity: 1.5,
             },
         ] {
             let out = apply_effect(&input, &spec);
@@ -2732,6 +2850,10 @@ mod tests {
             EffectSpec::Curves {
                 points: [0, 32, 128, 224, 255],
             },
+            EffectSpec::Glow {
+                radius: 6.0,
+                intensity: 1.5,
+            },
         ] {
             let json = serde_json::to_string(&spec).unwrap();
             assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
@@ -3070,12 +3192,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 14);
+        assert_eq!(EffectSpec::COUNT, 15);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(14), None);
+        assert_eq!(EffectSpec::from_mode_id(15), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -3230,6 +3352,313 @@ mod tests {
         let out = apply_effect(&surface, &curves_spec([0, 80, 160, 220, 255]));
         for (src, dst) in surface.pixels().iter().zip(out.pixels()) {
             assert_eq!(src.a, dst.a);
+        }
+    }
+    // -----------------------------------------------------------------------
+    // Glow
+    // -----------------------------------------------------------------------
+
+    fn glow_alpha_at(surface: &Surface, x: i32, y: i32) -> u8 {
+        surface.get(Point::new(x, y)).map_or(0, |p| p.a)
+    }
+
+    #[test]
+    fn glow_metadata_sanitizing_and_serde() {
+        assert_eq!(EffectSpec::COUNT, 15);
+        assert_eq!(
+            EffectSpec::Glow {
+                radius: 4.0,
+                intensity: 1.0
+            }
+            .label(),
+            "Glow"
+        );
+        assert_eq!(
+            EffectSpec::Glow {
+                radius: 4.0,
+                intensity: 1.0
+            }
+            .mode_id(),
+            14
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(14),
+            Some(EffectSpec::Glow {
+                radius: GLOW_RADIUS_DEFAULT,
+                intensity: GLOW_INTENSITY_DEFAULT
+            })
+        );
+        assert_eq!(EffectSpec::from_mode_id(15), None);
+
+        // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
+        assert_eq!(
+            EffectSpec::Glow {
+                radius: f32::NAN,
+                intensity: f32::NAN
+            }
+            .sanitized(),
+            EffectSpec::Glow {
+                radius: 0.0,
+                intensity: 1.0
+            }
+        );
+        assert_eq!(
+            EffectSpec::Glow {
+                radius: f32::INFINITY,
+                intensity: 100.0
+            }
+            .sanitized(),
+            EffectSpec::Glow {
+                radius: MAX_GAUSSIAN_RADIUS,
+                intensity: GLOW_INTENSITY_MAX
+            }
+        );
+        assert_eq!(
+            EffectSpec::Glow {
+                radius: -5.0,
+                intensity: -2.0
+            }
+            .sanitized(),
+            EffectSpec::Glow {
+                radius: 0.0,
+                intensity: 0.0
+            }
+        );
+        assert_eq!(sanitize_glow_intensity(f32::NAN), 1.0);
+        assert_eq!(sanitize_glow_intensity(f32::NEG_INFINITY), 0.0);
+        assert_eq!(sanitize_glow_intensity(2.5), 2.5);
+
+        let spec = EffectSpec::Glow {
+            radius: 6.5,
+            intensity: 1.25,
+        };
+        let json = serde_json::to_string(&spec).unwrap();
+        assert_eq!(json, "{\"glow\":{\"radius\":6.5,\"intensity\":1.25}}");
+        assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
+    }
+
+    #[test]
+    fn glow_identity_cases_are_byte_exact() {
+        let surface = noise_surface(5, 4);
+        for spec in [
+            EffectSpec::Glow {
+                radius: 0.0,
+                intensity: 2.0,
+            },
+            EffectSpec::Glow {
+                radius: f32::NAN,
+                intensity: 1.0,
+            },
+            EffectSpec::Glow {
+                radius: 8.0,
+                intensity: 0.0,
+            },
+        ] {
+            assert!(spec.is_identity(), "{spec:?}");
+            assert_eq!(apply_effect(&surface, &spec), surface, "{spec:?}");
+        }
+        assert!(
+            !EffectSpec::Glow {
+                radius: 1.0,
+                intensity: 1.0
+            }
+            .is_identity()
+        );
+        // Glow is not pointwise: the single-pixel helper is the identity.
+        assert_eq!(
+            apply_effect_pixel(
+                pixel(1, 2, 3, 4),
+                &EffectSpec::Glow {
+                    radius: 3.0,
+                    intensity: 1.0
+                }
+            ),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn glow_flat_images_follow_the_screen_formula() {
+        // Flat 51 grey (c = 0.2): blur equals the source, so the result is the
+        // screen blend of c with c * intensity.
+        let flat = Surface::new(5, 5, Rgba8::opaque(51, 51, 51));
+        let one = apply_effect(
+            &flat,
+            &EffectSpec::Glow {
+                radius: 5.0,
+                intensity: 1.0,
+            },
+        );
+        let value = one.get(Point::new(2, 2)).unwrap().r;
+        assert!(
+            (91..=92).contains(&value),
+            "intensity 1 -> 0.36*255, got {value}"
+        );
+
+        let two = apply_effect(
+            &flat,
+            &EffectSpec::Glow {
+                radius: 5.0,
+                intensity: 2.0,
+            },
+        );
+        let value = two.get(Point::new(2, 2)).unwrap().r;
+        assert!(
+            (132..=133).contains(&value),
+            "intensity 2 -> 0.52*255, got {value}"
+        );
+
+        // Black stays black, white saturates to white.
+        let black = Surface::new(3, 3, Rgba8::BLACK);
+        let out = apply_effect(
+            &black,
+            &EffectSpec::Glow {
+                radius: 4.0,
+                intensity: 4.0,
+            },
+        );
+        assert!(out.pixels().iter().all(|p| p.r == 0));
+        let white = Surface::new(3, 3, Rgba8::WHITE);
+        let out = apply_effect(
+            &white,
+            &EffectSpec::Glow {
+                radius: 4.0,
+                intensity: 1.0,
+            },
+        );
+        assert!(out.pixels().iter().all(|p| *p == Rgba8::WHITE));
+    }
+
+    #[test]
+    fn glow_spreads_from_a_bright_impulse_and_is_symmetric() {
+        let mut surface = Surface::new(9, 9, Rgba8::BLACK);
+        surface
+            .set(Point::new(4, 4), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let out = apply_effect(
+            &surface,
+            &EffectSpec::Glow {
+                radius: 1.0,
+                intensity: 1.0,
+            },
+        );
+        // The white centre stays white.
+        assert_eq!(out.get(Point::new(4, 4)).unwrap(), Rgba8::WHITE);
+        // Neighbours receive a screen of the blurred value (w0*w1*255).
+        let neighbour = out.get(Point::new(5, 4)).unwrap().r;
+        assert!((20..=22).contains(&neighbour), "glow neighbour {neighbour}");
+        assert_eq!(out.get(Point::new(3, 4)).unwrap().r, neighbour);
+        assert_eq!(out.get(Point::new(4, 3)).unwrap().r, neighbour);
+        assert_eq!(out.get(Point::new(4, 5)).unwrap().r, neighbour);
+        // Outside the kernel radius stays black.
+        assert_eq!(out.get(Point::new(6, 4)).unwrap().r, 0);
+        assert_eq!(glow_alpha_at(&out, 6, 4), 255);
+    }
+
+    #[test]
+    fn glow_radius_and_intensity_scale_the_spread() {
+        let mut surface = Surface::new(15, 15, Rgba8::BLACK);
+        surface
+            .set(Point::new(7, 7), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let small = apply_effect(
+            &surface,
+            &EffectSpec::Glow {
+                radius: 1.0,
+                intensity: 1.0,
+            },
+        );
+        let large = apply_effect(
+            &surface,
+            &EffectSpec::Glow {
+                radius: 4.0,
+                intensity: 1.0,
+            },
+        );
+        // Three pixels away the small radius no longer reaches.
+        assert_eq!(small.get(Point::new(10, 7)).unwrap().r, 0);
+        assert!(large.get(Point::new(10, 7)).unwrap().r > 0);
+
+        // Higher intensity brightens the same neighbour monotonically.
+        let mut previous = 0u8;
+        for intensity in [0.5f32, 1.0, 2.0, 4.0] {
+            let out = apply_effect(
+                &surface,
+                &EffectSpec::Glow {
+                    radius: 2.0,
+                    intensity,
+                },
+            );
+            let value = out.get(Point::new(8, 7)).unwrap().r;
+            assert!(
+                value >= previous,
+                "intensity {intensity}: {value} < {previous}"
+            );
+            previous = value;
+        }
+        // The highest intensity is clearly brighter than the lowest one.
+        let weak = apply_effect(
+            &surface,
+            &EffectSpec::Glow {
+                radius: 2.0,
+                intensity: 0.5,
+            },
+        );
+        let strong = apply_effect(
+            &surface,
+            &EffectSpec::Glow {
+                radius: 2.0,
+                intensity: 4.0,
+            },
+        );
+        assert!(strong.get(Point::new(8, 7)).unwrap().r > weak.get(Point::new(8, 7)).unwrap().r);
+    }
+
+    #[test]
+    fn glow_preserves_alpha_and_handles_empty_surfaces() {
+        let mut surface = Surface::transparent(5, 4);
+        for y in 0..4 {
+            for x in 0..5 {
+                surface.set(
+                    Point::new(x, y),
+                    Rgba8::new(200, 100, 50, (x * 20 + y * 3) as u8),
+                );
+            }
+        }
+        let out = apply_effect(
+            &surface,
+            &EffectSpec::Glow {
+                radius: 3.0,
+                intensity: 2.0,
+            },
+        );
+        for (src, dst) in surface.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a, "alpha must be byte-identical");
+        }
+        // A fully transparent surface stays transparent.
+        let empty = Surface::transparent(4, 4);
+        let out = apply_effect(
+            &empty,
+            &EffectSpec::Glow {
+                radius: 8.0,
+                intensity: 4.0,
+            },
+        );
+        assert!(out.pixels().iter().all(|p| p.a == 0));
+
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = apply_effect(
+                &empty,
+                &EffectSpec::Glow {
+                    radius: 2.0,
+                    intensity: 1.0,
+                },
+            );
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
         }
     }
 }
