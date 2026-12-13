@@ -15,6 +15,7 @@ pub mod color;
 pub mod document;
 pub mod effects;
 pub mod geom;
+pub mod gradient;
 pub mod history;
 pub mod layer;
 pub mod selection;
@@ -44,6 +45,7 @@ pub use effects::{
     sanitize_threshold_level, sharpen, threshold_luma,
 };
 pub use geom::{Point, Rect, Size};
+pub use gradient::{GradientKind, GradientOptions, paint_gradient};
 pub use history::History;
 pub use layer::{Layer, LayerId, LayerMeta};
 pub use selection::{MagicWandOptions, Selection, SelectionCombineMode, magic_wand};
@@ -223,6 +225,12 @@ mod api_contract {
         let _: fn(&mut Surface, Option<&Selection>, Rect, Rgba8, ShapeOptions) = paint_ellipse;
         let _: fn(&mut Surface, Option<&Selection>, Point, Point, Rgba8, f32) = paint_line_shape;
         let _: fn(f32) -> f32 = sanitize_stroke_width;
+        let _: fn(&mut Surface, Option<&Selection>, Point, Point, GradientOptions) = paint_gradient;
+        let _gradient_kinds = [GradientKind::Linear, GradientKind::Radial];
+        let _gradient_options =
+            GradientOptions::new(GradientKind::Radial, Rgba8::BLACK, Rgba8::WHITE);
+        assert_eq!(GradientKind::ALL.len(), GradientKind::COUNT);
+
         let _styles = [ShapeStyle::Filled, ShapeStyle::Outline];
         let _shape_options = ShapeOptions::outline(2.0);
         assert_eq!(ShapeStyle::ALL.len(), ShapeStyle::COUNT);
@@ -301,7 +309,9 @@ mod api_contract {
         assert!(Tool::ALL.contains(&Tool::EllipseShape));
         assert!(Tool::ALL.contains(&Tool::LineShape));
         assert!(Tool::ALL.contains(&Tool::Text));
-        assert_eq!(Tool::COUNT, 13);
+        assert_eq!(Tool::COUNT, 14);
+        assert!(Tool::ALL.contains(&Tool::Gradient));
+        assert_eq!(Tool::Gradient.shortcut(), Some('g'));
     }
 
     /// End-to-end flow through the public API only, the way the UI uses it:

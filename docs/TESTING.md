@@ -6,7 +6,7 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-27` (Layer-/Canvas-Operationen), `task-32` (Levels/Posterize/Feather/Magic Wand),
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold),
 `task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56` (Layer-Gruppen),
-`task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen)
+`task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool)
 und den Integrationslauf (`task-14`).
 
 ## Testebenen
@@ -14,7 +14,7 @@ und den Integrationslauf (`task-14`).
 | Ebene | Ort | Inhalt |
 |---|---|---|
 | Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
-| Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation + Fill, aktive-Ebene-Rotation/Flip, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
+| Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Gradient/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation + Fill, aktive-Ebene-Rotation/Flip, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
 | Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
 
@@ -147,8 +147,8 @@ sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (E
 `task-23` (Blur/Selection-Combine), `task-32` (Levels/Posterize/Feather/Magic Wand)
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold)
 `task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56`
-(Layer-Gruppen), `task-59` (Settings/MRU/Clipboard) und `task-63`
-(Canvas-Fill/Layer-Transformationen).
+(Layer-Gruppen), `task-59` (Settings/MRU/Clipboard), `task-63`
+(Canvas-Fill/Layer-Transformationen) und `task-67` (Gradient-Tool).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -160,8 +160,8 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **389 Tests grün, 0 rot** — `vpaint-app` 73 (10 Text-, 8 Settings-, 9 Clipboard-Tests), `vpaint-core` 243, `vpaint-gpu` 27 (6 Gruppen-Tests), `vpaint-io` 45 + 1 Doc-Test |
-| QA-Suite `tests/qa` | **282 grün, 0 rot** (davon 16 GPU-vs-CPU-Paritätstests auf Vulkan: 9 Effekte inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
+| `cargo test --workspace --no-fail-fast` | **401 Tests grün, 0 rot** — `vpaint-app` 74 (10 Text-, 8 Settings-, 9 Clipboard-Tests), `vpaint-core` 254, `vpaint-gpu` 27 (6 Gruppen-Tests), `vpaint-io` 45 + 1 Doc-Test |
+| QA-Suite `tests/qa` | **296 grün, 0 rot** (davon 16 GPU-vs-CPU-Paritätstests auf Vulkan: 9 Effekte inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **27/27 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -437,6 +437,20 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     Transformationen werden von der UI über `can_transform_layer` freigeschaltet
     (nur Bitmap-Ziele) und gehören in die `record_before`-History.
 
+37. **Gradient-Formeln und Pixelzentren.** Linear: `t = clamp(dot(p-from,
+    to-from)/|to-from|², 0, 1)`, Radial: `t = clamp(|p-from|/|to-from|, 0, 1)`;
+    Farben werden per Kanal in straight RGBA (`Rgba8::lerp`) interpoliert und
+    mit `BlendMode::Normal` über den Bestand gemalt. Punkte adressieren
+    Pixelzentren (die 0.5-Offsets heben sich auf), `from == to` füllt mit der
+    Startfarbe, Selection-Coverage skaliert das Quell-Alpha, außerhalb der
+    Surface wird geclippt. Extreme Koordinaten sind seit dem QA-Fix
+    overflow-sicher (Cast vor Subtraktion).
+38. **Tool-Vertrag nach Gradient:** `Tool::COUNT`/`ALL` sind jetzt **14**
+    (Gradient an Position vor Eyedropper), `Tool::Gradient` hat Shortcut `G`,
+    ist `is_paint()` (aber kein Shape-/Selection-/Text-Tool) und serialisiert als
+    `"gradient"`. Die UI prüft Degenerate-Drags über `gradient_is_degenerate`
+    (`from == to`) und zeigt eindeutige Kind-Labels (Linear/Radial).
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -579,6 +593,22 @@ headless lässt sich die Datei nicht beobachten, ohne die Bin-Crate zu importier
 | `flip_active_layer_horizontal/vertical`: nur die aktive Bitmap gespiegelt, Dokumentgröße/Selection/andere Layer unverändert, Doppel-Flip = Identität, Group-Guard + Bitmap-Kind, Undo | `tests/layer_transform_ops.rs` | grün |
 | UI-Enabled-Regel headless gespiegelt (`can_transform_layer`: nur Bitmap-Top-Level oder Bitmap-Kind, keine Gruppen/ungültigen Pfade) | `tests/layer_transform_ops.rs` + `cargo test -p vpaint-app transform` | grün (App-Test `layer_transform_enabled_logic`) |
 
+## Gradient-Tool (task-67)
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| `GradientKind`/`GradientOptions`: Metadaten, Default (Linear, Schwarz→Weiß), Serde-Schema; `Tool::COUNT == 14`, `Tool::Gradient` Shortcut **G**, `is_paint`, Serde `"gradient"` | `tests/gradient_tool.rs` | grün |
+| Literal-Referenzzeilen: Linear 5x1 (0,0)→(4,0) Schwarz→Weiß = `[0,64,128,191,255]` (und umgekehrt), Radial 5x1 (2,0)→(4,0) = `[255,128,0,128,255]` | `tests/gradient_tool.rs` | grün |
+| Unabhängige Referenz: Linear (Projektion) und Radial (Distanz) über Größen 5x1…7x5, Richtungen inkl. außerhalb, Farben inkl. Alpha 0/255 — pixelgenau; senkrechte Konstanz bei Linear, Monotonie/center-start/edge-end bei Radial | `tests/gradient_tool.rs` | grün |
+| `from == to`: füllt mit Startfarbe (Linear+Radial), transparenter Start = No-Op; Selection hart/weich (Coverage×Alpha)/leer; Alpha-Interpolation (0→255), Blend über Bestand; Clipping und Extremkoordinaten ohne Panic | `tests/gradient_tool.rs` | **grün inkl. Regressionstest für gefundenen Overflow-Bug** |
+| Undo auf Dokument-Ebene (nur aktive Ebene bemalt, andere unangetastet); UI-nahe Degenerate-Regel (`from==to`) und eindeutige Kind-Labels headless gespiegelt | `tests/gradient_tool.rs` | grün |
+
+**Gefundener + behobener Fehler:** `paint_gradient` panikte bei Extremkoordinaten
+(`i32::MIN`/`i32::MAX`) in Debug-Builds an `(to.x - from.x)` (Attempt to subtract
+with overflow). QA-Reproduktion → Meldung an core-dev; Fix: Cast **vor** der
+Subtraktion (`to.x as f32 - from.x as f32`, analog y) plus Core-Regressionstest
+`gradient_handles_extreme_coordinates_without_overflow`; QA-Guard bleibt aktiv.
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -600,6 +630,7 @@ QA nachverifiziert):
 | Layer-Gruppen (task-52/53/54/55) | QA deckte keine Defekte auf: Gruppenkomposition == unabhängige rekursive Referenz, `render_layers()` flach/korrekt, Strukturops/Guards/Undo grün, Projekt-v2-Roundtrip inkl. v1-Kompatibilität und Nested-Rejection, GPU-Gruppenrender ±2 LSB | – | **grün ohne Befund**; 21 Gruppen- + 8 Projekt-v2-Tests; v2-Schema-Bump erforderte nur die erwartete Anpassung der alten Schema-Tests (flache Dokumente = v1, Version 3 unsupported) |
 | Settings/MRU/Clipboard (task-58) | QA deckte keinen funktionalen Defekt auf; App-Tests grün (Default/Corrupt/Roundtrip/MRU-Cap/Copy-Paste/Clipping). Einzige Lücke: XDG-Env-Auflösung ohne direkten Unit-Test | – | **behoben** (ui-dev): `xdg_config_dir_resolution` ergänzt (XDG-Vorrang/HOME-Fallback/None), verifiziert; damit 8 Settings-Tests grün |
 | Canvas-Fill + Layer-Transformationen (task-61/62) | QA deckte keine Defekte auf: Fill == unabhängige Anker-Referenz inkl. Alpha/Gruppen, Vierteldrehungen exakt/zentriert, freie Winkel == unabhängige bilineare Referenz, Selection-Erhalt und Group-Guards korrekt | – | **grün ohne Befund**; 13 neue Canvas-/Layer-Transform-Tests |
+| Gradient-Tool (task-65/66) | **Panic** in `paint_gradient` bei Extremkoordinaten (`i32::MIN`/`MAX`): `attempt to subtract with overflow` an `(to.x - from.x)` | i32-Subtraktion vor dem f32-Cast | **behoben** (core-dev): Cast vor Subtraktion + Core-Regressionstest; QA-Regressionstest (`gradient_clips_to_the_surface_and_handles_extreme_coordinates`) grün; `Tool::COUNT` 14/Gradient im QA-Tooltest nachgezogen |
 
 ## Test-Metriken und Logs
 

@@ -6,12 +6,12 @@
 |---|---|
 | `cargo fmt --all -- --check` | PASS |
 | `cargo check --workspace --all-targets` | PASS |
-| `cargo test --workspace` | 389 passed, 0 failed |
-| QA-Suite `tests/qa` | 282 passed, 0 failed |
+| `cargo test --workspace` | 401 passed, 0 failed |
+| QA-Suite `tests/qa` | 296 passed, 0 failed |
 | `cargo clippy --workspace --all-targets -- -D warnings` | PASS |
 | `bash scripts/headless-gpu-check.sh` | PASS, 27/27 GPU-Tests |
 | Vulkan-Adapter | AMD Radeon 780M Graphics (RADV PHOENIX), Mesa 26.3.1, Vulkan 1.4.363 |
-| Release-Build | `target/release/vpaint` (18 MB), `--version` = 0.1.0, SHA256 `e5f5ee2ebbc193071b5be600a8639dbc5e2260f4eac5cea3b5e944e503722402` |
+| Release-Build | `target/release/vpaint` (18 MB), `--version` = 0.1.0, SHA256 `2c2229c78ca155600aae5ece119ec505155d4189cda99911cd9b91e5f9ee0088` |
 
 ## Nicht verifiziert
 
@@ -28,6 +28,7 @@
 - `docs/IMAGE-OPS.md` (Merge/Crop/Rotate/Flip/Resize)
 - `docs/SELECTION-TOOLS.md` (Feather, Magic Wand, Combine)
 - `docs/SHAPES-TEXT.md` (Shape-Tools, Text)
+- `docs/GRADIENT.md` (Gradient-Tool)
 - `docs/LAYER-GROUPS.md` (Layer-Baum, Gruppen, Projekt v2)
 - `docs/SETTINGS-CLIPBOARD.md` (Settings, MRU, Clipboard)
 - `target/qa/*.log` (QA-Logs)

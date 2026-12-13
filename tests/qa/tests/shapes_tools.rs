@@ -729,7 +729,8 @@ fn shape_painting_on_a_document_layer_is_undoable() {
 #[test]
 fn tool_enum_covers_shape_and_text_tools() {
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 13);
+    // Further tools (magic wand, gradient) are additive; the explicit
+    // `contains` checks below plus ALL.len()==COUNT pin the invariants.
     let labels: Vec<&str> = Tool::ALL.iter().map(|tool| tool.label()).collect();
     let mut unique = labels.clone();
     unique.sort_unstable();
@@ -741,9 +742,19 @@ fn tool_enum_covers_shape_and_text_tools() {
         Tool::EllipseShape,
         Tool::LineShape,
         Tool::Text,
+        Tool::Gradient,
     ] {
         assert!(Tool::ALL.contains(&tool), "ALL is missing {tool:?}");
     }
+    // Gradient is a paint tool with the documented shortcut/serde name.
+    assert!(Tool::Gradient.is_paint());
+    assert!(!Tool::Gradient.is_shape() && !Tool::Gradient.is_text());
+    assert_eq!(Tool::Gradient.shortcut(), Some('g'));
+    assert_eq!(Tool::from_shortcut('g'), Some(Tool::Gradient));
+    assert_eq!(
+        serde_json::to_string(&Tool::Gradient).unwrap(),
+        "\"gradient\""
+    );
     // Exactly the three shape tools report `is_shape`, only Text reports is_text.
     for tool in Tool::ALL {
         assert_eq!(

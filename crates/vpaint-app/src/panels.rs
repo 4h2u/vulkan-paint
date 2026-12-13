@@ -1,7 +1,9 @@
 //! Menü-, Toolbar-, Ebenen-/Farb-/Pinsel-Panels, Statusbar und Dialoge.
 
 use eframe::egui;
-use vpaint_core::{EffectSpec, ShapeStyle, Tool, blend::BlendMode, surface::ResampleFilter};
+use vpaint_core::{
+    EffectSpec, GradientKind, ShapeStyle, Tool, blend::BlendMode, surface::ResampleFilter,
+};
 
 use crate::app::{FileDialog, PendingAction, ResizeDialogState};
 
@@ -545,6 +547,8 @@ impl super::app::EditorApp {
                     ui.separator();
                     self.color_section(ui);
                     ui.separator();
+                    self.gradient_section(ui);
+                    ui.separator();
                     self.brush_section(ui);
                     ui.separator();
                     self.shape_section(ui);
@@ -783,6 +787,33 @@ impl super::app::EditorApp {
             ))
             .monospace(),
         );
+    }
+
+    fn gradient_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Farbverlauf (G)");
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut self.gradient_kind, GradientKind::Linear, "Linear");
+            ui.radio_value(&mut self.gradient_kind, GradientKind::Radial, "Radial");
+        });
+        ui.label("Startfarbe = aktuelle Primärfarbe, Endfarbe = zweite Farbe.");
+        ui.horizontal(|ui| {
+            ui.label("Zweite Farbe:");
+            let mut rgb = [self.color2.r, self.color2.g, self.color2.b];
+            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                let alpha = self.color2.a;
+                self.color2 = vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], alpha);
+            }
+            let mut alpha = u32::from(self.color2.a);
+            if ui
+                .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
+                .changed()
+            {
+                self.color2 = self.color2.with_alpha(alpha as u8);
+            }
+        });
+        if !crate::app::can_paint_bitmap_layer(self.doc.layers(), &self.active_path()) {
+            ui.label("Gruppe aktiv: Farbverlauf wirkt nur auf Bitmap-Ebenen.");
+        }
     }
 
     fn brush_section(&mut self, ui: &mut egui::Ui) {

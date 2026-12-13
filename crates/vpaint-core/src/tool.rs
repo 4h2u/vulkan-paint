@@ -15,6 +15,8 @@ pub enum Tool {
     MagicWand,
     Move,
     Fill,
+    /// Linear/radial gradient tool (see [`crate::gradient::paint_gradient`]).
+    Gradient,
     Eyedropper,
     /// Filled/outlined rectangle shape tool (see [`crate::shapes::paint_rect`]).
     RectangleShape,
@@ -27,7 +29,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Brush,
         Self::Eraser,
         Self::RectSelect,
@@ -36,6 +38,7 @@ impl Tool {
         Self::MagicWand,
         Self::Move,
         Self::Fill,
+        Self::Gradient,
         Self::Eyedropper,
         Self::RectangleShape,
         Self::EllipseShape,
@@ -55,6 +58,7 @@ impl Tool {
             Self::MagicWand => "Magic Wand",
             Self::Move => "Move",
             Self::Fill => "Fill",
+            Self::Gradient => "Gradient",
             Self::Eyedropper => "Eyedropper",
             Self::RectangleShape => "Rectangle",
             Self::EllipseShape => "Ellipse",
@@ -71,7 +75,10 @@ impl Tool {
     }
 
     pub const fn is_paint(self) -> bool {
-        matches!(self, Self::Brush | Self::Eraser | Self::Fill)
+        matches!(
+            self,
+            Self::Brush | Self::Eraser | Self::Fill | Self::Gradient
+        )
     }
 
     /// Shape tools driven by [`crate::shapes`] helpers.
@@ -95,6 +102,7 @@ impl Tool {
             Self::MagicWand => Some('w'),
             Self::Move => Some('m'),
             Self::Fill => Some('f'),
+            Self::Gradient => Some('g'),
             Self::Eyedropper => Some('i'),
             Self::RectangleShape => Some('u'),
             Self::EllipseShape => Some('o'),
@@ -111,6 +119,7 @@ impl Tool {
             'w' => Some(Self::MagicWand),
             'm' => Some(Self::Move),
             'f' => Some(Self::Fill),
+            'g' => Some(Self::Gradient),
             'i' => Some(Self::Eyedropper),
             'u' => Some(Self::RectangleShape),
             'o' => Some(Self::EllipseShape),
@@ -150,6 +159,9 @@ mod tests {
         assert!(Tool::Brush.is_paint());
         assert!(Tool::Eraser.is_paint());
         assert!(Tool::Fill.is_paint());
+        assert!(Tool::Gradient.is_paint());
+        assert!(!Tool::Gradient.is_selection());
+        assert!(!Tool::Gradient.is_shape());
         assert!(!Tool::Move.is_paint());
         assert!(Tool::RectangleShape.is_shape());
         assert!(Tool::EllipseShape.is_shape());

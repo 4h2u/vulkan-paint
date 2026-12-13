@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use vpaint_core::{
-    CanvasAnchor, Document, History, Layer, Point, Rgba8, SelectionCombineMode, ShapeStyle,
-    Surface, Tool,
+    CanvasAnchor, Document, GradientKind, History, Layer, Point, Rgba8, SelectionCombineMode,
+    ShapeStyle, Surface, Tool,
     brush::{BrushKind, BrushSettings},
     surface::ResampleFilter,
 };
@@ -87,6 +87,10 @@ pub(crate) enum DragState {
         recorded: bool,
     },
     Shape {
+        start: Point,
+        current: Point,
+    },
+    Gradient {
         start: Point,
         current: Point,
     },
@@ -378,6 +382,7 @@ pub(crate) fn tool_from_key(key: egui::Key) -> Option<Tool> {
         egui::Key::O => Some(Tool::EllipseShape),
         egui::Key::L => Some(Tool::LineShape),
         egui::Key::T => Some(Tool::Text),
+        egui::Key::G => Some(Tool::Gradient),
         _ => None,
     }
 }
@@ -472,7 +477,9 @@ impl CanvasSizeDialogState {
 
 /// `true`, wenn der aktive Pfad auf eine Bitmap-Ebene zeigt (Layer-Transformation
 /// wie Drehen/Spiegeln erlaubt); Gruppen sind gesperrt.
-pub(crate) fn can_transform_layer(layers: &[Layer], path: &[usize]) -> bool {
+/// `true`, wenn der aktive Pfad auf eine Bitmap-Ebene zeigt (Malen, Gradient,
+/// Effekte, Layer-Transformationen erlaubt); Gruppen sind gesperrt.
+pub(crate) fn can_paint_bitmap_layer(layers: &[Layer], path: &[usize]) -> bool {
     match path {
         [top] => layers.get(*top).is_some_and(|layer| !layer.is_group()),
         [top, child] => layers
@@ -480,6 +487,25 @@ pub(crate) fn can_transform_layer(layers: &[Layer], path: &[usize]) -> bool {
             .is_some_and(|group| group.is_group() && *child < group.children().len()),
         _ => false,
     }
+}
+
+/// Layer-Transformationen (Drehen/Spiegeln) brauchen ebenfalls eine Bitmap-Ebene.
+pub(crate) fn can_transform_layer(layers: &[Layer], path: &[usize]) -> bool {
+    can_paint_bitmap_layer(layers, path)
+}
+
+/// Deutscher Anzeigename eines Farbverlaufs-Typs.
+pub(crate) fn gradient_kind_label(kind: GradientKind) -> &'static str {
+    match kind {
+        GradientKind::Linear => "Linear",
+        GradientKind::Radial => "Radial",
+    }
+}
+
+/// `true`, wenn der Gradient-Drag zu einem Punkt degeneriert ist (der Core
+/// füllt dann mit der Startfarbe).
+pub(crate) fn gradient_is_degenerate(from: Point, to: Point) -> bool {
+    from == to
 }
 
 /// Winkel auf `-180..=180` klemmen, auf 0,1° runden; NaN/Inf -> 0.
@@ -510,6 +536,8 @@ pub(crate) struct EditorApp {
     /// Form-Optionen für Rechteck/Ellipse/Linie.
     pub(crate) shape_style: ShapeStyle,
     pub(crate) shape_stroke_width: f32,
+    /// Farbverlaufs-Typ für das Gradient-Tool (G).
+    pub(crate) gradient_kind: GradientKind,
     /// Text-Werkzeug: Dialog, Parameter und Klickposition.
     pub(crate) show_text_dialog: bool,
     pub(crate) text_params: TextParams,
@@ -643,9 +671,10 @@ impl EditorApp {
                 ..BrushSettings::default()
             },
             color: settings.color(),
-            color2: Rgba8::WHITE,
+            color2: settings.secondary_color(),
             shape_style: settings.shape_style,
             shape_stroke_width: settings.shape_stroke_width,
+            gradient_kind: settings.gradient_kind,
             show_text_dialog: false,
             text_params: TextParams::default(),
             text_position: Point::ZERO,
@@ -725,6 +754,8 @@ impl EditorApp {
         PersistedSettings {
             version: crate::settings::SETTINGS_VERSION,
             color: self.color.to_array(),
+            secondary_color: self.color2.to_array(),
+            gradient_kind: self.gradient_kind,
             brush_radius: self.brush.radius,
             brush_hardness: self.brush.hardness,
             brush_opacity: self.brush.opacity,
@@ -946,6 +977,7 @@ impl EditorApp {
                         egui::Key::O,
                         egui::Key::L,
                         egui::Key::T,
+                        egui::Key::G,
                     ]
                     .into_iter()
                     .find(|candidate| key(*candidate))
@@ -1432,5 +1464,31 @@ mod tests {
         assert!(!rotation_is_noop(-0.1));
         assert!(!rotation_is_noop(90.0));
         assert!(!rotation_is_noop(180.0));
+    }
+
+    #[test]
+    fn gradient_tool_shortcut_parameters_and_enabled() {
+        // Shortcut G und Core-Konsistenz.
+        assert_eq!(tool_from_key(egui::Key::G), Some(Tool::Gradient));
+        assert_eq!(Tool::Gradient.shortcut(), Some('g'));
+        assert_eq!(Tool::from_shortcut('g'), Some(Tool::Gradient));
+        assert!(!Tool::Gradient.is_selection());
+
+        // Enabled: nur Bitmap-Ebenen (Top-Level und Gruppen-Kind), nicht Gruppen.
+        let doc = sample_group_document();
+        assert!(can_paint_bitmap_layer(doc.layers(), &[1]));
+        assert!(can_paint_bitmap_layer(doc.layers(), &[2, 0]));
+        assert!(!can_paint_bitmap_layer(doc.layers(), &[2]));
+        assert!(!can_paint_bitmap_layer(doc.layers(), &[2, 9]));
+
+        // Degenerierter Drag ist definiert (Core füllt dann mit der Startfarbe).
+        assert!(gradient_is_degenerate(Point::new(5, 5), Point::new(5, 5)));
+        assert!(!gradient_is_degenerate(Point::new(0, 0), Point::new(3, 4)));
+
+        // Labels für die Panel-Auswahl sind eindeutig.
+        assert_ne!(
+            gradient_kind_label(GradientKind::Linear),
+            gradient_kind_label(GradientKind::Radial)
+        );
     }
 }

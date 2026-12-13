@@ -131,6 +131,38 @@ impl EditorApp {
             }
         }
 
+        // Live-Vorschau des Gradient-Drags (Linie + Farbpunkte).
+        if let Some(DragState::Gradient { start, current }) = &self.drag {
+            let from = self.doc_to_screen(*start);
+            let to = self.doc_to_screen(*current);
+            painter.line_segment(
+                [from, to],
+                egui::Stroke::new(2.0_f32, egui::Color32::from_gray(230)),
+            );
+            let start_color = self.color;
+            let end_color = self.color2;
+            painter.circle_filled(
+                from,
+                5.0,
+                egui::Color32::from_rgba_unmultiplied(
+                    start_color.r,
+                    start_color.g,
+                    start_color.b,
+                    start_color.a,
+                ),
+            );
+            painter.circle_filled(
+                to,
+                5.0,
+                egui::Color32::from_rgba_unmultiplied(
+                    end_color.r,
+                    end_color.g,
+                    end_color.b,
+                    end_color.a,
+                ),
+            );
+        }
+
         // Drag&Drop-Overlay.
         let hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if hovering_files {
@@ -193,6 +225,7 @@ impl EditorApp {
                         egui::CursorIcon::Crosshair
                     }
                     Tool::Text => egui::CursorIcon::Text,
+                    Tool::Gradient => egui::CursorIcon::Crosshair,
                     Tool::Move => egui::CursorIcon::Grab,
                     Tool::Eyedropper => egui::CursorIcon::Crosshair,
                 }
@@ -331,6 +364,24 @@ impl EditorApp {
                     }
                 }
             }
+            Tool::Gradient => {
+                if response.drag_started_by(primary) {
+                    self.drag = Some(DragState::Gradient {
+                        start: doc_point,
+                        current: doc_point,
+                    });
+                } else if response.dragged_by(primary)
+                    && let Some(DragState::Gradient { current, .. }) = self.drag.as_mut()
+                {
+                    *current = doc_point;
+                }
+                if response.drag_stopped_by(primary) {
+                    self.commit_gradient();
+                } else if response.clicked_by(primary) {
+                    // Klick ohne Ziehen: Punkt-Füllung mit der Startfarbe.
+                    self.paint_gradient_drag(doc_point, doc_point);
+                }
+            }
             Tool::Move => {
                 if response.drag_started_by(primary) {
                     self.begin_move(doc_point);
@@ -384,6 +435,8 @@ impl EditorApp {
             self.end_move();
         } else if matches!(self.drag, Some(DragState::Shape { .. })) {
             self.commit_shape();
+        } else if matches!(self.drag, Some(DragState::Gradient { .. })) {
+            self.commit_gradient();
         }
     }
 

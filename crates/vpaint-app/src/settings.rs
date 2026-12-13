@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use vpaint_core::{Rgba8, ShapeStyle};
+use vpaint_core::{GradientKind, Rgba8, ShapeStyle};
 
 /// Aktuelle Schemaversion der Einstellungsdatei.
 pub(crate) const SETTINGS_VERSION: u32 = 1;
@@ -27,11 +27,15 @@ pub(crate) struct PersistedSettings {
     pub(crate) version: u32,
     /// Primärfarbe als RGBA.
     pub(crate) color: [u8; 4],
+    /// Sekundärfarbe (Gradient-Ende, Rechtsklick-Pinsel) als RGBA.
+    pub(crate) secondary_color: [u8; 4],
     pub(crate) brush_radius: f32,
     pub(crate) brush_hardness: f32,
     pub(crate) brush_opacity: f32,
     pub(crate) shape_style: ShapeStyle,
     pub(crate) shape_stroke_width: f32,
+    /// Zuletzt genutzter Farbverlaufs-Typ (Linear/Radial).
+    pub(crate) gradient_kind: GradientKind,
     /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
     pub(crate) recent_files: Vec<PathBuf>,
     /// Zuletzt geöffnete/gespeicherte Datei (informativ/MRU-Fallback).
@@ -43,11 +47,13 @@ impl Default for PersistedSettings {
         Self {
             version: SETTINGS_VERSION,
             color: Rgba8::BLACK.to_array(),
+            secondary_color: Rgba8::WHITE.to_array(),
             brush_radius: 8.0,
             brush_hardness: 0.8,
             brush_opacity: 0.9,
             shape_style: ShapeStyle::Filled,
             shape_stroke_width: 2.0,
+            gradient_kind: GradientKind::Linear,
             recent_files: Vec::new(),
             last_path: None,
         }
@@ -115,6 +121,10 @@ impl PersistedSettings {
 
     pub(crate) fn color(&self) -> Rgba8 {
         Rgba8::from_array(self.color)
+    }
+
+    pub(crate) fn secondary_color(&self) -> Rgba8 {
+        Rgba8::from_array(self.secondary_color)
     }
 }
 
@@ -233,6 +243,8 @@ mod tests {
         let settings = PersistedSettings::default();
         assert_eq!(settings.version, SETTINGS_VERSION);
         assert_eq!(settings.color(), Rgba8::BLACK);
+        assert_eq!(settings.secondary_color(), Rgba8::WHITE);
+        assert_eq!(settings.gradient_kind, GradientKind::Linear);
         assert_eq!(settings.recent_files.len(), 0);
         assert!(settings.last_path.is_none());
         assert!(settings.brush_radius > 0.0);
@@ -245,6 +257,8 @@ mod tests {
         let path = dir.join("settings.json");
         let mut settings = PersistedSettings {
             color: [10, 20, 30, 255],
+            secondary_color: [40, 50, 60, 128],
+            gradient_kind: GradientKind::Radial,
             brush_radius: 12.5,
             brush_hardness: 0.25,
             brush_opacity: 0.5,
@@ -258,6 +272,8 @@ mod tests {
         save_to(&path, &settings).expect("save");
         let loaded = load_from(&path);
         assert_eq!(loaded.color, [10, 20, 30, 255]);
+        assert_eq!(loaded.secondary_color, [40, 50, 60, 128]);
+        assert_eq!(loaded.gradient_kind, GradientKind::Radial);
         assert_eq!(loaded.brush_radius, 12.5);
         assert_eq!(loaded.shape_style, ShapeStyle::Outline);
         assert_eq!(loaded.recent_files.len(), 2);

@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use vpaint_core::{
-    CanvasAnchor, Document, Point, Rgba8, SelectionCombineMode, ShapeOptions, Surface, Tool,
+    CanvasAnchor, Document, GradientOptions, Point, Rgba8, SelectionCombineMode, ShapeOptions,
+    Surface, Tool,
     blend::BlendMode,
     brush::{BrushKind, paint_line},
     geom::Rect,
-    paint_ellipse, paint_line_shape, paint_rect,
+    paint_ellipse, paint_gradient, paint_line_shape, paint_rect,
     selection::Selection,
     surface::ResampleFilter,
 };
@@ -450,6 +451,44 @@ impl EditorApp {
             self.status =
                 "Text: keine sichtbaren Pixel (Position außerhalb des Canvas?).".to_owned();
         }
+    }
+
+    // -------------------------------------------------------------- Gradient
+
+    /// Malt einen linearen/radialen Farbverlauf auf die aktive Bitmap-Ebene.
+    pub(crate) fn paint_gradient_drag(&mut self, from: Point, to: Point) {
+        if self.active_bitmap_layer_mut("Farbverlauf").is_none() {
+            return;
+        }
+        let selection = self.doc.selection().cloned();
+        let options = GradientOptions {
+            kind: self.gradient_kind,
+            start: self.color,
+            end: self.color2,
+        };
+        let degenerate = crate::app::gradient_is_degenerate(from, to);
+        self.record_before();
+        let surface = &mut self.doc.active_layer_mut().surface;
+        paint_gradient(surface, selection.as_ref(), from, to, options);
+        self.dirty = true;
+        self.gpu_dirty = true;
+        let kind = crate::app::gradient_kind_label(options.kind);
+        self.status = if degenerate {
+            format!("Farbverlauf: Punkt-Füllung mit der Startfarbe ({kind})")
+        } else {
+            format!(
+                "Farbverlauf gezeichnet ({kind}, ({}, {}) → ({}, {}))",
+                from.x, from.y, to.x, to.y
+            )
+        };
+    }
+
+    /// Schließt einen Gradient-Drag ab und malt den Verlauf.
+    pub(crate) fn commit_gradient(&mut self) {
+        let Some(DragState::Gradient { start, current }) = self.drag.take() else {
+            return;
+        };
+        self.paint_gradient_drag(start, current);
     }
 
     pub(crate) fn deselect(&mut self) {

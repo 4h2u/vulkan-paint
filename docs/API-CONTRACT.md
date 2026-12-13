@@ -248,3 +248,18 @@ erzeugt eine Gruppe mit transparentem eigener Surface. Kinder sind Bitmap-Layer
 
 **Projektformat v2:** `layers`-Einträge haben `kind:"layer"` (surface) oder
 `kind:"group"` mit `children`; v1 (flaches Array) wird weiter geladen.
+
+## Gradient Tool (additiv, v0.5)
+
+```rust
+pub enum GradientKind { Linear, Radial }
+pub struct GradientOptions { pub kind: GradientKind, pub start: Rgba8, pub end: Rgba8 }
+pub fn paint_gradient(surface: &mut Surface, selection: Option<&Selection>,
+                      from: Point, to: Point, options: GradientOptions);
+```
+
+- Linear: Projektion auf `from -> to`, `t` clamp 0..1, Farb-Lerp start->end
+- Radial: `t = |p - from| / |to - from|`, clamp 0..1
+- `from == to`: Füllung mit `start`
+- straight alpha, Selection-Coverage multipliziert Alpha, Clipping
+- `Tool::Gradient` mit Shortcut `G` (Tool-Enum erweitern)
