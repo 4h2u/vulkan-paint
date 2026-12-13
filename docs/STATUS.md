@@ -6,12 +6,12 @@
 |---|---|
 | `cargo fmt --all -- --check` | PASS |
 | `cargo check --workspace --all-targets` | PASS |
-| `cargo test --workspace` | 328 passed, 0 failed |
-| QA-Suite `tests/qa` | 240 passed, 0 failed |
+| `cargo test --workspace` | 362 passed, 0 failed |
+| QA-Suite `tests/qa` | 269 passed, 0 failed |
 | `cargo clippy --workspace --all-targets -- -D warnings` | PASS |
-| `bash scripts/headless-gpu-check.sh` | PASS, 21/21 GPU-Tests |
+| `bash scripts/headless-gpu-check.sh` | PASS, 27/27 GPU-Tests |
 | Vulkan-Adapter | AMD Radeon 780M Graphics (RADV PHOENIX), Mesa 26.3.1, Vulkan 1.4.363 |
-| Release-Build | `target/release/vpaint` (17 MB), `--version` = 0.1.0, SHA256 `762fb94b9176b42677e9262c537de61e972111bf3f0e26f93eafd4613d2d12ea` |
+| Release-Build | `target/release/vpaint` (17 MB), `--version` = 0.1.0, SHA256 `b3ce00d362ff60353c10d4e99e315f6a0f74754fd7bfbb29fe1ebc9f08009779` |
 
 ## Nicht verifiziert
 
@@ -28,5 +28,6 @@
 - `docs/IMAGE-OPS.md` (Merge/Crop/Rotate/Flip/Resize)
 - `docs/SELECTION-TOOLS.md` (Feather, Magic Wand, Combine)
 - `docs/SHAPES-TEXT.md` (Shape-Tools, Text)
+- `docs/LAYER-GROUPS.md` (Layer-Baum, Gruppen, Projekt v2)
 - `target/qa/*.log` (QA-Logs)
 - Paint.NET-RE-Reports: `/home/fj/Schreibtisch/re tools/reports/paintnet-reverse/`

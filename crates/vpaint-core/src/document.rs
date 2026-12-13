@@ -4,7 +4,7 @@ use crate::{
     blend::{BlendMode, blend_over},
     color::Rgba8,
     geom::{Point, Rect, Size},
-    layer::{Layer, LayerId},
+    layer::{Layer, LayerId, LayerMeta},
     selection::Selection,
     surface::{ResampleFilter, Surface},
 };
@@ -198,30 +198,134 @@ fn rotate_surface_bilinear(
     out
 }
 
+/// Composite a layer tree (bottom to top) into a fresh transparent surface.
+fn composite_layers(layers: &[Layer], width: u32, height: u32) -> Surface {
+    let mut out = Surface::transparent(width, height);
+    for layer in layers {
+        if !layer.visible || layer.opacity <= 0.0 {
+            continue;
+        }
+        if layer.is_group() {
+            let group_surface = composite_layers(&layer.children, width, height);
+            composite_over(&mut out, &group_surface, layer.blend_mode, layer.opacity);
+        } else {
+            composite_over(&mut out, &layer.surface, layer.blend_mode, layer.opacity);
+        }
+    }
+    out
+}
+
+/// Blend `source` over `destination` with the layer's blend mode/opacity.
+fn composite_over(
+    destination: &mut Surface,
+    source: &Surface,
+    blend_mode: BlendMode,
+    opacity: f32,
+) {
+    for (dst, src) in destination.pixels_mut().iter_mut().zip(source.pixels()) {
+        *dst = blend_over(*dst, *src, blend_mode, opacity);
+    }
+}
+
+/// Number of layer nodes in the tree (groups included).
+fn count_layers(layers: &[Layer]) -> usize {
+    layers
+        .iter()
+        .map(|layer| 1 + count_layers(&layer.children))
+        .sum()
+}
+
+/// Highest layer id in the tree (0 when empty).
+fn max_layer_id(layers: &[Layer]) -> LayerId {
+    layers
+        .iter()
+        .map(|layer| layer.id.max(max_layer_id(&layer.children)))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Assign fresh ids to `layer` and its children.
+fn assign_fresh_ids(layer: &mut Layer, next_id: &mut LayerId) {
+    layer.id = *next_id;
+    *next_id += 1;
+    for child in &mut layer.children {
+        assign_fresh_ids(child, next_id);
+    }
+}
+
+/// Apply `transform` to every surface in the layer tree (groups included).
+fn for_each_surface_mut(layers: &mut [Layer], transform: &mut impl FnMut(&mut Surface)) {
+    for layer in layers {
+        transform(&mut layer.surface);
+        for_each_surface_mut(&mut layer.children, transform);
+    }
+}
+
+/// Crop every surface in the tree; returns `false` if any crop was impossible.
+fn crop_layers(layers: &mut [Layer], clip: Rect) -> bool {
+    for layer in layers {
+        let Some(cropped) = layer.surface.cropped(clip) else {
+            return false;
+        };
+        layer.surface = cropped;
+        if !crop_layers(&mut layer.children, clip) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Validate that every layer surface in the tree matches the document size.
+fn layer_sizes_match(layers: &[Layer], width: u32, height: u32) -> bool {
+    layers.iter().all(|layer| {
+        layer.surface.width() == width
+            && layer.surface.height() == height
+            && layer_sizes_match(&layer.children, width, height)
+    })
+}
+
+/// Recursive metadata conversion for the UI/project format.
+fn layer_meta_of(layer: &Layer) -> LayerMeta {
+    LayerMeta {
+        id: layer.id,
+        name: layer.name.clone(),
+        visible: layer.visible,
+        opacity: layer.opacity,
+        blend_mode: layer.blend_mode,
+        is_group: layer.is_group(),
+        children: layer.children.iter().map(layer_meta_of).collect(),
+    }
+}
+
 /// A layered image document. The CPU copy is the source of truth for undo/redo
 /// and saving; the GPU compositor only consumes it.
 ///
-/// All layers are expected to match the document size. The compositor is
-/// nevertheless defensive: a layer whose surface has a different size is
-/// zipped against the document surface instead of panicking.
+/// The top-level `layers` vector is ordered bottom to top. A layer is either a
+/// bitmap or a group with bitmap children (one nesting level in v0.4). The
+/// active layer is addressed by [`Self::active_path`]: `[top]` for a top-level
+/// layer or `[top, child]` for a layer inside a group.
 #[derive(Clone, Debug)]
 pub struct Document {
     width: u32,
     height: u32,
     layers: Vec<Layer>,
-    active_layer: usize,
+    active_path: Vec<usize>,
     selection: Option<Selection>,
     next_layer_id: LayerId,
     pub name: String,
 }
 
 /// Immutable deep copy of a [`Document`]. The history stack stores these; layer
-/// surfaces are cloned, so snapshots are independent of later edits.
+/// surfaces (including group children) are cloned, so snapshots are independent
+/// of later edits.
 #[derive(Clone, Debug)]
 pub struct DocumentSnapshot {
     pub width: u32,
     pub height: u32,
     pub layers: Vec<Layer>,
+    pub active_path: Vec<usize>,
+    /// Legacy top-level active index (`active_path[0]`); kept for compatibility
+    /// with older callers. [`Document::restore`] prefers `active_path` when set.
     pub active_layer: usize,
     pub selection: Option<Selection>,
     pub next_layer_id: LayerId,
@@ -237,7 +341,7 @@ impl Document {
             width,
             height,
             layers: vec![background],
-            active_layer: 0,
+            active_path: vec![0],
             selection: None,
             next_layer_id: 2,
             name: "Untitled".into(),
@@ -252,7 +356,7 @@ impl Document {
             width,
             height,
             layers: vec![layer],
-            active_layer: 0,
+            active_path: vec![0],
             selection: None,
             next_layer_id: 2,
             name: name.into(),
@@ -270,19 +374,15 @@ impl Document {
         if width == 0 || height == 0 || layers.is_empty() {
             return None;
         }
-        if layers
-            .iter()
-            .any(|l| l.surface.width() != width || l.surface.height() != height)
-        {
+        if !layer_sizes_match(&layers, width, height) {
             return None;
         }
-        let next_layer_id = layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
-        let active_layer = layers.len() - 1;
+        let next_layer_id = max_layer_id(&layers) + 1;
         Some(Self {
             width,
             height,
             layers,
-            active_layer,
+            active_path: vec![0],
             selection: None,
             next_layer_id,
             name: name.into(),
@@ -290,16 +390,12 @@ impl Document {
     }
 
     pub fn replace_layers(&mut self, layers: Vec<Layer>) -> bool {
-        if layers.is_empty()
-            || layers
-                .iter()
-                .any(|l| l.surface.width() != self.width || l.surface.height() != self.height)
-        {
+        if layers.is_empty() || !layer_sizes_match(&layers, self.width, self.height) {
             return false;
         }
         self.layers = layers;
-        self.active_layer = self.layers.len() - 1;
-        self.next_layer_id = self.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        self.active_path = vec![0];
+        self.next_layer_id = max_layer_id(&self.layers) + 1;
         self.selection = None;
         true
     }
@@ -320,6 +416,7 @@ impl Document {
         Rect::new(0, 0, self.width, self.height)
     }
 
+    /// Top-level layers, bottom to top (groups included).
     pub fn layers(&self) -> &[Layer] {
         &self.layers
     }
@@ -328,8 +425,15 @@ impl Document {
         &mut self.layers
     }
 
+    /// Number of top-level entries.
     pub fn layer_count(&self) -> usize {
         self.layers.len()
+    }
+
+    /// Total number of layer nodes including group children (groups count as
+    /// one node themselves).
+    pub fn total_layer_count(&self) -> usize {
+        count_layers(&self.layers)
     }
 
     pub fn layer(&self, index: usize) -> Option<&Layer> {
@@ -340,22 +444,85 @@ impl Document {
         self.layers.get_mut(index)
     }
 
-    pub fn active_index(&self) -> usize {
-        self.active_layer
+    // ------------------------------------------------------------- active path
+
+    /// Active path: `[top]` or `[top, child]` for a layer inside a group.
+    pub fn active_path(&self) -> &[usize] {
+        &self.active_path
     }
 
+    /// Set and validate the active path. Returns `false` (no change) for an
+    /// empty path, more than one nesting level, or invalid indices.
+    pub fn set_active_path(&mut self, path: &[usize]) -> bool {
+        if path.is_empty() || path.len() > 2 || path[0] >= self.layers.len() {
+            return false;
+        }
+        if path.len() == 2 {
+            let group = &self.layers[path[0]];
+            if !group.is_group() || path[1] >= group.children.len() {
+                return false;
+            }
+        }
+        self.active_path = path.to_vec();
+        true
+    }
+
+    /// Reset the active path to a top-level layer.
     pub fn set_active_index(&mut self, index: usize) {
         if index < self.layers.len() {
-            self.active_layer = index;
+            self.active_path = vec![index];
+        }
+    }
+
+    /// Top-level index of the active layer/group (`active_path[0]`).
+    pub fn active_index(&self) -> usize {
+        self.active_path.first().copied().unwrap_or(0)
+    }
+
+    /// Child index when a child inside a group is active.
+    pub fn active_child_index(&self) -> Option<usize> {
+        self.active_path.get(1).copied()
+    }
+
+    fn clamp_active_path(&mut self) {
+        if self.layers.is_empty() {
+            self.active_path = vec![0];
+            return;
+        }
+        let top = self
+            .active_path
+            .first()
+            .copied()
+            .unwrap_or(0)
+            .min(self.layers.len() - 1);
+        let child = self.active_path.get(1).copied();
+        self.active_path = vec![top];
+        if let Some(child) = child
+            && self.layers[top].is_group()
+            && child < self.layers[top].children.len()
+        {
+            self.active_path.push(child);
         }
     }
 
     pub fn active_layer(&self) -> &Layer {
-        &self.layers[self.active_layer]
+        let top = &self.layers[self.active_path.first().copied().unwrap_or(0)];
+        match self.active_path.get(1).copied() {
+            Some(child) if top.is_group() => top.children.get(child).unwrap_or(top),
+            _ => top,
+        }
     }
 
     pub fn active_layer_mut(&mut self) -> &mut Layer {
-        &mut self.layers[self.active_layer]
+        let top = self.active_path.first().copied().unwrap_or(0);
+        let child = self.active_path.get(1).copied();
+        if let Some(child) = child
+            && self.layers.get(top).is_some_and(Layer::is_group)
+            && child < self.layers[top].children.len()
+        {
+            return &mut self.layers[top].children[child];
+        }
+        &mut self.layers[top]
     }
 
     pub fn selection(&self) -> Option<&Selection> {
@@ -374,12 +541,10 @@ impl Document {
         self.selection = None;
     }
 
-    /// Select the whole document.
     pub fn select_all(&mut self) {
         self.selection = Some(Selection::full(self.width, self.height));
     }
 
-    /// Clear the selection (there is no separate "empty mask" state).
     pub fn select_none(&mut self) {
         self.selection = None;
     }
@@ -397,6 +562,9 @@ impl Document {
         self.selection = Some(Selection::from_polygon(self.width, self.height, points));
     }
 
+    // -------------------------------------------------------- layer structure
+
+    /// Append a top-level bitmap layer and make it active.
     pub fn add_layer(&mut self, name: impl Into<String>) -> usize {
         let id = self.next_layer_id;
         self.next_layer_id += 1;
@@ -405,16 +573,129 @@ impl Document {
             name,
             Surface::transparent(self.width, self.height),
         ));
-        self.active_layer = self.layers.len() - 1;
-        self.active_layer
+        self.active_path = vec![self.layers.len() - 1];
+        self.layers.len() - 1
+    }
+
+    /// Append an empty top-level group and make the group row active.
+    pub fn add_group(&mut self, name: impl Into<String>) -> usize {
+        let id = self.next_layer_id;
+        self.next_layer_id += 1;
+        self.layers
+            .push(Layer::group(id, name, self.width, self.height, Vec::new()));
+        self.active_path = vec![self.layers.len() - 1];
+        self.layers.len() - 1
+    }
+
+    /// Wrap top-level layer `index` into a new group. Returns the new group's
+    /// index (`None` for invalid indices or when the layer already is a group).
+    pub fn group_layer(&mut self, index: usize, name: impl Into<String>) -> Option<usize> {
+        if index >= self.layers.len() || self.layers[index].is_group() {
+            return None;
+        }
+        let layer = self.layers.remove(index);
+        let id = self.next_layer_id;
+        self.next_layer_id += 1;
+        let group = Layer::group(id, name, self.width, self.height, vec![layer]);
+        self.layers.insert(index, group);
+        self.active_path = vec![index, 0];
+        Some(index)
+    }
+
+    /// Dissolve a top-level group, moving its children to the top level at the
+    /// group's position. Returns `false` for invalid/non-group indices or when
+    /// dissolving would remove the last layer.
+    pub fn ungroup(&mut self, index: usize) -> bool {
+        if index >= self.layers.len() || !self.layers[index].is_group() {
+            return false;
+        }
+        if self.layers.len() == 1 && self.layers[index].children.is_empty() {
+            return false;
+        }
+        let group = self.layers.remove(index);
+        let child_count = group.children.len();
+        for (offset, child) in group.children.into_iter().enumerate() {
+            self.layers.insert(index + offset, child);
+        }
+        if self.active_path[0] == index {
+            let child = self.active_path.get(1).copied().unwrap_or(0);
+            self.active_path = if child < child_count {
+                vec![index + child]
+            } else {
+                vec![index.min(self.layers.len().saturating_sub(1))]
+            };
+        } else if self.active_path[0] > index {
+            self.active_path[0] -= 1;
+        }
+        self.clamp_active_path();
+        true
+    }
+
+    /// Move top-level bitmap `layer_index` into top-level `group_index`.
+    pub fn move_layer_into_group(&mut self, layer_index: usize, group_index: usize) -> bool {
+        if layer_index >= self.layers.len() || group_index >= self.layers.len() {
+            return false;
+        }
+        if layer_index == group_index
+            || !self.layers[group_index].is_group()
+            || self.layers[layer_index].is_group()
+        {
+            return false;
+        }
+        let layer = self.layers.remove(layer_index);
+        let adjusted_group = if layer_index < group_index {
+            group_index - 1
+        } else {
+            group_index
+        };
+        let group = &mut self.layers[adjusted_group];
+        group.children.push(layer);
+        let child_index = group.children.len() - 1;
+        if self.active_path[0] == layer_index {
+            self.active_path = vec![adjusted_group, child_index];
+        } else if self.active_path[0] > layer_index {
+            self.active_path[0] -= 1;
+        }
+        self.clamp_active_path();
+        true
+    }
+
+    /// Append a new transparent bitmap child to top-level group `group_index`.
+    /// Returns the child index and makes it the active layer.
+    pub fn add_layer_to_group(
+        &mut self,
+        group_index: usize,
+        name: impl Into<String>,
+    ) -> Option<usize> {
+        if group_index >= self.layers.len() || !self.layers[group_index].is_group() {
+            return None;
+        }
+        let id = self.next_layer_id;
+        self.next_layer_id += 1;
+        let group = &mut self.layers[group_index];
+        group.children.push(Layer::new(
+            id,
+            name,
+            Surface::transparent(self.width, self.height),
+        ));
+        let child_index = group.children.len() - 1;
+        self.active_path = vec![group_index, child_index];
+        Some(child_index)
     }
 
     pub fn remove_layer(&mut self, index: usize) -> bool {
         if self.layers.len() <= 1 || index >= self.layers.len() {
             return false;
         }
+        let active_top = self.active_path[0];
         self.layers.remove(index);
-        self.active_layer = self.active_layer.min(self.layers.len() - 1);
+        if active_top == index {
+            let fallback = index.min(self.layers.len() - 1);
+            self.active_path = vec![fallback];
+        } else if active_top > index {
+            self.active_path[0] -= 1;
+        }
+        self.clamp_active_path();
         true
     }
 
@@ -424,35 +705,45 @@ impl Document {
         }
         let layer = self.layers.remove(from);
         self.layers.insert(to, layer);
-        self.active_layer = to;
+        self.active_path = vec![to];
         true
     }
 
-    /// Insert a deep copy of `index` directly above it. The active layer is left
-    /// unchanged; callers that want to edit the copy should call
-    /// [`Self::set_active_index`] with the returned index.
+    /// Insert a deep copy of `index` directly above it (fresh ids for the layer
+    /// and any group children). The active layer is left unchanged; callers that
+    /// want to edit the copy should call [`Self::set_active_index`] with the
+    /// returned index.
     pub fn duplicate_layer(&mut self, index: usize) -> Option<usize> {
         let mut layer = self.layers.get(index)?.clone();
-        layer.id = self.next_layer_id;
-        self.next_layer_id += 1;
+        assign_fresh_ids(&mut layer, &mut self.next_layer_id);
         layer.name = format!("{} copy", layer.name);
         self.layers.insert(index + 1, layer);
         Some(index + 1)
     }
 
-    /// Flatten all visible layers into a single `Rgba8` surface using the CPU
-    /// blend reference. Hidden layers are ignored, exactly as in [`Self::composite`].
+    // ------------------------------------------------------------ compositing
+
+    /// Composite all visible layers (groups recursively) into a fresh surface.
     pub fn composite(&self) -> Surface {
-        let mut out = Surface::transparent(self.width, self.height);
-        let destination = out.pixels_mut();
+        composite_layers(&self.layers, self.width, self.height)
+    }
+
+    /// Flat render list for GPU/UI: every top-level entry in order, with groups
+    /// replaced by a synthetic bitmap layer whose surface is the composited
+    /// children; the group's own `visible`/`opacity`/`blend_mode` metadata is
+    /// preserved on the synthetic layer.
+    pub fn render_layers(&self) -> Vec<Layer> {
+        let mut out = Vec::with_capacity(self.layers.len());
         for layer in &self.layers {
-            if !layer.visible || layer.opacity <= 0.0 {
-                continue;
-            }
-            // `zip` truncates if a layer surface has an unexpected size, so a
-            // malformed layer can never panic the compositor.
-            for (dst, src) in destination.iter_mut().zip(layer.surface.pixels()) {
-                *dst = blend_over(*dst, *src, layer.blend_mode, layer.opacity);
+            if layer.is_group() {
+                let surface = composite_layers(&layer.children, self.width, self.height);
+                let mut synthetic = Layer::new(layer.id, layer.name.clone(), surface);
+                synthetic.visible = layer.visible;
+                synthetic.opacity = layer.opacity;
+                synthetic.blend_mode = layer.blend_mode;
+                out.push(synthetic);
+            } else {
+                out.push(layer.clone());
             }
         }
         out
@@ -462,8 +753,9 @@ impl Document {
     pub fn flatten(&mut self) {
         let composite = self.composite();
         self.layers = vec![Layer::new(1, "Background", composite)];
-        self.active_layer = 0;
+        self.active_path = vec![0];
         self.next_layer_id = 2;
+        self.selection = None;
     }
 
     /// Fill `rect` on the active layer, clipped to the active selection.
@@ -472,14 +764,26 @@ impl Document {
     /// mode only applies when the layer is composited into the document, not
     /// when pixels are painted into it.
     pub fn fill_area(&mut self, rect: Rect, color: Rgba8) -> bool {
-        let Some(layer) = self.layers.get_mut(self.active_layer) else {
+        let Some(surface) = self
+            .layers
+            .get_mut(self.active_path.first().copied().unwrap_or(0))
+            .map(|top| {
+                let child = self.active_path.get(1).copied();
+                match child {
+                    Some(child) if top.is_group() && child < top.children.len() => {
+                        &mut top.children[child]
+                    }
+                    _ => top,
+                }
+            })
+        else {
             return false;
         };
-        let Some(r) = rect.intersect(layer.surface.bounds()) else {
+        let Some(r) = rect.intersect(surface.surface.bounds()) else {
             return false;
         };
         match self.selection.as_ref() {
-            None => layer.surface.fill_rect(r, color),
+            None => surface.surface.fill_rect(r, color),
             Some(sel) => {
                 for y in r.y..r.bottom() {
                     for x in r.x..r.right() {
@@ -487,7 +791,7 @@ impl Document {
                         if coverage <= 0.0 {
                             continue;
                         }
-                        let _ = layer.surface.blend_pixel(
+                        let _ = surface.surface.blend_pixel(
                             Point::new(x, y),
                             color,
                             BlendMode::Normal,
@@ -510,11 +814,11 @@ impl Document {
         from: Point,
         to: Point,
     ) -> Option<Rect> {
-        let selection = self.selection.as_ref();
-        let layer = self.layers.get_mut(self.active_layer)?;
+        let selection = self.selection.clone();
+        let layer = self.active_layer_mut();
         crate::brush::paint_line_dirty(
             &mut layer.surface,
-            selection,
+            selection.as_ref(),
             color,
             settings,
             kind,
@@ -523,19 +827,22 @@ impl Document {
         )
     }
 
+    // -------------------------------------------------------- snapshot/history
+
     pub fn snapshot(&self) -> DocumentSnapshot {
         DocumentSnapshot {
             width: self.width,
             height: self.height,
             layers: self.layers.clone(),
-            active_layer: self.active_layer,
+            active_path: self.active_path.clone(),
+            active_layer: self.active_path.first().copied().unwrap_or(0),
             selection: self.selection.clone(),
             next_layer_id: self.next_layer_id,
             name: self.name.clone(),
         }
     }
 
-    /// Restore a snapshot. Invalid snapshots (no layers, stale active index) are
+    /// Restore a snapshot. Invalid snapshots (no layers, stale active path) are
     /// repaired instead of panicking.
     pub fn restore(&mut self, snapshot: DocumentSnapshot) {
         self.width = snapshot.width;
@@ -548,23 +855,27 @@ impl Document {
                 Surface::new(self.width.max(1), self.height.max(1), Rgba8::WHITE),
             ));
         }
-        self.active_layer = snapshot.active_layer.min(self.layers.len() - 1);
+        self.active_path = if snapshot.active_path.is_empty() {
+            vec![snapshot.active_layer]
+        } else {
+            snapshot.active_path
+        };
         self.selection = snapshot.selection;
-        self.next_layer_id = snapshot.next_layer_id.max(1);
+        self.next_layer_id = snapshot
+            .next_layer_id
+            .max(max_layer_id(&self.layers) + 1)
+            .max(1);
         self.name = snapshot.name;
+        self.clamp_active_path();
     }
 
-    pub fn layer_meta(&self) -> Vec<crate::layer::LayerMeta> {
-        self.layers
-            .iter()
-            .map(|l| crate::layer::LayerMeta {
-                id: l.id,
-                name: l.name.clone(),
-                visible: l.visible,
-                opacity: l.opacity,
-                blend_mode: l.blend_mode,
-            })
-            .collect()
+    pub fn layer_meta(&self) -> Vec<LayerMeta> {
+        self.layers.iter().map(layer_meta_of).collect()
+    }
+
+    /// Next free layer id (used by `vpaint-io` when rebuilding a document).
+    pub fn next_layer_id(&self) -> LayerId {
+        self.next_layer_id
     }
 
     pub fn set_blend_mode(&mut self, index: usize, mode: BlendMode) {
@@ -583,90 +894,78 @@ impl Document {
         }
     }
 
-    /// Next free layer id (used by `vpaint-io` when rebuilding a document).
-    pub fn next_layer_id(&self) -> LayerId {
-        self.next_layer_id
-    }
-
     pub fn set_layer_visible(&mut self, index: usize, visible: bool) {
         if let Some(layer) = self.layers.get_mut(index) {
             layer.visible = visible;
         }
     }
 
+    // ------------------------------------------------------------ canvas ops
+
     /// Merge layer `index` (upper) down onto layer `index - 1` (lower).
     ///
-    /// The upper layer is composited over the lower layer with the upper
-    /// layer's blend mode and opacity. The lower layer's opacity is baked into
-    /// the result alpha so setting the merged layer to opacity 1 keeps its
-    /// contribution; the lower layer's blend mode is not applied (it only
-    /// matters relative to layers below, which cannot be baked in). The merged
-    /// layer keeps the lower layer's id and name and becomes `Normal` with
-    /// opacity 1; the upper layer is removed.
-    ///
-    /// `index` is the upper layer: merging the bottom layer (`index == 0`) or an
-    /// out-of-range layer returns `false` and changes nothing. The active index
-    /// follows the merged content.
-    ///
-    /// Merging across different visibility is rejected (`false`, no change):
-    /// the merged layer has a single visibility flag, so a hidden upper layer
-    /// merged into a visible one would make hidden pixels appear (or a visible
-    /// upper merged into a hidden lower would make them vanish). Layers with the
-    /// same visibility merge normally; two hidden layers keep the merged layer
-    /// hidden, so the visible composite is unchanged either way.
+    /// A group is reduced to its composited bitmap in the process; the merged
+    /// layer keeps the lower layer's id/name and becomes `Normal` with opacity
+    /// 1 (the lower opacity is baked into the alpha, the lower blend mode is
+    /// dropped because it only matters relative to layers below). Mixed
+    /// visibility is rejected, as is merging the bottom layer.
     pub fn merge_down(&mut self, index: usize) -> bool {
         if index == 0 || index >= self.layers.len() {
             return false;
         }
-        // WYSIWYG guard: a single merged layer cannot represent two different
-        // visibility states without changing what the composite shows.
         if self.layers[index].visible != self.layers[index - 1].visible {
             return false;
         }
         let upper = self.layers[index].clone();
+        let upper_surface = if upper.is_group() {
+            composite_layers(&upper.children, self.width, self.height)
+        } else {
+            upper.surface.clone()
+        };
+        let lower = &self.layers[index - 1];
+        let lower_surface = if lower.is_group() {
+            composite_layers(&lower.children, self.width, self.height)
+        } else {
+            lower.surface.clone()
+        };
         let mut merged = Surface::transparent(self.width, self.height);
-        {
-            let lower = &mut self.layers[index - 1];
-            for (position, slot) in merged.pixels_mut().iter_mut().enumerate() {
-                let Some(lower_pixel) = lower.surface.pixels().get(position).copied() else {
-                    break;
-                };
-                let Some(upper_pixel) = upper.surface.pixels().get(position).copied() else {
-                    break;
-                };
-                let base = lower_pixel.scaled_alpha(lower.opacity);
-                *slot = blend_over(base, upper_pixel, upper.blend_mode, upper.opacity);
-            }
-            lower.surface = merged;
-            lower.blend_mode = BlendMode::Normal;
-            lower.opacity = 1.0;
+        for (position, slot) in merged.pixels_mut().iter_mut().enumerate() {
+            let Some(lower_pixel) = lower_surface.pixels().get(position).copied() else {
+                break;
+            };
+            let Some(upper_pixel) = upper_surface.pixels().get(position).copied() else {
+                break;
+            };
+            let base = lower_pixel.scaled_alpha(lower.opacity);
+            *slot = blend_over(base, upper_pixel, upper.blend_mode, upper.opacity);
         }
+        let lower = &mut self.layers[index - 1];
+        lower.surface = merged;
+        lower.reduce_to_bitmap();
+        lower.blend_mode = BlendMode::Normal;
+        lower.opacity = 1.0;
         self.layers.remove(index);
-        if self.active_layer >= index {
-            self.active_layer -= 1;
+        if self.active_path[0] >= index {
+            if self.active_path[0] == index {
+                self.active_path[0] = index - 1;
+            } else {
+                self.active_path[0] -= 1;
+            }
         }
+        self.clamp_active_path();
         true
     }
 
-    /// Crop every layer to `rect`, clipped to the document bounds.
-    ///
-    /// Updates width/height, clears the selection (its mask no longer matches)
-    /// and returns `true`. Returns `false` (no change) when `rect` does not
-    /// intersect the document.
+    /// Crop every layer (recursing into groups) to `rect`, clipped to the
+    /// document bounds. Clears the selection.
     pub fn crop(&mut self, rect: Rect) -> bool {
         let Some(clip) = rect.intersect(self.bounds()) else {
             return false;
         };
-        let Some(cropped): Option<Vec<Surface>> = self
-            .layers
-            .iter()
-            .map(|layer| layer.surface.cropped(clip))
-            .collect()
-        else {
+        let backup = self.layers.clone();
+        if !crop_layers(&mut self.layers, clip) {
+            self.layers = backup;
             return false;
-        };
-        for (layer, surface) in self.layers.iter_mut().zip(cropped) {
-            layer.surface = surface;
         }
         self.width = clip.width;
         self.height = clip.height;
@@ -674,9 +973,6 @@ impl Document {
         true
     }
 
-    /// Crop to the bounding box of the current selection.
-    ///
-    /// Returns `false` when there is no selection or the mask is empty.
     pub fn crop_to_selection(&mut self) -> bool {
         let Some(bounds) = self.selection.as_ref().and_then(Selection::bounds) else {
             return false;
@@ -684,102 +980,41 @@ impl Document {
         self.crop(bounds)
     }
 
-    /// Rotate every layer 90 degrees clockwise; the document dimensions swap
-    /// and the selection is cleared.
     pub fn rotate_90_cw(&mut self) -> bool {
-        for layer in &mut self.layers {
-            layer.surface = layer.surface.rotated_90_cw();
-        }
+        for_each_surface_mut(&mut self.layers, &mut |surface| {
+            *surface = surface.rotated_90_cw();
+        });
         std::mem::swap(&mut self.width, &mut self.height);
         self.selection = None;
         true
     }
 
-    /// Rotate every layer 90 degrees counter-clockwise; the document dimensions
-    /// swap and the selection is cleared.
     pub fn rotate_90_ccw(&mut self) -> bool {
-        for layer in &mut self.layers {
-            layer.surface = layer.surface.rotated_90_ccw();
-        }
+        for_each_surface_mut(&mut self.layers, &mut |surface| {
+            *surface = surface.rotated_90_ccw();
+        });
         std::mem::swap(&mut self.width, &mut self.height);
         self.selection = None;
         true
     }
 
-    /// Mirror every layer left/right; the selection is cleared.
     pub fn flip_horizontal(&mut self) -> bool {
-        for layer in &mut self.layers {
-            layer.surface = layer.surface.flipped_horizontal();
-        }
+        for_each_surface_mut(&mut self.layers, &mut |surface| {
+            *surface = surface.flipped_horizontal();
+        });
         self.selection = None;
         true
     }
 
-    /// Mirror every layer top/bottom; the selection is cleared.
     pub fn flip_vertical(&mut self) -> bool {
-        for layer in &mut self.layers {
-            layer.surface = layer.surface.flipped_vertical();
-        }
+        for_each_surface_mut(&mut self.layers, &mut |surface| {
+            *surface = surface.flipped_vertical();
+        });
         self.selection = None;
         true
     }
 
-    /// Resize the whole image (all layers) with the given resampling filter.
-    ///
-    /// `width`/`height` are clamped to `[1, MAX_IMAGE_DIMENSION]`; the aspect
-    /// ratio is not enforced. The selection is cleared. Returns `false` (no
-    /// change) when the clamped size equals the current document size.
-    pub fn resize_image(&mut self, width: u32, height: u32, filter: ResampleFilter) -> bool {
-        let width = width.clamp(1, MAX_IMAGE_DIMENSION);
-        let height = height.clamp(1, MAX_IMAGE_DIMENSION);
-        if width == self.width && height == self.height {
-            return false;
-        }
-        for layer in &mut self.layers {
-            layer.surface = layer.surface.resampled(width, height, filter);
-        }
-        self.width = width;
-        self.height = height;
-        self.selection = None;
-        true
-    }
-
-    /// Change the canvas size, keeping existing pixels aligned to `anchor`.
-    ///
-    /// `width`/`height` are clamped to `[1, MAX_IMAGE_DIMENSION]`; growing adds
-    /// transparent area, shrinking crops. The selection is cleared. Returns
-    /// `false` (no change) when the clamped size equals the current size.
-    pub fn resize_canvas_anchored(
-        &mut self,
-        width: u32,
-        height: u32,
-        anchor: CanvasAnchor,
-    ) -> bool {
-        let width = width.clamp(1, MAX_IMAGE_DIMENSION);
-        let height = height.clamp(1, MAX_IMAGE_DIMENSION);
-        if width == self.width && height == self.height {
-            return false;
-        }
-        let offset = anchor.offset(self.width, self.height, width, height);
-        for layer in &mut self.layers {
-            let mut surface = Surface::transparent(width, height);
-            surface.copy_from(&layer.surface, offset);
-            layer.surface = surface;
-        }
-        self.width = width;
-        self.height = height;
-        self.selection = None;
-        true
-    }
-
-    /// Rotate every layer clockwise by `degrees` around the canvas centre.
-    ///
-    /// NaN and infinities are treated as `0`; the angle is normalized into
-    /// `[0, 360)`. Multiples of 90 are exact pixel permutations (via
-    /// [`Self::rotate_90_cw`]/[`Self::rotate_90_ccw`]); all other angles use an
-    /// inverse bilinear rotation with premultiplied alpha, expand the canvas to
-    /// [`rotated_canvas_size`] and leave the outside transparent. The selection
-    /// is cleared. Returns `false` for a normalized angle of 0 (no-op).
+    /// Rotate all layers clockwise by `degrees`; see the v0.3 semantics.
     pub fn rotate(&mut self, degrees: f32) -> bool {
         let degrees = normalize_degrees(degrees);
         if degrees == 0.0 {
@@ -797,14 +1032,48 @@ impl Document {
             return self.rotate_90_ccw();
         }
         let (width, height) = rotated_canvas_size(self.width, self.height, degrees);
-        let rotated: Vec<Surface> = self
-            .layers
-            .iter()
-            .map(|layer| rotate_surface_bilinear(&layer.surface, degrees, width, height))
-            .collect();
-        for (layer, surface) in self.layers.iter_mut().zip(rotated) {
-            layer.surface = surface;
+        for_each_surface_mut(&mut self.layers, &mut |surface| {
+            *surface = rotate_surface_bilinear(surface, degrees, width, height);
+        });
+        self.width = width;
+        self.height = height;
+        self.selection = None;
+        true
+    }
+
+    pub fn resize_image(&mut self, width: u32, height: u32, filter: ResampleFilter) -> bool {
+        let width = width.clamp(1, MAX_IMAGE_DIMENSION);
+        let height = height.clamp(1, MAX_IMAGE_DIMENSION);
+        if width == self.width && height == self.height {
+            return false;
         }
+        for_each_surface_mut(&mut self.layers, &mut |surface| {
+            *surface = surface.resampled(width, height, filter);
+        });
+        self.width = width;
+        self.height = height;
+        self.selection = None;
+        true
+    }
+
+    /// Change the canvas size, keeping existing pixels aligned to `anchor`.
+    pub fn resize_canvas_anchored(
+        &mut self,
+        width: u32,
+        height: u32,
+        anchor: CanvasAnchor,
+    ) -> bool {
+        let width = width.clamp(1, MAX_IMAGE_DIMENSION);
+        let height = height.clamp(1, MAX_IMAGE_DIMENSION);
+        if width == self.width && height == self.height {
+            return false;
+        }
+        let offset = anchor.offset(self.width, self.height, width, height);
+        for_each_surface_mut(&mut self.layers, &mut |surface| {
+            let mut resized = Surface::transparent(width, height);
+            resized.copy_from(surface, offset);
+            *surface = resized;
+        });
         self.width = width;
         self.height = height;
         self.selection = None;
@@ -817,14 +1086,13 @@ impl Document {
     pub fn resize_canvas(&mut self, width: u32, height: u32, anchor: Point) {
         let width = width.max(1);
         let height = height.max(1);
-        for layer in &mut self.layers {
-            let mut new_surface = Surface::transparent(width, height);
-            new_surface.copy_from(&layer.surface, anchor);
-            layer.surface = new_surface;
-        }
+        for_each_surface_mut(&mut self.layers, &mut |surface| {
+            let mut resized = Surface::transparent(width, height);
+            resized.copy_from(surface, anchor);
+            *surface = resized;
+        });
         self.width = width;
         self.height = height;
-        // The mask dimensions no longer match the document.
         self.selection = None;
     }
 }
@@ -1062,7 +1330,7 @@ mod tests {
         let mut doc = Document::new(2, 2);
         let mut snap = doc.snapshot();
         snap.layers.clear();
-        snap.active_layer = 99;
+        snap.active_path = vec![99, 7];
         snap.next_layer_id = 0;
         doc.restore(snap);
         assert_eq!(doc.layer_count(), 1);
@@ -1888,5 +2156,490 @@ mod tests {
         }
         assert_eq!(doc.layer_count(), 2);
         assert_eq!(doc.width(), doc.height());
+    }
+    // -----------------------------------------------------------------------
+    // Layer groups (v0.4, one nesting level)
+    // -----------------------------------------------------------------------
+
+    fn grouped_doc() -> Document {
+        // Background black + a group with two bitmap children (red bottom,
+        // blue top) + a top-level green layer.
+        let mut doc = Document::new(4, 4);
+        doc.active_layer_mut().surface.fill(Rgba8::BLACK);
+        let group_index = doc.add_group("Group");
+        assert_eq!(group_index, 1);
+        let first = doc.add_layer_to_group(group_index, "Red").unwrap();
+        doc.layers_mut()[group_index].children[first]
+            .surface
+            .fill(Rgba8::RED);
+        let second = doc.add_layer_to_group(group_index, "Blue").unwrap();
+        doc.layers_mut()[group_index].children[second]
+            .surface
+            .fill(Rgba8::BLUE);
+        doc.set_active_path(&[0]);
+        doc.add_layer("Green");
+        doc.active_layer_mut().surface.fill(Rgba8::GREEN);
+        doc.set_active_path(&[0]);
+        doc
+    }
+
+    fn composite_pixel(doc: &Document, x: i32, y: i32) -> Rgba8 {
+        doc.composite().get(Point::new(x, y)).expect("in bounds")
+    }
+
+    #[test]
+    fn group_metadata_active_path_and_total_count() {
+        let mut doc = Document::new(2, 2);
+        let group = doc.add_group("Group");
+        assert_eq!(group, 1);
+        assert!(doc.layers()[group].is_group());
+        assert_eq!(doc.active_path(), &[group]);
+        assert_eq!(doc.active_index(), 1);
+        assert_eq!(doc.active_child_index(), None);
+        assert_eq!(doc.layer_count(), 2);
+        assert_eq!(doc.total_layer_count(), 2);
+
+        assert_eq!(doc.add_layer_to_group(group, "Child"), Some(0));
+        assert_eq!(doc.active_path(), &[group, 0]);
+        assert_eq!(doc.active_index(), 1);
+        assert_eq!(doc.active_child_index(), Some(0));
+        assert_eq!(doc.active_layer().name, "Child");
+        assert_eq!(doc.total_layer_count(), 3);
+
+        assert!(doc.set_active_path(&[0]));
+        assert_eq!(doc.active_layer().name, "Background");
+        assert!(doc.set_active_path(&[group, 0]));
+        assert_eq!(doc.active_layer().name, "Child");
+
+        // Invalid paths are rejected without changing the active path.
+        for invalid in [
+            vec![],
+            vec![9],
+            vec![group, 5],
+            vec![0, 0],
+            vec![group, 0, 0],
+        ] {
+            assert!(!doc.set_active_path(&invalid), "{invalid:?}");
+            assert_eq!(doc.active_path(), &[group, 0]);
+        }
+        doc.set_active_index(0);
+        assert_eq!(doc.active_path(), &[0]);
+
+        // Empty groups are still groups.
+        let empty = Layer::group(99, "Empty", 2, 2, Vec::new());
+        assert!(empty.is_group());
+        assert!(empty.children().is_empty());
+        assert_eq!(empty.surface.size(), Size::new(2, 2));
+    }
+
+    #[test]
+    fn group_composite_applies_children_then_group_metadata() {
+        let mut doc = Document::new(2, 2);
+        doc.active_layer_mut()
+            .surface
+            .fill(Rgba8::opaque(200, 100, 50));
+        let group = doc.add_group("Group");
+        let child = doc.add_layer_to_group(group, "Paint").unwrap();
+        doc.layers_mut()[group].children[child]
+            .surface
+            .fill(Rgba8::opaque(100, 200, 250));
+
+        // Children composite bottom-to-top, then the group metadata is applied.
+        assert_eq!(composite_pixel(&doc, 0, 0), Rgba8::opaque(100, 200, 250));
+        doc.layers_mut()[group].opacity = 0.5;
+        let out = doc.composite().get(Point::new(0, 0)).unwrap();
+        assert!(approx(out.r, 150.0), "group opacity red {out:?}");
+        assert!(approx(out.g, 150.0), "group opacity green {out:?}");
+        assert!(approx(out.b, 150.0), "group opacity blue {out:?}");
+
+        // Group blend mode applies to the composited children.
+        doc.layers_mut()[group].opacity = 1.0;
+        doc.layers_mut()[group].blend_mode = BlendMode::Multiply;
+        let out = doc.composite().get(Point::new(0, 0)).unwrap();
+        assert!(approx(out.r, 78.43), "multiply red {out:?}");
+        assert!(approx(out.g, 78.43), "multiply green {out:?}");
+        assert!(approx(out.b, 49.02), "multiply blue {out:?}");
+
+        // Hidden groups contribute nothing; hidden children are skipped.
+        doc.layers_mut()[group].blend_mode = BlendMode::Normal;
+        doc.layers_mut()[group].visible = false;
+        assert_eq!(composite_pixel(&doc, 0, 0), Rgba8::opaque(200, 100, 50));
+        doc.layers_mut()[group].visible = true;
+        doc.layers_mut()[group].children[child].visible = false;
+        assert_eq!(composite_pixel(&doc, 0, 0), Rgba8::opaque(200, 100, 50));
+        doc.layers_mut()[group].children[child].visible = true;
+        doc.layers_mut()[group].children[child].opacity = 0.0;
+        assert_eq!(composite_pixel(&doc, 0, 0), Rgba8::opaque(200, 100, 50));
+    }
+
+    #[test]
+    fn groups_compose_children_in_order() {
+        let doc = grouped_doc();
+        // Group children: red below blue -> blue wins; green top layer wins.
+        assert_eq!(composite_pixel(&doc, 0, 0), Rgba8::GREEN);
+        let group = &doc.layers()[1];
+        assert!(group.is_group());
+        assert_eq!(group.children().len(), 2);
+        assert_eq!(group.children()[0].name, "Red");
+        assert_eq!(group.children()[1].name, "Blue");
+        assert_eq!(
+            group.children()[0].surface.get(Point::new(0, 0)),
+            Some(Rgba8::RED)
+        );
+    }
+
+    #[test]
+    fn render_layers_flattens_groups_to_synthetic_bitmaps() {
+        let mut doc = grouped_doc();
+        doc.layers_mut()[1].opacity = 0.75;
+        doc.layers_mut()[1].blend_mode = BlendMode::Screen;
+        let render = doc.render_layers();
+        assert_eq!(render.len(), doc.layer_count());
+        assert_eq!(render[0].name, "Background");
+        assert!(!render[1].is_group(), "groups become synthetic bitmaps");
+        assert_eq!(render[1].name, "Group");
+        assert_eq!(render[1].opacity, 0.75);
+        assert_eq!(render[1].blend_mode, BlendMode::Screen);
+        // The synthetic surface is the composited children (blue over red).
+        assert_eq!(render[1].surface.get(Point::new(0, 0)), Some(Rgba8::BLUE));
+        // The document itself still contains a real group.
+        assert!(doc.layers()[1].is_group());
+        assert_eq!(doc.layers()[1].children().len(), 2);
+
+        // Compositing the render list reproduces doc.composite().
+        let mut manual = Surface::transparent(doc.width(), doc.height());
+        for layer in &render {
+            if !layer.visible || layer.opacity <= 0.0 {
+                continue;
+            }
+            for (dst, src) in manual.pixels_mut().iter_mut().zip(layer.surface.pixels()) {
+                *dst = crate::blend::blend_over(*dst, *src, layer.blend_mode, layer.opacity);
+            }
+        }
+        assert_eq!(manual, doc.composite());
+    }
+
+    #[test]
+    fn group_ungroup_group_layer_and_move_operations() {
+        let mut doc = Document::new(2, 2);
+        doc.active_layer_mut().surface.fill(Rgba8::BLACK);
+        doc.add_layer("Top");
+        doc.active_layer_mut().surface.fill(Rgba8::RED);
+
+        // Wrap the bottom layer in a group.
+        assert_eq!(doc.group_layer(0, "Wrapped"), Some(0));
+        assert!(doc.layers()[0].is_group());
+        assert_eq!(doc.layers()[0].children().len(), 1);
+        assert_eq!(doc.active_path(), &[0, 0]);
+        assert_eq!(doc.total_layer_count(), 3);
+        assert_eq!(doc.group_layer(0, "Again"), None, "groups cannot nest");
+        assert_eq!(doc.group_layer(99, "Nope"), None);
+
+        // Move the top bitmap into the group (it is the active layer).
+        doc.set_active_index(1);
+        assert!(doc.move_layer_into_group(1, 0));
+        assert_eq!(doc.layer_count(), 1);
+        assert_eq!(doc.layers()[0].children().len(), 2);
+        assert_eq!(
+            doc.active_path(),
+            &[0, 1],
+            "moved layer becomes active child"
+        );
+        assert_eq!(doc.active_layer().name, "Top");
+        assert!(!doc.move_layer_into_group(0, 0), "same index");
+        assert!(!doc.move_layer_into_group(0, 5), "invalid group");
+        assert!(!doc.move_layer_into_group(0, 0));
+
+        // Dissolve the group: children return to the top level in order.
+        assert!(doc.ungroup(0));
+        assert_eq!(doc.layer_count(), 2);
+        assert_eq!(doc.layers()[0].name, "Background");
+        assert_eq!(doc.layers()[1].name, "Top");
+        assert!(!doc.ungroup(0), "bitmaps cannot be ungrouped");
+
+        // Empty group can be dissolved (removed) but not when it is the only
+        // layer.
+        let empty = doc.add_group("Empty");
+        assert!(doc.ungroup(empty));
+        assert_eq!(doc.layer_count(), 2);
+    }
+
+    #[test]
+    fn active_child_editing_and_removal_clamp_the_path() {
+        let mut doc = Document::new(3, 3);
+        let group = doc.add_group("Group");
+        let child = doc.add_layer_to_group(group, "Child").unwrap();
+        assert_eq!(doc.active_path(), &[group, child]);
+        doc.active_layer_mut().surface.fill(Rgba8::RED);
+        assert_eq!(
+            doc.layers()[group].children[child]
+                .surface
+                .get(Point::new(0, 0)),
+            Some(Rgba8::RED)
+        );
+        // The group's placeholder surface stays transparent.
+        assert_eq!(
+            doc.layers()[group].surface.get(Point::new(0, 0)),
+            Some(Rgba8::TRANSPARENT)
+        );
+        // fill_area and paint_stroke operate on the resolved child.
+        assert!(doc.fill_area(Rect::new(0, 0, 3, 3), Rgba8::BLUE));
+        assert_eq!(
+            doc.layers()[group].children[child]
+                .surface
+                .get(Point::new(1, 1)),
+            Some(Rgba8::BLUE)
+        );
+
+        // Removing the group while a child is active repairs the path.
+        assert!(doc.remove_layer(group));
+        assert_eq!(doc.active_index(), 0);
+        assert!(doc.active_path().len() == 1);
+        assert_eq!(doc.active_layer().name, "Background");
+
+        // Deleting a layer below the active top-level entry shifts the index.
+        let mut doc = Document::new(1, 1);
+        doc.add_layer("A");
+        doc.add_layer("B");
+        doc.set_active_index(2);
+        assert!(doc.remove_layer(1));
+        assert_eq!(doc.active_index(), 1);
+        assert_eq!(doc.active_layer().name, "B");
+    }
+
+    #[test]
+    fn duplicate_group_assigns_fresh_ids_and_deep_copies() {
+        let mut doc = Document::new(2, 2);
+        let group = doc.add_group("Group");
+        let child = doc.add_layer_to_group(group, "Child").unwrap();
+        doc.layers_mut()[group].children[child]
+            .surface
+            .fill(Rgba8::RED);
+        let original_group_id = doc.layers()[group].id;
+        let original_child_id = doc.layers()[group].children[child].id;
+        let total_before = doc.total_layer_count();
+        assert_eq!(total_before, 3);
+
+        let copy_index = doc.duplicate_layer(group).expect("duplicate group");
+        assert_eq!(copy_index, group + 1);
+        // The group node plus its child are duplicated.
+        assert_eq!(doc.total_layer_count(), total_before + 2);
+        let copy = &doc.layers()[copy_index];
+        assert!(copy.is_group());
+        assert_eq!(copy.children().len(), 1);
+        assert_ne!(copy.id, original_group_id);
+        assert_ne!(copy.children()[0].id, original_child_id);
+        assert!(copy.name.ends_with("copy"));
+        // Deep copy: editing the duplicate does not touch the original.
+        doc.layers_mut()[copy_index].children[0]
+            .surface
+            .fill(Rgba8::BLUE);
+        assert_eq!(
+            doc.layers()[group].children[child]
+                .surface
+                .get(Point::new(0, 0)),
+            Some(Rgba8::RED)
+        );
+        // New layers after duplication still get unique ids.
+        let new_index = doc.add_layer("New");
+        let ids: std::collections::HashSet<LayerId> =
+            doc.layers().iter().map(|layer| layer.id).collect();
+        assert!(ids.contains(&doc.layers()[new_index].id));
+        let child_id = doc.layers()[copy_index].children()[0].id;
+        assert_ne!(child_id, doc.layers()[new_index].id);
+    }
+
+    #[test]
+    fn transforms_recurse_into_group_children() {
+        // Group with a marker in the child; top-level marker elsewhere.
+        let mut doc = Document::new(4, 3);
+        doc.active_layer_mut().surface.fill(Rgba8::BLACK);
+        let group = doc.add_group("Group");
+        let child = doc.add_layer_to_group(group, "Child").unwrap();
+        doc.layers_mut()[group].children[child]
+            .surface
+            .fill(Rgba8::TRANSPARENT);
+        doc.layers_mut()[group].children[child]
+            .surface
+            .set(Point::new(0, 0), Rgba8::RED);
+        doc.set_active_path(&[0]);
+        doc.add_layer("Top");
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(3, 2), Rgba8::BLUE);
+
+        assert!(doc.rotate_90_cw());
+        assert_eq!(doc.size(), Size::new(3, 4));
+        for layer in doc.layers() {
+            assert_eq!(layer.surface.size(), Size::new(3, 4));
+            for child in layer.children() {
+                assert_eq!(child.surface.size(), Size::new(3, 4));
+            }
+        }
+        // old (0,0) -> new (h-1, 0) = (2,0); top marker old (3,2) -> (0,3).
+        assert_eq!(
+            doc.layers()[group].children[child]
+                .surface
+                .get(Point::new(2, 0)),
+            Some(Rgba8::RED)
+        );
+        assert_eq!(
+            doc.layers()[2].surface.get(Point::new(0, 3)),
+            Some(Rgba8::BLUE)
+        );
+
+        assert!(doc.flip_horizontal());
+        // Red marker mirrored from x=2 to x=0.
+        assert_eq!(
+            doc.layers()[group].children[child]
+                .surface
+                .get(Point::new(0, 0)),
+            Some(Rgba8::RED)
+        );
+
+        // Crop recurses into group children as well.
+        assert!(doc.crop(Rect::new(0, 0, 2, 3)));
+        assert_eq!(doc.size(), Size::new(2, 3));
+        for child in doc.layers()[group].children() {
+            assert_eq!(child.surface.size(), Size::new(2, 3));
+        }
+        assert_eq!(
+            doc.layers()[group].children[child]
+                .surface
+                .get(Point::new(0, 0)),
+            Some(Rgba8::RED)
+        );
+
+        // Resize image and anchored canvas resize recurse too.
+        assert!(doc.resize_image(4, 6, ResampleFilter::Nearest));
+        for layer in doc.layers() {
+            assert_eq!(layer.surface.size(), Size::new(4, 6));
+            for child in layer.children() {
+                assert_eq!(child.surface.size(), Size::new(4, 6));
+            }
+        }
+        assert!(doc.resize_canvas_anchored(6, 8, CanvasAnchor::BottomRight));
+        for layer in doc.layers() {
+            assert_eq!(layer.surface.size(), Size::new(6, 8));
+            for child in layer.children() {
+                assert_eq!(child.surface.size(), Size::new(6, 8));
+            }
+        }
+
+        // Free rotation expands every surface, groups included.
+        assert!(doc.rotate(45.0));
+        let expected = rotated_canvas_size(6, 8, 45.0);
+        assert_eq!((doc.width(), doc.height()), expected);
+        for child in doc.layers()[group].children() {
+            assert_eq!(child.surface.size(), Size::new(expected.0, expected.1));
+        }
+    }
+
+    #[test]
+    fn merge_down_reduces_groups_to_bitmaps() {
+        // Upper group over a bitmap lower layer.
+        let mut doc = Document::new(2, 2);
+        doc.active_layer_mut().surface.fill(Rgba8::BLACK);
+        let group = doc.add_group("Group");
+        let child = doc.add_layer_to_group(group, "Red").unwrap();
+        doc.layers_mut()[group].children[child]
+            .surface
+            .fill(Rgba8::RED);
+        doc.layers_mut()[group].opacity = 0.5;
+        assert!(doc.merge_down(group));
+        assert_eq!(doc.layer_count(), 1);
+        assert!(!doc.layers()[0].is_group());
+        assert!(doc.layers()[0].children().is_empty());
+        assert_eq!(doc.layers()[0].name, "Background");
+        assert_eq!(doc.layers()[0].blend_mode, BlendMode::Normal);
+        assert_eq!(doc.layers()[0].opacity, 1.0);
+        // 50 % red over black.
+        assert!(approx(pixel(&doc, 0, 0).r, 127.5));
+
+        // Group as the lower layer is reduced before merging the upper bitmap.
+        let mut doc = Document::new(1, 1);
+        let group = doc.add_group("LowerGroup");
+        let child = doc.add_layer_to_group(group, "Red").unwrap();
+        doc.layers_mut()[group].children[child]
+            .surface
+            .fill(Rgba8::RED);
+        // Drop the background so the group becomes the bottom layer.
+        assert!(doc.remove_layer(0));
+        doc.add_layer("Blue");
+        doc.active_layer_mut().surface.fill(Rgba8::BLUE);
+        assert!(doc.merge_down(1));
+        assert_eq!(doc.layer_count(), 1);
+        assert!(!doc.layers()[0].is_group());
+        assert_eq!(pixel(&doc, 0, 0), Rgba8::BLUE);
+
+        // Mixed visibility still rejects the merge.
+        let mut doc = Document::new(1, 1);
+        let group = doc.add_group("Hidden");
+        let _ = doc.add_layer_to_group(group, "Child").unwrap();
+        doc.layers_mut()[group].visible = false;
+        assert!(!doc.merge_down(group));
+        assert_eq!(doc.total_layer_count(), 3);
+    }
+
+    #[test]
+    fn flatten_and_layer_meta_handle_groups() {
+        let mut doc = grouped_doc();
+        let composite_before = doc.composite();
+        let meta = doc.layer_meta();
+        assert_eq!(meta.len(), 3);
+        assert!(meta[1].is_group, "group metadata is flagged");
+        assert_eq!(meta[1].children.len(), 2);
+        assert_eq!(meta[1].children[0].name, "Red");
+        assert!(!meta[0].is_group);
+        assert!(meta[0].children.is_empty());
+
+        doc.flatten();
+        assert_eq!(doc.layer_count(), 1);
+        assert_eq!(doc.total_layer_count(), 1);
+        assert!(!doc.layers()[0].is_group());
+        assert_eq!(doc.composite(), composite_before);
+    }
+
+    #[test]
+    fn group_snapshot_roundtrip_and_undo() {
+        let mut doc = grouped_doc();
+        let mut history = History::new(8);
+        let snapshot = doc.snapshot();
+        assert_eq!(snapshot.active_path, vec![0]);
+        assert_eq!(snapshot.layers.len(), 3);
+        assert_eq!(snapshot.layers[1].children().len(), 2);
+
+        history.record(doc.snapshot());
+        doc.set_active_path(&[1, 0]);
+        doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+        doc.layers_mut()[1].opacity = 0.25;
+        assert_eq!(doc.active_path(), &[1, 0]);
+        assert_eq!(doc.total_layer_count(), 5);
+
+        let previous = history.undo(&doc).expect("undo group edit");
+        doc.restore(previous);
+        // The recorded snapshot was taken while the top-level layer 0 was active.
+        assert_eq!(doc.active_path(), &[0]);
+        assert_eq!(
+            doc.layers()[1].children()[0].surface.get(Point::new(0, 0)),
+            Some(Rgba8::RED)
+        );
+        assert_eq!(doc.layers()[1].opacity, 1.0);
+        assert_eq!(doc.total_layer_count(), 5);
+    }
+
+    #[test]
+    fn from_layers_accepts_groups_and_validates_children_sizes() {
+        let child = Layer::new(2, "Child", Surface::new(2, 2, Rgba8::RED));
+        let group = Layer::group(1, "Group", 2, 2, vec![child]);
+        let doc = Document::from_layers(2, 2, "grouped", vec![group]).expect("valid group");
+        assert_eq!(doc.layer_count(), 1);
+        assert_eq!(doc.total_layer_count(), 2);
+        assert_eq!(doc.composite().get(Point::new(0, 0)), Some(Rgba8::RED));
+        assert!(doc.next_layer_id() >= 3);
+
+        let bad_child = Layer::new(3, "Bad", Surface::new(3, 3, Rgba8::RED));
+        let bad_group = Layer::group(1, "BadGroup", 2, 2, vec![bad_child]);
+        assert!(Document::from_layers(2, 2, "bad", vec![bad_group]).is_none());
     }
 }

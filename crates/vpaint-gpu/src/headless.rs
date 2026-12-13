@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use vpaint_core::{BlendMode, Document, EffectSpec, Point, Rgba8, Surface};
+use vpaint_core::{BlendMode, Document, EffectSpec, Layer, Point, Rgba8, Surface};
 
 use crate::{GpuEngine, GpuError};
 
@@ -1011,4 +1011,231 @@ fn noise_sharpen_emboss_extremes_match_cpu() {
         second.pixels(),
         "Noise muss deterministisch sein"
     );
+}
+
+/// Composites `doc` on the GPU and compares the display read-back with the CPU
+/// reference `Document::composite()` (straight RGBA8, group-aware).
+#[track_caller]
+fn assert_gpu_document_matches_cpu(
+    engine: &mut GpuEngine,
+    doc: &Document,
+    tolerance: u8,
+    context: &str,
+) {
+    engine.composite(doc);
+    assert_eq!(
+        engine.size(),
+        (doc.width(), doc.height()),
+        "{context}: Engine-Groesse"
+    );
+    let gpu = engine.read_display_rgba();
+    let cpu = doc.composite();
+    assert_eq!(
+        gpu.len(),
+        cpu.as_bytes().len(),
+        "{context}: unterschiedliche Pixelanzahl"
+    );
+    for (index, (gpu_byte, cpu_byte)) in gpu.iter().zip(cpu.as_bytes()).enumerate() {
+        let difference = (*gpu_byte as i16 - *cpu_byte as i16).abs();
+        assert!(
+            difference <= i16::from(tolerance),
+            "{context}: Pixel {} Kanal {} GPU={gpu_byte} CPU={cpu_byte} \
+             Abweichung={difference} > Toleranz {tolerance}",
+            index / 4,
+            index % 4
+        );
+    }
+}
+
+/// Document with a background layer and a group of two children.
+fn grouped_document() -> Document {
+    let width = 6;
+    let height = 5;
+    let background = Layer::new(
+        1,
+        "Background",
+        Surface::new(width, height, Rgba8::opaque(30, 60, 90)),
+    );
+    let mut red = Layer::new(
+        10,
+        "Rot",
+        Surface::new(width, height, Rgba8::opaque(220, 30, 40)),
+    );
+    red.opacity = 0.6;
+    let mut green = Layer::new(
+        11,
+        "Gruen",
+        Surface::new(width, height, Rgba8::opaque(20, 200, 70)),
+    );
+    green.opacity = 0.5;
+    green.blend_mode = BlendMode::Screen;
+    let mut group = Layer::group(2, "Gruppe", width, height, vec![red, green]);
+    group.opacity = 0.75;
+    group.blend_mode = BlendMode::Multiply;
+    Document::from_layers(width, height, "grouped", vec![background, group])
+        .expect("gueltiges Gruppen-Dokument")
+}
+
+#[test]
+fn layer_group_renders_children_and_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let doc = grouped_document();
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Gruppe mit zwei Kindern");
+
+    // The group must actually contribute pixels; hiding it changes the image.
+    let mut hidden = grouped_document();
+    hidden.layers_mut()[1].visible = false;
+    engine.composite(&hidden);
+    let without_group = engine.read_display_rgba();
+    engine.composite(&doc);
+    let with_group = engine.read_display_rgba();
+    assert_ne!(
+        without_group, with_group,
+        "die sichtbare Gruppe muss das Bild veraendern"
+    );
+}
+
+#[test]
+fn layer_group_metadata_opacity_blend_and_visibility_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    let mut opacity = grouped_document();
+    opacity.layers_mut()[1].opacity = 0.4;
+    assert_gpu_document_matches_cpu(&mut engine, &opacity, 2, "Gruppe Opacity 0.4");
+
+    let mut hidden = grouped_document();
+    hidden.layers_mut()[1].visible = false;
+    assert_gpu_document_matches_cpu(&mut engine, &hidden, 2, "Gruppe versteckt");
+
+    let mut zero_opacity = grouped_document();
+    zero_opacity.layers_mut()[1].opacity = 0.0;
+    assert_gpu_document_matches_cpu(&mut engine, &zero_opacity, 2, "Gruppe Opacity 0");
+
+    for mode in [
+        BlendMode::Normal,
+        BlendMode::Multiply,
+        BlendMode::Screen,
+        BlendMode::Overlay,
+        BlendMode::Add,
+    ] {
+        let mut blended = grouped_document();
+        blended.layers_mut()[1].blend_mode = mode;
+        assert_gpu_document_matches_cpu(
+            &mut engine,
+            &blended,
+            2,
+            &format!("Gruppe BlendMode::{mode:?}"),
+        );
+    }
+}
+
+#[test]
+fn empty_group_is_transparent() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let width = 4;
+    let height = 3;
+
+    let empty = Layer::group(1, "Leer", width, height, Vec::new());
+    let doc = Document::from_layers(width, height, "leer", vec![empty]).expect("leere Gruppe");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "leere Gruppe");
+    let pixels = engine.read_display_rgba();
+    assert!(
+        pixels.iter().all(|byte| *byte == 0),
+        "eine leere Gruppe muss transparent bleiben"
+    );
+
+    // An empty group above a background leaves the background untouched.
+    let background = Layer::new(
+        2,
+        "Background",
+        Surface::new(width, height, Rgba8::opaque(10, 20, 30)),
+    );
+    let empty = Layer::group(1, "Leer", width, height, Vec::new());
+    let doc = Document::from_layers(width, height, "leer ueber bg", vec![background, empty])
+        .expect("leere Gruppe ueber Background");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "leere Gruppe ueber Background");
+}
+
+#[test]
+fn group_child_visibility_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    let mut one_hidden = grouped_document();
+    one_hidden.layers_mut()[1].children[1].visible = false;
+    assert_gpu_document_matches_cpu(&mut engine, &one_hidden, 2, "ein Kind versteckt");
+
+    let mut all_hidden = grouped_document();
+    all_hidden.layers_mut()[1].children[0].visible = false;
+    all_hidden.layers_mut()[1].children[1].visible = false;
+    assert_gpu_document_matches_cpu(&mut engine, &all_hidden, 2, "alle Kinder versteckt");
+}
+
+#[test]
+fn flattened_nested_group_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let width = 3;
+    let height = 3;
+    let inner_child = Layer::new(
+        3,
+        "inner",
+        Surface::new(width, height, Rgba8::opaque(200, 100, 50)),
+    );
+    let inner = Layer::group(2, "innere Gruppe", width, height, vec![inner_child]);
+    let outer = Layer::group(1, "aeussere Gruppe", width, height, vec![inner]);
+    // `Layer::group` flattens nested groups one level down (v0.4 rule).
+    assert_eq!(
+        outer.children.len(),
+        1,
+        "verschachtelte Gruppe wird flachgezogen"
+    );
+    assert!(!outer.children[0].is_group());
+
+    let doc =
+        Document::from_layers(width, height, "nested", vec![outer]).expect("verschachtelte Gruppe");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "verschachtelte Gruppe");
+}
+
+#[test]
+fn group_between_top_level_layers_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let width = 5;
+    let height = 4;
+    let background = Layer::new(
+        1,
+        "Background",
+        Surface::new(width, height, Rgba8::opaque(40, 40, 40)),
+    );
+    let child1 = Layer::new(
+        3,
+        "child1",
+        Surface::new(width, height, Rgba8::opaque(200, 0, 0)),
+    );
+    let child2 = Layer::new(
+        4,
+        "child2",
+        Surface::new(width, height, Rgba8::opaque(0, 200, 0)),
+    );
+    let mut group = Layer::group(2, "Gruppe", width, height, vec![child1, child2]);
+    group.opacity = 0.8;
+    group.blend_mode = BlendMode::Overlay;
+    let top = Layer::new(
+        5,
+        "top",
+        Surface::new(width, height, Rgba8::new(255, 255, 0, 90)),
+    );
+    let doc = Document::from_layers(width, height, "order", vec![background, group, top])
+        .expect("Gruppe zwischen Ebenen");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Gruppe zwischen Ebenen");
 }

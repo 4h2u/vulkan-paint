@@ -10,6 +10,8 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 **v0.1 MVP läuft** (Stand 2026-12-13):
 
 - Dokument-/Layer-Modell mit RGBA8-Surfaces, Sichtbarkeit, Opacity, 8 Blend-Modi
+- **Layer-Gruppen** (eine Ebene): Baum-Panel, Gruppen-Opacity/Blend/Visibility,
+  Group/Ungroup, In-Gruppe-verschieben, GPU-Rendering über flache Renderliste
 - GPU-Compositor über **Vulkan** (AMD RADV getestet) mit WGSL-Compute,
   Ping-Pong-Texturen und sRGB-Display-Textur für egui
 - Brush/Eraser mit Radius, Härte, Opacity, Spacing und Selection-Clipping
@@ -29,7 +31,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   mit Layer-Metadaten (JSON v1, Base64-PNG je Layer)
 - eframe/egui-Editor: Menü, Toolbar, Canvas mit Zoom/Pan, Layer- und
   Eigenschaften-Panel, Color-Picker, Brush-Settings, Drag&Drop
-- 568 automatisierte Tests (328 Workspace + 240 QA), Clippy/Fmt clean
+- 631 automatisierte Tests (362 Workspace + 269 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -98,7 +100,7 @@ Crates:
 | `vpaint-app` | eframe/egui-Editor, Canvas, Panels, Aktionen, GPU-Bridge |
 
 Details: `docs/ARCHITECTURE.md`, `docs/API-CONTRACT.md`, `docs/TESTING.md`,
-`docs/FEATURE-MATRIX.md` (Paint.NET-Paritätsplan), `docs/IMAGE-OPS.md`, `docs/SELECTION-TOOLS.md`, `docs/SHAPES-TEXT.md`.
+`docs/FEATURE-MATRIX.md` (Paint.NET-Paritätsplan), `docs/IMAGE-OPS.md`, `docs/SELECTION-TOOLS.md`, `docs/SHAPES-TEXT.md`, `docs/LAYER-GROUPS.md`.
 
 ## Tests
 
@@ -110,7 +112,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **328 Workspace-Tests + 240 QA-Tests grün**, 21 Headless-Vulkan-Tests,
+Aktuell: **362 Workspace-Tests + 269 QA-Tests grün**, 27 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage
@@ -140,7 +142,7 @@ Die dort dokumentierten Tokens/Artefakte sind Referenz, nicht kopierter Code.
 
 1. Effekt-Breite: Stylize, Curves/Glow, Effekt-Vorschau; Legacy-Effekt-
    Parität als Katalog.
-2. Layergruppen, Canvas-Resize mit Hintergrundfarbe, Layer-Rotation.
+2. Canvas-Resize mit Hintergrundfarbe, Layer-Rotation.
 3. Clipboard/Settings/MRU, Lokalisierung.
 4. `.pdn`-Import (klassischer Container, Allow-List) und AVIF/JXL/DDS-Import.
 5. Text-/Shape-Tools, Settings-Persistenz, Clipboard/MRU, Lokalisierung.

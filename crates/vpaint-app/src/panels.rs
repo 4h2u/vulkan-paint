@@ -141,29 +141,58 @@ impl super::app::EditorApp {
                         self.add_layer();
                         ui.close_menu();
                     }
-                    let active = self.doc.active_index();
-                    if ui.button("Ebene duplizieren").clicked() {
-                        self.duplicate_layer(active);
+                    if ui.button("Neue Gruppe").clicked() {
+                        self.add_group();
+                        ui.close_menu();
+                    }
+                    let path = self.active_path();
+                    let can_group = crate::app::can_group_path(self.doc.layers(), &path);
+                    if ui
+                        .add_enabled(can_group, egui::Button::new("Ebene in Gruppe umwandeln"))
+                        .clicked()
+                    {
+                        self.group_active_layer();
+                        ui.close_menu();
+                    }
+                    let can_ungroup = crate::app::can_ungroup_path(self.doc.layers(), &path);
+                    if ui
+                        .add_enabled(can_ungroup, egui::Button::new("Gruppe auflösen"))
+                        .clicked()
+                    {
+                        self.ungroup_active_group();
+                        ui.close_menu();
+                    }
+                    let can_child = crate::app::can_add_child_to_path(self.doc.layers(), &path);
+                    if ui
+                        .add_enabled(can_child, egui::Button::new("Neuer Layer in Gruppe"))
+                        .clicked()
+                    {
+                        self.add_layer_to_group();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(
+                            crate::app::can_duplicate_path(&path),
+                            egui::Button::new("Ebene duplizieren"),
+                        )
+                        .clicked()
+                    {
+                        self.duplicate_active_layer();
                         ui.close_menu();
                     }
                     if ui
                         .add_enabled(
-                            self.doc.layers().len() > 1,
-                            egui::Button::new("Ebene löschen"),
+                            crate::app::can_delete_path(self.doc.layers(), &path),
+                            egui::Button::new("Ebene/Kind löschen"),
                         )
                         .clicked()
                     {
-                        self.delete_layer(active);
+                        self.delete_active_layer();
                         ui.close_menu();
                     }
                     ui.separator();
-                    let visibility: Vec<bool> = self
-                        .doc
-                        .layers()
-                        .iter()
-                        .map(|layer| layer.visible)
-                        .collect();
-                    let block = crate::app::merge_down_block_reason(active, &visibility);
+                    let block = crate::app::can_merge_down_path(self.doc.layers(), &path);
                     let merge = ui.add_enabled(
                         block.is_none(),
                         egui::Button::new("Mit darunterliegender zusammenführen"),
@@ -180,21 +209,51 @@ impl super::app::EditorApp {
                     }
                     ui.separator();
                     if ui
-                        .add_enabled(active > 0, egui::Button::new("Ebene nach oben"))
+                        .add_enabled(
+                            crate::app::can_move_path_up(self.doc.layers(), &path),
+                            egui::Button::new("Ebene nach oben"),
+                        )
                         .clicked()
                     {
-                        self.move_layer(active, 1);
+                        self.move_active_layer(1);
                         ui.close_menu();
                     }
                     if ui
                         .add_enabled(
-                            active + 1 < self.doc.layers().len(),
+                            crate::app::can_move_path_down(self.doc.layers(), &path),
                             egui::Button::new("Ebene nach unten"),
                         )
                         .clicked()
                     {
-                        self.move_layer(active, -1);
+                        self.move_active_layer(-1);
                         ui.close_menu();
+                    }
+                    ui.separator();
+                    let can_move_in =
+                        crate::app::can_move_into_group_path(self.doc.layers(), &path);
+                    let groups: Vec<(usize, String)> = self
+                        .doc
+                        .layers()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, layer)| layer.is_group())
+                        .map(|(index, layer)| (index, layer.name.clone()))
+                        .collect();
+                    if groups.is_empty() {
+                        ui.add_enabled(false, egui::Button::new("In Gruppe verschieben…"));
+                    } else {
+                        ui.add_enabled_ui(can_move_in, |ui| {
+                            ui.menu_button("In Gruppe verschieben…", |ui| {
+                                for (index, name) in groups {
+                                    ui.push_id(index, |ui| {
+                                        if ui.button(name).clicked() {
+                                            self.move_active_layer_into_group(index);
+                                            ui.close_menu();
+                                        }
+                                    });
+                                }
+                            });
+                        });
                     }
                     ui.separator();
                     if ui.button("Ebenen zusammenführen").clicked() {
@@ -204,7 +263,8 @@ impl super::app::EditorApp {
                 });
 
                 ui.menu_button("Effekte", |ui| {
-                    let has_active = !self.doc.layers().is_empty();
+                    // Effekte wirken nur auf Bitmap-Ebenen, nicht auf Gruppen.
+                    let has_active = !self.active_is_group();
                     if ui
                         .add_enabled(has_active, egui::Button::new("Invertieren"))
                         .clicked()
@@ -411,37 +471,100 @@ impl super::app::EditorApp {
 
     fn layers_section(&mut self, ui: &mut egui::Ui) {
         ui.heading("Ebenen");
+        let path = self.active_path();
+        let total_layers = self.doc.total_layer_count();
+
         ui.horizontal(|ui| {
-            if ui.small_button("+ Ebene").clicked() {
-                self.add_layer();
-            }
-            let active = self.doc.active_index();
-            let count = self.doc.layers().len();
             if ui
-                .add_enabled(count > 1, egui::Button::new("Löschen").small())
+                .small_button("+ Ebene")
+                .on_hover_text("Neue Top-Level-Ebene")
                 .clicked()
             {
-                self.delete_layer(active);
-            }
-            if ui.small_button("Duplizieren").clicked() {
-                self.duplicate_layer(active);
+                self.add_layer();
             }
             if ui
-                .add_enabled(active > 0, egui::Button::new("▲").small())
+                .small_button("+ Gruppe")
+                .on_hover_text("Neue, leere Gruppe")
+                .clicked()
+            {
+                self.add_group();
+            }
+            if ui
+                .add_enabled(
+                    crate::app::can_add_child_to_path(self.doc.layers(), &path),
+                    egui::Button::new("+ Kind").small(),
+                )
+                .on_hover_text("Neuer Layer in der aktiven Gruppe")
+                .clicked()
+            {
+                self.add_layer_to_group();
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    crate::app::can_group_path(self.doc.layers(), &path),
+                    egui::Button::new("Gruppieren").small(),
+                )
+                .on_hover_text("Ausgewählte Bitmap-Ebene in eine neue Gruppe wrappen")
+                .clicked()
+            {
+                self.group_active_layer();
+            }
+            if ui
+                .add_enabled(
+                    crate::app::can_ungroup_path(self.doc.layers(), &path),
+                    egui::Button::new("Auflösen").small(),
+                )
+                .on_hover_text("Gruppe auflösen (Kinder auf Top-Level)")
+                .clicked()
+            {
+                self.ungroup_active_group();
+            }
+            if ui
+                .add_enabled(
+                    crate::app::can_duplicate_path(&path),
+                    egui::Button::new("Duplizieren").small(),
+                )
+                .on_hover_text("Ebene duplizieren (nicht für Gruppen-Kinder)")
+                .clicked()
+            {
+                self.duplicate_active_layer();
+            }
+            if ui
+                .add_enabled(
+                    crate::app::can_delete_path(self.doc.layers(), &path),
+                    egui::Button::new("Löschen").small(),
+                )
+                .on_hover_text("Ebene/Kind löschen")
+                .clicked()
+            {
+                self.delete_active_layer();
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    crate::app::can_move_path_up(self.doc.layers(), &path),
+                    egui::Button::new("▲").small(),
+                )
                 .on_hover_text("Nach oben")
                 .clicked()
             {
-                self.move_layer(active, 1);
+                self.move_active_layer(1);
             }
             if ui
-                .add_enabled(active + 1 < count, egui::Button::new("▼").small())
+                .add_enabled(
+                    crate::app::can_move_path_down(self.doc.layers(), &path),
+                    egui::Button::new("▼").small(),
+                )
                 .on_hover_text("Nach unten")
                 .clicked()
             {
-                self.move_layer(active, -1);
+                self.move_active_layer(-1);
             }
             if ui
-                .add_enabled(count > 1, egui::Button::new("Flatten").small())
+                .add_enabled(total_layers > 1, egui::Button::new("Flatten").small())
                 .clicked()
             {
                 self.flatten_document();
@@ -450,35 +573,47 @@ impl super::app::EditorApp {
 
         egui::ScrollArea::vertical()
             .id_salt("vpaint_layer_list")
-            .max_height(230.0)
+            .max_height(260.0)
             .show(ui, |ui| {
-                let count = self.doc.layers().len();
-                let active = self.doc.active_index();
-                // Oberste Ebene zuerst anzeigen (Index läuft von unten nach oben).
-                for index in (0..count).rev() {
-                    let (name, visible, opacity, blend) = {
-                        let layer = &self.doc.layers()[index];
-                        (
-                            layer.name.clone(),
-                            layer.visible,
-                            layer.opacity,
-                            layer.blend_mode,
-                        )
-                    };
+                for row in crate::app::layer_tree_rows(&self.doc, &self.collapsed_groups) {
                     ui.horizontal(|ui| {
-                        let mut visible = visible;
+                        if row.depth > 0 {
+                            ui.add_space(20.0);
+                        } else if row.is_group {
+                            let arrow = if row.group_collapsed { "▸" } else { "▾" };
+                            if ui
+                                .small_button(arrow)
+                                .on_hover_text("Gruppe ein-/ausklappen")
+                                .clicked()
+                            {
+                                self.toggle_group_collapsed(row.path[0]);
+                            }
+                        } else {
+                            ui.add_space(20.0);
+                        }
+                        let mut visible = row.visible;
                         if ui
                             .checkbox(&mut visible, "")
                             .on_hover_text("Sichtbar")
                             .changed()
                         {
                             self.record_before();
-                            self.set_layer_visible(index, visible);
+                            self.set_layer_visible_at(&row.path, visible);
                         }
-                        let label =
-                            format!("{name}  ·  {:.0} %  ·  {}", opacity * 100.0, blend.label());
-                        if ui.selectable_label(index == active, label).clicked() {
-                            self.set_active_layer(index);
+                        let label = if row.is_group {
+                            format!("{}  [Gruppe · {} Kinder]", row.name, row.child_count)
+                        } else {
+                            row.name.clone()
+                        };
+                        let response = ui.selectable_label(row.selected, label).on_hover_text(
+                            if row.is_group {
+                                "Gruppe auswählen (Bitmap-Aktionen gesperrt)"
+                            } else {
+                                "Ebene auswählen"
+                            },
+                        );
+                        if response.clicked() {
+                            self.set_active_path(&row.path);
                         }
                     });
                 }
@@ -487,7 +622,19 @@ impl super::app::EditorApp {
 
     fn layer_properties_section(&mut self, ui: &mut egui::Ui) {
         ui.heading("Ebeneneigenschaften");
-        let index = self.doc.active_index();
+        let (name, is_group) = {
+            let layer = self.doc.active_layer();
+            (layer.name.clone(), layer.is_group())
+        };
+        if is_group {
+            ui.colored_label(
+                egui::Color32::from_rgb(255, 180, 60),
+                format!("{name} (Gruppe)"),
+            );
+            ui.label("Bitmap-Werkzeuge und Effekte sind für Gruppen gesperrt.");
+        } else {
+            ui.label(name);
+        }
 
         let mut opacity = self.doc.active_layer().opacity;
         let response = ui.add(
@@ -500,7 +647,7 @@ impl super::app::EditorApp {
                 self.record_before();
                 self.opacity_edit = true;
             }
-            self.set_layer_opacity(index, opacity);
+            self.set_active_layer_opacity(opacity);
         }
         if !response.dragged() {
             self.opacity_edit = false;
@@ -517,7 +664,7 @@ impl super::app::EditorApp {
             });
         if blend != before {
             self.record_before();
-            self.set_layer_blend(index, blend);
+            self.set_active_layer_blend(blend);
         }
     }
 
@@ -674,7 +821,11 @@ impl super::app::EditorApp {
                 ui.separator();
                 ui.label(self.tool.label());
                 ui.separator();
-                ui.label(format!("{} Ebenen", self.doc.layers().len()));
+                ui.label(format!(
+                    "{} Ebenen ({} Top-Level)",
+                    self.doc.total_layer_count(),
+                    self.doc.layers().len()
+                ));
                 ui.separator();
                 ui.label(format!(
                     "Undo {} · Redo {}",

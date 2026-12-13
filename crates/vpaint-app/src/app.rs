@@ -1,10 +1,12 @@
 //! Anwendungszustand des Editors und eframe-Integration.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use eframe::egui;
 use vpaint_core::{
-    CanvasAnchor, Document, History, Point, Rgba8, SelectionCombineMode, ShapeStyle, Surface, Tool,
+    CanvasAnchor, Document, History, Layer, Point, Rgba8, SelectionCombineMode, ShapeStyle,
+    Surface, Tool,
     brush::{BrushKind, BrushSettings},
     surface::ResampleFilter,
 };
@@ -78,7 +80,7 @@ pub(crate) enum DragState {
     },
     Move {
         start: Point,
-        layer: usize,
+        path: Vec<usize>,
         base: Surface,
         recorded: bool,
     },
@@ -191,21 +193,171 @@ impl ResizeDialogState {
     }
 }
 
-/// Prüft, ob Merge Down für `index` möglich ist.
+// ------------------------------------------------------------ Ebenen-Baum
+
+/// Eine Zeile des Ebenen-Panels (Top-Level oben zuerst, Kinder eingerückt).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LayerTreeRow {
+    pub(crate) path: Vec<usize>,
+    pub(crate) depth: u8,
+    pub(crate) name: String,
+    pub(crate) is_group: bool,
+    pub(crate) group_collapsed: bool,
+    pub(crate) visible: bool,
+    pub(crate) selected: bool,
+    pub(crate) child_count: usize,
+}
+
+/// Baut die flache Zeilenliste des Baums für das UI (headless testbar).
 ///
-/// `None` = möglich. `Some(grund)` = nicht möglich, weil
+/// `collapsed_groups` enthält die Top-Level-Indizes eingeklappter Gruppen.
+pub(crate) fn layer_tree_rows(
+    doc: &Document,
+    collapsed_groups: &BTreeSet<usize>,
+) -> Vec<LayerTreeRow> {
+    let active = doc.active_path();
+    let mut rows = Vec::new();
+    for top in (0..doc.layers().len()).rev() {
+        let layer = &doc.layers()[top];
+        let collapsed = collapsed_groups.contains(&top);
+        rows.push(LayerTreeRow {
+            path: vec![top],
+            depth: 0,
+            name: layer.name.clone(),
+            is_group: layer.is_group(),
+            group_collapsed: collapsed,
+            visible: layer.visible,
+            selected: active.len() == 1 && active[0] == top,
+            child_count: layer.children().len(),
+        });
+        if layer.is_group() && !collapsed {
+            for child in (0..layer.children().len()).rev() {
+                let child_layer = &layer.children()[child];
+                rows.push(LayerTreeRow {
+                    path: vec![top, child],
+                    depth: 1,
+                    name: child_layer.name.clone(),
+                    is_group: false,
+                    group_collapsed: false,
+                    visible: child_layer.visible,
+                    selected: active.len() == 2 && active[0] == top && active[1] == child,
+                    child_count: 0,
+                });
+            }
+        }
+    }
+    rows
+}
+
+/// Löst einen Pfad (`[top]` oder `[top, child]`) unveränderlich auf.
+#[cfg(test)]
+pub(crate) fn layer_at_path<'a>(doc: &'a Document, path: &[usize]) -> Option<&'a Layer> {
+    match path {
+        [top] => doc.layers().get(*top),
+        [top, child] => doc.layers().get(*top)?.children().get(*child),
+        _ => None,
+    }
+}
+
+/// Löst einen Pfad (`[top]` oder `[top, child]`) veränderlich auf.
+pub(crate) fn layer_at_path_mut<'a>(
+    doc: &'a mut Document,
+    path: &[usize],
+) -> Option<&'a mut Layer> {
+    match path {
+        [top] => doc.layers_mut().get_mut(*top),
+        [top, child] => doc
+            .layers_mut()
+            .get_mut(*top)?
+            .children_mut()
+            .get_mut(*child),
+        _ => None,
+    }
+}
+
+/// `true`, wenn die aktive Top-Level-Ebene ein Bitmap-Layer ist (keine Gruppe).
+pub(crate) fn can_group_path(layers: &[Layer], path: &[usize]) -> bool {
+    matches!(path, [top] if layers.get(*top).is_some_and(|layer| !layer.is_group()))
+}
+
+/// `true`, wenn die aktive Top-Level-Ebene eine Gruppe ist, die sich auflösen lässt.
+pub(crate) fn can_ungroup_path(layers: &[Layer], path: &[usize]) -> bool {
+    match path {
+        [top] => layers.get(*top).is_some_and(|layer| {
+            layer.is_group() && !(layers.len() == 1 && layer.children().is_empty())
+        }),
+        _ => false,
+    }
+}
+
+/// `true`, wenn die aktive Auswahl eine (Top-Level-)Gruppe ist, die ein Kind aufnehmen kann.
+pub(crate) fn can_add_child_to_path(layers: &[Layer], path: &[usize]) -> bool {
+    matches!(path, [top] if layers.get(*top).is_some_and(Layer::is_group))
+}
+
+/// `true`, wenn die aktive Top-Level-Bitmap in eine vorhandene Gruppe verschoben werden kann.
+pub(crate) fn can_move_into_group_path(layers: &[Layer], path: &[usize]) -> bool {
+    matches!(path, [top]
+        if layers.get(*top).is_some_and(|layer| !layer.is_group())
+            && layers.iter().any(Layer::is_group))
+}
+
+/// `true`, wenn die Auswahl gelöscht werden darf (nicht die letzte Top-Level-Ebene).
+pub(crate) fn can_delete_path(layers: &[Layer], path: &[usize]) -> bool {
+    match path {
+        [top] => layers.len() > 1 && *top < layers.len(),
+        [top, child] => layers
+            .get(*top)
+            .is_some_and(|group| group.is_group() && *child < group.children().len()),
+        _ => false,
+    }
+}
+
+/// Duplizieren wird nur für Top-Level-Einträge unterstützt (Kinder nicht).
+pub(crate) fn can_duplicate_path(path: &[usize]) -> bool {
+    path.len() == 1
+}
+
+/// `true`, wenn der aktive Knoten innerhalb seiner Ebene nach oben verschoben
+/// werden kann (`delta = +1`, höherer Index = weiter oben).
+pub(crate) fn can_move_path_up(layers: &[Layer], path: &[usize]) -> bool {
+    match path {
+        [top] => *top + 1 < layers.len(),
+        [top, child] => layers
+            .get(*top)
+            .is_some_and(|group| group.is_group() && *child + 1 < group.children().len()),
+        _ => false,
+    }
+}
+
+/// `true`, wenn der aktive Knoten innerhalb seiner Ebene nach unten verschoben
+/// werden kann (`delta = -1`).
+pub(crate) fn can_move_path_down(layers: &[Layer], path: &[usize]) -> bool {
+    match path {
+        [top] => *top > 0 && *top < layers.len(),
+        [top, _child] => *top < layers.len() && path[1] > 0,
+        _ => false,
+    }
+}
+
+/// Prüft, ob Merge Down für den aktiven Pfad möglich ist.
 ///
-/// * die aktive Ebene die unterste ist (bzw. der Index ungültig ist), oder
-/// * obere und untere Ebene eine unterschiedliche Sichtbarkeit haben — dann
-///   liefert `Document::merge_down` `false`, weil eine gemergte Ebene nur ein
-///   `visible`-Flag hat (WYSIWYG).
-///
-/// `visibility[i]` ist das `visible`-Flag von Ebene `i` (Index 0 = unterste).
-pub(crate) fn merge_down_block_reason(index: usize, visibility: &[bool]) -> Option<&'static str> {
-    if index == 0 || index >= visibility.len() {
+/// `None` = möglich. `Some(grund)` = nicht möglich, weil die Auswahl ein
+/// Gruppenkind ist, die aktive Ebene die unterste ist, oder obere/untere
+/// Sichtbarkeit unterschiedlich ist (dann liefert `Document::merge_down`
+/// `false`, WYSIWYG).
+pub(crate) fn can_merge_down_path(layers: &[Layer], path: &[usize]) -> Option<&'static str> {
+    if path.len() > 1 {
+        return Some("die aktive Auswahl ist ein Kind in einer Gruppe");
+    }
+    let index = path.first().copied().unwrap_or(0);
+    if index >= layers.len() {
+        return Some("Ungültige Ebenen-Auswahl");
+    }
+    if index == 0 {
         return Some("die aktive Ebene ist die unterste");
     }
-    if visibility[index] != visibility[index - 1] {
+    if layers[index].visible != layers[index - 1].visible {
         return Some("obere und untere Ebene haben unterschiedliche Sichtbarkeit");
     }
     None
@@ -346,6 +498,9 @@ pub(crate) struct EditorApp {
     pub(crate) text_params: TextParams,
     pub(crate) text_position: Point,
 
+    /// Eingeklappte Gruppen im Ebenen-Panel (Top-Level-Indizes).
+    pub(crate) collapsed_groups: BTreeSet<usize>,
+
     pub(crate) zoom: f32,
     /// Bildschirmoffset der Dokument-Origin relativ zu `canvas_rect.min`.
     pub(crate) offset: egui::Vec2,
@@ -464,6 +619,7 @@ impl EditorApp {
             show_text_dialog: false,
             text_params: TextParams::default(),
             text_position: Point::ZERO,
+            collapsed_groups: BTreeSet::new(),
             zoom: 1.0,
             offset: egui::Vec2::ZERO,
             canvas_rect: egui::Rect::from_min_size(
@@ -902,23 +1058,132 @@ mod tests {
 
     #[test]
     fn merge_down_requires_same_visibility_and_non_bottom_layer() {
-        // Unterste Ebene bzw. ungültiger Index: nie möglich.
-        assert!(merge_down_block_reason(0, &[true, true]).is_some());
-        assert!(merge_down_block_reason(3, &[true, true]).is_some());
+        let doc = sample_group_document();
+        let layers = doc.layers();
+        // Kind einer Gruppe: nicht über Merge Down auflösbar.
+        assert!(can_merge_down_path(layers, &[2, 0]).is_some());
+        // Unterste Top-Level-Ebene: nie möglich.
+        assert!(can_merge_down_path(layers, &[0]).is_some());
+        // Gültige obere Ebene: möglich.
+        assert!(can_merge_down_path(layers, &[1]).is_none());
+        assert!(can_merge_down_path(layers, &[2]).is_none());
 
-        // Gleiche Sichtbarkeit: möglich.
-        assert!(merge_down_block_reason(1, &[true, true]).is_none());
-        assert!(merge_down_block_reason(2, &[true, true, true]).is_none());
-        assert!(merge_down_block_reason(1, &[false, false]).is_none());
+        // Gemischte Sichtbarkeit blockiert (WYSIWYG).
+        let mut doc = sample_group_document();
+        doc.layers_mut()[2].visible = false;
+        assert!(can_merge_down_path(doc.layers(), &[2]).is_some());
 
-        // Gemischte Sichtbarkeit: blockiert (WYSIWYG).
-        assert!(merge_down_block_reason(1, &[true, false]).is_some());
-        assert!(merge_down_block_reason(1, &[false, true]).is_some());
+        // Nur obere/untere Nachbarn zählen, nicht die Nachbarn darunter.
+        let mut doc = Document::new(4, 4);
+        doc.add_layer("Oben");
+        doc.layers_mut()[1].visible = false;
+        assert!(can_merge_down_path(doc.layers(), &[1]).is_some());
+    }
 
-        // Die Prüfung bezieht sich nur auf obere/untere Nachbarn.
-        assert!(merge_down_block_reason(2, &[true, false, false]).is_none());
-        assert!(merge_down_block_reason(2, &[false, false, true]).is_some());
-        assert!(merge_down_block_reason(2, &[true, true, false]).is_some());
+    /// Testdokument: Background + Top + Gruppe (Kind A, Kind B), Kind A aktiv.
+    fn sample_group_document() -> Document {
+        let mut doc = Document::new(4, 4);
+        doc.add_layer("Top");
+        let group = doc.add_group("Gruppe");
+        doc.add_layer_to_group(group, "Kind A");
+        doc.add_layer_to_group(group, "Kind B");
+        assert!(doc.set_active_path(&[group, 0]));
+        doc
+    }
+
+    #[test]
+    fn layer_tree_rows_orders_indents_and_marks_selection() {
+        let doc = sample_group_document();
+        let rows = layer_tree_rows(&doc, &BTreeSet::new());
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0].path, vec![2]);
+        assert!(rows[0].is_group);
+        assert_eq!(rows[0].depth, 0);
+        assert_eq!(rows[0].child_count, 2);
+        assert_eq!(rows[0].name, "Gruppe");
+        assert_eq!(rows[1].path, vec![2, 1]);
+        assert_eq!(rows[1].depth, 1);
+        assert_eq!(rows[1].name, "Kind B");
+        assert_eq!(rows[2].path, vec![2, 0]);
+        assert!(rows[2].selected);
+        assert_eq!(rows[3].path, vec![1]);
+        assert_eq!(rows[4].path, vec![0]);
+        assert!(!rows[0].selected);
+
+        // Eingeklappte Gruppe blendet die Kinder aus.
+        let mut collapsed = BTreeSet::new();
+        collapsed.insert(2);
+        let rows = layer_tree_rows(&doc, &collapsed);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].path, vec![2]);
+        assert!(rows[0].group_collapsed);
+        assert!(rows.iter().all(|row| row.path.len() == 1));
+    }
+
+    #[test]
+    fn layer_path_resolution_reads_and_writes_children() {
+        let mut doc = sample_group_document();
+        assert_eq!(
+            layer_at_path(&doc, &[2, 1]).map(|layer| layer.name.as_str()),
+            Some("Kind B")
+        );
+        assert_eq!(
+            layer_at_path(&doc, &[2]).map(|layer| layer.name.as_str()),
+            Some("Gruppe")
+        );
+        assert!(layer_at_path(&doc, &[2, 9]).is_none());
+        assert!(layer_at_path(&doc, &[9]).is_none());
+
+        if let Some(child) = layer_at_path_mut(&mut doc, &[2, 0]) {
+            child.visible = false;
+        }
+        assert!(!doc.layers()[2].children()[0].visible);
+        assert!(doc.layers()[2].visible);
+        assert!(doc.set_active_path(&[2, 1]));
+        assert_eq!(doc.active_layer().name, "Kind B");
+    }
+
+    #[test]
+    fn group_actions_are_enabled_for_sensible_paths_only() {
+        let doc = sample_group_document();
+        let layers = doc.layers();
+
+        // Wrap/unwrap nur auf Top-Level-Bitmaps bzw. -Gruppen.
+        assert!(can_group_path(layers, &[1]));
+        assert!(!can_group_path(layers, &[2]));
+        assert!(!can_group_path(layers, &[2, 0]));
+        assert!(can_ungroup_path(layers, &[2]));
+        assert!(!can_ungroup_path(layers, &[1]));
+        assert!(!can_ungroup_path(layers, &[2, 0]));
+
+        // Kind hinzufügen / in Gruppe verschieben.
+        assert!(can_add_child_to_path(layers, &[2]));
+        assert!(!can_add_child_to_path(layers, &[1]));
+        assert!(can_move_into_group_path(layers, &[1]));
+        assert!(!can_move_into_group_path(layers, &[2]));
+        assert!(!can_move_into_group_path(layers, &[2, 0]));
+
+        // Löschen/Duplizieren.
+        assert!(can_delete_path(layers, &[0]));
+        assert!(can_delete_path(layers, &[2, 0]));
+        assert!(!can_delete_path(layers, &[2, 9]));
+        assert!(can_duplicate_path(&[1]));
+        assert!(!can_duplicate_path(&[2, 0]));
+
+        // Reorder-Grenzen (Index 0 = unten).
+        assert!(can_move_path_up(layers, &[0]));
+        assert!(!can_move_path_up(layers, &[2]));
+        assert!(!can_move_path_down(layers, &[0]));
+        assert!(can_move_path_down(layers, &[2]));
+        // Kinder: Kind 0 ist unten, Kind 1 oben.
+        assert!(can_move_path_up(layers, &[2, 0]));
+        assert!(!can_move_path_up(layers, &[2, 1]));
+        assert!(!can_move_path_down(layers, &[2, 0]));
+        assert!(can_move_path_down(layers, &[2, 1]));
+
+        // Ein einzelnes Dokument-Layer darf nicht gelöscht werden.
+        let single = Document::new(4, 4);
+        assert!(!can_delete_path(single.layers(), &[0]));
     }
 
     #[test]

@@ -5,15 +5,15 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-12` (Grundgerüst), `task-18` (Effekte), `task-23` (Blur/Selection-Combine),
 `task-27` (Layer-/Canvas-Operationen), `task-32` (Levels/Posterize/Feather/Magic Wand),
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold),
-`task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text) und den
-Integrationslauf (`task-14`).
+`task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56` (Layer-Gruppen)
+und den Integrationslauf (`task-14`).
 
 ## Testebenen
 
 | Ebene | Ort | Inhalt |
 |---|---|---|
 | Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
-| Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer/Blend/Undo, Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
+| Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
 | Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
 
@@ -84,8 +84,10 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/pixelate_edge_threshold.rs` | Pixelate: Block-Durchschnitt gegen unabhängige Referenz (Größen 5x3…7x5, Block 0/1/2/3/4/8/64), Identität 0/1, Edge-Blöcke mit tatsächlicher Pixelanzahl, Block-Ausrichtung am Ursprung, Alpha byte-exakt, Riesenblock. EdgeDetect: Sobel-Referenz (Luma-Plane, Edge-Repeat) für Größen inkl. 1x1/1x9 und Stärken 0…4/NaN/Inf, uniforme Bilder schwarz, Vertikalkanten-Symmetrie, Stärke-Skalierung. Threshold: Luma-`>=`-Regel inkl. Gleichheits-/1-ULP-Grenze, Level-Clamp/NaN, binäres RGB, Alpha; Maskierung, UI-Identitäts-Skip, Undo | 18 |
 | `tests/noise_sharpen_emboss.rs` | Noise: unabhängige wrapping-u32-Hash-Referenz (inkl. u32::MAX-Koordinaten), `noise_unit` in [0,1), Determinismus über Aufrufe + absolute Koordinaten, Monochrom (R=G=B) vs. farbig (Seeds 0/1/2), Amount-Bereich/Clamps (0/NaN = Identität, Delta-Grenzen), Alpha; Sharpen: 3×3-Kernel-Referenz inkl. Edge-Repeat (Größen 5x3…7x5/1x1/1x9, Amounts 0/0.25/0.5/1/2/NaN/Inf/-1/3), Flachbild-Fixpunkt, Amount-Blending, Alpha; Emboss: Kernel/Luma-Referenz, Flachbild → Uniform-Grau, Amount 1 → neutrales Grau, Alpha; Maskierung, UI-NoOp (amount 0), Undo | 19 |
 | `tests/shapes_tools.rs` | Shapes: `ShapeStyle`/`ShapeOptions`-Metadaten + Stroke-Clamps, Rect filled/outline (inkl. fraktionaler AA-Innenkante, Outline > Form = gefüllt) gegen unabhängige Overlap-Referenz, Ellipse gegen unabhängige 4×4-Supersampling-Referenz, Linie gegen unabhängige Distanz-zu-Segment-Referenz (Breiten 1/2/3.5, Dot, Diagonale), Clipping/Selection-Masken/Alpha-Blending, Extremkoordinaten/NaN/Inf ohne Panic, Dokument/Undo; Tools: 13er-Enum inkl. Rectangle/Ellipse/Line/Text, `is_shape`/`is_text`, Shortcuts U/O/L/T, Serde-Namen, Dispatch-Mapping der Zeichenwerkzeuge | 22 |
+| `tests/layer_groups.rs` | Gruppen: Konstruktion/Flattening verschachtelter Gruppen, rekursive LayerMeta+Serde, Komposition gegen unabhängige rekursive Referenz (alle BlendModes × Opacity × Visibility, versteckte Kinder, leere Gruppen), `render_layers()`-Synthetik (GPU-Contract), add/group/ungroup/move/add-child inkl. Guards, `active_path`-Validierung/Tiefe 2, Snapshot/Undo mit tiefen Kopien, rekursive Canvas-Transformationen (Rotate/Flip/Crop/Resize auf Kinder), Flatten/Merge-Down–Reduktion, Duplicate mit frischen IDs, UI-Enabled-Regeln headless, GPU akzeptiert Gruppen-Dokument | 21 |
+| `tests/project_groups_io.rs` | Projekt-v2-Roundtrip (Gruppen-Tree, Metadaten, Pixelverlustfreiheit, Composite), `kind`-JSON-Schema (Layer/Group, flache Kinder), v1-Kompatibilität für gruppenfreie Dokumente, leere/versteckte Gruppen, Ablehnung verschachtelter Gruppen mit Pfad, Child-Fehler (Base64/Nicht-PNG/Größenmismatch), Versionsfehler, atomares Speichern, Undo nach Group/Ungroup | 8 |
 
-Summe: **240 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **269 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -137,7 +139,8 @@ Tabelle mit OK/FAIL, Dauer und Logpfad. Exit-Code 0 nur, wenn alle Schritte grü
 sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (Effekte)
 `task-23` (Blur/Selection-Combine), `task-32` (Levels/Posterize/Feather/Magic Wand)
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold)
-`task-46` (Noise/Sharpen/Emboss) und `task-50` (Shapes/Text).
+`task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text) und `task-56`
+(Layer-Gruppen).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -149,11 +152,11 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **328 Tests grün, 0 rot** — `vpaint-app` 52 (davon 10 Text-Tests), `vpaint-core` 220, `vpaint-gpu` 21, `vpaint-io` 34 + 1 Doc-Test |
-| QA-Suite `tests/qa` | **240 grün, 0 rot** (davon 16 GPU-vs-CPU-Paritätstests auf Vulkan: 9 Effekte inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss, 7 Blur) |
+| `cargo test --workspace --no-fail-fast` | **362 Tests grün, 0 rot** — `vpaint-app` 55 (davon 10 Text-Tests), `vpaint-core` 234, `vpaint-gpu` 27 (6 Gruppen-Tests), `vpaint-io` 45 + 1 Doc-Test |
+| QA-Suite `tests/qa` | **269 grün, 0 rot** (davon 16 GPU-vs-CPU-Paritätstests auf Vulkan: 9 Effekte inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
-| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **21/21 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss- und Blur-Tests); Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
+| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **27/27 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
 
 Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
 `target/qa/test-workspace.log`, `target/qa/test-qa.log`,
@@ -360,6 +363,31 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     sind U/O/L/T. Die UI entscheidet über Filled/Outline und Stroke-Breite; QA
     prüft das headless über `ShapeOptions`/die Dispatch-Mapping-Tests.
 
+27. **Gruppen sind eine Ebene tief.** Gruppen enthalten Bitmap-Kinder (keine
+    verschachtelten Gruppen): `Layer::group` flacht verschachtelte Gruppen beim
+    Bauen eine Ebene herunter, und das Projektformat v2 **lehnt** verschachtelte
+    Gruppen mit `IoError::NestedGroup` ab. Die aktive Ebene wird über
+    `active_path` adressiert (`[top]` oder `[top, child]`, max. Tiefe 2);
+    ungültige Pfade werden abgelehnt.
+28. **Gruppenkomposition ist zweistufig.** Zuerst komponieren sich die Kinder
+    (in Reihenfolge, eigene Visibility/Opacity/Blend je Kind), dann wird die
+    Gruppensurface mit `group.visible/opacity/blend_mode` über die darunter
+    liegenden Ebenen geblendet. `render_layers()` liefert für GPU/UI je
+    Top-Level-Eintrag eine synthetische Bitmap (Gruppen-Kinder komponiert,
+    Gruppenmetadaten erhalten, keine Gruppen mehr). `merge_down` und `flatten`
+    reduzieren Gruppen auf Bitmaps; der BlendMode der unteren Ebene wird dabei
+    wie dokumentiert verworfen.
+29. **Projektformat v2 ist additiv.** `save_project` schreibt v2 nur, wenn
+    Gruppen vorhanden sind, sonst weiterhin v1 (gruppenfreie Dokumente bleiben
+    rückwärtskompatibel). Der Loader akzeptiert v1 flach und v2; Gruppen
+    belegen im Byte-Budget zusätzlich eine transparente Platzhalter-Surface.
+    Unbekannte Versionen (z. B. 3) werden abgelehnt.
+30. **Gruppen-Strukturedits sind nicht bitmap-spezifisch.** Löschen/Moven/
+    Duplizieren wirkt auf Top-Level-Einträge; `remove_layer` schützt weiterhin
+    die letzte Ebene, `ungroup` lehnt das Auflösen der letzten leeren Gruppe ab.
+    Die UI sperrt Group/Ungroup/Move über Enabled-Regeln, die QA headless gegen
+    die Core-Guards spiegelt.
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -459,6 +487,18 @@ Hinweis zur Testebene: Text-Layout/Rasterisierung lebt in der Bin-Crate
 sowie die Text-Tests über die Workspace-Suite; der manuelle UI-Smoke-Test deckt
 die eigentliche Bedienung ab.
 
+## Layer-Gruppen (task-56)
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Komposition: Gruppen komponieren erst ihre Kinder, dann gelten Gruppen-Visibility/Opacity/BlendMode; versteckte Kinder/leere Gruppen/Opacity 0 korrekt; unabhängige rekursive Referenz für alle 8 BlendModes × Opacity × Visibility | `tests/layer_groups.rs` | grün |
+| `render_layers()`: flache Liste mit synthetischen Bitmap-Ebenen (Gruppen-Kinder komponiert, Metadaten erhalten, keine Gruppen); Compositing der flachen Liste == Dokument-Composite (GPU-Contract) | `tests/layer_groups.rs` | grün |
+| Struktur: add_group/add_layer_to_group/group_layer/ungroup/move_layer_into_group inkl. Guards, `active_path`-Validierung (max. Tiefe 2), aktive Ebene/Kind-Adressierung, `LayerMeta`-Serde, Duplicate mit frischen IDs | `tests/layer_groups.rs` | grün |
+| Rekursive Canvas-Ops: Rotate/Flip/Crop/Resize transformieren alle Gruppen-Kinder; Flatten/Merge-Down reduzieren Gruppen auf Bitmaps; Snapshot/Restore inkl. `active_path`; Undo/Redo für Strukturedits | `tests/layer_groups.rs` | grün |
+| **GPU-Gruppenrender == CPU**: GPU-Display vs. `doc.composite()` ±2 LSB, 6 Tests (Kinder, Metadaten, leere/verschachtelte/zwischen Ebenen liegende Gruppen) | `vpaint-gpu`-Suite | **27/27 grün** auf RADV PHOENIX, Mesa 26.3.1 |
+| Projekt v2: Roundtrip von Gruppen-Tree/Metadaten/Pixeln (verlustfrei), `kind`-Schema, v1-Kompatibilität (gruppenfreie Dokumente bleiben v1), leere/versteckte Gruppen, verschachtelte Gruppen werden mit Pfad abgelehnt, Child-Fehler (Base64/Nicht-PNG/Größenmismatch), Version 3 abgelehnt | `tests/project_groups_io.rs` | grün |
+| UI-nahe Pfad-/Enabled-Logik (Group/Ungroup/Move nur bei sinnvollen Zielen, Tiefe 2) | `tests/layer_groups.rs` + `cargo test -p vpaint-app` (55 UI-Tests) | grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -477,6 +517,7 @@ QA nachverifiziert):
 | Pixelate/EdgeDetect/Threshold (task-38/39/40) | QA deckte keine Defekte auf: Pixelate == unabhängige Block-Referenz (max 1 LSB), Edge == unabhängige Sobel-Referenz (0 LSB), Threshold bit-exakt (0 LSB), Alpha überall byte-exakt | – | **grün ohne Befund**; 1 GPU-Paritäts-, 18 Neighborhood-CPU-Tests |
 | Noise/Sharpen/Emboss (task-43/44/45) | QA deckte keine Defekte auf: Noise-Hash bit-exakt (0 LSB) und deterministisch, Sharpen/Emboss == unabhängige 3×3-Kernel-Referenzen (Sharpen max 1 LSB, Emboss 0 LSB), Alpha exakt | – | **grün ohne Befund**; 1 GPU-Paritäts-, 19 CPU-Tests |
 | Shapes/Text (task-48/49) | QA deckte keine Defekte auf: Rect/Ellipse/Line == unabhängige Coverage-Referenzen, Selection/Alpha/Clipping korrekt, Tool-Enum/Shortcuts/Serde konsistent, Text-Tests (fontdue, Wrap, Alpha, Selection) grün | – | **grün ohne Befund**; 22 neue Shape-/Tool-Tests + 10 App-Text-Tests |
+| Layer-Gruppen (task-52/53/54/55) | QA deckte keine Defekte auf: Gruppenkomposition == unabhängige rekursive Referenz, `render_layers()` flach/korrekt, Strukturops/Guards/Undo grün, Projekt-v2-Roundtrip inkl. v1-Kompatibilität und Nested-Rejection, GPU-Gruppenrender ±2 LSB | – | **grün ohne Befund**; 21 Gruppen- + 8 Projekt-v2-Tests; v2-Schema-Bump erforderte nur die erwartete Anpassung der alten Schema-Tests (flache Dokumente = v1, Version 3 unsupported) |
 
 ## Test-Metriken und Logs
 

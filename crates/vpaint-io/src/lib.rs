@@ -5,7 +5,10 @@
 //!
 //! - [`load_image`] / [`save_image`]: PNG, JPEG, WebP and BMP (flat images).
 //! - [`load_project`] / [`save_project`]: the native JSON project format with one
-//!   Base64 PNG per layer (schema version 1, see [`PROJECT_FILE_VERSION`]).
+//!   Base64 PNG per bitmap layer. [`PROJECT_FILE_VERSION_V1`] is the flat schema;
+//!   [`PROJECT_FILE_VERSION`] (2) adds one level of layer groups. Loading accepts
+//!   both, saving uses v2 only when the document contains groups and otherwise
+//!   stays v1-compatible.
 //!
 //! # Safety limits
 //!
@@ -35,4 +38,4 @@ mod testutil;
 pub use error::IoError;
 pub use image_io::{load_image, save_image};
 pub use limits::{MAX_DECODED_BYTES, MAX_IMAGE_DIMENSION, MAX_PROJECT_FILE_BYTES};
-pub use project::{PROJECT_FILE_VERSION, load_project, save_project};
+pub use project::{PROJECT_FILE_VERSION, PROJECT_FILE_VERSION_V1, load_project, save_project};

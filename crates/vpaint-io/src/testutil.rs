@@ -109,6 +109,70 @@ pub(crate) fn layered_document() -> Document {
         .expect("layers match document size")
 }
 
+/// A 3x2 document with one group ("Effekte") between two bitmap layers.
+///
+/// The group and each child carry distinct metadata so round-trip tests can
+/// verify that nothing is shuffled or lost.
+pub(crate) fn grouped_document() -> Document {
+    let base = Layer::new(1, "Base", surface_from_colors(3, 2, &SAMPLE_COLORS[0..6]));
+    let glow = Layer::new(10, "Glow", surface_from_colors(3, 2, &SAMPLE_COLORS[6..12]));
+    let mut shadow = Layer::new(
+        11,
+        "Schatten",
+        surface_from_colors(
+            3,
+            2,
+            &[
+                [9, 9, 9, 255],
+                [0, 0, 0, 0],
+                [50, 60, 70, 128],
+                [1, 2, 3, 4],
+                [5, 6, 7, 8],
+                [200, 210, 220, 230],
+            ],
+        ),
+    );
+    shadow.visible = false;
+    shadow.opacity = 0.4;
+    shadow.blend_mode = BlendMode::Multiply;
+
+    let mut effect = Layer::group(5, "Effekte", 3, 2, vec![glow, shadow]);
+    effect.opacity = 0.8;
+    effect.blend_mode = BlendMode::Screen;
+
+    let mut overlay = Layer::new(
+        20,
+        "Overlay",
+        surface_from_colors(
+            3,
+            2,
+            &[
+                [255, 255, 255, 80],
+                [0, 0, 0, 0],
+                [128, 128, 128, 128],
+                [1, 1, 1, 1],
+                [2, 2, 2, 2],
+                [3, 3, 3, 3],
+            ],
+        ),
+    );
+    overlay.opacity = 0.9;
+    overlay.blend_mode = BlendMode::Add;
+
+    Document::from_layers(3, 2, "Gruppiert", vec![base, effect, overlay])
+        .expect("layers match document size")
+}
+
+/// A 3x2 document with a bitmap and an empty (child-less) group.
+pub(crate) fn empty_group_document() -> Document {
+    let base = Layer::new(1, "Base", surface_from_colors(3, 2, &SAMPLE_COLORS[0..6]));
+    let mut group = Layer::group(2, "Leer", 3, 2, Vec::new());
+    group.opacity = 0.25;
+    group.blend_mode = BlendMode::Screen;
+
+    Document::from_layers(3, 2, "Leer", vec![base, group]).expect("layers match document size")
+}
+
 /// Encode a surface as PNG using the crate's own encoder.
 pub(crate) fn png_bytes(surface: &Surface) -> Vec<u8> {
     crate::image_io::encode_png(surface).expect("encode png")

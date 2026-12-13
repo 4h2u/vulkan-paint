@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use common::TempDir;
 use vpaint_core::{BlendMode, Document, Layer, Point, Rgba8, Surface};
 use vpaint_io::{
-    IoError, MAX_DECODED_BYTES, MAX_IMAGE_DIMENSION, PROJECT_FILE_VERSION, load_image,
-    load_project, save_image, save_project,
+    IoError, MAX_DECODED_BYTES, MAX_IMAGE_DIMENSION, PROJECT_FILE_VERSION, PROJECT_FILE_VERSION_V1,
+    load_image, load_project, save_image, save_project,
 };
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
@@ -263,7 +263,11 @@ fn project_file_matches_the_documented_v1_schema() {
     );
     let value: serde_json::Value = serde_json::from_slice(&raw).expect("valid JSON");
 
-    assert_eq!(value["version"], serde_json::json!(PROJECT_FILE_VERSION));
+    assert_eq!(
+        value["version"],
+        serde_json::json!(PROJECT_FILE_VERSION_V1),
+        "group-free documents stay schema v1"
+    );
     assert_eq!(value["width"], serde_json::json!(5));
     assert_eq!(value["height"], serde_json::json!(4));
     assert_eq!(value["name"], serde_json::json!("QA-Projekt"));
@@ -427,15 +431,15 @@ fn unsupported_project_version_is_reported() {
     let dir = TempDir::new("bad-version");
     let path = write_json(
         &dir,
-        "v2.vpaint",
+        "v3.vpaint",
         &serde_json::json!({
-            "version": 2, "width": 1, "height": 1, "name": "x", "layers": []
+            "version": 3, "width": 1, "height": 1, "name": "x", "layers": []
         }),
     );
     let error = load_project(&path).expect_err("unsupported version must fail");
     match downcast_io_error(error) {
         IoError::UnsupportedProjectVersion { found, supported } => {
-            assert_eq!(found, 2);
+            assert_eq!(found, 3);
             assert_eq!(supported, PROJECT_FILE_VERSION);
         }
         other => panic!("expected UnsupportedProjectVersion, got {other:?}"),
@@ -472,7 +476,9 @@ fn invalid_base64_layer_payload_is_rejected() {
     );
     let error = load_project(&path).expect_err("invalid base64 must fail");
     match downcast_io_error(error) {
-        IoError::InvalidBase64 { index, .. } => assert_eq!(index, 0),
+        IoError::InvalidBase64 { path, .. } => {
+            assert!(path.contains("layers[0]"), "error path: {path}");
+        }
         other => panic!("expected InvalidBase64, got {other:?}"),
     }
 }

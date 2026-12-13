@@ -1,31 +1,47 @@
-//! The native `.vpaint` project format (JSON schema version 1).
+//! The native `.vpaint` project format.
 //!
-//! A project is a single UTF-8 JSON file:
+//! A project is a single UTF-8 JSON file. Version 1 is a flat layer list, version
+//! 2 adds one level of layer groups:
 //!
 //! ```json
 //! {
-//!   "version": 1,
+//!   "version": 2,
 //!   "width": 4,
 //!   "height": 3,
-//!   "name": "Untitled",
+//!   "name": "Gruppiert",
 //!   "layers": [
 //!     {
-//!       "id": 1,
-//!       "name": "Background",
-//!       "visible": true,
-//!       "opacity": 1.0,
-//!       "blend_mode": "normal",
-//!       "png_base64": "iVBORw0KGgo..."
+//!       "kind": "layer",
+//!       "id": 1, "name": "Background", "visible": true, "opacity": 1.0,
+//!       "blend_mode": "normal", "png_base64": "iVBORw0KGgo..."
+//!     },
+//!     {
+//!       "kind": "group",
+//!       "id": 5, "name": "Effekte", "visible": true, "opacity": 0.8,
+//!       "blend_mode": "screen",
+//!       "children": [
+//!         {"id": 6, "name": "Glow", "visible": true, "opacity": 1.0,
+//!          "blend_mode": "normal", "png_base64": "iVBORw0KGgo..."}
+//!       ]
 //!     }
 //!   ]
 //! }
 //! ```
 //!
-//! Layer order is bottom-to-top, matching [`vpaint_core::Document::layers`].
-//! Every layer is stored as a Base64 encoded lossless PNG so alpha, exact pixel
-//! values and all layer metadata (id, name, visibility, opacity, blend mode)
-//! survive a save/load round trip. Files are written atomically via a sibling
-//! temp file and `rename`.
+//! Top-level `layers` entries carry `kind` (`"layer"` or `"group"`); group
+//! `children` are plain bitmap entries (a `kind:"layer"` child is accepted too).
+//! Only one nesting level exists in v0.4, so nested groups are rejected.
+//!
+//! Every bitmap layer is stored as a Base64 encoded lossless PNG so alpha, exact
+//! pixel values and all layer metadata (id, name, visibility, opacity, blend
+//! mode) survive a save/load round trip. Group surfaces are computed placeholders
+//! and are not stored; only their metadata and children are.
+//!
+//! [`save_project`] writes version 2 as soon as the document contains a group and
+//! keeps writing the flat version 1 for group-free documents, so old readers keep
+//! working for the common case. [`load_project`] accepts both versions.
+//!
+//! Files are written atomically via a sibling temp file and `rename`.
 
 use std::fs;
 use std::io::Cursor;
@@ -40,24 +56,35 @@ use vpaint_core::{BlendMode, Document, Layer, Surface};
 use crate::atomic::write_atomic;
 use crate::error::IoError;
 use crate::image_io::{encode_png, surface_from_rgba};
-use crate::limits::{MAX_DECODED_BYTES, MAX_PROJECT_FILE_BYTES, validate_document};
+use crate::limits::{
+    MAX_DECODED_BYTES, MAX_PROJECT_FILE_BYTES, validate_dimensions, validate_document,
+};
 
-/// Schema version written and accepted by this build.
-pub const PROJECT_FILE_VERSION: u32 = 1;
+/// Latest schema version written and accepted by this build (layer groups).
+pub const PROJECT_FILE_VERSION: u32 = 2;
+
+/// Legacy flat schema version; still read and still written for group-free documents.
+pub const PROJECT_FILE_VERSION_V1: u32 = 1;
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
-#[derive(Debug, Serialize, Deserialize)]
-struct ProjectFile {
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+/// Version-agnostic header; `layers` is decoded once the version is known.
+#[derive(Debug, Deserialize)]
+struct ProjectHeader {
     version: u32,
     width: u32,
     height: u32,
     name: String,
-    layers: Vec<ProjectLayer>,
+    layers: serde_json::Value,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct ProjectLayer {
+/// A bitmap layer entry (v1 top-level entry or v2 layer/child entry).
+#[derive(Debug, Deserialize)]
+struct LayerIn {
     id: u64,
     name: String,
     visible: bool,
@@ -66,129 +93,164 @@ struct ProjectLayer {
     png_base64: String,
 }
 
-/// Load a `.vpaint` project.
+/// A v2 top-level entry.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum EntryIn {
+    Layer(LayerIn),
+    Group(GroupIn),
+}
+
+#[derive(Debug, Deserialize)]
+struct GroupIn {
+    id: u64,
+    name: String,
+    visible: bool,
+    opacity: f32,
+    blend_mode: BlendMode,
+    children: Vec<ChildIn>,
+}
+
+/// A group child. `kind:"layer"` and untagged bitmap objects are both accepted;
+/// a group-shaped child exists only so it can be rejected with a clear error.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+#[allow(dead_code)] // the group payload only marks a nested group for rejection
+enum ChildIn {
+    Group(NestedGroupSignal),
+    Layer(LayerIn),
+}
+
+/// Matches any child object that has a `children` field, i.e. a nested group.
+#[derive(Debug, Deserialize)]
+struct NestedGroupSignal {
+    #[serde(rename = "children")]
+    #[allow(dead_code)]
+    children: serde_json::Value,
+}
+
+// ---------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+struct ProjectFileV1 {
+    version: u32,
+    width: u32,
+    height: u32,
+    name: String,
+    layers: Vec<LayerOut>,
+}
+
+#[derive(Debug, Serialize)]
+struct ProjectFileV2 {
+    version: u32,
+    width: u32,
+    height: u32,
+    name: String,
+    layers: Vec<EntryOut>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum EntryOut {
+    Layer(LayerOut),
+    Group(GroupOut),
+}
+
+#[derive(Debug, Serialize)]
+struct LayerOut {
+    id: u64,
+    name: String,
+    visible: bool,
+    opacity: f32,
+    blend_mode: BlendMode,
+    png_base64: String,
+}
+
+#[derive(Debug, Serialize)]
+struct GroupOut {
+    id: u64,
+    name: String,
+    visible: bool,
+    opacity: f32,
+    blend_mode: BlendMode,
+    children: Vec<LayerOut>,
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+/// Load a `.vpaint` project (schema version 1 or 2).
 ///
-/// The schema version must be exactly [`PROJECT_FILE_VERSION`]. Every layer PNG
-/// must match the document dimensions and the decoded pixels of all layers must
-/// fit the [`crate::MAX_DECODED_BYTES`] budget.
+/// Top-level and nested surfaces must match the document dimensions and the
+/// decoded pixels of all surfaces must fit the [`crate::MAX_DECODED_BYTES`]
+/// budget. Groups own a transparent placeholder surface, so they count towards
+/// the budget as well.
 pub fn load_project(path: &Path) -> anyhow::Result<Document> {
-    let metadata = fs::metadata(path).map_err(|source| IoError::ReadFile {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    if metadata.len() > MAX_PROJECT_FILE_BYTES {
-        return Err(IoError::ProjectTooLarge {
-            path: path.to_path_buf(),
-            bytes: metadata.len(),
-            max: MAX_PROJECT_FILE_BYTES,
-        }
-        .into());
-    }
-    let data = fs::read(path).map_err(|source| IoError::ReadFile {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    // Re-check after reading in case the file grew between `metadata` and `read`.
-    if data.len() as u64 > MAX_PROJECT_FILE_BYTES {
-        return Err(IoError::ProjectTooLarge {
-            path: path.to_path_buf(),
-            bytes: data.len() as u64,
-            max: MAX_PROJECT_FILE_BYTES,
-        }
-        .into());
-    }
-    let project: ProjectFile =
+    let data = read_project_bytes(path)?;
+    let header: ProjectHeader =
         serde_json::from_slice(&data).map_err(|source| IoError::ProjectJson {
             path: path.to_path_buf(),
             source,
         })?;
-
-    if project.version != PROJECT_FILE_VERSION {
-        return Err(IoError::UnsupportedProjectVersion {
-            found: project.version,
+    match header.version {
+        PROJECT_FILE_VERSION_V1 => load_v1(header, path),
+        PROJECT_FILE_VERSION => load_v2(header, path),
+        found => Err(IoError::UnsupportedProjectVersion {
+            found,
             supported: PROJECT_FILE_VERSION,
         }
-        .into());
+        .into()),
     }
-    // Dimensions, per-surface limits and the total decoded budget are checked
-    // before any Base64 or PNG payload is touched.
-    validate_document(project.width, project.height, project.layers.len())?;
-    if project.layers.is_empty() {
-        return Err(IoError::EmptyProject.into());
-    }
-
-    let mut layers = Vec::with_capacity(project.layers.len());
-    for (index, stored) in project.layers.iter().enumerate() {
-        if !stored.opacity.is_finite() {
-            return Err(IoError::InvalidOpacity {
-                index,
-                value: stored.opacity,
-            }
-            .into());
-        }
-        let png = decode_base64(index, &stored.png_base64)?;
-        let surface = decode_layer_png(index, &png, project.width, project.height)?;
-
-        let mut layer = Layer::new(stored.id, stored.name.clone(), surface);
-        layer.visible = stored.visible;
-        layer.opacity = stored.opacity.clamp(0.0, 1.0);
-        layer.blend_mode = stored.blend_mode;
-        layers.push(layer);
-    }
-
-    Document::from_layers(project.width, project.height, project.name, layers).ok_or_else(|| {
-        IoError::InvalidDocument {
-            reason: "layers do not match the document size",
-        }
-        .into()
-    })
 }
 
-/// Save a project atomically as JSON schema version 1.
+/// Save a project atomically.
 ///
-/// All layer metadata is preserved. Opacities outside `0.0..=1.0` are clamped so
-/// the file always satisfies the schema.
+/// Documents with groups are written as schema version 2; group-free documents
+/// stay on the flat version 1 for backward compatibility. All layer metadata is
+/// preserved and opacities outside `0.0..=1.0` are clamped so the file always
+/// satisfies the schema.
 pub fn save_project(doc: &Document, path: &Path) -> anyhow::Result<()> {
-    validate_document(doc.width(), doc.height(), doc.layers().len())?;
+    validate_document(doc.width(), doc.height(), doc.total_layer_count())?;
+    let contains_groups = doc
+        .layers()
+        .iter()
+        .any(|layer| layer.is_group() || !layer.children().is_empty());
 
-    let mut layers = Vec::with_capacity(doc.layers().len());
-    for (index, layer) in doc.layers().iter().enumerate() {
-        if layer.surface.width() != doc.width() || layer.surface.height() != doc.height() {
-            return Err(IoError::LayerSizeMismatch {
-                index,
-                expected_width: doc.width(),
-                expected_height: doc.height(),
-                found_width: layer.surface.width(),
-                found_height: layer.surface.height(),
-            }
-            .into());
+    let json = if contains_groups {
+        let mut entries = Vec::with_capacity(doc.layers().len());
+        for (index, layer) in doc.layers().iter().enumerate() {
+            entries.push(encode_entry(layer, index, path)?);
         }
-        let png = encode_png(&layer.surface).map_err(|source| IoError::EncodeImage {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        layers.push(ProjectLayer {
-            id: layer.id,
-            name: layer.name.clone(),
-            visible: layer.visible,
-            opacity: layer.opacity.clamp(0.0, 1.0),
-            blend_mode: layer.blend_mode,
-            png_base64: STANDARD.encode(&png),
-        });
-    }
-
-    let project = ProjectFile {
-        version: PROJECT_FILE_VERSION,
-        width: doc.width(),
-        height: doc.height(),
-        name: doc.name.clone(),
-        layers,
+        serialize(
+            &ProjectFileV2 {
+                version: PROJECT_FILE_VERSION,
+                width: doc.width(),
+                height: doc.height(),
+                name: doc.name.clone(),
+                layers: entries,
+            },
+            path,
+        )?
+    } else {
+        let mut layers = Vec::with_capacity(doc.layers().len());
+        for (index, layer) in doc.layers().iter().enumerate() {
+            layers.push(encode_layer(layer, &format!("layers[{index}]"), path)?);
+        }
+        serialize(
+            &ProjectFileV1 {
+                version: PROJECT_FILE_VERSION_V1,
+                width: doc.width(),
+                height: doc.height(),
+                name: doc.name.clone(),
+                layers,
+            },
+            path,
+        )?
     };
-    let mut json = serde_json::to_vec_pretty(&project).map_err(|source| IoError::ProjectJson {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    json.push(b'\n');
+
     write_atomic(path, &json).map_err(|source| IoError::WriteFile {
         path: path.to_path_buf(),
         source,
@@ -196,7 +258,170 @@ pub fn save_project(doc: &Document, path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn decode_base64(index: usize, encoded: &str) -> Result<Vec<u8>, IoError> {
+// ---------------------------------------------------------------------------
+// Loading helpers
+// ---------------------------------------------------------------------------
+
+fn read_project_bytes(path: &Path) -> anyhow::Result<Vec<u8>> {
+    let metadata = fs::metadata(path).map_err(|source| IoError::ReadFile {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if metadata.len() > MAX_PROJECT_FILE_BYTES {
+        return Err(project_too_large(path, metadata.len()).into());
+    }
+    let data = fs::read(path).map_err(|source| IoError::ReadFile {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    // Re-check after reading in case the file grew between `metadata` and `read`.
+    if data.len() as u64 > MAX_PROJECT_FILE_BYTES {
+        return Err(project_too_large(path, data.len() as u64).into());
+    }
+    Ok(data)
+}
+
+fn project_too_large(path: &Path, bytes: u64) -> IoError {
+    IoError::ProjectTooLarge {
+        path: path.to_path_buf(),
+        bytes,
+        max: MAX_PROJECT_FILE_BYTES,
+    }
+}
+
+fn load_v1(header: ProjectHeader, path: &Path) -> anyhow::Result<Document> {
+    validate_dimensions(header.width, header.height)?;
+    let layers: Vec<LayerIn> =
+        serde_json::from_value(header.layers).map_err(|source| IoError::ProjectJson {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    if layers.is_empty() {
+        return Err(IoError::EmptyProject.into());
+    }
+    validate_document(header.width, header.height, layers.len())?;
+
+    let mut built = Vec::with_capacity(layers.len());
+    for (index, layer) in layers.into_iter().enumerate() {
+        built.push(decode_bitmap_layer(
+            layer,
+            &format!("layers[{index}]"),
+            header.width,
+            header.height,
+        )?);
+    }
+    build_document(header.width, header.height, header.name, built)
+}
+
+fn load_v2(header: ProjectHeader, path: &Path) -> anyhow::Result<Document> {
+    validate_dimensions(header.width, header.height)?;
+    let entries: Vec<EntryIn> =
+        serde_json::from_value(header.layers).map_err(|source| IoError::ProjectJson {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    if entries.is_empty() {
+        return Err(IoError::EmptyProject.into());
+    }
+    // One surface per bitmap layer and one placeholder surface per group.
+    let surfaces = entries
+        .iter()
+        .map(|entry| match entry {
+            EntryIn::Layer(_) => 1,
+            EntryIn::Group(group) => 1 + group.children.len(),
+        })
+        .sum::<usize>();
+    validate_document(header.width, header.height, surfaces)?;
+
+    let mut built = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.into_iter().enumerate() {
+        built.push(decode_entry(
+            entry,
+            &format!("layers[{index}]"),
+            header.width,
+            header.height,
+        )?);
+    }
+    build_document(header.width, header.height, header.name, built)
+}
+
+fn decode_entry(entry: EntryIn, path: &str, width: u32, height: u32) -> anyhow::Result<Layer> {
+    match entry {
+        EntryIn::Layer(layer) => decode_bitmap_layer(layer, path, width, height),
+        EntryIn::Group(group) => {
+            let opacity = checked_opacity(group.opacity, path)?;
+            let mut children = Vec::with_capacity(group.children.len());
+            for (index, child) in group.children.into_iter().enumerate() {
+                let child_path = format!("{path}.children[{index}]");
+                match child {
+                    ChildIn::Layer(layer) => {
+                        children.push(decode_bitmap_layer(layer, &child_path, width, height)?);
+                    }
+                    ChildIn::Group(_) => {
+                        return Err(IoError::NestedGroup { path: child_path }.into());
+                    }
+                }
+            }
+
+            let mut layer = Layer::group(group.id, group.name, width, height, children);
+            layer.visible = group.visible;
+            layer.opacity = opacity;
+            layer.blend_mode = group.blend_mode;
+            Ok(layer)
+        }
+    }
+}
+
+fn decode_bitmap_layer(
+    layer: LayerIn,
+    path: &str,
+    width: u32,
+    height: u32,
+) -> anyhow::Result<Layer> {
+    let LayerIn {
+        id,
+        name,
+        visible,
+        opacity,
+        blend_mode,
+        png_base64,
+    } = layer;
+    let opacity = checked_opacity(opacity, path)?;
+    let png = decode_base64(path, &png_base64)?;
+    let surface = decode_layer_png(path, &png, width, height)?;
+
+    let mut layer = Layer::new(id, name, surface);
+    layer.visible = visible;
+    layer.opacity = opacity;
+    layer.blend_mode = blend_mode;
+    Ok(layer)
+}
+
+fn checked_opacity(opacity: f32, path: &str) -> Result<f32, IoError> {
+    if !opacity.is_finite() {
+        return Err(IoError::InvalidOpacity {
+            path: path.to_owned(),
+            value: opacity,
+        });
+    }
+    Ok(opacity.clamp(0.0, 1.0))
+}
+
+fn build_document(
+    width: u32,
+    height: u32,
+    name: String,
+    layers: Vec<Layer>,
+) -> anyhow::Result<Document> {
+    Document::from_layers(width, height, name, layers).ok_or_else(|| {
+        IoError::InvalidDocument {
+            reason: "layers do not match the document size",
+        }
+        .into()
+    })
+}
+
+fn decode_base64(path: &str, encoded: &str) -> Result<Vec<u8>, IoError> {
     // Tolerate line breaks/indentation that other JSON writers may introduce.
     let cleaned: String = encoded
         .chars()
@@ -204,29 +429,30 @@ fn decode_base64(index: usize, encoded: &str) -> Result<Vec<u8>, IoError> {
         .collect();
     STANDARD
         .decode(cleaned)
-        .map_err(|source| IoError::InvalidBase64 { index, source })
+        .map_err(|source| IoError::InvalidBase64 {
+            path: path.to_owned(),
+            source,
+        })
 }
 
-fn decode_layer_png(index: usize, png: &[u8], width: u32, height: u32) -> anyhow::Result<Surface> {
+fn decode_layer_png(path: &str, png: &[u8], width: u32, height: u32) -> Result<Surface, IoError> {
     if png.is_empty() {
         return Err(IoError::LayerDecode {
-            index,
+            path: path.to_owned(),
             source: image::ImageError::IoError(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 "empty PNG payload",
             )),
-        }
-        .into());
+        });
     }
     if !png.starts_with(&PNG_SIGNATURE) {
         return Err(IoError::LayerDecode {
-            index,
+            path: path.to_owned(),
             source: image::ImageError::IoError(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "layer payload is not a PNG image",
             )),
-        }
-        .into());
+        });
     }
 
     // Header check before the actual decode: a layer may not be larger than the
@@ -234,26 +460,28 @@ fn decode_layer_png(index: usize, png: &[u8], width: u32, height: u32) -> anyhow
     let (found_width, found_height) = ImageReader::new(Cursor::new(png))
         .with_guessed_format()
         .map_err(|source| IoError::LayerDecode {
-            index,
+            path: path.to_owned(),
             source: image::ImageError::IoError(source),
         })?
         .into_dimensions()
-        .map_err(|source| IoError::LayerDecode { index, source })?;
+        .map_err(|source| IoError::LayerDecode {
+            path: path.to_owned(),
+            source,
+        })?;
     if found_width != width || found_height != height {
         return Err(IoError::LayerSizeMismatch {
-            index,
+            path: path.to_owned(),
             expected_width: width,
             expected_height: height,
             found_width,
             found_height,
-        }
-        .into());
+        });
     }
 
     let mut reader = ImageReader::new(Cursor::new(png))
         .with_guessed_format()
         .map_err(|source| IoError::LayerDecode {
-            index,
+            path: path.to_owned(),
             source: image::ImageError::IoError(source),
         })?;
     debug_assert_eq!(reader.format(), Some(ImageFormat::Png));
@@ -262,38 +490,117 @@ fn decode_layer_png(index: usize, png: &[u8], width: u32, height: u32) -> anyhow
     limits.max_image_height = Some(height);
     limits.max_alloc = Some(MAX_DECODED_BYTES);
     reader.limits(limits);
-    let image = reader
-        .decode()
-        .map_err(|source| IoError::LayerDecode { index, source })?;
+    let image = reader.decode().map_err(|source| IoError::LayerDecode {
+        path: path.to_owned(),
+        source,
+    })?;
     let rgba = image.into_rgba8();
     let (decoded_width, decoded_height) = rgba.dimensions();
     if decoded_width != width || decoded_height != height {
         return Err(IoError::LayerSizeMismatch {
-            index,
+            path: path.to_owned(),
             expected_width: width,
             expected_height: height,
             found_width: decoded_width,
             found_height: decoded_height,
-        }
-        .into());
+        });
     }
-    surface_from_rgba(width, height, rgba.into_raw()).map_err(|_| {
-        IoError::InvalidDocument {
-            reason: "layer pixel buffer mismatch",
-        }
-        .into()
+    surface_from_rgba(width, height, rgba.into_raw()).map_err(|_| IoError::InvalidDocument {
+        reason: "layer pixel buffer mismatch",
     })
+}
+
+// ---------------------------------------------------------------------------
+// Saving helpers
+// ---------------------------------------------------------------------------
+
+fn encode_entry(layer: &Layer, index: usize, target: &Path) -> anyhow::Result<EntryOut> {
+    if layer.is_group() {
+        let mut children = Vec::new();
+        for (child_index, child) in bitmap_children(layer).into_iter().enumerate() {
+            children.push(encode_layer(
+                child,
+                &format!("layers[{index}].children[{child_index}]"),
+                target,
+            )?);
+        }
+        Ok(EntryOut::Group(GroupOut {
+            id: layer.id,
+            name: layer.name.clone(),
+            visible: layer.visible,
+            opacity: layer.opacity.clamp(0.0, 1.0),
+            blend_mode: layer.blend_mode,
+            children,
+        }))
+    } else {
+        Ok(EntryOut::Layer(encode_layer(
+            layer,
+            &format!("layers[{index}]"),
+            target,
+        )?))
+    }
+}
+
+fn encode_layer(layer: &Layer, layer_path: &str, target: &Path) -> anyhow::Result<LayerOut> {
+    debug_assert!(
+        !layer.is_group(),
+        "{layer_path} must be stored as a bitmap entry"
+    );
+    let png = encode_png(&layer.surface).map_err(|source| IoError::EncodeImage {
+        path: target.to_path_buf(),
+        source,
+    })?;
+    Ok(LayerOut {
+        id: layer.id,
+        name: layer.name.clone(),
+        visible: layer.visible,
+        opacity: layer.opacity.clamp(0.0, 1.0),
+        blend_mode: layer.blend_mode,
+        png_base64: STANDARD.encode(&png),
+    })
+}
+
+/// Flatten the children of `group` into bitmap layers (bottom to top).
+///
+/// Core groups already enforce one nesting level; flattening here keeps the file
+/// format valid even if that invariant is ever violated.
+fn bitmap_children(group: &Layer) -> Vec<&Layer> {
+    fn walk<'a>(layers: &'a [Layer], out: &mut Vec<&'a Layer>) {
+        for layer in layers {
+            if layer.is_group() {
+                walk(layer.children(), out);
+            } else {
+                out.push(layer);
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    walk(group.children(), &mut out);
+    out
+}
+
+fn serialize<T: Serialize>(project: &T, path: &Path) -> anyhow::Result<Vec<u8>> {
+    let mut json = serde_json::to_vec_pretty(project).map_err(|source| IoError::ProjectJson {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    json.push(b'\n');
+    Ok(json)
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::PathBuf;
 
     use serde_json::{Value, json};
     use vpaint_core::{Point, Rgba8};
 
     use super::*;
-    use crate::testutil::{TestDir, layered_document, png_bytes};
+    use crate::testutil::{
+        TestDir, empty_group_document, grouped_document, layered_document, png_bytes,
+    };
 
     fn io_error(error: anyhow::Error) -> IoError {
         match error.downcast::<IoError>() {
@@ -303,25 +610,51 @@ mod tests {
     }
 
     fn layer_png_base64() -> String {
-        let surface = vpaint_core::Surface::from_pixels(
-            2,
-            2,
-            vec![
-                Rgba8::opaque(255, 0, 0),
-                Rgba8::TRANSPARENT,
-                Rgba8::opaque(0, 255, 0),
-                Rgba8::opaque(0, 0, 255),
-            ],
-        )
-        .expect("surface");
+        let surface = surface_from_colors(2, 2);
         STANDARD.encode(png_bytes(&surface))
     }
 
-    fn write_project_json(dir: &TestDir, name: &str, value: &Value) -> std::path::PathBuf {
+    fn surface_from_colors(width: u32, height: u32) -> Surface {
+        let mut surface = Surface::transparent(width, height);
+        surface.fill(Rgba8::opaque(7, 8, 9));
+        surface
+    }
+
+    fn write_project_json(dir: &TestDir, name: &str, value: &Value) -> PathBuf {
         let path = dir.file(name);
         fs::write(&path, serde_json::to_vec(value).expect("serialize")).expect("write json");
         path
     }
+
+    fn read_json(path: &std::path::Path) -> Value {
+        serde_json::from_slice(&fs::read(path).expect("read project")).expect("valid json")
+    }
+
+    fn assert_layers_equal(actual: &[Layer], expected: &[Layer], prefix: &str) {
+        assert_eq!(actual.len(), expected.len(), "{prefix}: layer count");
+        for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+            let path = format!("{prefix}[{index}]");
+            assert_eq!(actual.id, expected.id, "{path}: id");
+            assert_eq!(actual.name, expected.name, "{path}: name");
+            assert_eq!(actual.visible, expected.visible, "{path}: visible");
+            assert!(
+                (actual.opacity - expected.opacity).abs() < 1e-6,
+                "{path}: opacity {} != {}",
+                actual.opacity,
+                expected.opacity
+            );
+            assert_eq!(actual.blend_mode, expected.blend_mode, "{path}: blend_mode");
+            assert_eq!(actual.is_group(), expected.is_group(), "{path}: is_group");
+            assert_eq!(actual.surface, expected.surface, "{path}: surface");
+            assert_layers_equal(
+                actual.children(),
+                expected.children(),
+                &format!("{path}.children"),
+            );
+        }
+    }
+
+    // ------------------------------------------------------------ version 1
 
     #[test]
     fn project_roundtrip_preserves_layers_and_metadata() {
@@ -334,21 +667,7 @@ mod tests {
 
         assert_eq!(loaded.name, "Projektdatei");
         assert_eq!((loaded.width(), loaded.height()), (3, 2));
-        assert_eq!(loaded.layers().len(), doc.layers().len());
-
-        for (loaded_layer, original) in loaded.layers().iter().zip(doc.layers()) {
-            assert_eq!(loaded_layer.id, original.id);
-            assert_eq!(loaded_layer.name, original.name);
-            assert_eq!(loaded_layer.visible, original.visible);
-            assert_eq!(loaded_layer.blend_mode, original.blend_mode);
-            assert!(
-                (loaded_layer.opacity - original.opacity).abs() < 1e-6,
-                "opacity {} != {}",
-                loaded_layer.opacity,
-                original.opacity
-            );
-            assert_eq!(loaded_layer.surface, original.surface);
-        }
+        assert_layers_equal(loaded.layers(), doc.layers(), "layers");
     }
 
     #[test]
@@ -360,9 +679,9 @@ mod tests {
 
         let raw = fs::read(&path).expect("read project");
         assert!(raw.ends_with(b"\n"), "file ends with a newline");
-        let value: Value = serde_json::from_slice(&raw).expect("valid json");
+        let value = read_json(&path);
 
-        assert_eq!(value["version"], json!(1));
+        assert_eq!(value["version"], json!(1), "flat documents stay v1");
         assert_eq!(value["width"], json!(3));
         assert_eq!(value["height"], json!(2));
         assert_eq!(value["name"], json!("Projektdatei"));
@@ -383,6 +702,10 @@ mod tests {
                     "layer object is missing `{key}`: {stored}"
                 );
             }
+            assert!(
+                stored.get("kind").is_none(),
+                "v1 entries have no kind: {stored}"
+            );
             assert_eq!(stored["id"], json!(original.id));
             assert_eq!(stored["name"], json!(original.name));
             assert_eq!(stored["visible"], json!(original.visible));
@@ -409,26 +732,311 @@ mod tests {
         );
         assert!(!loaded.layers()[1].visible);
 
-        let raw: Value = serde_json::from_slice(&fs::read(&path).expect("read")).expect("json");
+        let raw = read_json(&path);
         assert_eq!(raw["layers"][1]["blend_mode"], json!("multiply"));
         assert_eq!(raw["layers"][2]["blend_mode"], json!("add"));
     }
+
+    // ------------------------------------------------------------ version 2
+
+    #[test]
+    fn v2_group_roundtrip_preserves_tree_metadata_and_pixels() {
+        let dir = TestDir::new("project-v2-roundtrip");
+        let path = dir.file("grouped.vpaint");
+        let doc = grouped_document();
+
+        save_project(&doc, &path).expect("save project");
+        let loaded = load_project(&path).expect("load project");
+
+        assert_eq!(loaded.name, "Gruppiert");
+        assert_eq!((loaded.width(), loaded.height()), (3, 2));
+        assert_eq!(loaded.total_layer_count(), doc.total_layer_count());
+        assert_layers_equal(loaded.layers(), doc.layers(), "layers");
+
+        let group = &loaded.layers()[1];
+        assert!(group.is_group());
+        assert_eq!(group.name, "Effekte");
+        assert_eq!(group.children().len(), 2);
+        assert_eq!(group.blend_mode, BlendMode::Screen);
+        assert!((group.opacity - 0.8).abs() < 1e-6);
+        assert_eq!(group.children()[0].name, "Glow");
+        assert_eq!(group.children()[1].name, "Schatten");
+        assert!(!group.children()[1].visible);
+        assert!((group.children()[1].opacity - 0.4).abs() < 1e-6);
+        assert_eq!(group.children()[1].blend_mode, BlendMode::Multiply);
+        // Group surfaces are computed placeholders, never serialized pixels.
+        assert_eq!(
+            group.surface.get(Point::new(0, 0)),
+            Some(Rgba8::TRANSPARENT)
+        );
+    }
+
+    #[test]
+    fn v2_file_uses_kind_entries_and_plain_children() {
+        let dir = TestDir::new("project-v2-schema");
+        let path = dir.file("grouped.vpaint");
+        save_project(&grouped_document(), &path).expect("save project");
+
+        let value = read_json(&path);
+        assert_eq!(value["version"], json!(2));
+        let layers = value["layers"].as_array().expect("layers array");
+        assert_eq!(layers.len(), 3);
+        assert_eq!(layers[0]["kind"], json!("layer"));
+        assert_eq!(layers[1]["kind"], json!("group"));
+        assert_eq!(layers[2]["kind"], json!("layer"));
+        assert!(
+            layers[1].get("png_base64").is_none(),
+            "groups have no surface payload"
+        );
+        assert!(layers[0].get("children").is_none());
+
+        let children = layers[1]["children"].as_array().expect("children array");
+        assert_eq!(children.len(), 2);
+        for child in children {
+            assert!(
+                child.get("kind").is_none(),
+                "children are plain bitmap entries: {child}"
+            );
+            assert!(child.get("png_base64").is_some());
+            for key in ["id", "name", "visible", "opacity", "blend_mode"] {
+                assert!(child.get(key).is_some(), "child misses `{key}`: {child}");
+            }
+        }
+    }
+
+    #[test]
+    fn v2_empty_group_roundtrip() {
+        let dir = TestDir::new("project-v2-empty-group");
+        let path = dir.file("empty-group.vpaint");
+        let doc = empty_group_document();
+
+        save_project(&doc, &path).expect("save");
+        let value = read_json(&path);
+        assert_eq!(value["version"], json!(2));
+        assert_eq!(value["layers"][1]["kind"], json!("group"));
+        assert_eq!(value["layers"][1]["children"], json!([]));
+
+        let loaded = load_project(&path).expect("load");
+        let group = &loaded.layers()[1];
+        assert!(group.is_group(), "empty groups stay groups");
+        assert!(group.children().is_empty());
+        assert!((group.opacity - 0.25).abs() < 1e-6);
+
+        // A second save keeps the document on version 2.
+        let again = dir.file("empty-group-2.vpaint");
+        save_project(&loaded, &again).expect("re-save");
+        assert_eq!(read_json(&again)["version"], json!(2));
+        assert_layers_equal(
+            load_project(&again).expect("reload").layers(),
+            doc.layers(),
+            "layers",
+        );
+    }
+
+    #[test]
+    fn v2_flat_layer_entries_load() {
+        let dir = TestDir::new("project-v2-flat");
+        let path = write_project_json(
+            &dir,
+            "flat.vpaint",
+            &json!({
+                "version": 2, "width": 2, "height": 2, "name": "flach",
+                "layers": [
+                    {"kind": "layer", "id": 1, "name": "L", "visible": true,
+                     "opacity": 1.0, "blend_mode": "normal", "png_base64": layer_png_base64()}
+                ]
+            }),
+        );
+        let loaded = load_project(&path).expect("load v2 flat project");
+        assert_eq!(loaded.name, "flach");
+        assert_eq!(loaded.layers().len(), 1);
+        assert!(!loaded.layers()[0].is_group());
+    }
+
+    #[test]
+    fn v2_children_may_carry_layer_kind() {
+        let dir = TestDir::new("project-v2-kinded-child");
+        let path = write_project_json(
+            &dir,
+            "kinded.vpaint",
+            &json!({
+                "version": 2, "width": 2, "height": 2, "name": "x",
+                "layers": [{
+                    "kind": "group", "id": 1, "name": "G", "visible": true,
+                    "opacity": 1.0, "blend_mode": "normal",
+                    "children": [{
+                        "kind": "layer", "id": 2, "name": "Child", "visible": true,
+                        "opacity": 1.0, "blend_mode": "normal",
+                        "png_base64": layer_png_base64()
+                    }]
+                }]
+            }),
+        );
+        let loaded = load_project(&path).expect("load");
+        assert!(loaded.layers()[0].is_group());
+        assert_eq!(loaded.layers()[0].children()[0].name, "Child");
+    }
+
+    #[test]
+    fn nested_group_child_is_rejected() {
+        let dir = TestDir::new("project-v2-nested");
+        let path = write_project_json(
+            &dir,
+            "nested.vpaint",
+            &json!({
+                "version": 2, "width": 2, "height": 2, "name": "x",
+                "layers": [{
+                    "kind": "group", "id": 1, "name": "Outer", "visible": true,
+                    "opacity": 1.0, "blend_mode": "normal",
+                    "children": [{
+                        "kind": "group", "id": 2, "name": "Inner", "visible": true,
+                        "opacity": 1.0, "blend_mode": "normal",
+                        "children": [{
+                            "kind": "layer", "id": 3, "name": "Leaf", "visible": true,
+                            "opacity": 1.0, "blend_mode": "normal",
+                            "png_base64": layer_png_base64()
+                        }]
+                    }]
+                }]
+            }),
+        );
+        let error = io_error(load_project(&path).expect_err("must reject nesting"));
+        assert_eq!(
+            error.to_string(),
+            "group `layers[0].children[0]` contains nested groups; only one nesting level is supported"
+        );
+        match error {
+            IoError::NestedGroup { path } => assert_eq!(path, "layers[0].children[0]"),
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn v2_group_child_size_mismatch_is_rejected() {
+        let dir = TestDir::new("project-v2-child-size");
+        let path = write_project_json(
+            &dir,
+            "child-size.vpaint",
+            &json!({
+                "version": 2, "width": 4, "height": 4, "name": "x",
+                "layers": [{
+                    "kind": "group", "id": 1, "name": "G", "visible": true,
+                    "opacity": 1.0, "blend_mode": "normal",
+                    "children": [{
+                        "id": 2, "name": "Child", "visible": true,
+                        "opacity": 1.0, "blend_mode": "normal",
+                        "png_base64": layer_png_base64()
+                    }]
+                }]
+            }),
+        );
+        let error = io_error(load_project(&path).expect_err("must reject"));
+        match error {
+            IoError::LayerSizeMismatch {
+                path,
+                expected_width: 4,
+                expected_height: 4,
+                found_width: 2,
+                found_height: 2,
+            } => assert_eq!(path, "layers[0].children[0]"),
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn v2_budget_counts_group_placeholders() {
+        let dir = TestDir::new("project-v2-budget");
+        // One group placeholder plus two children at 256 MiB each exceed 512 MiB.
+        let path = write_project_json(
+            &dir,
+            "big.vpaint",
+            &json!({
+                "version": 2, "width": 16_384, "height": 4_096, "name": "x",
+                "layers": [{
+                    "kind": "group", "id": 1, "name": "G", "visible": true,
+                    "opacity": 1.0, "blend_mode": "normal",
+                    "children": [
+                        {"id": 2, "name": "A", "visible": true, "opacity": 1.0,
+                         "blend_mode": "normal", "png_base64": "AAAA"},
+                        {"id": 3, "name": "B", "visible": true, "opacity": 1.0,
+                         "blend_mode": "normal", "png_base64": "AAAA"}
+                    ]
+                }]
+            }),
+        );
+        let error = io_error(load_project(&path).expect_err("must reject"));
+        assert!(
+            matches!(error, IoError::ByteBudgetExceeded { .. }),
+            "unexpected error: {error:?}"
+        );
+    }
+
+    #[test]
+    fn v2_unknown_entry_kind_is_a_schema_error() {
+        let dir = TestDir::new("project-v2-kind");
+        let path = write_project_json(
+            &dir,
+            "kind.vpaint",
+            &json!({
+                "version": 2, "width": 2, "height": 2, "name": "x",
+                "layers": [{"kind": "mask", "id": 1, "name": "M", "visible": true,
+                            "opacity": 1.0, "blend_mode": "normal",
+                            "png_base64": layer_png_base64()}]
+            }),
+        );
+        let error = io_error(load_project(&path).expect_err("must reject"));
+        assert!(
+            matches!(error, IoError::ProjectJson { .. }),
+            "unexpected error: {error:?}"
+        );
+    }
+
+    #[test]
+    fn v2_empty_layer_list_is_rejected() {
+        let dir = TestDir::new("project-v2-empty");
+        let path = write_project_json(
+            &dir,
+            "empty.vpaint",
+            &json!({"version": 2, "width": 2, "height": 2, "name": "x", "layers": []}),
+        );
+        let error = io_error(load_project(&path).expect_err("must reject"));
+        assert!(
+            matches!(error, IoError::EmptyProject),
+            "unexpected error: {error:?}"
+        );
+    }
+
+    // ------------------------------------------------------- shared failures
 
     #[test]
     fn unsupported_version_is_rejected() {
         let dir = TestDir::new("project-version");
         let path = write_project_json(
             &dir,
-            "v2.vpaint",
-            &json!({"version": 2, "width": 1, "height": 1, "name": "x", "layers": []}),
+            "v3.vpaint",
+            &json!({"version": 3, "width": 1, "height": 1, "name": "x", "layers": []}),
+        );
+        let error = io_error(load_project(&path).expect_err("must reject"));
+        match error {
+            IoError::UnsupportedProjectVersion {
+                found: 3,
+                supported: 2,
+            } => {}
+            other => panic!("unexpected error: {other:?}"),
+        }
+
+        let path = write_project_json(
+            &dir,
+            "v0.vpaint",
+            &json!({"version": 0, "width": 1, "height": 1, "name": "x", "layers": []}),
         );
         let error = io_error(load_project(&path).expect_err("must reject"));
         assert!(
             matches!(
                 error,
                 IoError::UnsupportedProjectVersion {
-                    found: 2,
-                    supported: 1
+                    found: 0,
+                    supported: 2
                 }
             ),
             "unexpected error: {error:?}"
@@ -525,10 +1133,10 @@ mod tests {
             }),
         );
         let error = io_error(load_project(&path).expect_err("must reject"));
-        assert!(
-            matches!(error, IoError::InvalidBase64 { index: 0, .. }),
-            "unexpected error: {error:?}"
-        );
+        match error {
+            IoError::InvalidBase64 { path, .. } => assert_eq!(path, "layers[0]"),
+            other => panic!("unexpected error: {other:?}"),
+        }
     }
 
     #[test]
@@ -546,19 +1154,16 @@ mod tests {
             }),
         );
         let error = io_error(load_project(&path).expect_err("must reject"));
-        assert!(
-            matches!(
-                error,
-                IoError::LayerSizeMismatch {
-                    index: 0,
-                    expected_width: 4,
-                    expected_height: 4,
-                    found_width: 2,
-                    found_height: 2
-                }
-            ),
-            "unexpected error: {error:?}"
-        );
+        match error {
+            IoError::LayerSizeMismatch {
+                path,
+                expected_width: 4,
+                expected_height: 4,
+                found_width: 2,
+                found_height: 2,
+            } => assert_eq!(path, "layers[0]"),
+            other => panic!("unexpected error: {other:?}"),
+        }
     }
 
     #[test]
@@ -578,7 +1183,7 @@ mod tests {
         );
         let error = io_error(load_project(&path).expect_err("must reject"));
         assert!(
-            matches!(error, IoError::LayerDecode { index: 0, .. }),
+            matches!(error, IoError::LayerDecode { ref path, .. } if path == "layers[0]"),
             "unexpected error: {error:?}"
         );
     }
@@ -623,8 +1228,7 @@ mod tests {
 
         let saved_back = dir.file("saved.vpaint");
         save_project(&loaded, &saved_back).expect("save");
-        let raw: Value =
-            serde_json::from_slice(&fs::read(&saved_back).expect("read")).expect("json");
+        let raw = read_json(&saved_back);
         assert_eq!(raw["layers"][0]["opacity"], json!(1.0));
     }
 
@@ -643,10 +1247,10 @@ mod tests {
             }),
         );
         let error = io_error(load_project(&path).expect_err("must reject"));
-        assert!(
-            matches!(error, IoError::InvalidOpacity { index: 0, .. }),
-            "unexpected error: {error:?}"
-        );
+        match error {
+            IoError::InvalidOpacity { path, .. } => assert_eq!(path, "layers[0]"),
+            other => panic!("unexpected error: {other:?}"),
+        }
     }
 
     #[test]
@@ -694,6 +1298,18 @@ mod tests {
         let path = dir.file("doc.vpaint");
         save_project(&layered_document(), &path).expect("first save");
         save_project(&layered_document(), &path).expect("second save");
+
+        let entries = fs::read_dir(dir.path()).expect("read dir").count();
+        assert_eq!(entries, 1, "temp file was left behind");
+        load_project(&path).expect("load after overwrite");
+    }
+
+    #[test]
+    fn grouped_saving_is_atomic_and_overwrites() {
+        let dir = TestDir::new("project-atomic-grouped");
+        let path = dir.file("doc.vpaint");
+        save_project(&grouped_document(), &path).expect("first save");
+        save_project(&grouped_document(), &path).expect("second save");
 
         let entries = fs::read_dir(dir.path()).expect("read dir").count();
         assert_eq!(entries, 1, "temp file was left behind");

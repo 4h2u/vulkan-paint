@@ -50,10 +50,13 @@ pub(crate) fn validate_dimensions(width: u32, height: u32) -> Result<(), IoError
 }
 
 /// Validate a whole document: per-surface limits plus the total decoded budget
-/// over all layers.
-pub(crate) fn validate_document(width: u32, height: u32, layers: usize) -> Result<(), IoError> {
+/// over all surfaces in the layer tree.
+///
+/// Groups own a transparent placeholder surface, so a group counts as a surface
+/// here just like a bitmap layer and its children do.
+pub(crate) fn validate_document(width: u32, height: u32, surfaces: usize) -> Result<(), IoError> {
     validate_dimensions(width, height)?;
-    let total = surface_bytes(width, height).saturating_mul(layers as u64);
+    let total = surface_bytes(width, height).saturating_mul(surfaces as u64);
     if total > MAX_DECODED_BYTES {
         return Err(IoError::ByteBudgetExceeded {
             bytes: total,

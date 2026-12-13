@@ -4,9 +4,13 @@ use crate::{blend::BlendMode, surface::Surface};
 
 pub type LayerId = u64;
 
-/// One image layer. Pixels are straight-alpha `RGBA8` and have the document
-/// size; `opacity` and `blend_mode` are applied by the compositor, not by
-/// painting into the layer.
+/// One layer: either a bitmap (pixels with `opacity`/`blend_mode` applied by the
+/// compositor) or a group of bitmap children (one nesting level in v0.4).
+///
+/// Groups have their own transparent placeholder surface with the document
+/// dimensions; their visible/opacity/blend_mode metadata applies to the
+/// composited result of `children`. Children are always bitmaps — constructing
+/// a group with nested groups flattens them one level down.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
     pub id: LayerId,
@@ -15,9 +19,15 @@ pub struct Layer {
     pub opacity: f32,
     pub blend_mode: BlendMode,
     pub surface: Surface,
+    /// Bitmap children of a group; empty for a bitmap layer.
+    pub children: Vec<Layer>,
+    /// `true` for groups, including empty ones. Kept private so a group can only
+    /// be created through [`Layer::group`].
+    group: bool,
 }
 
 impl Layer {
+    /// Create a bitmap layer.
     pub fn new(id: LayerId, name: impl Into<String>, surface: Surface) -> Self {
         Self {
             id,
@@ -26,11 +36,60 @@ impl Layer {
             opacity: 1.0,
             blend_mode: BlendMode::Normal,
             surface,
+            children: Vec::new(),
+            group: false,
         }
     }
 
     pub fn from_surface(id: LayerId, name: impl Into<String>, surface: Surface) -> Self {
         Self::new(id, name, surface)
+    }
+
+    /// Create a group with a transparent placeholder surface and bitmap
+    /// children. Nested groups in `children` are flattened one level (their
+    /// children are appended in order), enforcing the one-level rule.
+    pub fn group(
+        id: LayerId,
+        name: impl Into<String>,
+        width: u32,
+        height: u32,
+        children: Vec<Layer>,
+    ) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            visible: true,
+            opacity: 1.0,
+            blend_mode: BlendMode::Normal,
+            surface: Surface::transparent(width, height),
+            children: flatten_children(children),
+            group: true,
+        }
+    }
+
+    pub fn is_group(&self) -> bool {
+        self.group
+    }
+
+    pub fn children(&self) -> &[Layer] {
+        &self.children
+    }
+
+    pub fn children_mut(&mut self) -> &mut Vec<Layer> {
+        &mut self.children
+    }
+
+    /// Reduce a group to its (already composited) bitmap: clear children and
+    /// drop the group flag. Used by merge/flatten paths.
+    pub fn reduce_to_bitmap(&mut self) {
+        self.children.clear();
+        self.group = false;
+    }
+
+    /// Replace all children; nested groups are flattened to bitmaps.
+    pub fn set_children(&mut self, children: Vec<Layer>) {
+        self.children = flatten_children(children);
+        self.group = true;
     }
 
     /// Clamp the opacity to `[0, 1]`; NaN is ignored so a bad slider value cannot
@@ -52,6 +111,19 @@ impl Layer {
     }
 }
 
+/// Flatten nested groups one level down (group children become bitmap entries).
+fn flatten_children(children: Vec<Layer>) -> Vec<Layer> {
+    let mut flat = Vec::with_capacity(children.len());
+    for child in children {
+        if child.is_group() {
+            flat.extend(flatten_children(child.children));
+        } else {
+            flat.push(child);
+        }
+    }
+    flat
+}
+
 /// Serializable layer metadata without the pixel payload; used by the project
 /// format and the UI layer panel.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,6 +133,12 @@ pub struct LayerMeta {
     pub visible: bool,
     pub opacity: f32,
     pub blend_mode: BlendMode,
+    /// `true` for a group (even when it currently has no children).
+    #[serde(default)]
+    pub is_group: bool,
+    /// Bitmap children of a group (empty for bitmaps).
+    #[serde(default)]
+    pub children: Vec<LayerMeta>,
 }
 
 #[cfg(test)]
@@ -76,6 +154,37 @@ mod tests {
         assert_eq!(layer.opacity, 1.0);
         assert_eq!(layer.blend_mode, BlendMode::Normal);
         assert!(layer.contributes());
+        assert!(!layer.is_group());
+        assert!(layer.children().is_empty());
+    }
+
+    #[test]
+    fn group_has_transparent_placeholder_and_bitmap_children() {
+        let child = Layer::new(2, "Child", Surface::new(2, 2, crate::Rgba8::RED));
+        let group = Layer::group(1, "Group", 2, 2, vec![child]);
+        assert!(group.is_group());
+        assert_eq!(group.children().len(), 1);
+        assert_eq!(group.children()[0].name, "Child");
+        assert_eq!(
+            group.surface.get(crate::Point::new(0, 0)),
+            Some(crate::Rgba8::TRANSPARENT)
+        );
+        assert!(group.contributes());
+
+        let empty = Layer::group(3, "Empty", 2, 2, Vec::new());
+        assert!(empty.is_group(), "empty groups are still groups");
+        assert!(empty.children().is_empty());
+    }
+
+    #[test]
+    fn nested_groups_are_flattened_to_one_level() {
+        let inner_child = Layer::new(3, "Inner", Surface::transparent(1, 1));
+        let inner_group = Layer::group(2, "InnerGroup", 1, 1, vec![inner_child]);
+        let group = Layer::group(1, "Outer", 1, 1, vec![inner_group]);
+        assert!(group.is_group());
+        assert_eq!(group.children().len(), 1);
+        assert!(!group.children()[0].is_group());
+        assert_eq!(group.children()[0].name, "Inner");
     }
 
     #[test]
@@ -95,18 +204,37 @@ mod tests {
     }
 
     #[test]
-    fn layer_meta_serializes_blend_mode_by_name() {
-        let layer = Layer::new(3, "Top", Surface::transparent(1, 1));
+    fn layer_meta_serializes_blend_mode_and_children() {
+        let child = Layer::new(2, "Child", Surface::transparent(1, 1));
+        let group = Layer::group(1, "Group", 1, 1, vec![child]);
         let meta = LayerMeta {
-            id: layer.id,
-            name: layer.name.clone(),
-            visible: layer.visible,
-            opacity: layer.opacity,
+            id: group.id,
+            name: group.name.clone(),
+            visible: group.visible,
+            opacity: group.opacity,
             blend_mode: BlendMode::Screen,
+            is_group: group.is_group(),
+            children: vec![LayerMeta {
+                id: 2,
+                name: "Child".to_owned(),
+                visible: true,
+                opacity: 1.0,
+                blend_mode: BlendMode::Normal,
+                is_group: false,
+                children: Vec::new(),
+            }],
         };
         let json = serde_json::to_string(&meta).unwrap();
         assert!(json.contains("\"screen\""), "json: {json}");
+        assert!(json.contains("\"is_group\":true"), "json: {json}");
         let back: LayerMeta = serde_json::from_str(&json).unwrap();
         assert_eq!(back, meta);
+        // v1 metadata without the new fields still deserializes.
+        let v1: LayerMeta = serde_json::from_str(
+            r#"{"id":1,"name":"Old","visible":true,"opacity":1.0,"blend_mode":"normal"}"#,
+        )
+        .unwrap();
+        assert!(!v1.is_group);
+        assert!(v1.children.is_empty());
     }
 }

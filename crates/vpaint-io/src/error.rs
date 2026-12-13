@@ -120,11 +120,11 @@ pub enum IoError {
     },
 
     /// The project declares a schema version this build does not understand.
-    #[error("unsupported project version {found} (this build supports version {supported})")]
+    #[error("unsupported project version {found} (this build supports versions 1 and {supported})")]
     UnsupportedProjectVersion {
         /// Version found in the file.
         found: u32,
-        /// Version supported by this build.
+        /// Latest version supported (and written) by this build.
         supported: u32,
     },
 
@@ -133,20 +133,20 @@ pub enum IoError {
     EmptyProject,
 
     /// A layer's `png_base64` payload is not valid Base64.
-    #[error("layer {index} has invalid base64 data: {source}")]
+    #[error("layer `{path}` has invalid base64 data: {source}")]
     InvalidBase64 {
-        /// Layer index in the project file.
-        index: usize,
+        /// Position of the layer in the project (`layers[1].children[0]`).
+        path: String,
         /// Base64 decoder error.
         #[source]
         source: base64::DecodeError,
     },
 
     /// A layer's `png_base64` payload could not be decoded as PNG.
-    #[error("layer {index} is not a valid PNG: {source}")]
+    #[error("layer `{path}` is not a valid PNG: {source}")]
     LayerDecode {
-        /// Layer index in the project file.
-        index: usize,
+        /// Position of the layer in the project (`layers[1].children[0]`).
+        path: String,
         /// Decoder error.
         #[source]
         source: ImageError,
@@ -154,11 +154,11 @@ pub enum IoError {
 
     /// A layer's decoded PNG does not match the document dimensions.
     #[error(
-        "layer {index} is {found_width}x{found_height}, expected {expected_width}x{expected_height}"
+        "layer `{path}` is {found_width}x{found_height}, expected {expected_width}x{expected_height}"
     )]
     LayerSizeMismatch {
-        /// Layer index in the project file.
-        index: usize,
+        /// Position of the layer in the project (`layers[1].children[0]`).
+        path: String,
         /// Document width.
         expected_width: u32,
         /// Document height.
@@ -170,12 +170,19 @@ pub enum IoError {
     },
 
     /// A layer declares a non-finite opacity.
-    #[error("layer {index} has a non-finite opacity {value}")]
+    #[error("layer `{path}` has a non-finite opacity {value}")]
     InvalidOpacity {
-        /// Layer index in the project file.
-        index: usize,
+        /// Position of the layer in the project (`layers[1].children[0]`).
+        path: String,
         /// Offending value.
         value: f32,
+    },
+
+    /// A group contains a nested group; the format supports one nesting level.
+    #[error("group `{path}` contains nested groups; only one nesting level is supported")]
+    NestedGroup {
+        /// Position of the offending child (`layers[1].children[0]`).
+        path: String,
     },
 
     /// The decoded data does not form a valid document.

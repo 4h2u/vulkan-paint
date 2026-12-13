@@ -91,6 +91,7 @@ impl EditorApp {
         match self.history.undo(&self.doc) {
             Some(snapshot) => {
                 self.doc.restore(snapshot);
+                self.collapsed_groups.clear();
                 self.dirty = true;
                 self.gpu_dirty = true;
                 self.fit_pending = old_size != (self.doc.width(), self.doc.height());
@@ -106,6 +107,7 @@ impl EditorApp {
         match self.history.redo(&self.doc) {
             Some(snapshot) => {
                 self.doc.restore(snapshot);
+                self.collapsed_groups.clear();
                 self.dirty = true;
                 self.gpu_dirty = true;
                 self.fit_pending = old_size != (self.doc.width(), self.doc.height());
@@ -119,6 +121,9 @@ impl EditorApp {
     // -------------------------------------------------------- Pinsel/Tools
 
     pub(crate) fn begin_paint(&mut self, p: Point, kind: BrushKind, color: Rgba8) {
+        if self.active_bitmap_layer_mut("Malen").is_none() {
+            return;
+        }
         self.record_before();
         self.stroke = Some(crate::app::Stroke {
             last: p,
@@ -133,6 +138,9 @@ impl EditorApp {
     }
 
     pub(crate) fn paint_segment(&mut self, from: Point, to: Point) {
+        if self.doc.active_layer().is_group() {
+            return;
+        }
         let Some(stroke) = self.stroke.as_ref() else {
             return;
         };
@@ -170,6 +178,9 @@ impl EditorApp {
     }
 
     pub(crate) fn flood_fill_at(&mut self, p: Point) {
+        if self.active_bitmap_layer_mut("Füllen").is_none() {
+            return;
+        }
         let color = self.color;
         let Some(px) = self.doc.active_layer().surface.get(p) else {
             return;
@@ -330,6 +341,10 @@ impl EditorApp {
 
     /// Schließt einen Shape-Drag ab und malt die Form auf die aktive Ebene.
     pub(crate) fn commit_shape(&mut self) {
+        if self.active_bitmap_layer_mut("Form zeichnen").is_none() {
+            self.drag = None;
+            return;
+        }
         let Some(DragState::Shape { start, current }) = self.drag.take() else {
             return;
         };
@@ -387,6 +402,9 @@ impl EditorApp {
 
     /// Stempelt den Text aus dem Text-Dialog in die aktive Ebene.
     pub(crate) fn stamp_text(&mut self) {
+        if self.active_bitmap_layer_mut("Text").is_none() {
+            return;
+        }
         let params = self.text_params.sanitized();
         if params.text.trim().is_empty() {
             self.status = "Text: leer — keine Änderung.".to_owned();
@@ -443,6 +461,9 @@ impl EditorApp {
     }
 
     pub(crate) fn delete_selection(&mut self) {
+        if self.active_bitmap_layer_mut("Löschen").is_none() {
+            return;
+        }
         let selection = self.doc.selection().cloned();
         let will_change = match &selection {
             None => self
@@ -481,80 +502,242 @@ impl EditorApp {
 
     // -------------------------------------------------------------- Ebenen
 
-    pub(crate) fn set_active_layer(&mut self, index: usize) {
-        self.doc.set_active_index(index);
+    pub(crate) fn active_path(&self) -> Vec<usize> {
+        self.doc.active_path().to_vec()
+    }
+
+    /// `true`, wenn die aktive Auswahl eine Gruppe ist (Bitmap-Aktionen gesperrt).
+    pub(crate) fn active_is_group(&self) -> bool {
+        self.doc.active_layer().is_group()
+    }
+
+    fn clear_collapsed_groups(&mut self) {
+        self.collapsed_groups.clear();
+    }
+
+    /// Liefert die aktive Bitmap-Ebene zum Malen.
+    ///
+    /// Bei Gruppen-Auswahl gibt es eine Status-/Fehlermeldung und `None`, damit
+    /// keine Bitmap-Aktion auf der transparenten Gruppen-Placeholder-Surface
+    /// landet.
+    fn active_bitmap_layer_mut(&mut self, action: &str) -> Option<&mut vpaint_core::Layer> {
+        if self.doc.active_layer().is_group() {
+            self.status =
+                format!("{action}: aktive Auswahl ist eine Gruppe — Bitmap-Aktion nicht möglich.");
+            return None;
+        }
+        Some(self.doc.active_layer_mut())
+    }
+
+    pub(crate) fn set_active_path(&mut self, path: &[usize]) {
+        if !self.doc.set_active_path(path) {
+            self.status = "Ungültige Ebenen-Auswahl.".to_owned();
+        }
+    }
+
+    pub(crate) fn toggle_group_collapsed(&mut self, index: usize) {
+        if !self.collapsed_groups.remove(&index) {
+            self.collapsed_groups.insert(index);
+        }
     }
 
     pub(crate) fn add_layer(&mut self) {
         self.record_before();
+        self.clear_collapsed_groups();
         let index = self.doc.add_layer("Ebene");
         self.doc.set_active_index(index);
         self.status = format!("Ebene {} hinzugefügt", index + 1);
     }
 
-    pub(crate) fn delete_layer(&mut self, index: usize) {
-        if self.doc.layers().len() <= 1 {
-            self.status = "Die letzte Ebene kann nicht gelöscht werden.".to_owned();
+    pub(crate) fn add_group(&mut self) {
+        self.record_before();
+        self.clear_collapsed_groups();
+        let index = self.doc.add_group("Gruppe");
+        self.status = format!("Gruppe {} angelegt", index + 1);
+    }
+
+    pub(crate) fn add_layer_to_group(&mut self) {
+        let path = self.active_path();
+        if !crate::app::can_add_child_to_path(self.doc.layers(), &path) {
+            self.status =
+                "Kind hinzufügen: bitte zuerst eine (Top-Level-)Gruppe auswählen.".to_owned();
             return;
         }
+        let top = path[0];
         self.record_before();
-        if self.doc.remove_layer(index) {
-            self.status = format!("Ebene {} gelöscht", index + 1);
+        self.clear_collapsed_groups();
+        if self.doc.add_layer_to_group(top, "Ebene").is_some() {
+            self.status = "Kind in Gruppe hinzugefügt".to_owned();
         }
     }
 
-    pub(crate) fn duplicate_layer(&mut self, index: usize) {
+    pub(crate) fn group_active_layer(&mut self) {
+        let path = self.active_path();
+        if !crate::app::can_group_path(self.doc.layers(), &path) {
+            self.status =
+                "Gruppieren: nur eine Top-Level-Bitmap-Ebene kann in eine Gruppe gewrappt werden."
+                    .to_owned();
+            return;
+        }
+        let top = path[0];
         self.record_before();
-        if let Some(new_index) = self.doc.duplicate_layer(index) {
+        self.clear_collapsed_groups();
+        if self.doc.group_layer(top, "Gruppe").is_some() {
+            self.status = "Ebene in neue Gruppe gewrappt".to_owned();
+        }
+    }
+
+    pub(crate) fn ungroup_active_group(&mut self) {
+        let path = self.active_path();
+        if !crate::app::can_ungroup_path(self.doc.layers(), &path) {
+            self.status = "Gruppe auflösen: aktive Auswahl ist keine auflösbare Gruppe.".to_owned();
+            return;
+        }
+        let top = path[0];
+        self.record_before();
+        self.clear_collapsed_groups();
+        if self.doc.ungroup(top) {
+            self.status = "Gruppe aufgelöst".to_owned();
+        } else {
+            self.status = "Gruppe konnte nicht aufgelöst werden.".to_owned();
+        }
+    }
+
+    /// Verschiebt die aktive Top-Level-Bitmap in eine vorhandene Gruppe.
+    pub(crate) fn move_active_layer_into_group(&mut self, group_index: usize) {
+        let path = self.active_path();
+        if !crate::app::can_move_into_group_path(self.doc.layers(), &path) {
+            self.status =
+                "In Gruppe verschieben: aktive Auswahl muss eine Top-Level-Bitmap sein.".to_owned();
+            return;
+        }
+        let top = path[0];
+        if group_index >= self.doc.layers().len()
+            || group_index == top
+            || !self.doc.layers()[group_index].is_group()
+        {
+            self.status = "In Gruppe verschieben: ungültige Zielgruppe.".to_owned();
+            return;
+        }
+        self.record_before();
+        self.clear_collapsed_groups();
+        if self.doc.move_layer_into_group(top, group_index) {
+            self.status = "Ebene in Gruppe verschoben".to_owned();
+        } else {
+            self.status = "Ebene konnte nicht verschoben werden.".to_owned();
+        }
+    }
+
+    pub(crate) fn delete_active_layer(&mut self) {
+        let path = self.active_path();
+        if !crate::app::can_delete_path(self.doc.layers(), &path) {
+            self.status =
+                "Löschen nicht möglich: letzte Top-Level-Ebene oder ungültige Auswahl.".to_owned();
+            return;
+        }
+        self.record_before();
+        self.clear_collapsed_groups();
+        match path.as_slice() {
+            [top] => {
+                if self.doc.remove_layer(*top) {
+                    self.status = "Ebene gelöscht".to_owned();
+                }
+            }
+            [top, child] => {
+                if let Some(group) = self.doc.layers_mut().get_mut(*top)
+                    && *child < group.children_mut().len()
+                {
+                    group.children_mut().remove(*child);
+                }
+                self.doc.set_active_path(&[*top]);
+                self.status = "Gruppen-Kind gelöscht".to_owned();
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn duplicate_active_layer(&mut self) {
+        let path = self.active_path();
+        if !crate::app::can_duplicate_path(&path) {
+            self.status = "Duplizieren von Gruppen-Kindern wird nicht unterstützt.".to_owned();
+            return;
+        }
+        self.record_before();
+        self.clear_collapsed_groups();
+        if let Some(new_index) = self.doc.duplicate_layer(path[0]) {
             self.doc.set_active_index(new_index);
             self.status = "Ebene dupliziert".to_owned();
         }
     }
 
-    pub(crate) fn move_layer(&mut self, index: usize, delta: i32) {
-        let len = self.doc.layers().len() as i32;
-        let to = index as i32 + delta;
-        if to < 0 || to >= len {
-            return;
-        }
-        self.record_before();
-        if self.doc.move_layer(index, to as usize) {
-            self.status = "Ebene verschoben".to_owned();
+    pub(crate) fn move_active_layer(&mut self, delta: i32) {
+        let path = self.active_path();
+        match path.as_slice() {
+            [top] => {
+                let len = self.doc.layers().len() as i32;
+                let to = *top as i32 + delta;
+                if to < 0 || to >= len {
+                    return;
+                }
+                self.record_before();
+                self.clear_collapsed_groups();
+                if self.doc.move_layer(*top, to as usize) {
+                    self.status = "Ebene verschoben".to_owned();
+                }
+            }
+            [top, child] => {
+                let to = *child as i32 + delta;
+                let len = self.doc.layers()[*top].children().len() as i32;
+                if to < 0 || to >= len {
+                    return;
+                }
+                self.record_before();
+                self.clear_collapsed_groups();
+                let group = &mut self.doc.layers_mut()[*top];
+                let moved = group.children_mut().remove(*child);
+                group.children_mut().insert(to as usize, moved);
+                self.doc.set_active_path(&[*top, to as usize]);
+                self.status = "Gruppen-Kind verschoben".to_owned();
+            }
+            _ => {}
         }
     }
 
     pub(crate) fn flatten_document(&mut self) {
-        if self.doc.layers().len() <= 1 {
+        if self.doc.total_layer_count() <= 1 {
             self.status = "Nur eine Ebene vorhanden.".to_owned();
             return;
         }
         self.record_before();
+        self.clear_collapsed_groups();
         self.doc.flatten();
         self.status = "Ebenen zusammengeführt".to_owned();
     }
 
-    /// Sichtbarkeit setzen; der Aufrufer legt den History-Eintrag an.
-    pub(crate) fn set_layer_visible(&mut self, index: usize, visible: bool) {
-        if let Some(layer) = self.doc.layers_mut().get_mut(index) {
+    /// Sichtbarkeit eines beliebigen Baumknotens setzen (History macht der Aufrufer).
+    pub(crate) fn set_layer_visible_at(&mut self, path: &[usize], visible: bool) {
+        if let Some(layer) = crate::app::layer_at_path_mut(&mut self.doc, path) {
             layer.visible = visible;
             self.dirty = true;
             self.gpu_dirty = true;
         }
     }
 
-    /// Deckkraft setzen (kontinuierlich, History übernimmt der Aufrufer).
-    pub(crate) fn set_layer_opacity(&mut self, index: usize, opacity: f32) {
-        if let Some(layer) = self.doc.layers_mut().get_mut(index) {
-            layer.opacity = opacity.clamp(0.0, 1.0);
+    /// Deckkraft des aktiven Knotens (Gruppe oder Bitmap) setzen.
+    pub(crate) fn set_active_layer_opacity(&mut self, opacity: f32) {
+        let path = self.active_path();
+        if let Some(layer) = crate::app::layer_at_path_mut(&mut self.doc, &path) {
+            layer.set_opacity(opacity);
             self.dirty = true;
             self.gpu_dirty = true;
         }
     }
 
-    /// Blend-Modus setzen; der Aufrufer legt den History-Eintrag an.
-    pub(crate) fn set_layer_blend(&mut self, index: usize, mode: BlendMode) {
-        if let Some(layer) = self.doc.layers_mut().get_mut(index) {
-            layer.blend_mode = mode;
+    /// Blend-Modus des aktiven Knotens setzen.
+    pub(crate) fn set_active_layer_blend(&mut self, mode: BlendMode) {
+        let path = self.active_path();
+        if let Some(layer) = crate::app::layer_at_path_mut(&mut self.doc, &path) {
+            layer.set_blend_mode(mode);
             self.dirty = true;
             self.gpu_dirty = true;
         }
@@ -564,20 +747,16 @@ impl EditorApp {
 
     /// Aktive Ebene mit der darunterliegenden zusammenführen (Merge Down).
     pub(crate) fn merge_down_active(&mut self) {
-        let index = self.doc.active_index();
-        let visibility: Vec<bool> = self
-            .doc
-            .layers()
-            .iter()
-            .map(|layer| layer.visible)
-            .collect();
-        if let Some(reason) = crate::app::merge_down_block_reason(index, &visibility) {
+        let path = self.active_path();
+        if let Some(reason) = crate::app::can_merge_down_path(self.doc.layers(), &path) {
             // Kein `record_before`: bei gemischter Sichtbarkeit lehnt der Core
             // ab und die History soll sauber bleiben.
             self.status = format!("Zusammenführen nicht möglich: {reason}.");
             return;
         }
+        let index = path[0];
         self.record_before();
+        self.clear_collapsed_groups();
         if self.doc.merge_down(index) {
             self.status = format!(
                 "Ebene {} mit der darunterliegenden zusammengeführt",
@@ -724,24 +903,27 @@ impl EditorApp {
     // ------------------------------------------------------- Move-Werkzeug
 
     pub(crate) fn begin_move(&mut self, p: Point) {
-        let index = self.doc.active_index();
+        if self.doc.active_layer().is_group() {
+            self.status =
+                "Verschieben: aktive Auswahl ist eine Gruppe — Bitmap-Aktion nicht möglich."
+                    .to_owned();
+            return;
+        }
+        let path = self.active_path();
         let base: Surface = self.doc.active_layer().surface.clone();
         self.drag = Some(DragState::Move {
             start: p,
-            layer: index,
+            path,
             base,
             recorded: false,
         });
     }
 
     pub(crate) fn update_move(&mut self, p: Point) {
-        let (start, layer_index, recorded) = match &mut self.drag {
+        let (start, recorded) = match &mut self.drag {
             Some(DragState::Move {
-                start,
-                layer,
-                recorded,
-                ..
-            }) => (*start, *layer, recorded),
+                start, recorded, ..
+            }) => (*start, recorded),
             _ => return,
         };
         let (dx, dy) = (p.x - start.x, p.y - start.y);
@@ -753,11 +935,12 @@ impl EditorApp {
             self.history.record(self.doc.snapshot());
             self.dirty = true;
         }
-        let Some(DragState::Move { base, .. }) = &self.drag else {
+        let Some(DragState::Move { base, path, .. }) = &self.drag else {
             return;
         };
         let translated = ops::translated_surface(base, dx, dy);
-        if let Some(layer) = self.doc.layers_mut().get_mut(layer_index) {
+        let path = path.clone();
+        if let Some(layer) = crate::app::layer_at_path_mut(&mut self.doc, &path) {
             layer.surface = translated;
         }
         self.gpu_dirty = true;

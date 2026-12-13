@@ -1249,11 +1249,17 @@ impl GpuEngine {
             });
         }
 
+        // `render_layers()` returns the flat render list: layer groups are
+        // already composited on the CPU into a synthetic bitmap layer that
+        // carries the group's visible/opacity/blend_mode metadata. Using
+        // `doc.layers()` here would upload the empty group placeholder surface
+        // and drop group contents.
+        //
         // Layers that are not visible, are fully transparent or do not match
         // the document size are skipped (the CPU reference skips invisible and
         // zero-opacity layers as well).
-        let visible: Vec<&Layer> = doc
-            .layers()
+        let render_layers = doc.render_layers();
+        let visible: Vec<&Layer> = render_layers
             .iter()
             .filter(|layer| {
                 layer.visible

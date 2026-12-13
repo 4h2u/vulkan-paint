@@ -179,6 +179,26 @@ mod api_contract {
             SelectionCombineMode::Xor,
         ];
 
+        // Layer groups
+        let _: fn(&Document) -> &[usize] = Document::active_path;
+        let _: fn(&mut Document, &[usize]) -> bool = Document::set_active_path;
+        let _: fn(&Document) -> usize = Document::total_layer_count;
+        let _: fn(&mut Document, &str) -> usize = |doc, name| doc.add_group(name);
+        let _: fn(&mut Document, usize, &str) -> Option<usize> =
+            |doc, index, name| doc.group_layer(index, name);
+        let _: fn(&mut Document, usize) -> bool = Document::ungroup;
+        let _: fn(&mut Document, usize, usize) -> bool = Document::move_layer_into_group;
+        let _: fn(&mut Document, usize, &str) -> Option<usize> =
+            |doc, group, name| doc.add_layer_to_group(group, name);
+        let _: fn(&Document) -> Vec<Layer> = Document::render_layers;
+        let _: fn(u64, &str, u32, u32, Vec<Layer>) -> Layer =
+            |id, name, width, height, children| Layer::group(id, name, width, height, children);
+        assert!(
+            Layer::new(1, "b", Surface::transparent(1, 1))
+                .children()
+                .is_empty()
+        );
+
         // Canvas / layer operations
         let _: fn(&mut Document, usize) -> bool = Document::merge_down;
         let _: fn(&mut Document, Rect) -> bool = Document::crop;

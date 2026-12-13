@@ -219,3 +219,26 @@ Alle Helfer: straight alpha, BlendMode::Normal, Selection-Coverage, AA-Ränder,
 Clipping am Surface. Text wird in der App mit `fontdue` + eingebettetem
 `assets/DejaVuSans.ttf` rasterisiert und über `blend_over` in die aktive Ebene
 gestempelt; `TextParams` (text, size, color) lebt in der App.
+
+## Layer Groups (additiv, v0.4, eine Ebene)
+
+`Layer` erhält `children: Vec<Layer>`; `Layer::group(id, name, w, h, children)`
+erzeugt eine Gruppe mit transparentem eigener Surface. Kinder sind Bitmap-Layer
+(keine verschachtelten Gruppen in v0.4). Eigene Gruppen-Metadaten
+(visible/opacity/blend_mode) wirken auf das kompositierte Kind-Ergebnis.
+
+`Document`:
+- `active_path() -> &[usize]` (`[top]` oder `[top, child]`), `set_active_path(&[usize])`.
+- `active_layer()`/`active_layer_mut()` lösen den Pfad auf; `active_index()` bleibt `path[0]`.
+- `add_group(name)`, `group_layer(index,name)` (Top-Level-Layer in Gruppe wrappen),
+  `ungroup(index)`, `move_layer_into_group(layer_index, group_index)`,
+  `add_layer_to_group(group_index,name)`, `total_layer_count()`.
+- `composite()` rekursiert Gruppen; `render_layers() -> Vec<Layer>` liefert die
+  flache Renderliste (Gruppen auf CPU zu einer synthetischen Bitmap komponiert,
+  Gruppen-Opacity/Blend bleibt als Layer-Metadatum).
+- `resize_image`/`crop`/`rotate`/`flip`/`resize_canvas` rekursieren in Kinder.
+- `merge_down` arbeitet auf Top-Level; eine Gruppe wird dabei zu ihrem
+  komponierten Bitmap reduziert.
+
+**Projektformat v2:** `layers`-Einträge haben `kind:"layer"` (surface) oder
+`kind:"group"` mit `children`; v1 (flaches Array) wird weiter geladen.
