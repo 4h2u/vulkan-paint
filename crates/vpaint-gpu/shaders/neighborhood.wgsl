@@ -3,7 +3,7 @@
 // PencilSketch (17), InkSketch (25), Outline mask dilation (28),
 // SharpenLaplacian (29), DirectionalEmboss (30), RadialBlur (31),
 // ZoomBlur (32), Bulge (33), Twist (34), SurfaceBlur (37),
-// FragmentBlur (39), Tile (40) and Bevel (47).
+// FragmentBlur (39), Tile (40), Bevel (47) and ReduceNoise (50).
 //
 // Unlike the pointwise effects (effect.wgsl) these need to read neighbouring
 // pixels, so they run as their own compute pass with an input texture. Both
@@ -534,6 +534,32 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
         out = sum / max(count, 1.0);
+    } else if (params.mode == 50u) {
+        // Reduce noise: luma-similarity weighted mean of the (2r+1)^2 window
+        // (edge-repeat). Weight = clamp(1 - strength*|luma255(q)-luma255(c)|/255,
+        // 0, 1); the centre always weighs 1. RGB only; alpha from the source.
+        // `block_size` = radius, `strength` = strength; the CPU-precomputed
+        // luma255 plane lives in the auxiliary buffer (row-major).
+        let radius = i32(params.block_size);
+        let strength = params.strength;
+        let luma_dims = textureDimensions(src_tex);
+        let centre_luma = rotation[u32(center.y) * luma_dims.x + u32(center.x)];
+        var sum = vec3<f32>(0.0);
+        var weight_sum = 0.0;
+        for (var dy = -radius; dy <= radius; dy = dy + 1) {
+            for (var dx = -radius; dx <= radius; dx = dx + 1) {
+                let p = clamp(center + vec2<i32>(dx, dy), vec2<i32>(0), max_coord);
+                let luma_index = u32(p.y) * luma_dims.x + u32(p.x);
+                let difference = abs(rotation[luma_index] - centre_luma) / 255.0;
+                let weight = clamp(1.0 - strength * difference, 0.0, 1.0);
+                if (weight <= 0.0) {
+                    continue;
+                }
+                sum = sum + load_rgb(p) * weight;
+                weight_sum = weight_sum + weight;
+            }
+        }
+        out = sum / weight_sum;
     } else if (params.mode == 39u) {
         // Fragment blur: original pixel plus `block_size` offset copies, whose
         // (dx, dy) offsets were CPU-precomputed (exact sin/cos values) and are

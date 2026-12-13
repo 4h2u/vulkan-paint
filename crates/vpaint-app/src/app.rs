@@ -23,8 +23,8 @@ use crate::{
         JuliaFractalParams, LensParams, LevelsParams, MandelbrotParams, MedianBlurParams,
         MotionBlurParams, NoiseParams, OilPaintParams, OutlineParams, PencilSketchParams,
         PixelateParams, PolarInversionParams, PosterizeParams, RadialBlurParams, RedEyeParams,
-        SharpenParams, SoftenParams, SurfaceBlurParams, TemperatureTintParams, ThresholdParams,
-        TileParams, TwistParams, VignetteParams, ZoomBlurParams,
+        ReduceNoiseParams, SharpenParams, SoftenParams, SurfaceBlurParams, TemperatureTintParams,
+        ThresholdParams, TileParams, TwistParams, VignetteParams, ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -1676,6 +1676,9 @@ pub(crate) struct EditorApp {
     pub(crate) polar_inversion_params: PolarInversionParams,
     pub(crate) show_soften_dialog: bool,
     pub(crate) soften_params: SoftenParams,
+    /// Rauschen entfernen (Effekte-Menü).
+    pub(crate) show_reduce_noise_dialog: bool,
+    pub(crate) reduce_noise_params: ReduceNoiseParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1975,6 +1978,8 @@ impl EditorApp {
             polar_inversion_params: PolarInversionParams::default(),
             show_soften_dialog: false,
             soften_params: SoftenParams::default(),
+            show_reduce_noise_dialog: false,
+            reduce_noise_params: ReduceNoiseParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -2381,6 +2386,7 @@ impl EditorApp {
             || self.show_bevel_dialog
             || self.show_polar_inversion_dialog
             || self.show_soften_dialog
+            || self.show_reduce_noise_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -2544,6 +2550,7 @@ impl EditorApp {
             self.show_bevel_dialog = false;
             self.show_polar_inversion_dialog = false;
             self.show_soften_dialog = false;
+            self.show_reduce_noise_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;

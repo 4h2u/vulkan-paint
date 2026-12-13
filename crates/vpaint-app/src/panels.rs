@@ -760,6 +760,13 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .add_enabled(has_active, egui::Button::new("Rauschen entfernen…"))
+                        .clicked()
+                    {
+                        self.open_reduce_noise_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
                         .add_enabled(has_active, egui::Button::new("Pixelieren…"))
                         .clicked()
                     {

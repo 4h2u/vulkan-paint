@@ -1052,4 +1052,31 @@ mod tests {
             small
         );
     }
+    #[test]
+    fn reduce_noise_preview_matches_cpu_reference_and_neutral() {
+        let base = gradient_surface(300, 120);
+        let small = {
+            let (w, h) = preview_dimensions(base.width(), base.height());
+            base.resampled(w, h, ResampleFilter::Bilinear)
+        };
+        let spec = EffectSpec::ReduceNoise {
+            radius: 2,
+            strength: 0.7,
+        };
+        let preview = build_preview(&base, None, &spec).expect("preview");
+        assert_eq!(preview, apply_effect(&small, &spec));
+        // Alpha bleibt byte-identisch.
+        for (before, after) in small.pixels().iter().zip(preview.pixels().iter()) {
+            assert_eq!(before.a, after.a);
+        }
+        // Stärke 0 = reine Downscale-Basis.
+        let neutral = EffectSpec::ReduceNoise {
+            radius: 2,
+            strength: 0.0,
+        };
+        assert_eq!(
+            build_preview(&base, None, &neutral).expect("preview"),
+            small
+        );
+    }
 }

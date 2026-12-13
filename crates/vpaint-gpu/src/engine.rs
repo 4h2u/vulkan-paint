@@ -19,7 +19,7 @@ use vpaint_core::{
     sanitize_bevel_angle, sanitize_bevel_strength, sanitize_dents_depth, sanitize_dents_scale,
     sanitize_fractal_zoom, sanitize_julia_angle, sanitize_julia_iterations, sanitize_lens_amount,
     sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y, sanitize_polar_inversion_amount,
-    sanitize_soften_amount,
+    sanitize_reduce_noise_radius, sanitize_reduce_noise_strength, sanitize_soften_amount,
 };
 
 use crate::error::GpuError;
@@ -1624,6 +1624,34 @@ impl GpuEngine {
                         _padding2: [scale, 0.0],
                     },
                     &[0.0f32; 32],
+                );
+            }
+            EffectSpec::ReduceNoise { radius, strength } => {
+                let radius = sanitize_reduce_noise_radius(radius);
+                let strength = sanitize_reduce_noise_strength(strength);
+                if strength <= 0.0 {
+                    return Ok(input.clone());
+                }
+                // Weighted mean uses exact CPU `luma255` values; precompute the
+                // luma plane (same helper/order as the core) in the aux buffer.
+                let width = target.width;
+                let height = target.height;
+                let mut luma_plane = vec![0.0f32; width as usize * height as usize];
+                for (slot, pixel) in input.pixels().iter().enumerate() {
+                    luma_plane[slot] = luma(*pixel) * 255.0;
+                }
+                return self.run_neighborhood(
+                    input,
+                    target,
+                    NeighborhoodParams {
+                        mode,
+                        block_size: radius,
+                        strength,
+                        _padding: 0,
+                        direction: [0.0, 0.0],
+                        _padding2: [0.0, 0.0],
+                    },
+                    &luma_plane,
                 );
             }
             EffectSpec::SurfaceBlur { radius, threshold } => {

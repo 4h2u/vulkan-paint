@@ -804,7 +804,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_fifty_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_fifty_one_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -6358,4 +6358,294 @@ fn polar_soften_reference_values() {
         .apply_effect(&source, &EffectSpec::Soften { amount: f32::NAN })
         .expect("GPU soften NaN");
     assert_eq!(nan.pixels(), source.pixels(), "NaN -> 0 -> Identity");
+}
+
+#[test]
+fn reduce_noise_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5)] {
+        surfaces.push((
+            format!("{width}x{height}"),
+            effect_surface_of(width, height),
+        ));
+    }
+    let mut alpha_surface = Surface::new(13, 5, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(("alpha".to_string(), alpha_surface));
+    surfaces.push((
+        "flat".to_string(),
+        Surface::new(11, 6, Rgba8::new(200, 100, 50, 128)),
+    ));
+    // High-frequency checkerboard: strong noise reduction must flatten it.
+    let mut noisy = Surface::new(21, 13, Rgba8::BLACK);
+    for y in 0..13 {
+        for x in 0..21 {
+            let value = if (x + y) % 2 == 0 { 30 } else { 220 };
+            noisy.set(Point::new(x, y), Rgba8::new(value, value, value, 255));
+        }
+    }
+    surfaces.push(("noisy".to_string(), noisy.clone()));
+
+    for (_name, surface) in &surfaces {
+        for radius in [0u32, 1, 2, 3, 4, 5, 6, 100] {
+            for strength in [
+                0.0f32,
+                0.1,
+                0.25,
+                0.5,
+                0.75,
+                1.0,
+                f32::NAN,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                -1.0,
+                2.0,
+            ] {
+                let spec = EffectSpec::ReduceNoise { radius, strength };
+                assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+            }
+        }
+    }
+
+    // strength <= 0 is the byte-exact identity.
+    let source = effect_surface_of(13, 7);
+    for strength in [0.0f32, -1.0, f32::NEG_INFINITY] {
+        let out = engine
+            .apply_effect(
+                &source,
+                &EffectSpec::ReduceNoise {
+                    radius: 2,
+                    strength,
+                },
+            )
+            .expect("GPU reduce noise identity");
+        assert_eq!(
+            out.pixels(),
+            source.pixels(),
+            "strength {strength} -> Identity"
+        );
+    }
+    // 1x1 is unchanged.
+    let single = Surface::new(1, 1, Rgba8::new(10, 20, 30, 42));
+    let out = engine
+        .apply_effect(
+            &single,
+            &EffectSpec::ReduceNoise {
+                radius: 3,
+                strength: 1.0,
+            },
+        )
+        .expect("GPU reduce noise 1x1");
+    assert_eq!(out.pixels()[0].to_array(), [10, 20, 30, 42]);
+    // Alpha stays byte-identical on arbitrary alpha.
+    let reference = effect_surface_of(9, 9);
+    let out = engine
+        .apply_effect(
+            &reference,
+            &EffectSpec::ReduceNoise {
+                radius: 2,
+                strength: 1.0,
+            },
+        )
+        .expect("GPU reduce noise alpha");
+    for (input_pixel, output_pixel) in reference.pixels().iter().zip(out.pixels()) {
+        assert_eq!(input_pixel.a, output_pixel.a, "Alpha byte-identisch");
+    }
+    // Noise reduction lowers the checkerboard spread; radius and strength act.
+    let mut spread_before = 0i32;
+    for pixel in noisy.pixels() {
+        spread_before += (i32::from(pixel.r) - 125).abs();
+    }
+    let flat = engine
+        .apply_effect(
+            &noisy,
+            &EffectSpec::ReduceNoise {
+                radius: 2,
+                strength: 1.0,
+            },
+        )
+        .expect("GPU reduce noise checkerboard");
+    let mut spread_after = 0i32;
+    for pixel in flat.pixels() {
+        spread_after += (i32::from(pixel.r) - 125).abs();
+    }
+    assert!(
+        spread_after < spread_before,
+        "Rauschen muss reduziert werden: {spread_after} < {spread_before}"
+    );
+    let weak = engine
+        .apply_effect(
+            &noisy,
+            &EffectSpec::ReduceNoise {
+                radius: 2,
+                strength: 0.1,
+            },
+        )
+        .expect("GPU reduce noise weak");
+    let small = engine
+        .apply_effect(
+            &noisy,
+            &EffectSpec::ReduceNoise {
+                radius: 1,
+                strength: 1.0,
+            },
+        )
+        .expect("GPU reduce noise small radius");
+    let large = engine
+        .apply_effect(
+            &noisy,
+            &EffectSpec::ReduceNoise {
+                radius: 5,
+                strength: 1.0,
+            },
+        )
+        .expect("GPU reduce noise large radius");
+    assert_ne!(flat.pixels(), weak.pixels(), "strength muss wirken");
+    assert_ne!(flat.pixels(), small.pixels(), "radius muss wirken");
+    assert_ne!(small.pixels(), large.pixels(), "radius 1 vs 5");
+}
+
+#[test]
+fn reduce_noise_reference_values() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    // 9x9 background RGB 100 with a bright centre pixel 200.
+    let mut surface = Surface::new(9, 9, Rgba8::new(100, 100, 100, 255));
+    surface.set(Point::new(4, 4), Rgba8::new(200, 200, 200, 255));
+    let centre = |out: &Surface| out.get(Point::new(4, 4)).unwrap().r;
+    for (radius, strength, expected) in [(1u32, 1.0f32, 117u8), (1, 0.5, 113), (2, 1.0, 106)] {
+        let out = engine
+            .apply_effect(&surface, &EffectSpec::ReduceNoise { radius, strength })
+            .expect("GPU reduce noise reference");
+        let value = centre(&out);
+        assert!(
+            (i16::from(value) - i16::from(expected)).abs() <= 2,
+            "radius {radius} strength {strength}: {value} erwartet {expected}"
+        );
+    }
+    // Clamps: radius 0 == 1, radius 100 == 5, strength NaN == 0.5, 100 == 1.
+    let pairs = [
+        (
+            EffectSpec::ReduceNoise {
+                radius: 0,
+                strength: 1.0,
+            },
+            EffectSpec::ReduceNoise {
+                radius: 1,
+                strength: 1.0,
+            },
+        ),
+        (
+            EffectSpec::ReduceNoise {
+                radius: 100,
+                strength: 1.0,
+            },
+            EffectSpec::ReduceNoise {
+                radius: 5,
+                strength: 1.0,
+            },
+        ),
+        (
+            EffectSpec::ReduceNoise {
+                radius: 2,
+                strength: f32::NAN,
+            },
+            EffectSpec::ReduceNoise {
+                radius: 2,
+                strength: 0.5,
+            },
+        ),
+        (
+            EffectSpec::ReduceNoise {
+                radius: 2,
+                strength: 100.0,
+            },
+            EffectSpec::ReduceNoise {
+                radius: 2,
+                strength: 1.0,
+            },
+        ),
+    ];
+    for (a, b) in pairs {
+        let first = engine
+            .apply_effect(&surface, &a)
+            .expect("GPU reduce noise clamp a");
+        let second = engine
+            .apply_effect(&surface, &b)
+            .expect("GPU reduce noise clamp b");
+        assert_eq!(first.pixels(), second.pixels(), "{a:?} == {b:?}");
+    }
+    let identity = engine
+        .apply_effect(
+            &surface,
+            &EffectSpec::ReduceNoise {
+                radius: 2,
+                strength: -1.0,
+            },
+        )
+        .expect("GPU reduce noise negative");
+    assert_eq!(
+        identity.pixels(),
+        surface.pixels(),
+        "strength -1 -> Identity"
+    );
+    // Edge preservation: left black / right white; strength 1 keeps the white
+    // side at 255, strength 0.5 mixes it (~204).
+    let mut edge = Surface::new(9, 9, Rgba8::BLACK);
+    for y in 0..9 {
+        for x in 5..9 {
+            edge.set(Point::new(x, y), Rgba8::WHITE);
+        }
+    }
+    let strong = engine
+        .apply_effect(
+            &edge,
+            &EffectSpec::ReduceNoise {
+                radius: 1,
+                strength: 1.0,
+            },
+        )
+        .expect("GPU reduce noise edge strong");
+    assert_eq!(
+        strong.get(Point::new(5, 4)).unwrap().r,
+        255,
+        "Kante bleibt bei strength 1 erhalten"
+    );
+    let mixed = engine
+        .apply_effect(
+            &edge,
+            &EffectSpec::ReduceNoise {
+                radius: 1,
+                strength: 0.5,
+            },
+        )
+        .expect("GPU reduce noise edge mixed");
+    let value = mixed.get(Point::new(5, 4)).unwrap().r;
+    assert!(
+        (i16::from(value) - 204).abs() <= 2,
+        "strength 0.5 Kante: {value} erwartet ~204"
+    );
+    // Flat surface is byte-exact.
+    let flat = Surface::new(11, 6, Rgba8::new(200, 100, 50, 128));
+    let out = engine
+        .apply_effect(
+            &flat,
+            &EffectSpec::ReduceNoise {
+                radius: 5,
+                strength: 1.0,
+            },
+        )
+        .expect("GPU reduce noise flat");
+    assert_eq!(out.pixels(), flat.pixels(), "Flatbild byte-exakt");
 }

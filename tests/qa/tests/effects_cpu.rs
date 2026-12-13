@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 50);
+    assert_eq!(EffectSpec::COUNT, 51);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -94,7 +94,8 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Dents",
             "Bevel",
             "Polar Inversion",
-            "Soften"
+            "Soften",
+            "Reduce Noise"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -524,6 +525,37 @@ fn effect_spec_identity_and_metadata_are_stable() {
             radius: 0.0,
             opacity: 0.01,
             color: Rgba8::BLACK,
+        }
+        .is_identity()
+    );
+    // ReduceNoise is an identity exactly at strength <= 0; NaN-strength
+    // sanitizes to 0.5, so the raw NaN spec is not an identity. Radius 0
+    // sanitizes to 1.
+    assert!(
+        EffectSpec::ReduceNoise {
+            radius: 2,
+            strength: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        EffectSpec::ReduceNoise {
+            radius: 2,
+            strength: -1.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::ReduceNoise {
+            radius: 2,
+            strength: 0.01
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::ReduceNoise {
+            radius: 2,
+            strength: f32::NAN
         }
         .is_identity()
     );
@@ -1119,6 +1151,13 @@ fn effect_spec_serialisation_schema_is_stable() {
         (
             EffectSpec::Soften { amount: 0.5 },
             "{\"soften\":{\"amount\":0.5}}",
+        ),
+        (
+            EffectSpec::ReduceNoise {
+                radius: 3,
+                strength: 0.75,
+            },
+            "{\"reduce_noise\":{\"radius\":3,\"strength\":0.75}}",
         ),
     ];
     for (spec, expected) in cases {

@@ -1225,3 +1225,13 @@ Zwei Effekte (Mode 48/49, `COUNT = 50`):
 - Einstellungen-Dialog: ComboBox „Dunkel/Hell“, sofortige Anwendung.
 - Tests: Default/Roundtrip, Visuals-Auswahl, Umschalten ohne Doc/History-
   Änderung.
+
+## Reduce Noise (v1.71)
+
+`EffectSpec::ReduceNoise { radius: u32, strength: f32 }` (Mode 50, `COUNT = 51`):
+
+- radius 1..=5 (0→1), strength 0..=1 (NaN→0.5), Identity strength<=0.
+- Für jedes Pixel: quadratisches Fenster `(2r+1)²`, edge-repeat; Zentrum zählt
+  mit Gewicht 1; Nachbar `q` mit `w = 1 − strength·|luma255(q)−luma255(center)|/255`
+  (clamp 0..1); gewichtetes RGB-Mittel, einmal gerundet; Alpha byte-identisch.
+- GPU/CPU ≤2 LSB; UI „Rauschen entfernen…“ (Radius/Stärke) mit Live-Preview.

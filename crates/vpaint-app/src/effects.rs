@@ -38,7 +38,10 @@ use vpaint_core::effects::{
     OUTLINE_MAX_WIDTH, OUTLINE_MIN_WIDTH, PENCIL_SKETCH_DEFAULT_STRENGTH,
     PENCIL_SKETCH_STRENGTH_MAX, POLAR_INVERSION_AMOUNT_MAX, RADIAL_BLUR_ANGLE_MAX,
     RADIAL_BLUR_DEFAULT_ANGLE as CORE_RADIAL_BLUR_DEFAULT_ANGLE,
-    RED_EYE_DEFAULT_AMOUNT as CORE_RED_EYE_DEFAULT_AMOUNT, SOFTEN_AMOUNT_MAX,
+    RED_EYE_DEFAULT_AMOUNT as CORE_RED_EYE_DEFAULT_AMOUNT,
+    REDUCE_NOISE_DEFAULT_RADIUS as CORE_REDUCE_NOISE_DEFAULT_RADIUS,
+    REDUCE_NOISE_DEFAULT_STRENGTH as CORE_REDUCE_NOISE_DEFAULT_STRENGTH, REDUCE_NOISE_MAX_RADIUS,
+    REDUCE_NOISE_MIN_RADIUS, REDUCE_NOISE_STRENGTH_MAX, SOFTEN_AMOUNT_MAX,
     SURFACE_BLUR_DEFAULT_RADIUS as CORE_SURFACE_BLUR_DEFAULT_RADIUS,
     SURFACE_BLUR_DEFAULT_THRESHOLD as CORE_SURFACE_BLUR_DEFAULT_THRESHOLD, SURFACE_BLUR_MAX_RADIUS,
     SURFACE_BLUR_MIN_RADIUS, TEMPERATURE_TINT_MAX,
@@ -57,10 +60,10 @@ use vpaint_core::effects::{
     sanitize_julia_iterations, sanitize_laplacian_sharpen_amount, sanitize_lens_amount,
     sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y, sanitize_median_blur_radius,
     sanitize_noise_amount, sanitize_outline_width, sanitize_polar_inversion_amount,
-    sanitize_radial_blur_angle, sanitize_red_eye_amount, sanitize_soften_amount,
-    sanitize_surface_blur_radius, sanitize_tile_intensity, sanitize_tile_rotation,
-    sanitize_tile_size, sanitize_twist_angle, sanitize_vignette_amount, sanitize_vignette_radius,
-    sanitize_zoom_blur_amount,
+    sanitize_radial_blur_angle, sanitize_red_eye_amount, sanitize_reduce_noise_radius,
+    sanitize_reduce_noise_strength, sanitize_soften_amount, sanitize_surface_blur_radius,
+    sanitize_tile_intensity, sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle,
+    sanitize_vignette_amount, sanitize_vignette_radius, sanitize_zoom_blur_amount,
 };
 use vpaint_core::{
     EffectSpec, Rgba8, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -1828,6 +1831,53 @@ impl SoftenParams {
     }
 }
 
+/// Rauschen entfernen: Radiusbereich (1..=5).
+pub(crate) const REDUCE_NOISE_RADIUS_RANGE: std::ops::RangeInclusive<u32> =
+    REDUCE_NOISE_MIN_RADIUS..=REDUCE_NOISE_MAX_RADIUS;
+/// Rauschen entfernen: Stärkebereich (0..=1).
+pub(crate) const REDUCE_NOISE_STRENGTH_RANGE: std::ops::RangeInclusive<f32> =
+    0.0..=REDUCE_NOISE_STRENGTH_MAX;
+/// Defaults für den Rauschen-entfernen-Dialog.
+pub(crate) const REDUCE_NOISE_DEFAULT_RADIUS: u32 = CORE_REDUCE_NOISE_DEFAULT_RADIUS;
+pub(crate) const REDUCE_NOISE_DEFAULT_STRENGTH: f32 = CORE_REDUCE_NOISE_DEFAULT_STRENGTH;
+
+/// Parameter des Dialogs „Rauschen entfernen“.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ReduceNoiseParams {
+    pub(crate) radius: u32,
+    pub(crate) strength: f32,
+}
+
+impl Default for ReduceNoiseParams {
+    fn default() -> Self {
+        Self {
+            radius: REDUCE_NOISE_DEFAULT_RADIUS,
+            strength: REDUCE_NOISE_DEFAULT_STRENGTH,
+        }
+    }
+}
+
+impl ReduceNoiseParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            radius: sanitize_reduce_noise_radius(self.radius),
+            strength: sanitize_reduce_noise_strength(self.strength),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().strength < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::ReduceNoise {
+            radius: params.radius,
+            strength: params.strength,
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -1923,6 +1973,7 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         EffectSpec::Bevel { strength, .. } => *strength < 1e-6,
         EffectSpec::PolarInversion { amount } => amount.abs() < 1e-6,
         EffectSpec::Soften { amount } => *amount < 1e-6,
+        EffectSpec::ReduceNoise { strength, .. } => *strength < 1e-6,
         EffectSpec::FragmentBlur { distance, .. } => *distance < 1e-6,
         EffectSpec::Tile { intensity, .. } => intensity.abs() < 1e-6,
         other => other.is_identity(),
@@ -2234,6 +2285,11 @@ impl EditorApp {
         self.show_soften_dialog = true;
     }
 
+    pub(crate) fn open_reduce_noise_dialog(&mut self) {
+        self.reduce_noise_params = ReduceNoiseParams::default();
+        self.show_reduce_noise_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -2366,6 +2422,9 @@ impl EditorApp {
         }
         if self.show_soften_dialog {
             self.show_soften_window(ctx);
+        }
+        if self.show_reduce_noise_dialog {
+            self.show_reduce_noise_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -5474,6 +5533,77 @@ impl EditorApp {
             self.show_soften_dialog = false;
         }
     }
+
+    /// Rauschen entfernen (Radius 1..=5, Stärke 0..=1).
+    fn show_reduce_noise_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Rauschen entfernen")
+            .id(egui::Id::new("vpaint_effect_reduce_noise_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.reduce_noise_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.reduce_noise_params.radius,
+                        REDUCE_NOISE_RADIUS_RANGE,
+                    )
+                    .text("Radius"),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.reduce_noise_params.strength,
+                        REDUCE_NOISE_STRENGTH_RANGE,
+                    )
+                    .text("Stärke")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+                );
+                if self.reduce_noise_params.is_noop() {
+                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Kantenbewahrendes gewichtetes Mittel im Fenster (2r+1)²; Alpha bleibt byte-identisch.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.reduce_noise_params = ReduceNoiseParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_reduce_noise_dialog = false;
+            self.apply_effect_to_active_layer(self.reduce_noise_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_reduce_noise_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -7136,6 +7266,54 @@ mod tests {
         match spec {
             EffectSpec::Soften { amount } => assert_eq!(amount, 0.5),
             other => panic!("expected Soften, got {other:?}"),
+        }
+    }
+    #[test]
+    fn reduce_noise_params_clamp_and_noop() {
+        let defaults = ReduceNoiseParams::default();
+        assert_eq!(defaults.radius, REDUCE_NOISE_DEFAULT_RADIUS);
+        assert_eq!(defaults.strength, REDUCE_NOISE_DEFAULT_STRENGTH);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        // NaN-Stärke -> Default; Radius 0 -> 1; Clamps.
+        let nan = ReduceNoiseParams {
+            radius: 0,
+            strength: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(nan.radius, *REDUCE_NOISE_RADIUS_RANGE.start());
+        assert_eq!(nan.strength, REDUCE_NOISE_DEFAULT_STRENGTH);
+        let clamped = ReduceNoiseParams {
+            radius: 99,
+            strength: 99.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.radius, *REDUCE_NOISE_RADIUS_RANGE.end());
+        assert_eq!(clamped.strength, *REDUCE_NOISE_STRENGTH_RANGE.end());
+        let clamped = ReduceNoiseParams {
+            radius: 2,
+            strength: -3.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.strength, 0.0);
+        assert!(
+            ReduceNoiseParams {
+                radius: 3,
+                strength: 0.0,
+            }
+            .is_noop()
+        );
+        let spec = ReduceNoiseParams {
+            radius: 4,
+            strength: 0.75,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::ReduceNoise { radius, strength } => {
+                assert_eq!(radius, 4);
+                assert_eq!(strength, 0.75);
+            }
+            other => panic!("expected ReduceNoise, got {other:?}"),
         }
     }
 }

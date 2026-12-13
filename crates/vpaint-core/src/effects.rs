@@ -293,6 +293,13 @@
 //!   existing separable kernel and edge-repeat rule; alpha byte-identical.
 //!   `amount` in `[0, 1]` (NaN -> 0); `amount == 0` is a byte-exact identity
 //!   (the kernel radius rounds, so amounts below `1/16` are no-ops too).
+//! * `ReduceNoise { radius, strength }`: for every pixel the `(2r+1)^2` square
+//!   window (edge-repeat) is averaged with luma-similarity weights: the centre
+//!   weighs 1 and a neighbour `q` weighs
+//!   `w = clamp(1 - strength*|luma255(q) - luma255(centre)|/255, 0, 1)`; RGB is
+//!   the weighted mean (one rounding), alpha byte-identical. `radius` clamps to
+//!   `[1, 5]` (0 -> 1), `strength` to `[0, 1]` (NaN -> 0.5);
+//!   `strength <= 0` is a byte-exact identity.
 
 use serde::{Deserialize, Serialize};
 
@@ -425,6 +432,17 @@ pub const DENTS_DEFAULT_DEPTH: f32 = 4.0;
 pub const DENTS_SEED_X: u32 = 0;
 /// Seed of the y-displacement Clouds noise for [`EffectSpec::Dents`].
 pub const DENTS_SEED_Y: u32 = 1;
+
+/// Smallest accepted [`EffectSpec::ReduceNoise`] radius.
+pub const REDUCE_NOISE_MIN_RADIUS: u32 = 1;
+/// Largest accepted [`EffectSpec::ReduceNoise`] radius.
+pub const REDUCE_NOISE_MAX_RADIUS: u32 = 5;
+/// Default [`EffectSpec::ReduceNoise`] radius.
+pub const REDUCE_NOISE_DEFAULT_RADIUS: u32 = 2;
+/// Largest accepted [`EffectSpec::ReduceNoise`] strength.
+pub const REDUCE_NOISE_STRENGTH_MAX: f32 = 1.0;
+/// Default [`EffectSpec::ReduceNoise`] strength.
+pub const REDUCE_NOISE_DEFAULT_STRENGTH: f32 = 0.5;
 
 /// Largest accepted [`EffectSpec::PolarInversion`] strength.
 pub const POLAR_INVERSION_AMOUNT_MAX: f32 = 4.0;
@@ -2329,6 +2347,84 @@ pub fn soften(input: &Surface, amount: f32) -> Surface {
     gaussian_blur(input, radius)
 }
 
+/// Clamp a [`EffectSpec::ReduceNoise`] radius into `[1, 5]` (0 -> 1).
+pub fn sanitize_reduce_noise_radius(radius: u32) -> u32 {
+    radius.clamp(REDUCE_NOISE_MIN_RADIUS, REDUCE_NOISE_MAX_RADIUS)
+}
+
+/// Clamp a [`EffectSpec::ReduceNoise`] strength into `[0, 1]`; NaN -> `0.5`.
+pub fn sanitize_reduce_noise_strength(strength: f32) -> f32 {
+    clamp_range_or(
+        strength,
+        0.0,
+        REDUCE_NOISE_STRENGTH_MAX,
+        REDUCE_NOISE_DEFAULT_STRENGTH,
+    )
+}
+
+/// Edge-preserving noise reduction; alpha is copied byte-identically.
+///
+/// For every pixel the `(2r+1)^2` square window (edge-repeat) is averaged with
+/// luma-similarity weights: the centre weighs `1`, a neighbour `q` weighs
+/// `w = clamp(1 - strength*|luma255(q) - luma255(centre)|/255, 0, 1)`. `radius`
+/// clamps to `[1, 5]` (0 -> 1), `strength` to `[0, 1]` (NaN -> 0.5);
+/// `strength <= 0` returns a byte-exact clone.
+pub fn reduce_noise(input: &Surface, radius: u32, strength: f32) -> Surface {
+    let radius = sanitize_reduce_noise_radius(radius);
+    let strength = sanitize_reduce_noise_strength(strength);
+    let mut out = input.clone();
+    if input.is_empty() || strength <= 0.0 {
+        return out;
+    }
+    let width = i64::from(input.width());
+    let height = i64::from(input.height());
+    let reach = i64::from(radius);
+    let luma_plane: Vec<f32> = input.pixels().iter().map(|pixel| luma255(*pixel)).collect();
+    let luma_at = |x: i64, y: i64| -> f32 {
+        let x = x.clamp(0, width - 1) as usize;
+        let y = y.clamp(0, height - 1) as usize;
+        luma_plane[y * width as usize + x]
+    };
+    for y in 0..height {
+        for x in 0..width {
+            let centre_luma = luma_at(x, y);
+            let mut sum = [0.0f32; 3];
+            let mut weight_sum = 0.0f32;
+            for dy in -reach..=reach {
+                let sample_y = (y + dy).clamp(0, height - 1) as usize;
+                for dx in -reach..=reach {
+                    let sample_x = (x + dx).clamp(0, width - 1) as usize;
+                    let difference = (luma_at(x + dx, y + dy) - centre_luma).abs() / 255.0;
+                    let weight = (1.0 - strength * difference).clamp(0.0, 1.0);
+                    if weight <= 0.0 {
+                        continue;
+                    }
+                    let [r, g, b, _] =
+                        input.pixels()[sample_y * width as usize + sample_x].to_f32();
+                    sum[0] += r * weight;
+                    sum[1] += g * weight;
+                    sum[2] += b * weight;
+                    weight_sum += weight;
+                }
+            }
+            let index = y as usize * width as usize + x as usize;
+            let alpha = input.pixels()[index].a;
+            out.pixels_mut()[index] = if weight_sum > 0.0 {
+                Rgba8::from_f32([
+                    sum[0] / weight_sum,
+                    sum[1] / weight_sum,
+                    sum[2] / weight_sum,
+                    f32::from(alpha) / 255.0,
+                ])
+                .with_alpha(alpha)
+            } else {
+                input.pixels()[index]
+            };
+        }
+    }
+    out
+}
+
 /// Clamp a [`EffectSpec::DropShadow`] offset into `[-4096, 4096]`.
 pub fn sanitize_drop_shadow_offset(offset: i32) -> i32 {
     offset.clamp(-DROP_SHADOW_MAX_OFFSET, DROP_SHADOW_MAX_OFFSET)
@@ -3280,6 +3376,11 @@ pub enum EffectSpec {
     Soften {
         amount: f32,
     },
+    /// Edge-preserving luma-weighted noise reduction.
+    ReduceNoise {
+        radius: u32,
+        strength: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -3296,7 +3397,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 51] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -3458,6 +3559,10 @@ impl EffectSpec {
         },
         Self::PolarInversion { amount: 0.0 },
         Self::Soften { amount: 0.0 },
+        Self::ReduceNoise {
+            radius: REDUCE_NOISE_DEFAULT_RADIUS,
+            strength: REDUCE_NOISE_DEFAULT_STRENGTH,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -3473,7 +3578,7 @@ impl EffectSpec {
     /// 33 Bulge, 34 Twist, 35 BlackAndWhite, 36 MedianBlur, 37 SurfaceBlur,
     /// 38 RedEyeRemoval, 39 FragmentBlur, 40 Tile, 41 ColorBalance,
     /// 42 HighlightsShadows, 43 JuliaFractal, 44 Mandelbrot, 45 Lens, 46 Dents,
-    /// 47 Bevel, 48 PolarInversion, 49 Soften.
+    /// 47 Bevel, 48 PolarInversion, 49 Soften, 50 ReduceNoise.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -3526,6 +3631,7 @@ impl EffectSpec {
             Self::Bevel { .. } => 47,
             Self::PolarInversion { .. } => 48,
             Self::Soften { .. } => 49,
+            Self::ReduceNoise { .. } => 50,
         }
     }
 
@@ -3693,6 +3799,10 @@ impl EffectSpec {
             }),
             48 => Some(Self::PolarInversion { amount: 0.0 }),
             49 => Some(Self::Soften { amount: 0.0 }),
+            50 => Some(Self::ReduceNoise {
+                radius: REDUCE_NOISE_DEFAULT_RADIUS,
+                strength: REDUCE_NOISE_DEFAULT_STRENGTH,
+            }),
             _ => None,
         }
     }
@@ -3749,6 +3859,7 @@ impl EffectSpec {
             Self::Bevel { .. } => "Bevel",
             Self::PolarInversion { .. } => "Polar Inversion",
             Self::Soften { .. } => "Soften",
+            Self::ReduceNoise { .. } => "Reduce Noise",
         }
     }
 
@@ -3935,6 +4046,10 @@ impl EffectSpec {
             Self::Soften { amount } => Self::Soften {
                 amount: sanitize_soften_amount(amount),
             },
+            Self::ReduceNoise { radius, strength } => Self::ReduceNoise {
+                radius: sanitize_reduce_noise_radius(radius),
+                strength: sanitize_reduce_noise_strength(strength),
+            },
             Self::Levels {
                 black,
                 white,
@@ -4065,6 +4180,7 @@ impl EffectSpec {
             Self::Bevel { strength, .. } => strength == 0.0,
             Self::PolarInversion { amount } => amount == 0.0,
             Self::Soften { amount } => amount == 0.0,
+            Self::ReduceNoise { strength, .. } => strength <= 0.0,
             _ => false,
         }
     }
@@ -4331,6 +4447,7 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         EffectSpec::Bevel { .. } => (r, g, b),
         EffectSpec::PolarInversion { .. } => (r, g, b),
         EffectSpec::Soften { .. } => (r, g, b),
+        EffectSpec::ReduceNoise { .. } => (r, g, b),
         EffectSpec::ColorBalance {
             cyan_red,
             magenta_green,
@@ -4518,6 +4635,9 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         } => return bevel(input, angle_degrees, strength),
         EffectSpec::PolarInversion { amount } => return polar_inversion(input, amount),
         EffectSpec::Soften { amount } => return soften(input, amount),
+        EffectSpec::ReduceNoise { radius, strength } => {
+            return reduce_noise(input, radius, strength);
+        }
         _ => {}
     }
     let mut out = input.clone();
@@ -4649,7 +4769,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -4892,6 +5012,10 @@ mod tests {
             },
             EffectSpec::PolarInversion { amount: -2.5 },
             EffectSpec::Soften { amount: 0.25 },
+            EffectSpec::ReduceNoise {
+                radius: 3,
+                strength: 0.75,
+            },
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -6709,12 +6833,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -6881,7 +7005,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -6905,7 +7029,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -7360,12 +7484,12 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -7615,7 +7739,7 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -7629,7 +7753,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -8035,12 +8159,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -8353,7 +8477,7 @@ mod tests {
             "Radial Blur"
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -8372,7 +8496,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -8770,9 +8894,9 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -8954,7 +9078,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -8962,7 +9086,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -9149,12 +9273,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -9246,7 +9370,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -9366,7 +9490,7 @@ mod tests {
             "Drop Shadow"
         );
         assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         let defaults = EffectSpec::DropShadow {
             offset_x: DROP_SHADOW_DEFAULT_OFFSET,
             offset_y: DROP_SHADOW_DEFAULT_OFFSET,
@@ -9375,7 +9499,7 @@ mod tests {
             color: Rgba8::BLACK,
         };
         assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
 
         // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
@@ -9602,12 +9726,12 @@ mod tests {
     fn outline_metadata_mode_and_serde() {
         assert_eq!(outline_spec(3, Rgba8::BLACK).label(), "Outline");
         assert_eq!(outline_spec(3, Rgba8::BLACK).mode_id(), 28);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(28),
             Some(outline_spec(OUTLINE_DEFAULT_WIDTH, Rgba8::BLACK))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert_eq!(OUTLINE_MIN_WIDTH, 1);
         assert_eq!(OUTLINE_MAX_WIDTH, 64);
         assert_eq!(OUTLINE_DEFAULT_WIDTH, 3);
@@ -9785,12 +9909,12 @@ mod tests {
     fn laplacian_sharpen_metadata_mode_and_serde() {
         assert_eq!(laplacian_spec(1.0).label(), "Sharpen (Laplacian)");
         assert_eq!(laplacian_spec(1.0).mode_id(), 29);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(29),
             Some(laplacian_spec(LAPLACIAN_SHARPEN_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert_eq!(LAPLACIAN_SHARPEN_AMOUNT_MAX, 10.0);
         // Sanitizing: [0,10], NaN -> 0.
         assert_eq!(sanitize_laplacian_sharpen_amount(f32::NAN), 0.0);
@@ -9894,7 +10018,7 @@ mod tests {
     fn directional_emboss_metadata_mode_and_serde() {
         assert_eq!(directional_spec(45.0, 1.0).label(), "Emboss (Directional)");
         assert_eq!(directional_spec(45.0, 1.0).mode_id(), 30);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(30),
             Some(directional_spec(
@@ -9902,7 +10026,7 @@ mod tests {
                 DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert_eq!(DIRECTIONAL_EMBOSS_ANGLE_MAX, 360.0);
         assert_eq!(DIRECTIONAL_EMBOSS_STRENGTH_MAX, 10.0);
         // Sanitizing: angle [0,360] NaN->45; strength [0,10] NaN->1.
@@ -10086,7 +10210,7 @@ mod tests {
         assert_eq!(radial_spec(15.0).mode_id(), 31);
         assert_eq!(zoom_spec(0.1).label(), "Zoom Blur");
         assert_eq!(zoom_spec(0.1).mode_id(), 32);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(31),
             Some(radial_spec(RADIAL_BLUR_DEFAULT_ANGLE))
@@ -10095,7 +10219,7 @@ mod tests {
             EffectSpec::from_mode_id(32),
             Some(zoom_spec(ZOOM_BLUR_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert_eq!(BLUR_SAMPLE_COUNT, 16);
         assert_eq!(RADIAL_BLUR_ANGLE_MAX, 360.0);
         assert_eq!(ZOOM_BLUR_AMOUNT_MAX, 1.0);
@@ -10341,7 +10465,7 @@ mod tests {
         assert_eq!(bulge_spec(0.5).mode_id(), 33);
         assert_eq!(twist_spec(30.0).label(), "Twist");
         assert_eq!(twist_spec(30.0).mode_id(), 34);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(33),
             Some(bulge_spec(BULGE_DEFAULT_AMOUNT))
@@ -10350,7 +10474,7 @@ mod tests {
             EffectSpec::from_mode_id(34),
             Some(twist_spec(TWIST_DEFAULT_ANGLE))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert_eq!(BULGE_AMOUNT_MAX, 1.0);
         assert_eq!(TWIST_ANGLE_MAX, 360.0);
         // Sanitizing.
@@ -10609,7 +10733,7 @@ mod tests {
         assert_eq!(median_spec(2).label(), "Median Blur");
         assert_eq!(bw_spec(1.0, 1.0, 1.0).mode_id(), 35);
         assert_eq!(median_spec(1).mode_id(), 36);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(35),
             Some(bw_spec(
@@ -10622,7 +10746,7 @@ mod tests {
             EffectSpec::from_mode_id(36),
             Some(median_spec(MEDIAN_BLUR_DEFAULT_RADIUS))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert_eq!(BLACK_AND_WHITE_WEIGHT_MAX, 2.0);
         assert_eq!(MEDIAN_BLUR_MIN_RADIUS, 1);
         assert_eq!(MEDIAN_BLUR_MAX_RADIUS, 5);
@@ -10915,7 +11039,7 @@ mod tests {
         assert_eq!(surface_spec(2, 32).mode_id(), 37);
         assert_eq!(red_eye_spec(1.0).label(), "Red Eye Removal");
         assert_eq!(red_eye_spec(1.0).mode_id(), 38);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(37),
             Some(surface_spec(
@@ -10927,7 +11051,7 @@ mod tests {
             EffectSpec::from_mode_id(38),
             Some(red_eye_spec(RED_EYE_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         assert_eq!(SURFACE_BLUR_MIN_RADIUS, 1);
         assert_eq!(SURFACE_BLUR_MAX_RADIUS, 5);
         assert_eq!(SURFACE_BLUR_DEFAULT_RADIUS, 2);
@@ -11268,7 +11392,7 @@ mod tests {
         assert_eq!(fragment_spec(8, 8.0, 0.0).mode_id(), 39);
         assert_eq!(tile_spec(40, 8.0, 30.0).label(), "Tile");
         assert_eq!(tile_spec(40, 8.0, 30.0).mode_id(), 40);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(39),
             Some(fragment_spec(
@@ -11285,7 +11409,7 @@ mod tests {
                 TILE_DEFAULT_ROTATION
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         // Sanitizing.
         assert_eq!(sanitize_fragment_blur_count(0), 2);
         assert_eq!(sanitize_fragment_blur_count(1), 2);
@@ -11565,7 +11689,7 @@ mod tests {
         assert_eq!(balance_spec(0.1, 0.2, -0.3).mode_id(), 41);
         assert_eq!(highlights_spec(0.1, -0.2).label(), "Highlights & Shadows");
         assert_eq!(highlights_spec(0.1, -0.2).mode_id(), 42);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(41),
             Some(balance_spec(0.0, 0.0, 0.0))
@@ -11574,7 +11698,7 @@ mod tests {
             EffectSpec::from_mode_id(42),
             Some(highlights_spec(0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         // Sanitizing: [-1, 1], NaN -> 0 (both effects).
         assert_eq!(
             balance_spec(f32::NAN, 5.0, -5.0).sanitized(),
@@ -11825,7 +11949,7 @@ mod tests {
         assert_eq!(julia_spec(1.0, 45.0, 64).mode_id(), 43);
         assert_eq!(mandelbrot_spec(1.0, -0.5, 0.0).label(), "Mandelbrot");
         assert_eq!(mandelbrot_spec(1.0, -0.5, 0.0).mode_id(), 44);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(43),
             Some(julia_spec(
@@ -11842,7 +11966,7 @@ mod tests {
                 MANDELBROT_DEFAULT_CENTER_Y
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         // Sanitizing.
         assert_eq!(sanitize_fractal_zoom(f32::NAN), 1.0);
         assert_eq!(sanitize_fractal_zoom(0.0), 0.1);
@@ -12128,7 +12252,7 @@ mod tests {
         assert_eq!(lens_spec(0.5).mode_id(), 45);
         assert_eq!(dents_spec(32.0, 4.0).label(), "Dents");
         assert_eq!(dents_spec(32.0, 4.0).mode_id(), 46);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(45),
             Some(EffectSpec::Lens { amount: 0.0 })
@@ -12137,7 +12261,7 @@ mod tests {
             EffectSpec::from_mode_id(46),
             Some(dents_spec(DENTS_DEFAULT_SCALE, DENTS_DEFAULT_DEPTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         // Sanitizing.
         assert_eq!(sanitize_lens_amount(f32::NAN), 0.0);
         assert_eq!(sanitize_lens_amount(-100.0), -1.0);
@@ -12372,12 +12496,12 @@ mod tests {
     fn bevel_metadata_modes_and_serde() {
         assert_eq!(bevel_spec(45.0, 0.5).label(), "Bevel");
         assert_eq!(bevel_spec(45.0, 0.5).mode_id(), 47);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(
             EffectSpec::from_mode_id(47),
             Some(bevel_spec(BEVEL_DEFAULT_ANGLE, BEVEL_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         // Sanitizing.
         assert_eq!(sanitize_bevel_angle(f32::NAN), 45.0);
         assert_eq!(sanitize_bevel_angle(-10.0), 0.0);
@@ -12688,10 +12812,10 @@ mod tests {
         assert_eq!(polar_spec(1.0).mode_id(), 48);
         assert_eq!(soften_spec(0.5).label(), "Soften");
         assert_eq!(soften_spec(0.5).mode_id(), 49);
-        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::COUNT, 51);
         assert_eq!(EffectSpec::from_mode_id(48), Some(polar_spec(0.0)));
         assert_eq!(EffectSpec::from_mode_id(49), Some(soften_spec(0.0)));
-        assert_eq!(EffectSpec::from_mode_id(50), None);
+        assert_eq!(EffectSpec::from_mode_id(51), None);
         // Sanitizing.
         assert_eq!(sanitize_polar_inversion_amount(f32::NAN), 0.0);
         assert_eq!(sanitize_polar_inversion_amount(-100.0), -4.0);
@@ -12927,6 +13051,217 @@ mod tests {
         let softened = soften(&alpha_input, 1.0);
         for (src, dst) in alpha_input.pixels().iter().zip(softened.pixels()) {
             assert_eq!(src.a, dst.a, "alpha byte-identical");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Reduce noise
+    // -----------------------------------------------------------------------
+
+    fn reduce_spec(radius: u32, strength: f32) -> EffectSpec {
+        EffectSpec::ReduceNoise { radius, strength }
+    }
+
+    /// f32 mirror of the luma-weighted noise reduction.
+    fn reference_reduce_noise(input: &Surface, radius: u32, strength: f32) -> Surface {
+        let radius = sanitize_reduce_noise_radius(radius);
+        let strength = sanitize_reduce_noise_strength(strength);
+        let width = i64::from(input.width());
+        let height = i64::from(input.height());
+        let reach = i64::from(radius);
+        let mut out = input.clone();
+        let luma_plane: Vec<f32> = input.pixels().iter().map(|p| luma255(*p)).collect();
+        let luma_at = |x: i64, y: i64| {
+            let x = x.clamp(0, width - 1) as usize;
+            let y = y.clamp(0, height - 1) as usize;
+            luma_plane[y * width as usize + x]
+        };
+        for y in 0..height {
+            for x in 0..width {
+                let centre = luma_at(x, y);
+                let mut sum = [0.0f32; 3];
+                let mut weights = 0.0f32;
+                for dy in -reach..=reach {
+                    let sample_y = (y + dy).clamp(0, height - 1) as usize;
+                    for dx in -reach..=reach {
+                        let sample_x = (x + dx).clamp(0, width - 1) as usize;
+                        let difference = (luma_at(x + dx, y + dy) - centre).abs() / 255.0;
+                        let weight = (1.0 - strength * difference).clamp(0.0, 1.0);
+                        if weight <= 0.0 {
+                            continue;
+                        }
+                        let [r, g, b, _] =
+                            input.pixels()[sample_y * width as usize + sample_x].to_f32();
+                        sum[0] += r * weight;
+                        sum[1] += g * weight;
+                        sum[2] += b * weight;
+                        weights += weight;
+                    }
+                }
+                let index = y as usize * width as usize + x as usize;
+                let alpha = input.pixels()[index].a;
+                out.set(
+                    Point::new(x as i32, y as i32),
+                    Rgba8::from_f32([
+                        sum[0] / weights,
+                        sum[1] / weights,
+                        sum[2] / weights,
+                        f32::from(alpha) / 255.0,
+                    ]),
+                );
+            }
+        }
+        out
+    }
+
+    fn impulse_surface() -> Surface {
+        let mut surface = Surface::new(9, 9, Rgba8::opaque(100, 100, 100));
+        surface.set(Point::new(4, 4), Rgba8::opaque(200, 200, 200));
+        surface
+    }
+
+    #[test]
+    fn reduce_noise_metadata_modes_and_serde() {
+        assert_eq!(reduce_spec(2, 0.5).label(), "Reduce Noise");
+        assert_eq!(reduce_spec(2, 0.5).mode_id(), 50);
+        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(
+            EffectSpec::from_mode_id(50),
+            Some(reduce_spec(
+                REDUCE_NOISE_DEFAULT_RADIUS,
+                REDUCE_NOISE_DEFAULT_STRENGTH
+            ))
+        );
+        assert_eq!(EffectSpec::from_mode_id(51), None);
+        // Sanitizing.
+        assert_eq!(sanitize_reduce_noise_radius(0), 1);
+        assert_eq!(sanitize_reduce_noise_radius(100), 5);
+        assert_eq!(sanitize_reduce_noise_strength(f32::NAN), 0.5);
+        assert_eq!(sanitize_reduce_noise_strength(-1.0), 0.0);
+        assert_eq!(sanitize_reduce_noise_strength(100.0), 1.0);
+        // Identity rules.
+        assert!(reduce_spec(2, 0.0).is_identity());
+        assert!(reduce_spec(2, -1.0).is_identity());
+        assert!(!reduce_spec(2, 0.1).is_identity());
+        assert!(!reduce_spec(2, f32::NAN).is_identity(), "NaN -> 0.5");
+        // Serde.
+        assert_eq!(
+            serde_json::to_string(&reduce_spec(3, 0.75)).unwrap(),
+            "{\"reduce_noise\":{\"radius\":3,\"strength\":0.75}}"
+        );
+        let json = serde_json::to_string(&reduce_spec(3, 0.75)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>(&json).unwrap(),
+            reduce_spec(3, 0.75)
+        );
+        // Not pointwise.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &reduce_spec(2, 0.5)),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn reduce_noise_identity_flat_and_reference_values() {
+        let pattern = oil_surface(9, 7, 109);
+        // Identity is byte-exact.
+        assert_eq!(apply_effect(&pattern, &reduce_spec(2, 0.0)), pattern);
+        assert_eq!(apply_effect(&pattern, &reduce_spec(2, -5.0)), pattern);
+        // Flat images stay unchanged (all weights are 1 and all colours equal).
+        let flat = Surface::new(8, 6, Rgba8::opaque(40, 80, 120));
+        for (radius, strength) in [(1u32, 1.0f32), (3, 0.5), (5, 0.25)] {
+            assert_eq!(reduce_noise(&flat, radius, strength), flat);
+        }
+        // Impulse on a flat background: known weighted means.
+        let impulse = impulse_surface();
+        let centre = Point::new(4, 4);
+        // radius 1, strength 1: (200 + 8*(1-100/255)*100) / (1 + 8*(1-100/255)) = 117.
+        assert_eq!(reduce_noise(&impulse, 1, 1.0).get(centre).unwrap().r, 117);
+        // radius 1, strength 0.5 -> 113.
+        assert_eq!(reduce_noise(&impulse, 1, 0.5).get(centre).unwrap().r, 113);
+        // radius 2, strength 1 -> 106 (more neighbours pull further to the background).
+        assert_eq!(reduce_noise(&impulse, 2, 1.0).get(centre).unwrap().r, 106);
+        // Bigger radius smooths the impulse more; lower strength smooths it more
+        // (dissimilar neighbours get less weight at higher strength).
+        let radius1_strong = reduce_noise(&impulse, 1, 1.0).get(centre).unwrap().r;
+        let radius2_strong = reduce_noise(&impulse, 2, 1.0).get(centre).unwrap().r;
+        assert!(radius2_strong < radius1_strong);
+        let weak = reduce_noise(&impulse, 1, 0.25).get(centre).unwrap().r;
+        assert!(
+            weak < radius1_strong,
+            "weak {weak} < strong {radius1_strong}"
+        );
+        // Radius clamps and NaN strength.
+        assert_eq!(
+            reduce_noise(&impulse, 0, 1.0),
+            reduce_noise(&impulse, 1, 1.0)
+        );
+        assert_eq!(
+            reduce_noise(&impulse, 100, 1.0),
+            reduce_noise(&impulse, 5, 1.0)
+        );
+        assert_eq!(
+            reduce_noise(&impulse, 2, f32::NAN),
+            reduce_noise(&impulse, 2, 0.5)
+        );
+        // 1x1 / empty surfaces.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        assert_eq!(reduce_noise(&single, 5, 1.0), single);
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = reduce_noise(&empty, 3, 1.0);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+    }
+
+    #[test]
+    fn reduce_noise_preserves_edges_and_copies_alpha() {
+        // Left half black, right half white.
+        let mut edge = Surface::new(9, 9, Rgba8::BLACK);
+        for y in 0..9 {
+            for x in 4..9 {
+                edge.set(Point::new(x, y), Rgba8::WHITE);
+            }
+        }
+        let white_side = Point::new(4, 4);
+        // strength 1: opposite-luma neighbours weigh 0 -> the edge is preserved.
+        assert_eq!(
+            reduce_noise(&edge, 1, 1.0).get(white_side).unwrap(),
+            Rgba8::WHITE
+        );
+        // Partial strength mixes in some black neighbours.
+        let mixed = reduce_noise(&edge, 1, 0.5).get(white_side).unwrap().r;
+        assert!(mixed > 170 && mixed < 255, "mixed edge {mixed}");
+        // Alpha is byte-identical (RGB still filtered behind transparent pixels).
+        let mut alpha_input = Surface::transparent(9, 7);
+        for y in 0..7 {
+            for x in 0..9 {
+                alpha_input.set(
+                    Point::new(x, y),
+                    Rgba8::new((x * 20) as u8, (y * 20) as u8, 30, (x * 25) as u8),
+                );
+            }
+        }
+        let out = reduce_noise(&alpha_input, 2, 0.7);
+        for (src, dst) in alpha_input.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a, "alpha byte-identical");
+        }
+        assert_ne!(out, alpha_input);
+        // Dispatch matches the helper.
+        assert_eq!(apply_effect(&alpha_input, &reduce_spec(2, 0.7)), out);
+    }
+
+    #[test]
+    fn reduce_noise_matches_an_independent_mirror() {
+        let input = oil_surface(8, 6, 113);
+        for (radius, strength) in [(1u32, 1.0f32), (1, 0.5), (2, 0.25), (3, 0.75), (5, 0.1)] {
+            let actual = reduce_noise(&input, radius, strength);
+            let reference = reference_reduce_noise(&input, radius, strength);
+            for (index, (left, right)) in actual.pixels().iter().zip(reference.pixels()).enumerate()
+            {
+                assert_eq!(left, right, "reduce r{radius} s{strength} pixel {index}");
+            }
         }
     }
 }

@@ -4011,6 +4011,145 @@ fn gpu_polar_inversion_and_soften_match_cpu() {
 }
 
 #[test]
+fn gpu_reduce_noise_matches_cpu() {
+    let Some(mut engine) = headless_engine("reduce-noise") else {
+        return;
+    };
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for radius in [0u32, 1, 2, 3, 4, 5, 6, 100] {
+            for strength in [
+                0.0f32,
+                0.1,
+                0.25,
+                0.5,
+                0.75,
+                1.0,
+                f32::NAN,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                -1.0,
+                2.0,
+            ] {
+                let spec = EffectSpec::ReduceNoise { radius, strength };
+                let gpu = engine
+                    .apply_effect(&surface, &spec)
+                    .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+                let cpu = apply_effect(&surface, &spec);
+                assert_eq!(gpu.size(), cpu.size(), "{spec:?} size");
+                for (index, (cpu_pixel, gpu_pixel)) in
+                    cpu.pixels().iter().zip(gpu.pixels()).enumerate()
+                {
+                    for channel in 0..3 {
+                        assert!(
+                            cpu_pixel.to_array()[channel].abs_diff(gpu_pixel.to_array()[channel])
+                                <= 1,
+                            "{spec:?} RGB pixel {index}: GPU {:?} CPU {:?}",
+                            gpu_pixel,
+                            cpu_pixel
+                        );
+                    }
+                    assert_eq!(
+                        cpu_pixel.a, gpu_pixel.a,
+                        "{spec:?} alpha at pixel {index} must be byte-identical"
+                    );
+                }
+            }
+        }
+    }
+    // 9x9 flat RGB 100 with centre (4,4)=200 -> 117/113/106.
+    let mut pixels = vec![Rgba8::new(100, 100, 100, 255); 81];
+    pixels[4 * 9 + 4] = Rgba8::new(200, 200, 200, 255);
+    let image = Surface::from_pixels(9, 9, pixels).expect("image");
+    for (radius, strength, expected) in [(1u32, 1.0f32, 117u8), (1, 0.5, 113), (2, 1.0, 106)] {
+        let gpu = engine
+            .apply_effect(&image, &EffectSpec::ReduceNoise { radius, strength })
+            .expect("gpu reduce noise");
+        let value = gpu.get(vpaint_core::Point::new(4, 4)).unwrap().r;
+        assert!(
+            (value as i32 - expected as i32).abs() <= 1,
+            "r{radius}/s{strength}: {value} vs {expected}"
+        );
+    }
+    // Black/white edge: strength 1 preserves white, 0.5 ~204.
+    let mut edge_pixels = Vec::new();
+    for _y in 0..9 {
+        for x in 0..9 {
+            let value = if x < 4 { 0 } else { 255 };
+            edge_pixels.push(Rgba8::new(value, value, value, 255));
+        }
+    }
+    let edge = Surface::from_pixels(9, 9, edge_pixels).expect("edge");
+    let preserved = engine
+        .apply_effect(
+            &edge,
+            &EffectSpec::ReduceNoise {
+                radius: 1,
+                strength: 1.0,
+            },
+        )
+        .expect("preserved");
+    assert_eq!(preserved.get(vpaint_core::Point::new(4, 4)).unwrap().r, 255);
+    assert_eq!(preserved.get(vpaint_core::Point::new(8, 4)).unwrap().r, 255);
+    let mixed = engine
+        .apply_effect(
+            &edge,
+            &EffectSpec::ReduceNoise {
+                radius: 1,
+                strength: 0.5,
+            },
+        )
+        .expect("mixed");
+    let mixed_edge = mixed.get(vpaint_core::Point::new(4, 4)).unwrap().r as i32;
+    assert!((mixed_edge - 204).abs() <= 2, "{mixed_edge}");
+    // Flat stays byte-exact; strength<=0 identity; clamps.
+    let flat = Surface::new(9, 9, Rgba8::new(100, 100, 100, 255));
+    for (radius, strength) in [(0u32, 1.0f32), (5, 0.5), (100, 1.0), (2, 0.0), (2, -1.0)] {
+        assert_eq!(
+            engine
+                .apply_effect(&flat, &EffectSpec::ReduceNoise { radius, strength })
+                .expect("flat"),
+            flat,
+            "flat r{radius} s{strength}"
+        );
+    }
+    let identity = gradient_surface(9, 7);
+    assert_eq!(
+        engine
+            .apply_effect(
+                &identity,
+                &EffectSpec::ReduceNoise {
+                    radius: 2,
+                    strength: 0.0
+                }
+            )
+            .expect("identity"),
+        identity
+    );
+    assert_eq!(
+        engine
+            .apply_effect(
+                &identity,
+                &EffectSpec::ReduceNoise {
+                    radius: 2,
+                    strength: -1.0
+                }
+            )
+            .expect("identity -1"),
+        identity
+    );
+    // Determinism.
+    let spec = EffectSpec::ReduceNoise {
+        radius: 3,
+        strength: 0.75,
+    };
+    assert_eq!(
+        engine.apply_effect(&identity, &spec).expect("repeat"),
+        engine.apply_effect(&identity, &spec).expect("first")
+    );
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;

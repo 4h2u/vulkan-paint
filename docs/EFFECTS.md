@@ -362,3 +362,13 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   byte-identisch; amount 0–1, Identity 0; GPU ≤1 LSB
 - UI: „Polare Inversion…“, „Weichzeichnen…“ mit Live-Preview
 - **Meilenstein: 50 Effekte**
+
+## Reduce Noise (v1.71)
+
+- `EffectSpec::ReduceNoise { radius, strength }`, mode 50, `COUNT = 51`
+- Radius 1–5, Stärke 0–1 (NaN→0,5), Identity Stärke ≤ 0
+- Fenster `(2r+1)²`, edge-repeat; Zentrum w=1
+- Nachbar `w = clamp(1 − strength·|Δluma255|/255, 0, 1)`
+- gewichtetes RGB-Mittel, **Alpha byte-identisch**
+- kantenbewahrend; GPU **≤1 LSB**
+- UI: „Rauschen entfernen…“ mit Live-Preview
