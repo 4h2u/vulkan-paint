@@ -1,0 +1,48 @@
+{
+  "app-id": "org.vpaint.VulkanPaint",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "24.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "vpaint",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin",
+    "env": {
+      "CARGO_HOME": "/run/build/vpaint/cargo",
+      "RUST_BACKTRACE": "1"
+    }
+  },
+  "finish-args": [
+    "--share=ipc",
+    "--socket=x11",
+    "--socket=wayland",
+    "--device=dri",
+    "--filesystem=home",
+    "--filesystem=/run/media",
+    "--talk-name=org.freedesktop.portal.Desktop",
+    "--env=WGPU_BACKEND=vulkan"
+  ],
+  "modules": [
+    {
+      "name": "vpaint",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cargo build --release -p vpaint-app",
+        "install -Dm755 target/release/vpaint /app/bin/vpaint",
+        "install -Dm644 packaging/flatpak/org.vpaint.VulkanPaint.desktop /app/share/applications/org.vpaint.VulkanPaint.desktop",
+        "install -Dm644 assets/vpaint.svg /app/share/icons/hicolor/scalable/apps/org.vpaint.VulkanPaint.svg",
+        "install -Dm644 packaging/vpaint-mime.xml /app/share/mime/packages/org.vpaint.VulkanPaint.xml",
+        "install -Dm644 packaging/vpaint.thumbnailer /app/share/thumbnailers/vpaint.thumbnailer",
+        "install -Dm644 packaging/flatpak/org.vpaint.VulkanPaint.metainfo.xml /app/share/metainfo/org.vpaint.VulkanPaint.metainfo.xml"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "../../"
+        }
+      ]
+    }
+  ]
+}

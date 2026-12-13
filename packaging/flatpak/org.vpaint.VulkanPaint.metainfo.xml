@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.vpaint.VulkanPaint</id>
+  <name>Vulkan Paint</name>
+  <summary>Linux-native image editor with Vulkan GPU compositing</summary>
+  <summary xml:lang="de">Linux-nativer Bildeditor mit Vulkan-GPU-Komposition</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <developer id="org.vpaint">
+    <name>Vulkan Paint contributors</name>
+  </developer>
+  <description>
+    <p>
+      Vulkan Paint is a native Paint.NET alternative for Linux, written in Rust
+      with egui/eframe and a Vulkan/wgpu compositor.
+    </p>
+    <p xml:lang="de">
+      Vulkan Paint ist eine native Paint.NET-Alternative für Linux, geschrieben
+      in Rust mit egui/eframe und einem Vulkan/wgpu-Compositor.
+    </p>
+    <ul>
+      <li>Layer editing with blend modes, groups, transforms and history</li>
+      <li>GPU-accelerated compositing and GPU-first effects</li>
+      <li>Selections, shapes, text, gradients and native plugin hosting</li>
+      <li>Opens images, positions and Paint.NET .pdn containers</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">org.vpaint.VulkanPaint.desktop</launchable>
+  <provides>
+    <binary>vpaint</binary>
+    <mediatype>application/x-vpaint</mediatype>
+    <mediatype>image/x-paintdotnet</mediatype>
+    <mediatype>image/png</mediatype>
+    <mediatype>image/jpeg</mediatype>
+    <mediatype>image/webp</mediatype>
+    <mediatype>image/bmp</mediatype>
+    <mediatype>image/gif</mediatype>
+    <mediatype>image/tiff</mediatype>
+    <mediatype>image/x-tga</mediatype>
+    <mediatype>image/x-qoi</mediatype>
+    <mediatype>image/vnd-ms.dds</mediatype>
+    <mediatype>image/avif</mediatype>
+    <mediatype>image/jxl</mediatype>
+  </provides>
+  <categories>
+    <category>Graphics</category>
+    <category>2DGraphics</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-13">
+      <description>
+        <p>Initial release with layers, GPU compositing, effects, text,
+        selections, native plugins, portable mode and thumbnailer CLI.</p>
+      </description>
+    </release>
+  </releases>
+</component>

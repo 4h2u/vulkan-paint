@@ -1173,3 +1173,20 @@ Zwei Effekte (Mode 48/49, `COUNT = 50`):
   Alpha byte-identisch.
 - GPU/CPU ≤2 LSB; UI „Polare Inversion…“ (Stärke), „Weichzeichnen…“ (Stärke)
   mit Live-Preview.
+
+## Flatpak + AppStream (v1.67)
+
+- `packaging/flatpak/org.vpaint.VulkanPaint.json`:
+  - app-id `org.vpaint.VulkanPaint`, runtime `org.freedesktop.Platform//24.08`,
+    sdk `org.freedesktop.Sdk//24.08`, command `vpaint`
+  - finish-args: `--share=ipc`, `--socket=x11`, `--socket=wayland`,
+    `--device=dri`, `--filesystem=home`, `--filesystem=/run/media`,
+    `--talk-name=org.freedesktop.portal.Desktop`, `--env=WGPU_BACKEND=vulkan`
+  - build: `org.freedesktop.Sdk.Extension.rust-stable`, `cargo build --release`,
+    install binary/desktop/icon/mime/thumbnailer/AppStream
+- `packaging/flatpak/org.vpaint.VulkanPaint.metainfo.xml`:
+  id/summary/description/categories/releases; launchable desktop-id.
+- `scripts/build-flatpak.sh`: `--help`, prüft `flatpak-builder`, baut Repo in
+  `dist/flatpak`, klare Fehler, keine Downloads.
+- Tests: JSON-Schema-Felder, finish-args, App-ID/command, metainfo XML,
+  Script-Syntax/Help/fehlende Tools, kein Shell-Risiko.

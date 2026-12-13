@@ -157,6 +157,7 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/portable_mode.rs` | Portable-Modus: Pfade `vpaint-settings.json`/`plugins`/`crashes` neben der Exe (Fallback `.` bei relativem Namen), Env-Aktivierung (`1`/`true`/`yes`, nicht `0`/`false`/leer, CLI gewinnt); **XDG/HOME bleiben unberührt** (Portable überschreibt Settings/Plugins/Crashes, Standardpfade sonst unverändert); CLI `--portable` mit `--help`/`-V`/Dateipfaden, `VPAINT_PORTABLE=1`+`--help` ohne Dateierzeugung, **GUI-loses `--thumbnail`** im Portable-Modus (Exit 0, korrekte Größe), Usage-Fehler Exit 2; App-Portable-Unit-Tests grün | 4 |
 | `tests/text_families.rs` | Text-Schriftfamilien: `system_families` dedupe/trim/sort inkl. DejaVu-Default und leerer Einträge, idempotent/deterministisch, Assets (4 DejaVu-Schnitte + Lizenz) vorhanden; unbekannte/leere/Default-Familie (case-insensitiv) → eingebetteter DejaVu, **Style-Query** (Regular/Bold/Italic/BoldItalic), bekannte Systemfamilie, **Cache-Wiederverwendung** (spätere Systemänderung invalidiert nicht, neue Familie/Style frisch); UI-`TextParams.family`-Default/Trim/Sanitize; App-Text-/Familien-Unit-Tests (Layout/Render/Metrik/Alpha/Selection, DejaVu+Systemfamilie) grün | 4 |
 | `tests/appimage_packaging.rs` | AppImage-Packaging: Desktop-Einträge (`packaging/vpaint.desktop` == AppImage-Variante, Type/Name/`Exec=vpaint %F`/TryExec/Icon/Terminal=false/Categories/MimeType für 13 Typen), MIME-XML (Custom-Typen + Globs, optional `desktop-file-validate`/`xmllint`), Icon; **AppRun** (executable, `sh -n`, fake AppDir: Argumente inkl. Leerzeichen/`--portable`/`--thumbnail` literal weitergegeben, `PATH`/`LD_LIBRARY_PATH` prepended); `build-appimage.sh` (`bash -n`, `--help` exit0 inkl. Env-/No-Download-Hinweis, unbekanntes Arg exit2, fehlendes/nicht-ausführbares `linuxdeploy`/fehlendes `appimagetool` → exit1 mit „kein Auto-Download"), keine Download-/Shell-Injection-Kommandos, `DIST`/`APPDIR`/`ARCH`/`VulkanPaint-$ARCH.AppImage`/`--no-appstream` und installierte Pfade | 4 |
+| `tests/flatpak_appstream.rs` | Flatpak/AppStream: Manifest-JSON (`app-id`/Runtime 24.08/Sdk/Command `vpaint`/`rust-stable`-Extension/`append-path`/`CARGO_HOME`/`RUST_BACKTRACE`), **finish-args** (ipc/x11/wayland/dri/home/`/run/media`/Portal/`WGPU_BACKEND=vulkan`), Modul/Build-Commands (Release, `/app/bin/vpaint`, Desktop/Icon/MIME/Thumbnailer/Metainfo mit Rechten), lokale `dir`-Source aufs Repo-Root, alle Dateien vorhanden; Metainfo ID/Name/Summary de/Lizenzen/Developer/**Launchable**/Binary/13 Mediatypes/Kategorien/OARS/Release 0.1.0, Flatpak-Desktop (Exec/TryExec/Icon/StartupWMClass/MimeType), app-id-Konsistenz, optionale `appstreamcli validate`/`desktop-file-validate` (nur Fehler zählen); Build-Skript (`bash -n`, `--help` exit0 inkl. Env/No-Download, unbekanntes Arg exit2, fehlende Tools/Runtime/SDK/Rust-Extension exit1), keine Downloads/Remote-Adds, `DIST`/`MANIFEST`/Repo/State/`--share=network` | 4 |
 | `tests/packaging_linux.rs` | Linux-Packaging: `.desktop`-Schlüssel (Type/Name/Exec `vpaint %F`/TryExec/Icon/Terminal=false/Categories Graphics/MimeType) + `desktop-file-validate`; MIME-XML (`application/x-vpaint`, `*.vpaint`, case-insensitive) und SVG (`<svg>/viewBox`, keine externen Refs) + `xmllint --noout`; `bash -n` + Executable-Bits; `--help` Exit 0 / unbekanntes Argument Exit 2; Install/Uninstall in temporärem `PREFIX` (Binary-Copy + Symlink `../lib/vpaint/vpaint`, Icon/Desktop/MIME byte-gleich, **Fremddateien bleiben**, idempotentes Uninstall, `--uninstall`-Flag); README-Abschnitt | 7 |
 | `tests/dpi_contract.rs` | DPI: Defaults (96/1/1000) aller Konstruktoren, `new_with_dpi`/`set_dpi` sanitisieren (NaN→96, Clamp 1…1000, Inf), Pixel/Größe/Layer unverändert; Snapshot-Felder + Restore (inkl. Reparatur von NaN/0), History-Undo/Redo; DPI-Erhalt über Resize/Rotate/Flip/Transform/Selection/Layer-Struktur/Flatten/Remove; Projekt: v1 ohne DPI-Felder (Extra-Felder ignoriert→96), v2 Custom-/Fraktional-DPI + Gruppen-Roundtrip, fehlende Felder→96, Custom-DPI erzwingt v2 (auch Y-only), Out-of-Range-Clamp beim Laden, Nicht-Float-DPI → `ProjectJson`-Fehler | 8 |
 | `tests/icc_color.rs` | ICC: `LIBRARY_NAMES`/`available`; `srgb_profile_bytes` mit gültigem ICC-Header (deklarierte Größe, `RGB `, `acsp`); sRGB-Konvertierung nahezu identisch (≤1 LSB RGB, Alpha exakt), leere Puffer/Size-Fehler, korrupte/leere Profile → `Profile`/`Transform` ohne Buffer-Änderung; 8 Threads deterministisch; PNG ohne iCCP byte-gleich, synthetischer sRGB-iCCP-Chunk (eigener CRC32/Zlib-Bau) ≤1 LSB, korrupte/zu kurze/überlange/zu späte iCCP-Chunks → Pixel unverändert, andere Formate unberührt; Skip mit Grund ohne liblcms2 | 9 |
@@ -168,7 +169,7 @@ Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **772 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **776 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -232,7 +233,7 @@ Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export)
 , `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127`
 (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133`
 (Ebenen-Thumbnails), `task-136` (AVIF-Export), `task-139` (Text-Formatierung), `task-142` (Move Selected Pixels), `task-145` (Farbwahl HSV/Hex/Palette)
-, `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale), `task-158` (Linux-Packaging) und `task-163` (DPI), `task-167` (ICC-Farbmanagement), `task-171` (weitere Blend-Modi), `task-174` (PDN3-Import), `task-177` (Layer-Properties/Bildinfo), `task-182` (vier Farb-/Ton-Effekte), `task-185` (PDN-Mehr-Ebenen), `task-190` (Auto Level), `task-195` (Vignette), `task-199` (PDN via jflib), `task-203` (Recolor), `task-207` (History-Speicherlimit), `task-212` (Ink Sketch/Clouds), `task-217` (Drop Shadow), `task-222` (Outline), `task-227` (Sharpen/Emboss additiv), `task-232` (Radial/Zoom Blur), `task-237` (Bulge/Twist), `task-242` (Black & White/Median Blur), `task-246` (komprimierte History), `task-251` (Surface Blur/Red Eye), `task-256` (Fragment Blur/Tile), `task-261` (Color Balance/Lichter & Schatten), `task-265` (Native Plugin-ABI), `task-268` (History-Navigation), `task-273` (Julia/Mandelbrot), `task-276` (Auswahl-Kontur/Datei-Browser), `task-280` (Pencil/Freeform Shape), `task-283` (Paint.NET-Hotkeys), `task-286` (Live-Preview/restliche Hotkeys), `task-289` (F5–F8-Panel-Toggles), `task-293` (Lens/Dents), `task-295` (Multi-Dokument-Tabs), `task-297` (Drucken), `task-300` (Curve-Werkzeug), `task-302` (Acquire), `task-305` (7 Gradiententypen), `task-309` (Bevel), `task-311` (Single-Instance/Crash-Log), `task-313` (Thumbnailer), `task-315` (Portable-Modus), `task-317` (Text-Schriftfamilien), `task-319` (AppImage-Packaging), `task-323` (Polar Inversion/Soften) und den
+, `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale), `task-158` (Linux-Packaging) und `task-163` (DPI), `task-167` (ICC-Farbmanagement), `task-171` (weitere Blend-Modi), `task-174` (PDN3-Import), `task-177` (Layer-Properties/Bildinfo), `task-182` (vier Farb-/Ton-Effekte), `task-185` (PDN-Mehr-Ebenen), `task-190` (Auto Level), `task-195` (Vignette), `task-199` (PDN via jflib), `task-203` (Recolor), `task-207` (History-Speicherlimit), `task-212` (Ink Sketch/Clouds), `task-217` (Drop Shadow), `task-222` (Outline), `task-227` (Sharpen/Emboss additiv), `task-232` (Radial/Zoom Blur), `task-237` (Bulge/Twist), `task-242` (Black & White/Median Blur), `task-246` (komprimierte History), `task-251` (Surface Blur/Red Eye), `task-256` (Fragment Blur/Tile), `task-261` (Color Balance/Lichter & Schatten), `task-265` (Native Plugin-ABI), `task-268` (History-Navigation), `task-273` (Julia/Mandelbrot), `task-276` (Auswahl-Kontur/Datei-Browser), `task-280` (Pencil/Freeform Shape), `task-283` (Paint.NET-Hotkeys), `task-286` (Live-Preview/restliche Hotkeys), `task-289` (F5–F8-Panel-Toggles), `task-293` (Lens/Dents), `task-295` (Multi-Dokument-Tabs), `task-297` (Drucken), `task-300` (Curve-Werkzeug), `task-302` (Acquire), `task-305` (7 Gradiententypen), `task-309` (Bevel), `task-311` (Single-Instance/Crash-Log), `task-313` (Thumbnailer), `task-315` (Portable-Modus), `task-317` (Text-Schriftfamilien), `task-319` (AppImage-Packaging), `task-323` (Polar Inversion/Soften), `task-325` (Flatpak/AppStream) und den
 Integrationslauf (`task-14`).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
@@ -247,7 +248,7 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
 | `cargo build -p vpaint-plugin-sepia` | grün (erzeugt `target/debug/libvpaint_plugin_sepia.so` für `tests/plugin_abi.rs`) |
 | `cargo test --workspace --no-fail-fast` | **934 Tests grün, 0 rot** — `vpaint-app` 245 (2 Polar-/Soften-UI-Tests, 4 Schriftfamilien-Tests, 6 Portable-Modus-Tests, 5 Thumbnailer-/CLI-Tests, 9 Single-Instance-/Crash-Log-Tests, 2 Bevel-UI-Tests, 1 Gradiententyp-UI-Test, 5 Acquire-UI-Tests, 2 Curve-UI-Tests, 1 Druck-/PDF-UI-Test, 3 Multi-Dokument-Tab-UI-Tests, 2 Lens-/Dents-Parameter-/Preview-Tests, 3 F5–F8-Panel-Toggle-UI-Tests, 3 Live-Preview-/Rest-Hotkey-UI-Tests, 3 Paint.NET-Hotkey-/Zoom-/Pan-/Move-Selection-UI-Tests, 4 Pencil-/Freeform-Shape-UI-Tests, 1 Auswahl-Kontur-UI-Test, 2 Datei-Browser-UI-Tests, 2 Julia-/Mandelbrot-Parameter-/Preview-Tests, 2 History-Navigations-Tests, 7 Plugin-Menü-/Host-Loader-Tests, 2 Color-Balance-/Lichter-&-Schatten-Parameter-/Preview-Tests, 2 Fragment-Blur-/Tile-Parameter-/Preview-Tests, 2 Surface-Blur-/Red-Eye-Parameter-/Preview-Tests, 2 Black-&-White-/Median-Parameter-/Preview-Tests, 2 Bulge-/Twist-Parameter-/Preview-Tests, 2 Radial-/Zoom-Blur-Parameter-/Preview-Tests, 1 zusätzlicher Sharpen-/Emboss-Parameter-/Preview-Test, 2 Outline-Parameter-/Preview-Tests, 2 Drop-Shadow-Parameter-/Preview-Tests, 2 Ink-/Clouds-Parameter-/Preview-Tests, 2 Undo-Speicher-Settings-/UI-Tests, 2 Recolor-UI-/History-Tests, 3 PDN-Routing-/Dialog-Tests, 2 Vignette-Parameter-/NoOp-/Preview-Tests, 3 Auto-Level-History-/NoOp-/Preview-Tests, 4 Farb-/Ton-Parameter-/NoOp-Tests, 2 Layer-Properties-Tests, 4 DPI-Dialog-/History-Tests, 2 Grid-/Lineal-Tests, 2 Partial-Upload-Rect-Tests, 7 Farbwahl-Tests, 7 Lift/Move-Tests, 17 Text-Formatierungs-Tests, 5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-color` 8 (lcms2-Anbindung), `vpaint-core` 468 (inkl. 5 Polar-/Soften-, 5 Bevel-, 5 Gradiententyp-, 4 Curve-/Bézier-, 5 Lens-/Dents-, 2 Paint.NET-Hotkey-/Translate-, 10 Pencil-/Freeform-Shape-, 7 Boundary-Segment-, 4 Julia-/Mandelbrot-, 4 Color-Balance-/Lichter-&-Schatten-, 5 Fragment-Blur-/Tile-, 4 Surface-Blur-/Red-Eye-, 8 History-Kompressions-/Codec-, 4 B&W-/Median-, 6 Bulge-/Twist-, 5 Radial-/Zoom-Blur-, 5 Laplacian-/Directional-Emboss-, 7 Outline-, 8 Drop-Shadow-Effekt-, 5 Ink-/Clouds-Effekt-, 7 History-Speicher-, 9 Recolor-, 7 DPI-, 4 Blend-Modus-, 6 Farb-/Ton-Effekt-, 5 Auto-Level-, 5 Vignette- und API-Contract-Test), `vpaint-gpu` 76 (4 Blend-Modus-, 2 Farb-/Ton-, 1 Auto-Level-, 1 Vignette-, 2 Ink-/Clouds-, 1 Drop-Shadow-, 1 Outline-, 2 Laplacian-/Directional-, 1 Radial-/Zoom-, 2 Bulge-/Twist-, 1 B&W-/Median-, 1 Surface-Blur-/Red-Eye-, 1 Fragment-Blur-/Tile-, 1 Color-Balance-/Tone-, 1 Julia-/Mandelbrot-, 1 Lens-/Dents-, 1 Bevel- und 1 Polar-/Soften-Paritätstest, 6 Gruppen-, 5 Layer-Cache-, 5 Dirty-Rect-Tests), `vpaint-io` 123 (Formate inkl. PDN-jflib/PNG-iCCP/Projekt-DPI/JXL/AVIF-Tools/PDF/DDS), `vpaint-plugin` 5 (ABI-Deskriptor-Konstanten), `vpaint-plugin-sepia` 8 (Descriptor/Matrix/Fehlerpfade des Sample-Plugins) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **772 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
+| QA-Suite `tests/qa` | **776 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **76/76 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -1461,6 +1462,30 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     Alpha **byte-identisch**; `soften(1.0)==gaussian_blur(8.0)` usw.
     GPU: Polar 0 LSB, Soften ≤1 LSB (Gemessen 1), Alpha: Polar gesampelt
     (Toleranz 2), Soften exakt. Serde `polar_inversion`/`soften` (`amount`).
+
+117. **Flatpak & AppStream.** `packaging/flatpak/org.vpaint.VulkanPaint.json`
+    (app-id `org.vpaint.VulkanPaint`) nutzt Runtime/Sdk
+    `org.freedesktop.Platform`/`org.freedesktop.Sdk` **24.08** und die
+    `org.freedesktop.Sdk.Extension.rust-stable` (`append-path`,
+    `CARGO_HOME=/run/build/vpaint/cargo`, `RUST_BACKTRACE=1`), Command
+    `vpaint`. Finish-Args: `--share=ipc`, `--socket=x11`, `--socket=wayland`,
+    `--device=dri`, `--filesystem=home`, `--filesystem=/run/media`,
+    `--talk-name=org.freedesktop.portal.Desktop`, `--env=WGPU_BACKEND=vulkan`.
+    Das `simple`-Modul baut `cargo build --release -p vpaint-app` und
+    installiert Binary (0755), Desktop, Icon, MIME-XML, Thumbnailer und
+    Metainfo nach `/app`; Source ist eine lokale `dir`-Source aufs Repo-Root
+    (kein git/archive/URL). Metainfo: gleiche ID, Launchable
+    `org.vpaint.VulkanPaint.desktop`, Name/Summary (en/de), CC0/MIT OR
+    Apache-2.0, Developer, Binary `vpaint`, 13 Mediatypes, Kategorien
+    Graphics/2DGraphics, OARS-1.1 und Release 0.1.0 (2026-12-13);
+    `appstreamcli validate` meldet nur die Warnung `url-homepage-missing`
+    (keine Fehler), `desktop-file-validate` ist sauber.
+    `scripts/build-flatpak.sh` baut `dist/flatpak`-Repo
+    (`--repo`/`--state-dir`/`--force-clean`/`--share=network`), prüft
+    flatpak-builder/flatpak/Runtimes/Rust-Extension lokal und lädt **nichts**
+    herunter (kein `remote-add`, kein automatisches `flatpak install`);
+    `--help` Exit 0, unbekanntes Argument Exit 2, fehlende Voraussetzungen
+    Exit 1 mit Meldung.
 
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
@@ -2829,6 +2854,28 @@ byte-identisch**. Beide sind nur bei `amount == 0` (NaN→0) Identitäten.
 | GPU-vs-CPU: Polar **0 LSB** (Alpha gesampelt, Toleranz 2), Soften **≤1 LSB**, Alpha exakt, Soften == GPU-GaussianBlur byte-gleich / CPU-Ref ≤2 LSB; Größen inkl. Padding, Identity/Clamps, Determinismus; alle 50 Specs | `tests/effects_gpu.rs` + `cargo test -p vpaint-gpu` | **76/76 grün** auf RADV PHOENIX (Mesa 26.3.1) |
 | UI: 2 Polar-/Soften-Parameter-/Preview-Tests (Amount/Alpha) | `cargo test -p vpaint-app polar` | grün |
 
+## Flatpak & AppStream (task-325)
+
+`packaging/flatpak/org.vpaint.VulkanPaint.json` baut das Flatpak mit
+Runtime/Sdk `org.freedesktop.Platform`/`Sdk` **24.08**, der
+`org.freedesktop.Sdk.Extension.rust-stable` (`append-path`, `CARGO_HOME`,
+`RUST_BACKTRACE`), Command `vpaint` und Finish-Args für IPC, X11/Wayland, DRI,
+Home/`/run/media`, das Portal und `WGPU_BACKEND=vulkan`. Der `simple`-Modul baut
+`cargo build --release -p vpaint-app` und installiert Binary (0755), Desktop,
+Icon, MIME-XML, Thumbnailer und Metainfo nach `/app`; Source ist das lokale
+Repo-Root. Die AppStream-Metainfo nutzt dieselbe App-ID, als Launchable die
+Flatpak-Desktop-Datei, Kategorien Graphics/2DGraphics, 13 Mediatypes und einen
+0.1.0-Release. `scripts/build-flatpak.sh` baut ein Repo in `dist/flatpak`
+(`--repo`/`--state-dir`/`--share=network`), prüft lokale Tools/Runtimes und
+lädt **nichts** herunter.
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Manifest: app-id/Runtime/Sdk/Command/Rust-Extension/Env/finish-args; Build-Commands + Install-Ziele/Rechte; lokale Repo-Source; referenzierte Dateien | `tests/flatpak_appstream.rs` | grün |
+| Metainfo: ID/Name/Summary de/Lizenzen/Developer/Launchable/Binary/13 Mediatypes/Kategorien/OARS/Release 0.1.0; Desktop Exec/TryExec/Icon/StartupWMClass/MimeType + App-ID-Konsistenz; optionale Validatoren | `tests/flatpak_appstream.rs` | grün |
+| Build-Skript: `bash -n`, `--help` exit0 (Env/No-Download), unbekanntes Arg exit2; fehlende `flatpak-builder`/`flatpak`/Runtime/SDK/Rust-Extension → exit1 mit klarer Meldung | `tests/flatpak_appstream.rs` | grün |
+| No-Download: keine `curl`/`wget`/`git clone`/`apt`/`cargo install`/`remote-add`, Manifest nur `dir`-Source; `DIST`/`MANIFEST`/Repo/State-Pfade, Installation nur als Echo-Hinweis | `tests/flatpak_appstream.rs` | grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -2857,6 +2904,7 @@ QA nachverifiziert):
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
 | Vier Farb-/Ton-Effekte (task-179/180) | QA musste Metadaten/Alpha-Tests auf 23 Modes aktualisieren (`effect_spec_identity…`, GPU-Alpha-Test: InvertAlpha invertiert α absichtlich). **API-Befund behoben:** neue Effekt-Helfer fehlten crate-root; core-dev ergänzte die Re-Exports + Compile-Time-Guard, QA importiert wieder `vpaint_core::…`; keine Produktdefekte in Formeln/GPU | `tests/effects_cpu.rs`, `tests/effects_gpu.rs`, `tests/effects_extra_cpu.rs` | **grün** (QA 581, gpu 47) |
 | Layer Properties/Bild-Info (task-176) | QA deckte keinen Defekt auf: Namens-Sanitizing, ein History-Schritt mit atomarem Undo, Gruppen-Isolation, Opacity-Clamp/NaN und read-only Bild-Info-Felder korrekt | – | **grün ohne Befund**; 8 neue Contract-Tests |
+| Flatpak/AppStream (task-324) | Neuer QA-Test `flatpak_appstream.rs` (Manifest/finish-args/Rust-Extension/Install, Metainfo/Launchable/Desktop-Konsistenz, Skript-Syntax/Help/Tool-Fehler, No-Download, Dist/Repo-Pfade); AppStream-Warnung `url-homepage-missing` dokumentiert; keine Produktdefekte | `tests/flatpak_appstream.rs` | **grün** (QA 776) |
 | PolarInversion/Soften (task-320/321/322) | QA-Metadaten auf `COUNT=50`/Labels/IDs 48+49/Serde/Identity/Alpha-Listen aktualisiert; unabhängige radiale Inversions- und Blur-Referenz, CPU-Tests und GPU-Parität (Polar 0 LSB, Soften ≤1 LSB, Alpha getrennt) ergänzt; Soften-GPU-gegen-CPU-Blur-Referenz auf dokumentierte ≤2 LSB korrigiert (kein Core-Bug) | `tests/effects_cpu.rs`, `tests/recolor_tool.rs`, `tests/effects_polar_soften.rs`, `tests/effects_gpu.rs` | **grün** (QA 772, gpu 76) |
 | AppImage-Packaging (task-318) | Neuer QA-Test `appimage_packaging.rs` (Desktop/MIME-Konsistenz, AppRun-Forwarding/PATH/LD, Build-Skript-Syntax/Help/Tool-Fehler, No-Download/No-Shell-Injection, Dist-Pfad); keine Produktdefekte | `tests/appimage_packaging.rs` | **grün** (QA 768) |
 | Text-Schriftfamilien (task-316) | Neuer QA-Test `text_families.rs` (Familienliste/Fallback/Style-Query/Cache/UI-Sanitize) plus App-Text-Unit-Tests; keine Produktdefekte | `tests/text_families.rs` | **grün** (QA 764, Workspace 925) |

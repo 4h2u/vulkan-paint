@@ -50,3 +50,21 @@ scripts/install-local.sh --uninstall
 - `.pdn` → `image/x-paintdotnet`
 - zusätzlich TGA/QOI/DDS/AVIF/JXL-Globs
 - Desktop-MimeType und Thumbnailer decken dieselben Formate ab
+
+## Flatpak + AppStream (v1.67)
+
+- `packaging/flatpak/org.vpaint.VulkanPaint.json`
+  - App-ID `org.vpaint.VulkanPaint`
+  - Runtime/SDK `24.08`, Rust-SDK-Extension
+  - finish-args: ipc, x11/wayland, dri, home, `/run/media`,
+    Portal-Talk, `WGPU_BACKEND=vulkan`
+  - installiert Binary/Desktop/Icon/MIME/Thumbnailer/Metainfo
+- `org.vpaint.VulkanPaint.metainfo.xml`:
+  - AppStream ID, Launchable, Mediatypes, Kategorien, Release 0.1.0
+  - bekannte Warnung: keine Homepage-URL
+- `scripts/build-flatpak.sh --help`
+  - prüft `flatpak-builder`/`flatpak`/Runtime/SDK/Rust-Extension
+  - **keine Downloads**
+  - baut `dist/flatpak/repo`
+- Installation:
+  `flatpak install --user dist/flatpak/repo org.vpaint.VulkanPaint`
