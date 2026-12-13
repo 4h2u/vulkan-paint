@@ -23,7 +23,7 @@
 
 ## Menü-Shortcuts (implementiert)
 
-- **Datei:** Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, Ctrl+W
+- **Datei:** Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, Ctrl+W, Ctrl+P (Drucken)
 - **Bearbeiten:** Ctrl+Z/Y, Ctrl+X/C/V, Ctrl+Shift+C, Delete (löschen),
   Backspace (Auswahl mit Primärfarbe füllen), Ctrl+A/D/I,
   Ctrl+Shift+X (zuschneiden), Ctrl+F (letzten Effekt wiederholen)
@@ -59,6 +59,5 @@ Die Sichtbarkeit wird in den Einstellungen gespeichert.
 ## Noch nicht vorhanden
 
 - Tabs
-- Drucken
 - Acquire/Scanner-Import
 - Alt-Menüzugriff (Alt+Unterstrich-Buchstaben der Menüs)

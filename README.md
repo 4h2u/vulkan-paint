@@ -64,6 +64,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 - **Paint.NET-Hotkeys** (Werkzeuge, Gruppen-Cycle, Menü-/Anpassungs-
   Shortcuts, Zoom/Pan/Move Selection)
 - **Multi-Dokument-Tabs** mit getrennter History, Dirty-Prompt, Ctrl+W/Q
+- **Drucken / PDF-Vorschau** über CUPS (`lp`) bzw. `xdg-open`
 - **Settings-Persistenz** (XDG JSON, atomar), **Einstellungen-Dialog**
   (Undo-Limit, Undo-Speicher, Checkerboard), **MRU** (max. 10) und **Clipboard**
   Copy/Cut/Paste (Ctrl+C/X/V)
@@ -79,7 +80,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Parameter-Dialoge, Sample-Plugin Sepia
 - **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
   (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
-- 1599 automatisierte Tests (874 Workspace + 725 QA), Clippy/Fmt clean
+- 1604 automatisierte Tests (875 Workspace + 729 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -200,7 +201,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **874 Workspace-Tests + 725 QA-Tests grün**, 72 Headless-Vulkan-Tests,
+Aktuell: **875 Workspace-Tests + 729 QA-Tests grün**, 72 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

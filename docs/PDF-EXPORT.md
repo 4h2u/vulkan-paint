@@ -38,3 +38,13 @@ Rand) → Export. Status/MRU, keine History-Änderung.
   und FlateDecode-Payload == Composite-über-Weiß
 - Externe Dev-Validierung: `pdfinfo` (A4, 1 Seite), Ghostscript-Rendering
 - Gesamt: 522 Workspace + 437 QA, 33 Headless-Vulkan-Tests
+
+## Drucken (v1.56)
+
+- **Datei → Drucken… / Ctrl+P**
+- Seitenformat A4/Letter/Bildgröße, Rand 0–100 pt, Kopien 1–99
+- **Drucken** erzeugt ein temporäres PDF und ruft `lp -n <copies> <pdf>` auf
+  (getrennte Argumente, keine Shell); fehlt `lp`, kommt ein Hinweis auf den
+  PDF-Export
+- **PDF-Vorschau** öffnet das temporäre PDF mit `xdg-open`
+- Temp-PDF wird nach dem Drucken aufgeräumt; Vorschau behält die Datei

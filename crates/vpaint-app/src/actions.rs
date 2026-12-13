@@ -2508,6 +2508,99 @@ impl EditorApp {
         }
     }
 
+    // ------------------------------------------------------------- Drucken
+
+    /// Öffnet den Druckdialog mit Defaults (A4, 18 pt, 1 Kopie).
+    pub(crate) fn open_print_dialog(&mut self) {
+        self.print_state = crate::app::PrintDialogState::default();
+        self.show_print_dialog = true;
+    }
+
+    fn write_print_pdf(
+        &self,
+        path: &Path,
+        page: vpaint_io::PdfPageSize,
+        margin: f32,
+    ) -> anyhow::Result<()> {
+        let options = crate::app::pdf_options(page, crate::app::sanitize_print_margin(margin));
+        vpaint_io::save_pdf(&self.doc, path, options)
+    }
+
+    /// Druckt das Dokument über `lp` (CUPS) mit einer temporären PDF-Datei.
+    pub(crate) fn print_document(
+        &mut self,
+        page: vpaint_io::PdfPageSize,
+        margin: f32,
+        copies: u32,
+    ) {
+        let state = crate::app::PrintDialogState {
+            page,
+            margin,
+            copies,
+        }
+        .sanitized();
+        let pdf = crate::app::unique_temp_pdf_path();
+        if let Err(err) = self.write_print_pdf(&pdf, state.page, state.margin) {
+            self.status = "Drucken fehlgeschlagen: PDF konnte nicht erzeugt werden.".to_owned();
+            self.error = Some(format!(
+                "Drucken: temporäres PDF konnte nicht erzeugt werden ({err:#}). Bitte „Als PDF exportieren…“ nutzen."
+            ));
+            return;
+        }
+        let (program, args) = crate::app::print_command(state.copies, &pdf);
+        match std::process::Command::new(&program).args(&args).status() {
+            Ok(status) if status.success() => {
+                self.error = None;
+                self.status = format!(
+                    "An den Drucker gesendet ({} Kopie(n), {}).",
+                    state.copies,
+                    crate::app::pdf_page_label(state.page)
+                );
+            }
+            Ok(status) => {
+                self.status = "Drucken fehlgeschlagen.".to_owned();
+                self.error = Some(format!(
+                    "lp beendete mit {status}. Alternativ „Als PDF exportieren…“ nutzen."
+                ));
+            }
+            Err(err) => {
+                self.status = "Drucken nicht möglich (lp fehlt).".to_owned();
+                self.error = Some(format!(
+                    "lp konnte nicht gestartet werden ({err}). Nutze „Als PDF exportieren…“ und drucke die Datei extern."
+                ));
+            }
+        }
+        // lp hat die Datei vor dem Beenden eingereiht; Temp-PDF aufräumen.
+        let _ = std::fs::remove_file(&pdf);
+    }
+
+    /// Öffnet eine temporäre PDF-Vorschau über `xdg-open`.
+    pub(crate) fn preview_print_pdf(&mut self, page: vpaint_io::PdfPageSize, margin: f32) {
+        let margin = crate::app::sanitize_print_margin(margin);
+        let pdf = crate::app::unique_temp_pdf_path();
+        if let Err(err) = self.write_print_pdf(&pdf, page, margin) {
+            self.status = "PDF-Vorschau fehlgeschlagen.".to_owned();
+            self.error = Some(format!(
+                "PDF-Vorschau: temporäres PDF konnte nicht erzeugt werden ({err:#})."
+            ));
+            return;
+        }
+        let (program, args) = crate::app::preview_command(&pdf);
+        match std::process::Command::new(&program).args(&args).spawn() {
+            Ok(_child) => {
+                self.error = None;
+                self.status = format!("PDF-Vorschau geöffnet: {}", pdf.display());
+            }
+            Err(err) => {
+                self.status = "PDF-Vorschau nicht möglich.".to_owned();
+                self.error = Some(format!(
+                    "xdg-open konnte nicht gestartet werden ({err}). PDF liegt unter {}.",
+                    pdf.display()
+                ));
+            }
+        }
+    }
+
     pub(crate) fn perform_dialog(&mut self, kind: FileDialog) {
         let raw = self.path_input.trim().to_owned();
         if raw.is_empty() {

@@ -79,6 +79,10 @@ impl super::app::EditorApp {
                         self.open_dialog(FileDialog::ExportPdf);
                         ui.close_menu();
                     }
+                    if ui.button("Drucken…    Ctrl+P").clicked() {
+                        self.open_print_dialog();
+                        ui.close_menu();
+                    }
                     if ui.button("Als Paint.NET (.pdn) speichern…").clicked() {
                         self.open_dialog(FileDialog::SavePdn);
                         ui.close_menu();
@@ -1866,6 +1870,9 @@ impl super::app::EditorApp {
         if self.show_pdf_dialog {
             self.pdf_options_dialog(ctx);
         }
+        if self.show_print_dialog {
+            self.print_dialog_window(ctx);
+        }
         if self.show_settings_dialog {
             self.settings_dialog(ctx);
         }
@@ -2322,6 +2329,82 @@ impl super::app::EditorApp {
             self.browser_submit(kind);
         } else if cancel || !window_open {
             self.dialog = None;
+        }
+    }
+
+    fn print_dialog_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut print = false;
+        let mut preview = false;
+        let mut cancel = false;
+        egui::Window::new("Drucken")
+            .id(egui::Id::new("vpaint_print_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(360.0);
+                ui.label("Druckt über lp (CUPS). Ohne lp bitte „Als PDF exportieren…“ nutzen.");
+                ui.horizontal(|ui| {
+                    ui.label("Seitenformat:");
+                    let mut page = self.print_state.page;
+                    for candidate in [
+                        vpaint_io::PdfPageSize::A4,
+                        vpaint_io::PdfPageSize::Letter,
+                        vpaint_io::PdfPageSize::ImageSize,
+                    ] {
+                        ui.selectable_value(
+                            &mut page,
+                            candidate,
+                            crate::app::pdf_page_label(candidate),
+                        );
+                    }
+                    self.print_state.page = page;
+                });
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.print_state.margin,
+                        crate::app::MIN_PRINT_MARGIN_PT..=crate::app::MAX_PRINT_MARGIN_PT,
+                    )
+                    .text("Rand (pt)")
+                    .fixed_decimals(0),
+                );
+                ui.horizontal(|ui| {
+                    ui.label("Kopien:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.print_state.copies)
+                            .range(crate::app::MIN_PRINT_COPIES..=crate::app::MAX_PRINT_COPIES)
+                            .speed(1.0),
+                    );
+                });
+                self.print_state = self.print_state.sanitized();
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Drucken").clicked() {
+                        print = true;
+                    }
+                    if ui.button("PDF-Vorschau").clicked() {
+                        preview = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if print {
+            self.show_print_dialog = false;
+            self.print_document(
+                self.print_state.page,
+                self.print_state.margin,
+                self.print_state.copies,
+            );
+        } else if preview {
+            self.preview_print_pdf(self.print_state.page, self.print_state.margin);
+        } else if cancel || !window_open {
+            self.show_print_dialog = false;
         }
     }
 

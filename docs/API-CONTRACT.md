@@ -1016,3 +1016,14 @@ Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
 - Save/Save As/Export wirken auf aktiven Tab; Fenstertitel/Session-Name aktualisiert.
 - Tests Session-Stash/Load, Tab-Wechsel (Dokument+History getrennt), Neu/Öffnen,
   Close/Prompt, letzter Tab, Dirty-Marker, Save-Name.
+
+## Drucken (v1.56)
+
+- Datei→„Drucken…“ / **Ctrl+P**: Dialog mit Seite (A4/Letter/Bildgröße),
+  Rand 0–100 pt, Kopien 1–99, „Drucken“ und „PDF-Vorschau“.
+- Drucken erzeugt ein temporäres PDF (`save_pdf`, bestehende Optionen) und ruft
+  `lp -n <copies> <pdf>` auf, falls im PATH; sonst klare Fehlermeldung mit
+  Hinweis auf PDF-Export. Kein Shell-String, Argumente getrennt.
+- „PDF-Vorschau“ öffnet das temporäre PDF mit `xdg-open` (falls vorhanden).
+- Tests: Options-/Command-Helfer (Programm/Argumente), Dialogzustand, kein
+  Panic bei fehlendem `lp`/`xdg-open`; Ctrl+P-Mapping.

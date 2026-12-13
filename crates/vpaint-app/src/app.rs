@@ -989,6 +989,82 @@ pub(crate) fn format_dpi(dpi_x: f32, dpi_y: f32) -> String {
 
 /// Default-Rand für PDF-Export in Punkten (0,5 Zoll).
 pub(crate) const DEFAULT_PDF_MARGIN_PT: f32 = 36.0;
+/// Default-Rand für den Druckdialog in pt.
+pub(crate) const DEFAULT_PRINT_MARGIN_PT: f32 = 18.0;
+/// Kopien-Grenzen des Druckdialogs.
+pub(crate) const MIN_PRINT_COPIES: u32 = 1;
+pub(crate) const MAX_PRINT_COPIES: u32 = 99;
+/// Rand-Grenzen des Druckdialogs in pt.
+pub(crate) const MIN_PRINT_MARGIN_PT: f32 = 0.0;
+pub(crate) const MAX_PRINT_MARGIN_PT: f32 = 100.0;
+
+/// Zustand des Druckdialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PrintDialogState {
+    pub(crate) page: vpaint_io::PdfPageSize,
+    pub(crate) margin: f32,
+    pub(crate) copies: u32,
+}
+
+impl Default for PrintDialogState {
+    fn default() -> Self {
+        Self {
+            page: vpaint_io::PdfPageSize::A4,
+            margin: DEFAULT_PRINT_MARGIN_PT,
+            copies: 1,
+        }
+    }
+}
+
+impl PrintDialogState {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            page: self.page,
+            margin: sanitize_print_margin(self.margin),
+            copies: sanitize_print_copies(self.copies),
+        }
+    }
+}
+
+/// Druckrand: NaN -> Default, geklemmt auf 0..=100 pt.
+pub(crate) fn sanitize_print_margin(margin: f32) -> f32 {
+    if margin.is_finite() {
+        margin.clamp(MIN_PRINT_MARGIN_PT, MAX_PRINT_MARGIN_PT)
+    } else {
+        DEFAULT_PRINT_MARGIN_PT
+    }
+}
+
+/// Kopien: geklemmt auf 1..=99.
+pub(crate) fn sanitize_print_copies(copies: u32) -> u32 {
+    copies.clamp(MIN_PRINT_COPIES, MAX_PRINT_COPIES)
+}
+
+/// Befehl zum Drucken über CUPS (`lp`), getrennte Argumente — keine Shell.
+pub(crate) fn print_command(copies: u32, pdf: &std::path::Path) -> (String, Vec<String>) {
+    (
+        "lp".to_owned(),
+        vec![
+            "-n".to_owned(),
+            sanitize_print_copies(copies).to_string(),
+            pdf.display().to_string(),
+        ],
+    )
+}
+
+/// Befehl für die PDF-Vorschau (`xdg-open`), getrennte Argumente.
+pub(crate) fn preview_command(pdf: &std::path::Path) -> (String, Vec<String>) {
+    ("xdg-open".to_owned(), vec![pdf.display().to_string()])
+}
+
+/// Eindeutiger Temp-Pfad für ein Druck-PDF.
+pub(crate) fn unique_temp_pdf_path() -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.subsec_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!("vpaint-print-{}-{nanos}.pdf", std::process::id()))
+}
 /// Maximaler PDF-Rand in Punkten.
 pub(crate) const MAX_PDF_MARGIN_PT: f32 = 144.0;
 
@@ -1291,6 +1367,9 @@ pub(crate) struct EditorApp {
     pub(crate) layer_thumbnails: crate::thumbs::ThumbnailCache,
     /// PDF-Export: Seitenformat, Rand (pt), gewählter Zielpfad und Dialog.
     pub(crate) show_pdf_dialog: bool,
+    /// Druckdialog (A4/Letter/Bildgröße, Rand, Kopien).
+    pub(crate) show_print_dialog: bool,
+    pub(crate) print_state: PrintDialogState,
     pub(crate) pdf_page: vpaint_io::PdfPageSize,
     pub(crate) pdf_margin: f32,
     pub(crate) pdf_path: Option<PathBuf>,
@@ -1604,6 +1683,8 @@ impl EditorApp {
             checker_texture: checkerboard_texture(ctx),
             layer_thumbnails: crate::thumbs::ThumbnailCache::default(),
             show_pdf_dialog: false,
+            show_print_dialog: false,
+            print_state: PrintDialogState::default(),
             pdf_page: vpaint_io::PdfPageSize::A4,
             pdf_margin: DEFAULT_PDF_MARGIN_PT,
             pdf_path: None,
@@ -2246,6 +2327,7 @@ impl EditorApp {
             || self.pending_direct_effect.is_some()
             || self.plugin_dialog.is_some()
             || self.show_pdf_dialog
+            || self.show_print_dialog
             || self.show_layer_properties_dialog
             || self.show_image_info_dialog;
         if any {
@@ -2394,6 +2476,7 @@ impl EditorApp {
                 layer_properties: key(egui::Key::F4),
                 settings_dialog: alt && key(egui::Key::X),
                 repeat_effect: cmd && key(egui::Key::F),
+                print_dialog: ctrl && !shift && key(egui::Key::P),
                 levels_dialog: ctrl && !shift && key(egui::Key::L),
                 brightness_contrast_dialog: ctrl && shift && key(egui::Key::T),
                 hue_saturation_dialog: ctrl && shift && key(egui::Key::U),
@@ -2581,6 +2664,9 @@ impl EditorApp {
         }
         if shortcut.repeat_effect {
             self.repeat_last_effect();
+        }
+        if shortcut.print_dialog {
+            self.open_print_dialog();
         }
         if shortcut.levels_dialog {
             self.open_levels_dialog();
@@ -2887,7 +2973,7 @@ impl EditorApp {
 /// * F5–F8 (Panel-Toggles: es gibt keine andockbaren Panels).
 /// * Alt-Menüzugriff (Alt+Unterstrich-Buchstaben der Menüs).
 pub(crate) const UNSUPPORTED_HOTKEY_FEATURES: &[&str] =
-    &["Tabs", "Drucken", "Acquire/Scanner", "Alt-Menüzugriff"];
+    &["Tabs", "Acquire/Scanner", "Alt-Menüzugriff"];
 
 /// Paint.NET-Menü-Shortcut-Tabelle (v1.51, korrigiertes Mapping).
 pub(crate) const PAINTNET_MENU_SHORTCUTS: &[(&str, &str)] = &[
@@ -2941,6 +3027,7 @@ pub(crate) const PAINTNET_MENU_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+U", "Farbton/Sättigung"),
     ("Ctrl+Shift+M", "Kurven"),
     ("Ctrl+Shift+P", "Posterize"),
+    ("Ctrl+P", "Drucken"),
     ("Ctrl+Shift+E", "Sepia"),
     ("Ctrl+Shift+I", "Farben invertieren"),
     ("Ctrl+Alt+I", "Alpha invertieren"),
@@ -2994,6 +3081,7 @@ struct Shortcuts {
     layer_properties: bool,
     settings_dialog: bool,
     repeat_effect: bool,
+    print_dialog: bool,
     levels_dialog: bool,
     brightness_contrast_dialog: bool,
     hue_saturation_dialog: bool,
@@ -4187,7 +4275,7 @@ mod tests {
             );
         }
         assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Tabs"));
-        assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Drucken"));
+        assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Acquire/Scanner"));
     }
     #[test]
     fn live_effect_preview_updates_restores_and_applies_once() {
@@ -4321,6 +4409,7 @@ mod tests {
         assert_eq!(action("Ctrl+Shift+M"), Some("Kurven"));
         assert_eq!(action("Ctrl+Shift+P"), Some("Posterize"));
         assert_eq!(action("Ctrl+Shift+E"), Some("Sepia"));
+        assert_eq!(action("Ctrl+P"), Some("Drucken"));
         assert_eq!(action("Ctrl+Shift+I"), Some("Farben invertieren"));
         assert_eq!(action("Ctrl+Alt+I"), Some("Alpha invertieren"));
         assert_eq!(action("Ctrl+L"), Some("Levels"));
@@ -4344,9 +4433,10 @@ mod tests {
         assert!(app.status.contains("Zoom auf Fenster"));
 
         // Unsupported-Liste exakt: Tabs, Druck, Acquire, F5–F8, Alt-Menüs.
-        assert_eq!(UNSUPPORTED_HOTKEY_FEATURES.len(), 4);
+        assert_eq!(UNSUPPORTED_HOTKEY_FEATURES.len(), 3);
         assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Tabs"));
         assert!(!UNSUPPORTED_HOTKEY_FEATURES.contains(&"F5–F8 (Panel-Toggles)"));
+        assert!(!UNSUPPORTED_HOTKEY_FEATURES.contains(&"Drucken"));
     }
     #[test]
     fn panel_toggles_defaults_reset_and_persistence() {
@@ -4502,5 +4592,63 @@ mod tests {
         assert_eq!(session.name, "tab.doc");
         assert!(!session.dirty);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn print_dialog_defaults_commands_and_temp_paths() {
+        // Defaults A4 / 18 pt / 1 Kopie.
+        let defaults = PrintDialogState::default();
+        assert_eq!(defaults.page, vpaint_io::PdfPageSize::A4);
+        assert_eq!(defaults.margin, DEFAULT_PRINT_MARGIN_PT);
+        assert_eq!(defaults.copies, 1);
+
+        // Sanitizing: Margin 0..=100 (NaN→Default), Kopien 1..=99.
+        let clamped = PrintDialogState {
+            page: vpaint_io::PdfPageSize::Letter,
+            margin: 999.0,
+            copies: 0,
+        }
+        .sanitized();
+        assert_eq!(clamped.margin, MAX_PRINT_MARGIN_PT);
+        assert_eq!(clamped.copies, MIN_PRINT_COPIES);
+        let nan = PrintDialogState {
+            margin: f32::NAN,
+            copies: 500,
+            ..PrintDialogState::default()
+        }
+        .sanitized();
+        assert_eq!(nan.margin, DEFAULT_PRINT_MARGIN_PT);
+        assert_eq!(nan.copies, MAX_PRINT_COPIES);
+        assert_eq!(sanitize_print_margin(-5.0), MIN_PRINT_MARGIN_PT);
+
+        // lp-Befehl: getrennte Argumente, keine Shell.
+        let pdf = std::path::PathBuf::from("/tmp/mein bild.pdf");
+        let (program, args) = print_command(3, &pdf);
+        assert_eq!(program, "lp");
+        assert_eq!(args, vec!["-n", "3", "/tmp/mein bild.pdf"]);
+        let (program, args) = print_command(0, &pdf);
+        assert_eq!(program, "lp");
+        assert_eq!(args[1], "1", "Kopien werden geklemmt");
+        assert!(
+            !args
+                .iter()
+                .any(|arg| arg.contains("-c") || arg.contains(';'))
+        );
+
+        // Vorschau-Befehl.
+        let (program, args) = preview_command(&pdf);
+        assert_eq!(program, "xdg-open");
+        assert_eq!(args, vec!["/tmp/mein bild.pdf"]);
+
+        // Eindeutiger Temp-Pfad im Temp-Verzeichnis.
+        let path = unique_temp_pdf_path();
+        assert_eq!(path.parent(), Some(std::env::temp_dir().as_path()));
+        assert!(path.to_string_lossy().contains("vpaint-print"));
+        assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("pdf"));
+
+        // Dialog öffnen setzt Defaults.
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        app.open_print_dialog();
+        assert!(app.show_print_dialog);
+        assert_eq!(app.print_state, PrintDialogState::default());
     }
 }
