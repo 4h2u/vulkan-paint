@@ -16,8 +16,8 @@ use crate::{
     actions,
     effects::{
         BlurParams, BrightnessContrastParams, CurvesParams, EdgeDetectParams, EmbossParams,
-        GlowParams, LevelsParams, NoiseParams, OilPaintParams, PixelateParams, PosterizeParams,
-        SharpenParams, ThresholdParams,
+        GlowParams, LevelsParams, MotionBlurParams, NoiseParams, OilPaintParams,
+        PencilSketchParams, PixelateParams, PosterizeParams, SharpenParams, ThresholdParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -704,6 +704,12 @@ pub(crate) struct EditorApp {
     /// Ölfarbe-Dialog offen (Effekte-Menü).
     pub(crate) show_oil_paint_dialog: bool,
     pub(crate) oil_paint_params: OilPaintParams,
+    /// Bewegungsunschärfe-Dialog offen (Effekte-Menü).
+    pub(crate) show_motion_blur_dialog: bool,
+    pub(crate) motion_blur_params: MotionBlurParams,
+    /// Bleistiftskizze-Dialog offen (Effekte-Menü).
+    pub(crate) show_pencil_sketch_dialog: bool,
+    pub(crate) pencil_sketch_params: PencilSketchParams,
     /// Feather-Dialog offen (Auswahl weichzeichnen).
     pub(crate) show_feather_dialog: bool,
     pub(crate) feather_radius: f32,
@@ -833,6 +839,10 @@ impl EditorApp {
             glow_params: GlowParams::default(),
             show_oil_paint_dialog: false,
             oil_paint_params: OilPaintParams::default(),
+            show_motion_blur_dialog: false,
+            motion_blur_params: MotionBlurParams::default(),
+            show_pencil_sketch_dialog: false,
+            pencil_sketch_params: PencilSketchParams::default(),
             show_feather_dialog: false,
             feather_radius: DEFAULT_FEATHER_RADIUS,
             magic_wand_tolerance: 24,
@@ -992,6 +1002,8 @@ impl EditorApp {
             || self.show_curves_dialog
             || self.show_glow_dialog
             || self.show_oil_paint_dialog
+            || self.show_motion_blur_dialog
+            || self.show_pencil_sketch_dialog
             || self.show_feather_dialog
             || self.show_canvas_size_dialog
             || self.show_rotate_dialog
@@ -1013,6 +1025,8 @@ impl EditorApp {
             self.curves_drag = None;
             self.show_glow_dialog = false;
             self.show_oil_paint_dialog = false;
+            self.show_motion_blur_dialog = false;
+            self.show_pencil_sketch_dialog = false;
             self.show_feather_dialog = false;
             self.show_canvas_size_dialog = false;
             self.show_rotate_dialog = false;

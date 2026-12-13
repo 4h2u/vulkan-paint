@@ -439,6 +439,20 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .add_enabled(has_active, egui::Button::new("Bewegungsunschärfe…"))
+                        .clicked()
+                    {
+                        self.open_motion_blur_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Bleistiftskizze…"))
+                        .clicked()
+                    {
+                        self.open_pencil_sketch_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
                         .add_enabled(has_active, egui::Button::new("Pixelieren…"))
                         .clicked()
                     {

@@ -9,10 +9,12 @@
 use eframe::egui;
 use vpaint_core::effects::{
     EMBOSS_DEFAULT_AMOUNT, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT,
-    MAX_GAUSSIAN_RADIUS, NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE,
-    OIL_PAINT_MAX_BRUSH_SIZE, OIL_PAINT_MIN_BRUSH_SIZE, SHARPEN_DEFAULT_AMOUNT,
-    sanitize_emboss_amount, sanitize_gaussian_radius, sanitize_noise_amount,
-    sanitize_sharpen_amount,
+    MAX_GAUSSIAN_RADIUS, MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
+    MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
+    NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
+    OIL_PAINT_MIN_BRUSH_SIZE, PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX,
+    SHARPEN_DEFAULT_AMOUNT, sanitize_emboss_amount, sanitize_gaussian_radius,
+    sanitize_noise_amount, sanitize_sharpen_amount,
 };
 use vpaint_core::{
     EffectSpec, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -498,6 +500,100 @@ impl OilPaintParams {
     }
 }
 
+/// Bewegungsunschärfe: Distanz 0..=64.
+pub(crate) const MOTION_BLUR_DISTANCE_RANGE: std::ops::RangeInclusive<f32> =
+    0.0..=MOTION_BLUR_MAX_DISTANCE;
+/// Bewegungsunschärfe: Winkel 0..=360 Grad.
+pub(crate) const MOTION_BLUR_ANGLE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=360.0;
+/// Default-Distanz der Bewegungsunschärfe.
+pub(crate) const MOTION_BLUR_DEFAULT_DISTANCE: f32 = CORE_MOTION_BLUR_DEFAULT_DISTANCE;
+/// Default-Winkel der Bewegungsunschärfe.
+pub(crate) const MOTION_BLUR_DEFAULT_ANGLE: f32 = CORE_MOTION_BLUR_DEFAULT_ANGLE;
+
+/// Parameter des Bewegungsunschärfe-Dialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MotionBlurParams {
+    pub(crate) distance: f32,
+    pub(crate) angle: f32,
+}
+
+impl Default for MotionBlurParams {
+    fn default() -> Self {
+        Self {
+            distance: MOTION_BLUR_DEFAULT_DISTANCE,
+            angle: MOTION_BLUR_DEFAULT_ANGLE,
+        }
+    }
+}
+
+impl MotionBlurParams {
+    pub(crate) fn sanitized(self) -> Self {
+        let distance = if self.distance.is_nan() {
+            0.0
+        } else {
+            self.distance.clamp(
+                *MOTION_BLUR_DISTANCE_RANGE.start(),
+                *MOTION_BLUR_DISTANCE_RANGE.end(),
+            )
+        };
+        let angle = if self.angle.is_nan() {
+            0.0
+        } else {
+            self.angle.clamp(
+                *MOTION_BLUR_ANGLE_RANGE.start(),
+                *MOTION_BLUR_ANGLE_RANGE.end(),
+            )
+        };
+        Self { distance, angle }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::MotionBlur {
+            distance: params.distance,
+            angle: params.angle,
+        }
+    }
+}
+
+/// Bleistiftskizze: Stärke 0..=4.
+pub(crate) const PENCIL_STRENGTH_RANGE: std::ops::RangeInclusive<f32> =
+    0.0..=PENCIL_SKETCH_STRENGTH_MAX;
+/// Default-Stärke der Bleistiftskizze.
+pub(crate) const PENCIL_DEFAULT_STRENGTH: f32 = PENCIL_SKETCH_DEFAULT_STRENGTH;
+
+/// Parameter des Bleistiftskizze-Dialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PencilSketchParams {
+    pub(crate) strength: f32,
+}
+
+impl Default for PencilSketchParams {
+    fn default() -> Self {
+        Self {
+            strength: PENCIL_DEFAULT_STRENGTH,
+        }
+    }
+}
+
+impl PencilSketchParams {
+    pub(crate) fn sanitized(self) -> Self {
+        let strength = if self.strength.is_nan() {
+            PENCIL_DEFAULT_STRENGTH
+        } else {
+            self.strength
+                .clamp(*PENCIL_STRENGTH_RANGE.start(), *PENCIL_STRENGTH_RANGE.end())
+        };
+        Self { strength }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::PencilSketch {
+            strength: self.sanitized().strength,
+        }
+    }
+}
+
 /// Maskierte Anwendung: außerhalb der Auswahl bleibt `base` erhalten, innerhalb
 /// wird per Coverage zwischen `base` und `effected` gemischt.
 ///
@@ -524,6 +620,7 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         EffectSpec::GaussianBlur { radius } => *radius < 0.5,
         EffectSpec::Curves { points } => *points == CURVES_IDENTITY,
         EffectSpec::Glow { radius, intensity } => *radius < 0.5 || *intensity <= 0.0,
+        EffectSpec::MotionBlur { distance, .. } => *distance < 0.5,
         other => other.is_identity(),
     }
 }
@@ -653,6 +750,16 @@ impl EditorApp {
         self.show_oil_paint_dialog = true;
     }
 
+    pub(crate) fn open_motion_blur_dialog(&mut self) {
+        self.motion_blur_params = MotionBlurParams::default();
+        self.show_motion_blur_dialog = true;
+    }
+
+    pub(crate) fn open_pencil_sketch_dialog(&mut self) {
+        self.pencil_sketch_params = PencilSketchParams::default();
+        self.show_pencil_sketch_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -695,6 +802,12 @@ impl EditorApp {
         }
         if self.show_oil_paint_dialog {
             self.show_oil_paint_window(ctx);
+        }
+        if self.show_motion_blur_dialog {
+            self.show_motion_blur_window(ctx);
+        }
+        if self.show_pencil_sketch_dialog {
+            self.show_pencil_sketch_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -1696,6 +1809,135 @@ impl EditorApp {
             self.show_oil_paint_dialog = false;
         }
     }
+
+    /// Bewegungsunschärfe-Dialog (Distanz 0..=64, Winkel 0..=360°).
+    fn show_motion_blur_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Bewegungsunschärfe")
+            .id(egui::Id::new("vpaint_effect_motion_blur_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.motion_blur_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.motion_blur_params.distance,
+                        MOTION_BLUR_DISTANCE_RANGE,
+                    )
+                    .text("Distanz")
+                    .fixed_decimals(1),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.motion_blur_params.angle,
+                        MOTION_BLUR_ANGLE_RANGE,
+                    )
+                    .text("Winkel")
+                    .suffix("°")
+                    .fixed_decimals(0),
+                );
+                ui.label(
+                    "Verwischung entlang der Richtung (cos, sin); Distanz < 0,5 = keine Änderung (kein Undo-Schritt).",
+                );
+                ui.label("Alpha bleibt byte-identisch.");
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.motion_blur_params = MotionBlurParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_motion_blur_dialog = false;
+            self.apply_effect_to_active_layer(self.motion_blur_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_motion_blur_dialog = false;
+        }
+    }
+
+    /// Bleistiftskizze-Dialog (Stärke 0..=4).
+    fn show_pencil_sketch_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Bleistiftskizze")
+            .id(egui::Id::new("vpaint_effect_pencil_sketch_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.pencil_sketch_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.pencil_sketch_params.strength,
+                        PENCIL_STRENGTH_RANGE,
+                    )
+                    .text("Stärke")
+                    .fixed_decimals(2),
+                );
+                ui.label("Sobel-Kanten auf der Luma, Ausgabe als helle Skizze; nie ein No-Op.");
+                ui.label("Alpha bleibt byte-identisch.");
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.pencil_sketch_params = PencilSketchParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_pencil_sketch_dialog = false;
+            self.apply_effect_to_active_layer(self.pencil_sketch_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_pencil_sketch_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2062,6 +2304,93 @@ mod tests {
                 !effect_is_noop(&OilPaintParams { brush_size: size }.into_spec()),
                 "Pinselgröße {size} darf kein No-op sein"
             );
+        }
+    }
+
+    #[test]
+    fn motion_blur_params_clamp_and_noop() {
+        let defaults = MotionBlurParams::default();
+        assert_eq!(defaults.distance, MOTION_BLUR_DEFAULT_DISTANCE);
+        assert_eq!(defaults.angle, MOTION_BLUR_DEFAULT_ANGLE);
+        assert_eq!(defaults.sanitized(), defaults);
+        assert!(!effect_is_noop(&defaults.into_spec()));
+
+        // NaN -> 0/0, Ranges geklemmt.
+        let nan = MotionBlurParams {
+            distance: f32::NAN,
+            angle: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(nan.distance, 0.0);
+        assert_eq!(nan.angle, 0.0);
+        assert!(effect_is_noop(&nan.into_spec()), "Distanz 0 = Identität");
+
+        let clamped = MotionBlurParams {
+            distance: 999.0,
+            angle: -20.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.distance, *MOTION_BLUR_DISTANCE_RANGE.end());
+        assert_eq!(clamped.angle, *MOTION_BLUR_ANGLE_RANGE.start());
+        assert_eq!(
+            MotionBlurParams {
+                distance: 4.0,
+                angle: 400.0
+            }
+            .sanitized()
+            .angle,
+            *MOTION_BLUR_ANGLE_RANGE.end()
+        );
+        assert!(effect_is_noop(
+            &MotionBlurParams {
+                distance: 0.4,
+                angle: 90.0
+            }
+            .into_spec()
+        ));
+        let spec = MotionBlurParams {
+            distance: 12.0,
+            angle: 45.0,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::MotionBlur { distance, angle } => {
+                assert_eq!(distance, 12.0);
+                assert_eq!(angle, 45.0);
+            }
+            other => panic!("expected MotionBlur, got {other:?}"),
+        }
+        assert!(!effect_is_noop(&spec));
+    }
+
+    #[test]
+    fn pencil_sketch_params_clamp_and_never_noop() {
+        let defaults = PencilSketchParams::default();
+        assert_eq!(defaults.strength, PENCIL_DEFAULT_STRENGTH);
+        assert_eq!(defaults.sanitized(), defaults);
+        assert!(!effect_is_noop(&defaults.into_spec()));
+
+        // NaN -> Default 1, Ranges 0..=4 geklemmt.
+        let nan = PencilSketchParams { strength: f32::NAN }.sanitized();
+        assert_eq!(nan.strength, PENCIL_DEFAULT_STRENGTH);
+        assert_eq!(
+            PencilSketchParams { strength: -3.0 }.sanitized().strength,
+            0.0
+        );
+        assert_eq!(
+            PencilSketchParams { strength: 9.0 }.sanitized().strength,
+            *PENCIL_STRENGTH_RANGE.end()
+        );
+        for strength in [0.0, 1.0, 2.5, 4.0] {
+            assert!(
+                !effect_is_noop(&PencilSketchParams { strength }.into_spec()),
+                "Stärke {strength} darf kein No-op sein"
+            );
+        }
+        let spec = PencilSketchParams { strength: 2.0 }.into_spec();
+        match spec {
+            EffectSpec::PencilSketch { strength } => assert_eq!(strength, 2.0),
+            other => panic!("expected PencilSketch, got {other:?}"),
         }
     }
 

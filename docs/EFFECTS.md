@@ -145,3 +145,14 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - Alpha byte-identisch; nie Identity
 - GPU ≤1 LSB (Epsilon verhindert Quadranten-Flip durch FMA-Rundung)
 - UI: „Ölfarbe…“-Dialog (Pinselgröße 1–8) + EffectPreview
+
+## Motion Blur / Pencil Sketch (v1.5)
+
+- **Motion Blur** `{ distance, angle }`, mode 16: Distanz 0–64, Winkel Grad,
+  `d=round(clamp(distance))`, Taps -d..=d entlang `(cos,sin)` mit Half-away-Rundung,
+  RGB-Mittel, Edge-Repeat, Alpha zentriert; Identity `distance<0.5`
+- **Pencil Sketch** `{ strength }`, mode 17: Sobel auf Rec.601-Luma,
+  `edge=clamp(mag/4·strength)`, RGB = `1−edge` (heller Papier-Look),
+  Alpha zentriert; nie Identity, strength 0–4
+- GPU: beide **bit-exakt (0 LSB)** zur CPU, gleiche Tap-/Sobel-Reihenfolge
+- UI: „Bewegungsunschärfe…“ und „Bleistiftskizze…“ mit EffectPreview

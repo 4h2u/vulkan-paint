@@ -747,7 +747,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_sixteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_eighteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -766,7 +766,9 @@ fn all_sixteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
                 | EffectSpec::Threshold { .. }
                 | EffectSpec::Noise { .. }
                 | EffectSpec::Curves { .. }
-                | EffectSpec::Glow { .. } => 0,
+                | EffectSpec::Glow { .. }
+                | EffectSpec::MotionBlur { .. }
+                | EffectSpec::PencilSketch { .. } => 0,
                 _ => 2,
             };
             assert_effect_matches_cpu(&mut engine, &surface, &spec, tolerance);
@@ -1447,4 +1449,198 @@ fn oil_paint_gpu_matches_cpu() {
             "brush_size {brush_size} -> {sanitized}"
         );
     }
+}
+
+/// Vertical black/white edge on a `width x height` surface.
+fn vertical_edge_surface(width: u32, height: u32) -> Surface {
+    let mut surface = Surface::new(width, height, Rgba8::BLACK);
+    for y in 0..height as i32 {
+        for x in (width as i32 / 2)..width as i32 {
+            surface.set(Point::new(x, y), Rgba8::WHITE);
+        }
+    }
+    surface
+}
+
+#[test]
+fn motion_blur_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push(effect_surface_of(width, height));
+    }
+    surfaces.push(vertical_edge_surface(17, 9));
+    let mut impulse = Surface::new(17, 9, Rgba8::opaque(10, 20, 30));
+    impulse.set(Point::new(8, 4), Rgba8::new(255, 240, 200, 128));
+    surfaces.push(impulse);
+
+    let distances = [
+        0.0f32,
+        0.4,
+        0.5,
+        1.0,
+        2.0,
+        2.5,
+        5.0,
+        8.0,
+        64.0,
+        f32::NAN,
+        f32::INFINITY,
+        -1.0,
+        100.0,
+    ];
+    let angles = [
+        0.0f32,
+        30.0,
+        45.0,
+        90.0,
+        135.0,
+        180.0,
+        -45.0,
+        360.0,
+        f32::NAN,
+        f32::INFINITY,
+    ];
+    for surface in &surfaces {
+        for distance in distances {
+            for angle in angles {
+                let spec = EffectSpec::MotionBlur { distance, angle };
+                assert_effect_matches_cpu(&mut engine, surface, &spec, 0);
+            }
+        }
+    }
+
+    // Identity: distance < 0.5 leaves the surface untouched (d = 0).
+    let source = effect_surface_of(13, 7);
+    for distance in [0.0f32, 0.25, 0.49] {
+        let spec = EffectSpec::MotionBlur {
+            distance,
+            angle: 45.0,
+        };
+        let out = engine
+            .apply_effect(&source, &spec)
+            .expect("GPU motion blur");
+        assert_eq!(
+            out.pixels(),
+            source.pixels(),
+            "distance {distance} muss die Identitaet sein"
+        );
+    }
+
+    // Reference row: 7x1 with a white impulse at x=3, angle 0, distance 2.
+    let mut row = Surface::new(7, 1, Rgba8::BLACK);
+    row.set(Point::new(3, 0), Rgba8::WHITE);
+    let out = engine
+        .apply_effect(
+            &row,
+            &EffectSpec::MotionBlur {
+                distance: 2.0,
+                angle: 0.0,
+            },
+        )
+        .expect("GPU motion blur row");
+    let expected = [0u8, 51, 51, 51, 51, 51, 0];
+    for (index, (pixel, expected_byte)) in out.pixels().iter().zip(expected).enumerate() {
+        for channel in [pixel.r, pixel.g, pixel.b] {
+            assert!(
+                (i16::from(channel) - i16::from(expected_byte)).abs() <= 1,
+                "Referenz x={index}: GPU={channel} erwartet {expected_byte}"
+            );
+        }
+        assert_eq!(pixel.a, 255);
+    }
+
+    // Reference diagonal: 5x5 impulse at (2,2), angle 45, distance 2.
+    let mut diagonal = Surface::new(5, 5, Rgba8::BLACK);
+    diagonal.set(Point::new(2, 2), Rgba8::WHITE);
+    let out = engine
+        .apply_effect(
+            &diagonal,
+            &EffectSpec::MotionBlur {
+                distance: 2.0,
+                angle: 45.0,
+            },
+        )
+        .expect("GPU motion blur diagonal");
+    let centre = out.get(Point::new(2, 2)).expect("centre pixel");
+    let diagonal_pixel = out.get(Point::new(3, 3)).expect("diagonal pixel");
+    for channel in [centre.r, centre.g, centre.b] {
+        assert!(
+            (i16::from(channel) - 51).abs() <= 1,
+            "Mitte 51, war {channel}"
+        );
+    }
+    for channel in [diagonal_pixel.r, diagonal_pixel.g, diagonal_pixel.b] {
+        assert!(
+            (i16::from(channel) - 102).abs() <= 1,
+            "Diagonale 102, war {channel}"
+        );
+    }
+}
+
+#[test]
+fn pencil_sketch_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push(effect_surface_of(width, height));
+    }
+    surfaces.push(vertical_edge_surface(17, 9));
+    let mut impulse = Surface::new(17, 9, Rgba8::opaque(10, 20, 30));
+    impulse.set(Point::new(8, 4), Rgba8::new(255, 240, 200, 128));
+    surfaces.push(impulse);
+
+    for surface in &surfaces {
+        for strength in [
+            0.0f32,
+            0.25,
+            0.5,
+            1.0,
+            2.0,
+            4.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -1.0,
+            5.0,
+        ] {
+            let spec = EffectSpec::PencilSketch { strength };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 0);
+        }
+    }
+
+    // Flat surfaces have zero Sobel magnitude -> pure white paper.
+    for (width, height) in [(1u32, 1u32), (9, 4)] {
+        let mut flat = Surface::new(width, height, Rgba8::opaque(40, 120, 200));
+        for (index, pixel) in flat.pixels_mut().iter_mut().enumerate() {
+            pixel.a = (index * 13) as u8;
+        }
+        let out = engine
+            .apply_effect(&flat, &EffectSpec::PencilSketch { strength: 2.0 })
+            .expect("GPU pencil sketch");
+        for (index, pixel) in out.pixels().iter().enumerate() {
+            assert_eq!(
+                (pixel.r, pixel.g, pixel.b),
+                (255, 255, 255),
+                "Flatbild Pixel {index} muss weiss sein"
+            );
+            assert_eq!(pixel.a, flat.pixels()[index].a, "Alpha Pixel {index}");
+        }
+    }
+
+    // strength 0 is never an identity for PencilSketch, but the edge term is 0
+    // so the result is pure white.
+    let edge = vertical_edge_surface(8, 4);
+    let out = engine
+        .apply_effect(&edge, &EffectSpec::PencilSketch { strength: 0.0 })
+        .expect("GPU pencil sketch strength 0");
+    assert!(
+        out.pixels()
+            .iter()
+            .all(|p| (p.r, p.g, p.b) == (255, 255, 255))
+    );
 }

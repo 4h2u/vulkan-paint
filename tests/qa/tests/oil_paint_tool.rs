@@ -258,7 +258,7 @@ fn oil_paint_preserves_alpha_and_metadata_is_stable() {
         EffectSpec::from_mode_id(15),
         Some(oil(OIL_PAINT_DEFAULT_BRUSH_SIZE))
     );
-    assert_eq!(EffectSpec::from_mode_id(16), None);
+    assert_eq!(EffectSpec::from_mode_id(EffectSpec::COUNT as u32), None);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
     assert!(EffectSpec::ALL.contains(&oil(3)));
     assert_eq!(EffectSpec::default().label(), "Brightness/Contrast");

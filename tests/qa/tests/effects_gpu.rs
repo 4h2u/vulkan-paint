@@ -244,6 +244,39 @@ fn effect_specs() -> Vec<EffectSpec> {
         EffectSpec::OilPaint { brush_size: 5 },
         EffectSpec::OilPaint { brush_size: 8 },
         EffectSpec::OilPaint { brush_size: 100 },
+        // Motion Blur: distance/angle clamps, identity edge and NaN angles.
+        EffectSpec::MotionBlur {
+            distance: 0.0,
+            angle: 0.0,
+        },
+        EffectSpec::MotionBlur {
+            distance: 0.5,
+            angle: 0.0,
+        },
+        EffectSpec::MotionBlur {
+            distance: 2.0,
+            angle: 0.0,
+        },
+        EffectSpec::MotionBlur {
+            distance: 8.0,
+            angle: 45.0,
+        },
+        EffectSpec::MotionBlur {
+            distance: 64.0,
+            angle: 90.0,
+        },
+        EffectSpec::MotionBlur {
+            distance: 100.0,
+            angle: f32::NAN,
+        },
+        // Pencil Sketch: strength clamps and extremes.
+        EffectSpec::PencilSketch { strength: 0.0 },
+        EffectSpec::PencilSketch { strength: 0.5 },
+        EffectSpec::PencilSketch { strength: 1.0 },
+        EffectSpec::PencilSketch { strength: 2.0 },
+        EffectSpec::PencilSketch { strength: 4.0 },
+        EffectSpec::PencilSketch { strength: 100.0 },
+        EffectSpec::PencilSketch { strength: f32::NAN },
     ]);
     specs
 }
@@ -286,7 +319,7 @@ fn gpu_effect_handles_odd_tiny_and_padded_widths() {
                 .apply_effect(&surface, &spec)
                 .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
             let cpu = apply_effect(&surface, &spec);
-            assert_effect_parity(&gpu, &cpu, 2, &format!("{width}x{height} {spec:?}"));
+            assert_effect_parity(&gpu, &cpu, 0, &format!("{width}x{height} {spec:?}"));
         }
     }
 }
@@ -624,6 +657,102 @@ fn gpu_oil_paint_matches_cpu_on_padding_sizes_and_small_brushes() {
 }
 
 #[test]
+fn gpu_motion_blur_and_pencil_sketch_match_cpu_on_padding_sizes() {
+    let Some(mut engine) = headless_engine("motion-pencil") else {
+        return;
+    };
+    // Padding sizes (70 px = 280-byte rows -> 512 aligned).
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in [
+            EffectSpec::MotionBlur {
+                distance: 0.0,
+                angle: 0.0,
+            },
+            EffectSpec::MotionBlur {
+                distance: 1.0,
+                angle: 0.0,
+            },
+            EffectSpec::MotionBlur {
+                distance: 2.0,
+                angle: 45.0,
+            },
+            EffectSpec::MotionBlur {
+                distance: 5.0,
+                angle: 90.0,
+            },
+            EffectSpec::MotionBlur {
+                distance: 64.0,
+                angle: 200.0,
+            },
+            EffectSpec::MotionBlur {
+                distance: f32::NAN,
+                angle: f32::INFINITY,
+            },
+            EffectSpec::PencilSketch { strength: 0.0 },
+            EffectSpec::PencilSketch { strength: 0.5 },
+            EffectSpec::PencilSketch { strength: 1.0 },
+            EffectSpec::PencilSketch { strength: 2.5 },
+            EffectSpec::PencilSketch { strength: 4.0 },
+            EffectSpec::PencilSketch { strength: f32::NAN },
+        ] {
+            let gpu = engine
+                .apply_effect(&surface, &spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, &spec);
+            assert_effect_parity(&gpu, &cpu, 0, &format!("{width}x{height} {spec:?}"));
+        }
+    }
+    // Impulse (motion blur taps with duplicates) and a hard edge (Sobel).
+    let mut impulse = Surface::new(7, 1, vpaint_core::Rgba8::BLACK);
+    impulse.set(vpaint_core::Point::new(3, 0), vpaint_core::Rgba8::WHITE);
+    let mut edge = Surface::new(4, 2, vpaint_core::Rgba8::BLACK);
+    for y in 0..2 {
+        edge.set(vpaint_core::Point::new(2, y), vpaint_core::Rgba8::WHITE);
+        edge.set(vpaint_core::Point::new(3, y), vpaint_core::Rgba8::WHITE);
+    }
+    for (surface, specs) in [
+        (
+            &impulse,
+            vec![
+                EffectSpec::MotionBlur {
+                    distance: 2.0,
+                    angle: 0.0,
+                },
+                EffectSpec::MotionBlur {
+                    distance: 2.0,
+                    angle: 45.0,
+                },
+            ],
+        ),
+        (
+            &edge,
+            vec![
+                EffectSpec::PencilSketch { strength: 1.0 },
+                EffectSpec::PencilSketch { strength: 0.5 },
+            ],
+        ),
+    ] {
+        for spec in specs {
+            let gpu = engine.apply_effect(surface, &spec).expect("gpu effect");
+            let cpu = apply_effect(surface, &spec);
+            assert_effect_parity(&gpu, &cpu, 0, &format!("{spec:?}"));
+        }
+    }
+    // A flat image is byte-exact white for Pencil Sketch on GPU.
+    let flat = Surface::new(5, 4, vpaint_core::Rgba8::opaque(51, 96, 200));
+    let gpu_flat = engine
+        .apply_effect(&flat, &EffectSpec::PencilSketch { strength: 2.0 })
+        .expect("gpu pencil flat");
+    assert!(
+        gpu_flat
+            .pixels()
+            .iter()
+            .all(|pixel| *pixel == vpaint_core::Rgba8::WHITE)
+    );
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -719,6 +848,11 @@ fn gpu_masked_effect_matches_the_cpu_pipeline() {
             intensity: 1.0,
         },
         EffectSpec::OilPaint { brush_size: 3 },
+        EffectSpec::MotionBlur {
+            distance: 3.0,
+            angle: 30.0,
+        },
+        EffectSpec::PencilSketch { strength: 1.5 },
     ] {
         let gpu_effected = engine.apply_effect(&surface, &spec).expect("gpu effect");
         let cpu_effected = apply_effect(&surface, &spec);

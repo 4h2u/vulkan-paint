@@ -113,6 +113,17 @@
 //!   mean and population variance of the Rec.601 luma are computed in f32. The
 //!   RGB mean of the quadrant with the smallest variance (strict `<`, scan order
 //!   TL, TR, BL, BR) is written to R/G/B; alpha is copied byte-identically.
+//! * `MotionBlur { distance, angle }`: linear directional blur. With
+//!   `d = round(clamp(distance, 0, 64))` and the direction
+//!   `(cos(angle), sin(angle))` (angle in degrees) the material samples
+//!   `source[round(t * cos), round(t * sin)]` for `t in -d..=d`
+//!   (2d+1 taps, edge-repeat), averages the RGB channels and copies the centre
+//!   alpha. `distance < 0.5` is an identity.
+//! * `PencilSketch { strength }`: Sobel magnitude on the Rec.601 luma (same
+//!   kernel/normalisation as [`EffectSpec::EdgeDetect`], edge-repeat),
+//!   `edge = clamp(mag/4 * strength, 0, 1)`, RGB = `1 - edge` (grey, i.e.
+//!   `255*(1-edge)` in bytes); alpha copied byte-identically. Strength is
+//!   clamped to `[0, 4]` (NaN -> 1); never an identity (strength 0 = white).
 
 use serde::{Deserialize, Serialize};
 
@@ -180,6 +191,17 @@ pub const OIL_PAINT_MIN_BRUSH_SIZE: u32 = 1;
 pub const OIL_PAINT_MAX_BRUSH_SIZE: u32 = 8;
 /// Default [`EffectSpec::OilPaint`] brush size.
 pub const OIL_PAINT_DEFAULT_BRUSH_SIZE: u32 = 3;
+/// Largest accepted [`EffectSpec::MotionBlur`] distance.
+pub const MOTION_BLUR_MAX_DISTANCE: f32 = 64.0;
+/// Default [`EffectSpec::MotionBlur`] distance.
+pub const MOTION_BLUR_DEFAULT_DISTANCE: f32 = 8.0;
+/// Default [`EffectSpec::MotionBlur`] angle in degrees (horizontal).
+pub const MOTION_BLUR_DEFAULT_ANGLE: f32 = 0.0;
+/// Largest accepted [`EffectSpec::PencilSketch`] strength.
+pub const PENCIL_SKETCH_STRENGTH_MAX: f32 = 4.0;
+/// Default [`EffectSpec::PencilSketch`] strength.
+pub const PENCIL_SKETCH_DEFAULT_STRENGTH: f32 = 1.0;
+
 /// Near-tie tolerance for the Kuwahara quadrant variance (squared-luma units).
 ///
 /// Quadrants whose variances differ by less than this are treated as equal and
@@ -431,6 +453,122 @@ pub fn sanitize_glow_intensity(intensity: f32) -> f32 {
 /// Clamp an [`EffectSpec::OilPaint`] brush size into `[1, 8]`.
 pub fn sanitize_oil_brush_size(brush_size: u32) -> u32 {
     brush_size.clamp(OIL_PAINT_MIN_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE)
+}
+
+/// Clamp a [`EffectSpec::MotionBlur`] distance into `[0, 64]`; NaN -> `0`.
+pub fn sanitize_motion_blur_distance(distance: f32) -> f32 {
+    clamp_range_or(distance, 0.0, MOTION_BLUR_MAX_DISTANCE, 0.0)
+}
+
+/// Sanitize a [`EffectSpec::MotionBlur`] angle in degrees: NaN and infinities
+/// become 0 (degrees), finite values pass through unchanged.
+pub fn sanitize_motion_blur_angle(angle: f32) -> f32 {
+    if angle.is_finite() { angle } else { 0.0 }
+}
+
+/// Clamp a [`EffectSpec::PencilSketch`] strength into `[0, 4]`; NaN -> `1`.
+pub fn sanitize_pencil_sketch_strength(strength: f32) -> f32 {
+    clamp_range_or(
+        strength,
+        0.0,
+        PENCIL_SKETCH_STRENGTH_MAX,
+        PENCIL_SKETCH_DEFAULT_STRENGTH,
+    )
+}
+
+/// Linear directional motion blur; alpha is copied byte-identically.
+///
+/// `d = round(clamp(distance, 0, 64))`, direction `(cos(angle), sin(angle))`
+/// with `angle` in degrees. For every pixel the 2d+1 material samples are
+/// `source[round(t*cos), round(t*sin)]` for `t in -d..=d` (edge-repeat); the RGB
+/// channels are averaged (unweighted) and the centre alpha is kept.
+///
+/// The rounding is Rust `f32::round` (half away from zero). A GPU port must not
+/// emulate it with `floor(x + 0.5)`: e.g. `cos(60°) = 0.49999997` makes
+/// `0.49999997 + 0.5` round to `1.0` in f32, which would flip the tap offset by
+/// one pixel. Compare the fractional part against `0.5` instead.
+pub fn motion_blur(input: &Surface, distance: f32, angle: f32) -> Surface {
+    let distance = sanitize_motion_blur_distance(distance);
+    let angle = sanitize_motion_blur_angle(angle);
+    let mut out = input.clone();
+    let taps = distance.round() as i64;
+    if taps == 0 || input.is_empty() {
+        return out;
+    }
+    let width = i64::from(input.width());
+    let height = i64::from(input.height());
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let sample = |x: i64, y: i64| -> Rgba8 {
+        let x = x.clamp(0, width - 1) as usize;
+        let y = y.clamp(0, height - 1) as usize;
+        input.pixels()[y * width as usize + x]
+    };
+    let divisor = (2 * taps + 1) as f32;
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0.0f32; 3];
+            for step in -taps..=taps {
+                let offset_x = (step as f32 * cos).round() as i64;
+                let offset_y = (step as f32 * sin).round() as i64;
+                let [r, g, b, _] = sample(x + offset_x, y + offset_y).to_f32();
+                sum[0] += r;
+                sum[1] += g;
+                sum[2] += b;
+            }
+            let index = y as usize * width as usize + x as usize;
+            let alpha = input.pixels()[index].a;
+            out.pixels_mut()[index] = Rgba8::from_f32([
+                sum[0] / divisor,
+                sum[1] / divisor,
+                sum[2] / divisor,
+                f32::from(alpha) / 255.0,
+            ])
+            .with_alpha(alpha);
+        }
+    }
+    out
+}
+
+/// Pencil sketch from the Sobel edge magnitude; alpha is copied byte-identically.
+///
+/// The magnitude uses the same kernel and `/4` normalisation as
+/// [`EffectSpec::EdgeDetect`] on the Rec.601 luma plane with edge-repeat;
+/// `edge = clamp(mag/4 * strength, 0, 1)` and the RGB channels are set to
+/// `1 - edge` (white paper, dark lines). `strength` is clamped to `[0, 4]`.
+pub fn pencil_sketch(input: &Surface, strength: f32) -> Surface {
+    let strength = sanitize_pencil_sketch_strength(strength);
+    let mut out = input.clone();
+    if input.is_empty() {
+        return out;
+    }
+    let width = input.width() as usize;
+    let height = input.height() as usize;
+    let luma_plane: Vec<f32> = input.pixels().iter().map(|pixel| luma(*pixel)).collect();
+    let sample = |x: i64, y: i64| -> f32 {
+        let x = x.clamp(0, width as i64 - 1) as usize;
+        let y = y.clamp(0, height as i64 - 1) as usize;
+        luma_plane[y * width + x]
+    };
+    for y in 0..height as i64 {
+        for x in 0..width as i64 {
+            let gx = -sample(x - 1, y - 1) + sample(x + 1, y - 1) - 2.0 * sample(x - 1, y)
+                + 2.0 * sample(x + 1, y)
+                - sample(x - 1, y + 1)
+                + sample(x + 1, y + 1);
+            let gy = -sample(x - 1, y - 1) - 2.0 * sample(x, y - 1) - sample(x + 1, y - 1)
+                + sample(x - 1, y + 1)
+                + 2.0 * sample(x, y + 1)
+                + sample(x + 1, y + 1);
+            let magnitude = ((gx * gx + gy * gy).sqrt() / 4.0).clamp(0.0, 1.0);
+            let edge = (magnitude * strength).clamp(0.0, 1.0);
+            let value = 1.0 - edge;
+            let index = y as usize * width + x as usize;
+            let alpha = input.pixels()[index].a;
+            out.pixels_mut()[index] =
+                Rgba8::from_f32([value, value, value, f32::from(alpha) / 255.0]).with_alpha(alpha);
+        }
+    }
+    out
 }
 
 /// Kuwahara oil-paint filter; alpha is copied byte-identically.
@@ -805,6 +943,15 @@ pub enum EffectSpec {
     OilPaint {
         brush_size: u32,
     },
+    /// Linear directional blur: `distance` in `[0, 64]`, `angle` in degrees.
+    MotionBlur {
+        distance: f32,
+        angle: f32,
+    },
+    /// Pencil sketch from the Sobel edge magnitude: `strength` in `[0, 4]`.
+    PencilSketch {
+        strength: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -821,7 +968,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -867,6 +1014,13 @@ impl EffectSpec {
         Self::OilPaint {
             brush_size: OIL_PAINT_DEFAULT_BRUSH_SIZE,
         },
+        Self::MotionBlur {
+            distance: MOTION_BLUR_DEFAULT_DISTANCE,
+            angle: MOTION_BLUR_DEFAULT_ANGLE,
+        },
+        Self::PencilSketch {
+            strength: PENCIL_SKETCH_DEFAULT_STRENGTH,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -874,7 +1028,8 @@ impl EffectSpec {
     /// Stable numeric id shared with the GPU effect shader (`effect.wgsl`):
     /// 0 Invert, 1 Grayscale, 2 BrightnessContrast, 3 Sepia, 4 GaussianBlur,
     /// 5 Levels, 6 Posterize, 7 Pixelate, 8 EdgeDetect, 9 Threshold,
-    /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow, 15 OilPaint.
+    /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow, 15 OilPaint,
+    /// 16 MotionBlur, 17 PencilSketch.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -893,6 +1048,8 @@ impl EffectSpec {
             Self::Curves { .. } => 13,
             Self::Glow { .. } => 14,
             Self::OilPaint { .. } => 15,
+            Self::MotionBlur { .. } => 16,
+            Self::PencilSketch { .. } => 17,
         }
     }
 
@@ -944,6 +1101,13 @@ impl EffectSpec {
             15 => Some(Self::OilPaint {
                 brush_size: OIL_PAINT_DEFAULT_BRUSH_SIZE,
             }),
+            16 => Some(Self::MotionBlur {
+                distance: MOTION_BLUR_DEFAULT_DISTANCE,
+                angle: MOTION_BLUR_DEFAULT_ANGLE,
+            }),
+            17 => Some(Self::PencilSketch {
+                strength: PENCIL_SKETCH_DEFAULT_STRENGTH,
+            }),
             _ => None,
         }
     }
@@ -966,6 +1130,8 @@ impl EffectSpec {
             Self::Curves { .. } => "Curves",
             Self::Glow { .. } => "Glow",
             Self::OilPaint { .. } => "Oil Paint",
+            Self::MotionBlur { .. } => "Motion Blur",
+            Self::PencilSketch { .. } => "Pencil Sketch",
         }
     }
 
@@ -989,6 +1155,13 @@ impl EffectSpec {
             },
             Self::OilPaint { brush_size } => Self::OilPaint {
                 brush_size: sanitize_oil_brush_size(brush_size),
+            },
+            Self::MotionBlur { distance, angle } => Self::MotionBlur {
+                distance: sanitize_motion_blur_distance(distance),
+                angle: sanitize_motion_blur_angle(angle),
+            },
+            Self::PencilSketch { strength } => Self::PencilSketch {
+                strength: sanitize_pencil_sketch_strength(strength),
             },
             Self::Levels {
                 black,
@@ -1062,6 +1235,10 @@ impl EffectSpec {
             // Kuwahara always smooths: brush size 1 is a 3x3 window, never a
             // parameter-level identity.
             Self::OilPaint { .. } => false,
+            // `round(distance) == 0` means the tap set is just the centre pixel.
+            Self::MotionBlur { distance, .. } => distance < 0.5,
+            // Pencil sketch always rewrites the image (strength 0 = white).
+            Self::PencilSketch { .. } => false,
             _ => false,
         }
     }
@@ -1261,7 +1438,9 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         | EffectSpec::Sharpen { .. }
         | EffectSpec::Emboss { .. }
         | EffectSpec::Glow { .. }
-        | EffectSpec::OilPaint { .. } => (r, g, b),
+        | EffectSpec::OilPaint { .. }
+        | EffectSpec::MotionBlur { .. }
+        | EffectSpec::PencilSketch { .. } => (r, g, b),
     };
     Rgba8::from_f32([nr, ng, nb, pixel.a as f32 / 255.0]).with_alpha(pixel.a)
 }
@@ -1288,6 +1467,10 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         EffectSpec::Curves { points } => return apply_lut(input, &curves_lut(points)),
         EffectSpec::Glow { radius, intensity } => return glow(input, radius, intensity),
         EffectSpec::OilPaint { brush_size } => return oil_paint(input, brush_size),
+        EffectSpec::MotionBlur { distance, angle } => {
+            return motion_blur(input, distance, angle);
+        }
+        EffectSpec::PencilSketch { strength } => return pencil_sketch(input, strength),
         _ => {}
     }
     let mut out = input.clone();
@@ -1419,7 +1602,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(16), None);
+        assert_eq!(EffectSpec::from_mode_id(18), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -1560,6 +1743,11 @@ mod tests {
                 intensity: 2.5,
             },
             EffectSpec::OilPaint { brush_size: 4 },
+            EffectSpec::MotionBlur {
+                distance: 5.0,
+                angle: 30.0,
+            },
+            EffectSpec::PencilSketch { strength: 2.0 },
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -1871,6 +2059,11 @@ mod tests {
                 intensity: 1.5,
             },
             EffectSpec::OilPaint { brush_size: 2 },
+            EffectSpec::MotionBlur {
+                distance: 3.0,
+                angle: 45.0,
+            },
+            EffectSpec::PencilSketch { strength: 1.5 },
         ] {
             let out = apply_effect(&input, &spec);
             assert_eq!(out.size(), input.size());
@@ -2977,6 +3170,11 @@ mod tests {
                 intensity: 1.5,
             },
             EffectSpec::OilPaint { brush_size: 2 },
+            EffectSpec::MotionBlur {
+                distance: 3.0,
+                angle: 45.0,
+            },
+            EffectSpec::PencilSketch { strength: 1.5 },
         ] {
             let json = serde_json::to_string(&spec).unwrap();
             assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
@@ -3315,12 +3513,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 16);
+        assert_eq!(EffectSpec::COUNT, 18);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(16), None);
+        assert_eq!(EffectSpec::from_mode_id(18), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -3487,7 +3685,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 16);
+        assert_eq!(EffectSpec::COUNT, 18);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -3511,7 +3709,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(16), None);
+        assert_eq!(EffectSpec::from_mode_id(18), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -3873,13 +4071,25 @@ mod tests {
     #[test]
     fn oil_paint_metadata_mode_and_serde() {
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.label(), "Oil Paint");
+        assert_eq!(
+            EffectSpec::MotionBlur {
+                distance: 8.0,
+                angle: 0.0
+            }
+            .label(),
+            "Motion Blur"
+        );
+        assert_eq!(
+            EffectSpec::PencilSketch { strength: 1.0 }.label(),
+            "Pencil Sketch"
+        );
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 16);
+        assert_eq!(EffectSpec::COUNT, 18);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(16), None);
+        assert_eq!(EffectSpec::from_mode_id(18), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -4017,5 +4227,356 @@ mod tests {
                 out.get(Point::new(3, 2)).unwrap().a
             );
         }
+    }
+    // -----------------------------------------------------------------------
+    // Motion Blur and Pencil Sketch
+    // -----------------------------------------------------------------------
+
+    fn mb_alpha_at(surface: &Surface, x: i32, y: i32) -> u8 {
+        surface.get(Point::new(x, y)).map_or(0, |p| p.a)
+    }
+
+    #[test]
+    fn motion_blur_metadata_mode_and_serde() {
+        assert_eq!(
+            EffectSpec::MotionBlur {
+                distance: 8.0,
+                angle: 0.0
+            }
+            .label(),
+            "Motion Blur"
+        );
+        assert_eq!(
+            EffectSpec::MotionBlur {
+                distance: 8.0,
+                angle: 0.0
+            }
+            .mode_id(),
+            16
+        );
+        assert_eq!(
+            EffectSpec::PencilSketch { strength: 1.0 }.label(),
+            "Pencil Sketch"
+        );
+        assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
+        assert_eq!(EffectSpec::COUNT, 18);
+        assert_eq!(
+            EffectSpec::from_mode_id(16),
+            Some(EffectSpec::MotionBlur {
+                distance: MOTION_BLUR_DEFAULT_DISTANCE,
+                angle: MOTION_BLUR_DEFAULT_ANGLE
+            })
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(17),
+            Some(EffectSpec::PencilSketch {
+                strength: PENCIL_SKETCH_DEFAULT_STRENGTH
+            })
+        );
+        assert_eq!(EffectSpec::from_mode_id(18), None);
+
+        // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
+        // strength [0,4] NaN->1.
+        assert_eq!(sanitize_motion_blur_distance(f32::NAN), 0.0);
+        assert_eq!(sanitize_motion_blur_distance(-3.0), 0.0);
+        assert_eq!(sanitize_motion_blur_distance(f32::INFINITY), 64.0);
+        assert_eq!(sanitize_motion_blur_angle(f32::NAN), 0.0);
+        assert_eq!(sanitize_motion_blur_angle(f32::INFINITY), 0.0);
+        assert_eq!(sanitize_motion_blur_angle(-45.0), -45.0);
+        assert_eq!(sanitize_pencil_sketch_strength(f32::NAN), 1.0);
+        assert_eq!(sanitize_pencil_sketch_strength(-1.0), 0.0);
+        assert_eq!(sanitize_pencil_sketch_strength(9.0), 4.0);
+
+        let blur = EffectSpec::MotionBlur {
+            distance: 5.0,
+            angle: 30.0,
+        };
+        let json = serde_json::to_string(&blur).unwrap();
+        assert_eq!(json, "{\"motion_blur\":{\"distance\":5.0,\"angle\":30.0}}");
+        assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), blur);
+        let sketch = EffectSpec::PencilSketch { strength: 2.0 };
+        let json = serde_json::to_string(&sketch).unwrap();
+        assert_eq!(json, "{\"pencil_sketch\":{\"strength\":2.0}}");
+        assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), sketch);
+    }
+
+    #[test]
+    fn motion_blur_identity_cases_are_byte_exact() {
+        let surface = oil_surface(6, 5, 11);
+        for spec in [
+            EffectSpec::MotionBlur {
+                distance: 0.0,
+                angle: 30.0,
+            },
+            EffectSpec::MotionBlur {
+                distance: 0.4,
+                angle: 30.0,
+            },
+            EffectSpec::MotionBlur {
+                distance: f32::NAN,
+                angle: 30.0,
+            },
+            EffectSpec::MotionBlur {
+                distance: -2.0,
+                angle: 30.0,
+            },
+        ] {
+            assert!(spec.is_identity(), "{spec:?}");
+            assert_eq!(apply_effect(&surface, &spec), surface, "{spec:?}");
+        }
+        assert!(
+            !EffectSpec::MotionBlur {
+                distance: 0.5,
+                angle: 30.0
+            }
+            .is_identity()
+        );
+        // Not pointwise: the single-pixel helper is the identity.
+        assert_eq!(
+            apply_effect_pixel(
+                pixel(1, 2, 3, 4),
+                &EffectSpec::MotionBlur {
+                    distance: 4.0,
+                    angle: 0.0
+                }
+            ),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn motion_blur_averages_taps_along_the_direction() {
+        // 7x1 black with a white impulse at x=3, horizontal blur d=2.
+        let mut surface = Surface::new(7, 1, Rgba8::BLACK);
+        surface
+            .set(Point::new(3, 0), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let out = apply_effect(
+            &surface,
+            &EffectSpec::MotionBlur {
+                distance: 2.0,
+                angle: 0.0,
+            },
+        );
+        let values: Vec<u8> = out.pixels().iter().map(|p| p.r).collect();
+        // 5 taps, exactly one of them hits the impulse.
+        assert_eq!(values, vec![0, 51, 51, 51, 51, 51, 0]);
+        for pixel in out.pixels() {
+            assert_eq!(pixel.a, 255);
+        }
+
+        // Vertical (angle 90) behaves the same on a column.
+        let mut column = Surface::new(1, 7, Rgba8::BLACK);
+        column
+            .set(Point::new(0, 3), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let out = apply_effect(
+            &column,
+            &EffectSpec::MotionBlur {
+                distance: 2.0,
+                angle: 90.0,
+            },
+        );
+        let values: Vec<u8> = out.pixels().iter().map(|p| p.r).collect();
+        assert_eq!(values, vec![0, 51, 51, 51, 51, 51, 0]);
+    }
+
+    #[test]
+    fn motion_blur_45_degrees_counts_rounded_taps() {
+        // 45°: offsets for d=2 are (-1,-1), (-1,-1), (0,0), (1,1), (1,1).
+        let mut surface = Surface::new(5, 5, Rgba8::BLACK);
+        surface
+            .set(Point::new(2, 2), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let out = apply_effect(
+            &surface,
+            &EffectSpec::MotionBlur {
+                distance: 2.0,
+                angle: 45.0,
+            },
+        );
+        // Centre samples the impulse once; one diagonal diagonal neighbour
+        // samples it twice (duplicate rounded offsets count).
+        assert_eq!(out.get(Point::new(2, 2)).unwrap().r, 51);
+        assert_eq!(out.get(Point::new(3, 3)).unwrap().r, 102);
+        assert_eq!(out.get(Point::new(1, 1)).unwrap().r, 102);
+    }
+
+    #[test]
+    fn motion_blur_clamps_distance_and_uses_edge_repeat() {
+        let mut surface = Surface::new(5, 1, Rgba8::BLACK);
+        surface
+            .set(Point::new(2, 0), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        // Out-of-range distance clamps to 64.
+        assert_eq!(
+            motion_blur(&surface, 1000.0, 0.0),
+            motion_blur(&surface, 64.0, 0.0)
+        );
+
+        // Impulse at the border: edge-repeat counts the clamped taps.
+        let mut border = Surface::new(5, 1, Rgba8::BLACK);
+        border
+            .set(Point::new(0, 0), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let out = apply_effect(
+            &border,
+            &EffectSpec::MotionBlur {
+                distance: 2.0,
+                angle: 0.0,
+            },
+        );
+        // x=0 taps: -2,-1,0 clamp to 0 (3 times the impulse), then x=1,2.
+        assert_eq!(out.get(Point::new(0, 0)).unwrap().r, 153);
+        // x=1 sees the impulse twice via the two clamped taps, x=2 once.
+        assert_eq!(out.get(Point::new(1, 0)).unwrap().r, 102);
+        assert_eq!(out.get(Point::new(2, 0)).unwrap().r, 51);
+        assert_eq!(out.get(Point::new(3, 0)).unwrap().r, 0);
+        assert_eq!(out.get(Point::new(4, 0)).unwrap().r, 0);
+    }
+
+    #[test]
+    fn motion_blur_alpha_and_flat_images() {
+        let mut surface = Surface::transparent(5, 4);
+        for y in 0..4 {
+            for x in 0..5 {
+                surface.set(
+                    Point::new(x, y),
+                    Rgba8::new(200, 100, 50, (x * 20 + y * 3) as u8),
+                );
+            }
+        }
+        let out = apply_effect(
+            &surface,
+            &EffectSpec::MotionBlur {
+                distance: 3.0,
+                angle: 30.0,
+            },
+        );
+        for (src, dst) in surface.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a, "alpha must be byte-identical");
+        }
+
+        // Flat image: averaging identical pixels keeps the color (+/-1 LSB).
+        let flat = Surface::new(6, 3, Rgba8::new(64, 128, 192, 77));
+        let out = apply_effect(
+            &flat,
+            &EffectSpec::MotionBlur {
+                distance: 4.0,
+                angle: 33.0,
+            },
+        );
+        for (src, dst) in flat.pixels().iter().zip(out.pixels()) {
+            let diff = |a: u8, b: u8| (i32::from(a) - i32::from(b)).abs();
+            assert!(diff(src.r, dst.r) <= 1 && diff(src.g, dst.g) <= 1);
+            assert!(diff(src.b, dst.b) <= 1);
+            assert_eq!(src.a, dst.a);
+        }
+
+        for (w, h) in [(0, 0), (0, 4), (4, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = motion_blur(&empty, 4.0, 10.0);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+    }
+
+    #[test]
+    fn pencil_sketch_metadata_and_strength_bounds() {
+        assert_eq!(
+            EffectSpec::PencilSketch { strength: 1.0 }.label(),
+            "Pencil Sketch"
+        );
+        assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
+        assert!(!EffectSpec::PencilSketch { strength: 0.0 }.is_identity());
+        assert!(!EffectSpec::PencilSketch { strength: 4.0 }.is_identity());
+        assert_eq!(
+            EffectSpec::PencilSketch { strength: f32::NAN }.sanitized(),
+            EffectSpec::PencilSketch { strength: 1.0 }
+        );
+        assert_eq!(
+            EffectSpec::PencilSketch { strength: -2.0 }.sanitized(),
+            EffectSpec::PencilSketch { strength: 0.0 }
+        );
+        assert_eq!(
+            EffectSpec::PencilSketch { strength: 9.0 }.sanitized(),
+            EffectSpec::PencilSketch {
+                strength: PENCIL_SKETCH_STRENGTH_MAX
+            }
+        );
+        // Not pointwise: the single-pixel helper is the identity.
+        assert_eq!(
+            apply_effect_pixel(
+                pixel(1, 2, 3, 4),
+                &EffectSpec::PencilSketch { strength: 2.0 }
+            ),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn pencil_sketch_flat_images_become_white_and_edges_dark() {
+        // Flat image -> no gradient -> white paper.
+        for color in [Rgba8::BLACK, Rgba8::opaque(128, 64, 32), Rgba8::WHITE] {
+            let flat = Surface::new(4, 4, color.with_alpha(200));
+            let out = apply_effect(&flat, &EffectSpec::PencilSketch { strength: 4.0 });
+            for pixel in out.pixels() {
+                assert_eq!((pixel.r, pixel.g, pixel.b), (255, 255, 255));
+                assert_eq!(pixel.a, 200);
+            }
+        }
+
+        // 4x2: left black, right white -> vertical edge at x=1/2.
+        let mut surface = Surface::new(4, 2, Rgba8::BLACK);
+        for y in 0..2 {
+            surface.set(Point::new(2, y), Rgba8::WHITE);
+            surface.set(Point::new(3, y), Rgba8::WHITE);
+        }
+        surface.set(Point::new(1, 0), Rgba8::new(0, 0, 0, 10));
+        surface.set(Point::new(2, 0), Rgba8::new(255, 255, 255, 20));
+        let full = apply_effect(&surface, &EffectSpec::PencilSketch { strength: 1.0 });
+        assert_eq!(
+            full.get(Point::new(0, 1)).unwrap().r,
+            255,
+            "flat side is paper"
+        );
+        assert_eq!(full.get(Point::new(3, 1)).unwrap().r, 255);
+        assert_eq!(
+            full.get(Point::new(1, 1)).unwrap().r,
+            0,
+            "edge line is black"
+        );
+        assert_eq!(full.get(Point::new(2, 1)).unwrap().r, 0);
+        assert_eq!(full.get(Point::new(1, 0)).unwrap().a, 10);
+        assert_eq!(full.get(Point::new(2, 0)).unwrap().a, 20);
+
+        // Half strength: edge value 1 - 0.5 = 0.5 -> 128.
+        let half = apply_effect(&surface, &EffectSpec::PencilSketch { strength: 0.5 });
+        let edge = half.get(Point::new(1, 1)).unwrap().r;
+        assert!((127..=128).contains(&edge), "half-strength edge {edge}");
+        // Strength 0 is all white (not the identity).
+        let off = apply_effect(&surface, &EffectSpec::PencilSketch { strength: 0.0 });
+        assert!(off.pixels().iter().all(|p| p.r == 255));
+        assert_ne!(off, surface);
+    }
+
+    #[test]
+    fn pencil_sketch_handles_small_and_empty_surfaces() {
+        let single = Surface::new(1, 1, Rgba8::opaque(10, 20, 30));
+        let out = apply_effect(&single, &EffectSpec::PencilSketch { strength: 2.0 });
+        assert_eq!(out.get(Point::new(0, 0)).unwrap(), Rgba8::WHITE);
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = pencil_sketch(&empty, 1.0);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+        assert_eq!(pencil_sketch(&single, 1.0).size(), single.size());
+        assert_eq!(mb_alpha_at(&single, 0, 0), 255);
     }
 }

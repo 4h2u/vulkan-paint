@@ -28,8 +28,8 @@ const EFFECT_LUT_ENTRIES: usize = 256;
 const EFFECT_LUT_SIZE: u64 = (EFFECT_LUT_ENTRIES as u64) * 4;
 /// Size of the `BlurParams` uniform struct (`vec2<i32>`, `i32`, `i32`).
 const BLUR_PARAMS_SIZE: u64 = 16;
-/// Size of the `NeighborhoodParams` uniform struct (`u32`, `u32`, `f32`, `u32`).
-const NEIGHBORHOOD_PARAMS_SIZE: u64 = 16;
+/// Size of the `NeighborhoodParams` uniform struct (32 bytes: see the struct).
+const NEIGHBORHOOD_PARAMS_SIZE: u64 = 32;
 /// Size of the `GlowParams` uniform struct (`f32` + 3x pad).
 const GLOW_PARAMS_SIZE: u64 = 16;
 /// Must match `@workgroup_size(8, 8)` in `shaders/blend.wgsl`/`effect.wgsl`.
@@ -189,14 +189,20 @@ struct BlurParams {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct NeighborhoodParams {
-    /// 7 = Pixelate, 8 = EdgeDetect.
+    /// Effect mode: 7 Pixelate, 8 EdgeDetect, 11 Sharpen, 12 Emboss,
+    /// 15 OilPaint, 16 MotionBlur, 17 PencilSketch.
     mode: u32,
-    /// Pixelate block size (sanitized to `2..=64`).
+    /// Pixelate block size (2..=64), OilPaint brush size (1..=8) or
+    /// MotionBlur tap radius `d` (0..=64).
     block_size: u32,
-    /// Scalar parameter: EdgeDetect strength (0..=4) or Sharpen/Emboss amount
-    /// (0..=2), already sanitized by the CPU side.
+    /// Scalar parameter: EdgeDetect strength (0..=4), Sharpen/Emboss amount
+    /// (0..=2) or PencilSketch strength (0..=4); sanitized by the CPU side.
     strength: f32,
     _padding: u32,
+    /// MotionBlur direction `(cos(angle), sin(angle))`, computed by the CPU so
+    /// the tap offsets match the CPU reference bit for bit.
+    direction: [f32; 2],
+    _padding2: [f32; 2],
 }
 
 /// `std140`-compatible uniform block; must match `GlowParams` in glow.wgsl.
@@ -943,22 +949,61 @@ impl GpuEngine {
         };
         match sanitized {
             EffectSpec::Pixelate { size } => {
-                return self.apply_neighborhood_effect(input, target, mode, size, 0.0);
+                return self.apply_neighborhood_effect(input, target, mode, size, 0.0, [0.0, 0.0]);
             }
             EffectSpec::EdgeDetect { strength } => {
-                return self.apply_neighborhood_effect(input, target, mode, 0, strength);
+                return self.apply_neighborhood_effect(
+                    input,
+                    target,
+                    mode,
+                    0,
+                    strength,
+                    [0.0, 0.0],
+                );
             }
             EffectSpec::Sharpen { amount } => {
-                return self.apply_neighborhood_effect(input, target, mode, 0, amount);
+                return self.apply_neighborhood_effect(input, target, mode, 0, amount, [0.0, 0.0]);
             }
             EffectSpec::Emboss { amount } => {
-                return self.apply_neighborhood_effect(input, target, mode, 0, amount);
+                return self.apply_neighborhood_effect(input, target, mode, 0, amount, [0.0, 0.0]);
             }
             EffectSpec::Glow { radius, intensity } => {
                 return self.apply_glow_effect(input, target, radius, intensity);
             }
             EffectSpec::OilPaint { brush_size } => {
-                return self.apply_neighborhood_effect(input, target, mode, brush_size, 0.0);
+                return self.apply_neighborhood_effect(
+                    input,
+                    target,
+                    mode,
+                    brush_size,
+                    0.0,
+                    [0.0, 0.0],
+                );
+            }
+            EffectSpec::MotionBlur { distance, angle } => {
+                // `d = round(distance)` and the direction are CPU-computed so
+                // the tap offsets match the reference bit for bit.
+                let tap_radius = distance.round().clamp(0.0, 64.0) as u32;
+                let radians = angle.to_radians();
+                let (sin, cos) = radians.sin_cos();
+                return self.apply_neighborhood_effect(
+                    input,
+                    target,
+                    mode,
+                    tap_radius,
+                    0.0,
+                    [cos, sin],
+                );
+            }
+            EffectSpec::PencilSketch { strength } => {
+                return self.apply_neighborhood_effect(
+                    input,
+                    target,
+                    mode,
+                    0,
+                    strength,
+                    [0.0, 0.0],
+                );
             }
             _ => {}
         }
@@ -1189,6 +1234,7 @@ impl GpuEngine {
         mode: u32,
         block_size: u32,
         strength: f32,
+        direction: [f32; 2],
     ) -> Result<Surface, GpuError> {
         let EffectTarget {
             width,
@@ -1233,6 +1279,8 @@ impl GpuEngine {
             block_size,
             strength,
             _padding: 0,
+            direction,
+            _padding2: [0.0; 2],
         };
         self.queue.write_buffer(
             &self.neighborhood_uniform_buffer,

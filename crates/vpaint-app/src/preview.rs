@@ -400,4 +400,37 @@ mod tests {
         let big_preview = build_preview(&base, None, &bigger).expect("preview");
         assert_ne!(preview, big_preview);
     }
+    #[test]
+    fn motion_blur_and_pencil_previews_match_cpu_reference() {
+        let base = gradient_surface(300, 120);
+
+        let motion = EffectSpec::MotionBlur {
+            distance: 4.0,
+            angle: 30.0,
+        };
+        let preview = build_preview(&base, None, &motion).expect("preview");
+        let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
+        assert_eq!(preview, apply_effect(&small, &motion));
+
+        // Distanz 0 = Identität -> reine Downscale-Basis.
+        let neutral = EffectSpec::MotionBlur {
+            distance: 0.0,
+            angle: 90.0,
+        };
+        let neutral_preview = build_preview(&base, None, &neutral).expect("preview");
+        assert_eq!(neutral_preview, small);
+
+        let pencil = EffectSpec::PencilSketch { strength: 2.0 };
+        let pencil_preview = build_preview(&base, None, &pencil).expect("preview");
+        assert_eq!(pencil_preview, apply_effect(&small, &pencil));
+
+        // Verschiedene Stärken -> anderer Cache-Key und anderes Ergebnis.
+        let softer = EffectSpec::PencilSketch { strength: 0.5 };
+        assert_ne!(
+            PreviewKey::new(&base, None, &pencil),
+            PreviewKey::new(&base, None, &softer)
+        );
+        let softer_preview = build_preview(&base, None, &softer).expect("preview");
+        assert_ne!(pencil_preview, softer_preview);
+    }
 }

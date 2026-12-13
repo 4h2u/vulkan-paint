@@ -59,7 +59,9 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Emboss",
             "Curves",
             "Glow",
-            "Oil Paint"
+            "Oil Paint",
+            "Motion Blur",
+            "Pencil Sketch"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -115,6 +117,14 @@ fn effect_spec_identity_and_metadata_are_stable() {
             14,
         ),
         (EffectSpec::OilPaint { brush_size: 4 }, 15),
+        (
+            EffectSpec::MotionBlur {
+                distance: 3.0,
+                angle: 45.0,
+            },
+            16,
+        ),
+        (EffectSpec::PencilSketch { strength: 2.0 }, 17),
     ] {
         assert_eq!(spec.mode_id(), expected_id, "parameterized {spec:?}");
     }
@@ -263,6 +273,35 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "brush_size {brush_size} must not be an identity"
         );
     }
+    // Motion Blur is an identity exactly when the rounded distance is 0, i.e.
+    // distance < 0.5 (NaN and negatives sanitize to 0).
+    for distance in [0.0f32, 0.49, -1.0, f32::NAN, f32::NEG_INFINITY] {
+        assert!(
+            EffectSpec::MotionBlur {
+                distance,
+                angle: 0.0,
+            }
+            .is_identity(),
+            "distance {distance} must be an identity"
+        );
+    }
+    for distance in [0.5f32, 1.0, 8.0, 64.0] {
+        assert!(
+            !EffectSpec::MotionBlur {
+                distance,
+                angle: 0.0,
+            }
+            .is_identity(),
+            "distance {distance} must not be an identity"
+        );
+    }
+    // Pencil Sketch is never an identity (strength 0 still rewrites to white).
+    for strength in [0.0f32, 0.5, 1.0, 4.0, f32::NAN] {
+        assert!(
+            !EffectSpec::PencilSketch { strength }.is_identity(),
+            "strength {strength} must not be an identity"
+        );
+    }
 }
 
 #[test]
@@ -337,6 +376,17 @@ fn effect_spec_serialisation_schema_is_stable() {
         (
             EffectSpec::OilPaint { brush_size: 3 },
             "{\"oil_paint\":{\"brush_size\":3}}",
+        ),
+        (
+            EffectSpec::MotionBlur {
+                distance: 8.0,
+                angle: 45.0,
+            },
+            "{\"motion_blur\":{\"distance\":8.0,\"angle\":45.0}}",
+        ),
+        (
+            EffectSpec::PencilSketch { strength: 1.5 },
+            "{\"pencil_sketch\":{\"strength\":1.5}}",
         ),
     ];
     for (spec, expected) in cases {
@@ -579,6 +629,44 @@ fn effect_spec_sanitizing_clamps_and_neutralizes_non_finite_values() {
                 brush_size: expected
             },
             "sanitizing oil paint brush size {brush_size}"
+        );
+    }
+
+    // Motion Blur: distance clamps to [0, 64] (NaN -> 0), angle NaN/Inf -> 0,
+    // finite angles pass through unchanged.
+    for (distance, angle, expected_distance, expected_angle) in [
+        (f32::NAN, f32::NAN, 0.0f32, 0.0f32),
+        (-5.0, 45.0, 0.0, 45.0),
+        (0.0, f32::INFINITY, 0.0, 0.0),
+        (8.0, -30.0, 8.0, -30.0),
+        (100.0, 450.0, 64.0, 450.0),
+        (f32::INFINITY, f32::NEG_INFINITY, 64.0, 0.0),
+    ] {
+        assert_eq!(
+            EffectSpec::MotionBlur { distance, angle }.sanitized(),
+            EffectSpec::MotionBlur {
+                distance: expected_distance,
+                angle: expected_angle,
+            },
+            "sanitizing motion blur distance {distance} angle {angle}"
+        );
+    }
+
+    // Pencil Sketch: strength clamps to [0, 4], NaN -> 1.
+    for (strength, expected) in [
+        (f32::NAN, 1.0f32),
+        (-2.0, 0.0),
+        (0.0, 0.0),
+        (1.5, 1.5),
+        (4.0, 4.0),
+        (5.0, 4.0),
+        (f32::INFINITY, 4.0),
+        (f32::NEG_INFINITY, 0.0),
+    ] {
+        assert_eq!(
+            EffectSpec::PencilSketch { strength }.sanitized(),
+            EffectSpec::PencilSketch { strength: expected },
+            "sanitizing pencil sketch strength {strength}"
         );
     }
 }

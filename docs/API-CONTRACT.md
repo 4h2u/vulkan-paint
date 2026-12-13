@@ -319,3 +319,18 @@ EffectSpec::OilPaint { brush_size: u32 }   // mode 15, COUNT = 16
 - Identity nur bei brush_size 0 (wird auf 1 geklemmt, also nie Identity)
 - CPU/GPU-Parität ≤2 LSB
 - UI: „Ölfarbe…“-Dialog mit Pinselgröße 1–8, EffectPreview
+
+## Motion Blur / Pencil Sketch (additiv, v1.5)
+
+```rust
+EffectSpec::MotionBlur { distance: f32, angle: f32 }  // mode 16
+EffectSpec::PencilSketch { strength: f32 }            // mode 17, COUNT = 18
+```
+
+- MotionBlur: distance 0..=64 (NaN→0), angle Grad (NaN→0), Richtung
+  `(cos, sin)`, ganzzahlige Taps `-d..=d` mit `d = round(distance)`, RGB-Mittel,
+  edge-repeat, Alpha byte-identisch; Identity distance<0.5
+- PencilSketch: Sobel-Magnitude auf Rec.601-Luma (edge-repeat), `edge = clamp(mag/4 *
+  strength,0..1)`, Ausgabe `255*(1-edge)` auf RGB, Alpha byte-identisch; strength
+  0..=4 (NaN→1), nie Identity
+- CPU/GPU-Parität ≤2 LSB

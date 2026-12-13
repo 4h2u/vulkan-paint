@@ -1,5 +1,6 @@
 // Neighborhood effects for Vulkan Paint: Pixelate (mode 7), EdgeDetect (mode 8),
-// Sharpen (11), Emboss (12) and OilPaint (15).
+// Sharpen (11), Emboss (12), OilPaint (15), MotionBlur (16) and
+// PencilSketch (17).
 //
 // Unlike the pointwise effects (effect.wgsl) these need to read neighbouring
 // pixels, so they run as their own compute pass with an input texture. Both
@@ -16,14 +17,19 @@
 //   copied byte-identically. The accumulation order matches the CPU reference.
 
 struct NeighborhoodParams {
-    // 7 = Pixelate, 8 = EdgeDetect.
+    // 7 Pixelate, 8 EdgeDetect, 11 Sharpen, 12 Emboss, 15 OilPaint,
+    // 16 MotionBlur, 17 PencilSketch.
     mode: u32,
-    // Pixelate block size (1 = identity, otherwise 2..=64) or OilPaint brush
-    // size (1..=8); already sanitized by the CPU side.
+    // Pixelate block size (1 = identity, otherwise 2..=64), OilPaint brush size
+    // (1..=8) or MotionBlur tap radius d (0..=64); sanitized by the CPU side.
     block_size: u32,
-    // EdgeDetect strength; already sanitized by the CPU side (0..=4).
+    // EdgeDetect/PencilSketch strength (0..=4), Sharpen/Emboss amount (0..=2).
     strength: f32,
     _padding: u32,
+    // MotionBlur direction (cos(angle), sin(angle)); computed on the CPU so the
+    // tap offsets match the reference bit for bit.
+    direction: vec2<f32>,
+    _padding2: vec2<f32>,
 };
 
 @group(0) @binding(0) var<uniform> params: NeighborhoodParams;
@@ -32,6 +38,25 @@ struct NeighborhoodParams {
 
 fn luma(c: vec3<f32>) -> f32 {
     return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+}
+
+// Rust's `f32::round()` rounds half away from zero; WGSL's `round()` rounds
+// half to even. The motion-blur tap offsets must match the CPU exactly.
+// Note: implementing this as `floor(x + 0.5)` is wrong near the boundary,
+// because `x + 0.5` itself is rounded to f32 (0.49999997 + 0.5 == 1.0).
+fn round_half_away(value: f32) -> f32 {
+    if (value >= 0.0) {
+        let base = floor(value);
+        if (value - base >= 0.5) {
+            return base + 1.0;
+        }
+        return base;
+    }
+    let base = ceil(value);
+    if (base - value >= 0.5) {
+        return base - 1.0;
+    }
+    return base;
 }
 
 // The CPU reference normalizes 8-bit channels as `byte as f32 / 255.0`.
@@ -212,6 +237,42 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             best = br;
         }
         out = best.mean_rgb;
+    } else if (params.mode == 16u) {
+        // Motion blur: mean RGB of the 2d+1 integer taps along the CPU-computed
+        // unit direction. `d` is precomputed on the CPU (distance.round()).
+        let d = i32(params.block_size);
+        let dir = params.direction;
+        var sum = vec3<f32>(0.0);
+        var count = 0.0;
+        for (var t: i32 = -d; t <= d; t = t + 1) {
+            let offset = vec2<i32>(
+                i32(round_half_away(f32(t) * dir.x)),
+                i32(round_half_away(f32(t) * dir.y)),
+            );
+            let p = clamp(center + offset, vec2<i32>(0), max_coord);
+            sum = sum + load_rgb(p);
+            count = count + 1.0;
+        }
+        out = sum / max(count, 1.0);
+    } else if (params.mode == 17u) {
+        // Pencil sketch: Sobel edge magnitude on the Rec.601 luma plane, then
+        // invert to white paper with dark edges.
+        let gx = -sample_luma(center, -1, -1, max_coord)
+            + sample_luma(center, 1, -1, max_coord)
+            - 2.0 * sample_luma(center, -1, 0, max_coord)
+            + 2.0 * sample_luma(center, 1, 0, max_coord)
+            - sample_luma(center, -1, 1, max_coord)
+            + sample_luma(center, 1, 1, max_coord);
+        let gy = -sample_luma(center, -1, -1, max_coord)
+            - 2.0 * sample_luma(center, 0, -1, max_coord)
+            - sample_luma(center, 1, -1, max_coord)
+            + sample_luma(center, -1, 1, max_coord)
+            + 2.0 * sample_luma(center, 0, 1, max_coord)
+            + sample_luma(center, 1, 1, max_coord);
+        let magnitude = clamp(sqrt(gx * gx + gy * gy) / 4.0, 0.0, 1.0);
+        let edge = clamp(magnitude * params.strength, 0.0, 1.0);
+        let value = 1.0 - edge;
+        out = vec3<f32>(value, value, value);
     } else {
         // Unknown mode: leave the source pixels unchanged.
         out = load_rgb(center);
