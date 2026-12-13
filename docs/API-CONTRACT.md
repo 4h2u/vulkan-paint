@@ -596,3 +596,16 @@ pub fn srgb_profile_bytes() -> Option<Vec<u8>>; // lcms2-generiert, für Tests/E
   Vulkan/CPU-Fallback.
 - Doppelklick auf Ebenenname öffnet die Eigenschaften.
 - Tests: Namens-Sanitizing/Default, Parameter, History/Undo, Info-Format.
+
+## Farb-/Ton-Effektpaket (v1.28)
+
+Vier neue pointwise Effekte (Mode-IDs 19–22, `COUNT = 23`):
+
+- `Exposure { amount: f32 }` — amount −5..=5 (NaN→0); `c' = clamp(c * 2^amount)`
+- `TemperatureTint { temperature: f32, tint: f32 }` — je −1..=1 (NaN→0);
+  `r *= 1+0.3·temperature`, `b *= 1−0.3·temperature`, `g *= 1+0.3·tint`; clamp
+- `Desaturate { amount: f32 }` — 0..=1 (NaN→0); Rec.601-Luma,
+  `c' = lerp(c, luma, amount)`
+- `InvertAlpha` — `alpha' = 255−alpha`, RGB unverändert; nie Identity
+- Alpha bleibt bei Exposure/Temp/Desaturate byte-identisch
+- GPU pointwise, CPU/GPU-Parität ≤2 LSB; UI-Dialoge mit EffectPreview

@@ -16,10 +16,10 @@ use vpaint_core::{
 use crate::{
     actions,
     effects::{
-        BlurParams, BrightnessContrastParams, CurvesParams, EdgeDetectParams, EmbossParams,
-        GlowParams, HueSaturationParams, LevelsParams, MotionBlurParams, NoiseParams,
-        OilPaintParams, PencilSketchParams, PixelateParams, PosterizeParams, SharpenParams,
-        ThresholdParams,
+        BlurParams, BrightnessContrastParams, CurvesParams, DesaturateParams, EdgeDetectParams,
+        EmbossParams, ExposureParams, GlowParams, HueSaturationParams, LevelsParams,
+        MotionBlurParams, NoiseParams, OilPaintParams, PencilSketchParams, PixelateParams,
+        PosterizeParams, SharpenParams, TemperatureTintParams, ThresholdParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -1099,6 +1099,13 @@ pub(crate) struct EditorApp {
     /// Farbton/Sättigung-Dialog offen (Effekte-Menü).
     pub(crate) show_hue_saturation_dialog: bool,
     pub(crate) hue_saturation_params: HueSaturationParams,
+    /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
+    pub(crate) show_exposure_dialog: bool,
+    pub(crate) exposure_params: ExposureParams,
+    pub(crate) show_temperature_tint_dialog: bool,
+    pub(crate) temperature_tint_params: TemperatureTintParams,
+    pub(crate) show_desaturate_dialog: bool,
+    pub(crate) desaturate_params: DesaturateParams,
     /// Feather-Dialog offen (Auswahl weichzeichnen).
     pub(crate) show_feather_dialog: bool,
     pub(crate) feather_radius: f32,
@@ -1289,6 +1296,12 @@ impl EditorApp {
             pencil_sketch_params: PencilSketchParams::default(),
             show_hue_saturation_dialog: false,
             hue_saturation_params: HueSaturationParams::default(),
+            show_exposure_dialog: false,
+            exposure_params: ExposureParams::default(),
+            show_temperature_tint_dialog: false,
+            temperature_tint_params: TemperatureTintParams::default(),
+            show_desaturate_dialog: false,
+            desaturate_params: DesaturateParams::default(),
             show_feather_dialog: false,
             feather_radius: DEFAULT_FEATHER_RADIUS,
             magic_wand_tolerance: 24,
@@ -1559,6 +1572,9 @@ impl EditorApp {
             || self.show_motion_blur_dialog
             || self.show_pencil_sketch_dialog
             || self.show_hue_saturation_dialog
+            || self.show_exposure_dialog
+            || self.show_temperature_tint_dialog
+            || self.show_desaturate_dialog
             || self.show_feather_dialog
             || self.show_canvas_size_dialog
             || self.show_rotate_dialog
@@ -1587,6 +1603,9 @@ impl EditorApp {
             self.show_motion_blur_dialog = false;
             self.show_pencil_sketch_dialog = false;
             self.show_hue_saturation_dialog = false;
+            self.show_exposure_dialog = false;
+            self.show_temperature_tint_dialog = false;
+            self.show_desaturate_dialog = false;
             self.show_feather_dialog = false;
             self.show_canvas_size_dialog = false;
             self.show_rotate_dialog = false;

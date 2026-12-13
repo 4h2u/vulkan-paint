@@ -503,6 +503,34 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .add_enabled(has_active, egui::Button::new("Belichtung…"))
+                        .clicked()
+                    {
+                        self.open_exposure_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Temperatur/Farbton…"))
+                        .clicked()
+                    {
+                        self.open_temperature_tint_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Entsättigen…"))
+                        .clicked()
+                    {
+                        self.open_desaturate_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Alpha invertieren"))
+                        .clicked()
+                    {
+                        self.request_direct_effect(EffectSpec::InvertAlpha);
+                        ui.close_menu();
+                    }
+                    if ui
                         .add_enabled(has_active, egui::Button::new("Pixelieren…"))
                         .clicked()
                     {

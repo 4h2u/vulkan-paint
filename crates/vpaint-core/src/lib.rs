@@ -36,23 +36,25 @@ pub use document::{
 };
 pub use effects::{
     CURVE_KNOTS, CURVES_IDENTITY, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX, EMBOSS_AMOUNT_MAX,
-    EMBOSS_DEFAULT_AMOUNT, EffectSpec, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX,
-    GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT, LEVELS_GAMMA_MAX, LEVELS_GAMMA_MIN, LUMA_BLUE,
-    LUMA_GREEN, LUMA_RED, MAX_GAUSSIAN_RADIUS, MOTION_BLUR_DEFAULT_ANGLE,
-    MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE, NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO,
-    OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE, OIL_PAINT_MIN_BRUSH_SIZE,
-    OIL_PAINT_VARIANCE_EPSILON, PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX,
-    PIXELATE_DEFAULT_SIZE, PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS, POSTERIZE_MAX_LEVELS,
-    POSTERIZE_MIN_LEVELS, SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT, THRESHOLD_LEVEL_DEFAULT,
-    apply_effect, apply_effect_pixel, apply_masked, clamp_unit_signed, curve_channel, curves_lut,
-    edge_detect, emboss, gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma, glow,
-    levels_channel, levels_lut, luma, motion_blur, noise, noise_hash, noise_unit, oil_paint,
-    pencil_sketch, pixelate, posterize_channel, posterize_lut, sanitize_edge_strength,
-    sanitize_emboss_amount, sanitize_gaussian_radius, sanitize_glow_intensity, sanitize_levels,
-    sanitize_motion_blur_angle, sanitize_motion_blur_distance, sanitize_noise_amount,
-    sanitize_oil_brush_size, sanitize_pencil_sketch_strength, sanitize_pixelate_size,
-    sanitize_posterize_levels, sanitize_sharpen_amount, sanitize_threshold_level, sharpen,
-    threshold_luma,
+    EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, EffectSpec, GLOW_INTENSITY_DEFAULT,
+    GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT, LEVELS_GAMMA_MAX,
+    LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN, LUMA_RED, MAX_GAUSSIAN_RADIUS,
+    MOTION_BLUR_DEFAULT_ANGLE, MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
+    NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
+    OIL_PAINT_MIN_BRUSH_SIZE, OIL_PAINT_VARIANCE_EPSILON, PENCIL_SKETCH_DEFAULT_STRENGTH,
+    PENCIL_SKETCH_STRENGTH_MAX, PIXELATE_DEFAULT_SIZE, PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS,
+    POSTERIZE_MAX_LEVELS, POSTERIZE_MIN_LEVELS, SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT,
+    TEMPERATURE_TINT_MAX, THRESHOLD_LEVEL_DEFAULT, apply_effect, apply_effect_pixel, apply_masked,
+    clamp_unit_signed, curve_channel, curves_lut, desaturate, edge_detect, emboss, exposure,
+    gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma, glow, hsl_to_rgb,
+    hue_saturation, invert_alpha, levels_channel, levels_lut, luma, motion_blur, noise, noise_hash,
+    noise_unit, oil_paint, pencil_sketch, pixelate, posterize_channel, posterize_lut, rgb_to_hsl,
+    sanitize_desaturate_amount, sanitize_edge_strength, sanitize_emboss_amount,
+    sanitize_exposure_amount, sanitize_gaussian_radius, sanitize_glow_intensity, sanitize_hue,
+    sanitize_levels, sanitize_motion_blur_angle, sanitize_motion_blur_distance,
+    sanitize_noise_amount, sanitize_oil_brush_size, sanitize_pencil_sketch_strength,
+    sanitize_pixelate_size, sanitize_posterize_levels, sanitize_sharpen_amount,
+    sanitize_temperature_tint, sanitize_threshold_level, sharpen, temperature_tint, threshold_luma,
 };
 pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
@@ -69,6 +71,35 @@ pub use tool::Tool;
 #[cfg(test)]
 mod api_contract {
     use super::*;
+
+    /// The effect helpers are part of the documented crate-root API; this test
+    /// fails to compile if a `pub use effects::{...}` re-export is dropped.
+    #[test]
+    fn effect_helpers_are_exported_at_crate_root() {
+        let _: fn(&Surface, f32) -> Surface = crate::exposure;
+        let _: fn(&Surface, f32, f32) -> Surface = crate::temperature_tint;
+        let _: fn(&Surface, f32) -> Surface = crate::desaturate;
+        let _: fn(&Surface) -> Surface = crate::invert_alpha;
+        let _: fn(&Surface, f32, f32, f32) -> Surface = crate::hue_saturation;
+        let _: fn(f32, f32, f32) -> [f32; 3] = crate::rgb_to_hsl;
+        let _: fn(f32, f32, f32) -> [f32; 3] = crate::hsl_to_rgb;
+        let _: fn(f32) -> f32 = crate::sanitize_hue;
+        let _: fn(f32) -> f32 = crate::sanitize_exposure_amount;
+        let _: fn(f32) -> f32 = crate::sanitize_temperature_tint;
+        let _: fn(f32) -> f32 = crate::sanitize_desaturate_amount;
+        assert_eq!(crate::EXPOSURE_AMOUNT_MAX, 5.0);
+        assert_eq!(crate::TEMPERATURE_TINT_MAX, 1.0);
+        assert_eq!(crate::HUE_SATURATION_HUE_LIMIT, 180.0);
+        let _: fn(&Surface, f32, f32) -> Surface = crate::glow;
+        let _: fn(&Surface, u32) -> Surface = crate::oil_paint;
+        let _: fn(&Surface, f32, f32) -> Surface = crate::motion_blur;
+        let _: fn(&Surface, f32) -> Surface = crate::pencil_sketch;
+        let _: fn(f32) -> f32 = crate::sanitize_glow_intensity;
+        let _: fn(u32) -> u32 = crate::sanitize_oil_brush_size;
+        let _: fn(f32) -> f32 = crate::sanitize_motion_blur_distance;
+        let _: fn(f32) -> f32 = crate::sanitize_motion_blur_angle;
+        let _: fn(f32) -> f32 = crate::sanitize_pencil_sketch_strength;
+    }
 
     /// Compile-time check that every signature promised by
     /// `docs/API-CONTRACT.md` exists with the documented shape.
@@ -300,7 +331,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 14);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 19);
+        assert_eq!(EffectSpec::COUNT, 23);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

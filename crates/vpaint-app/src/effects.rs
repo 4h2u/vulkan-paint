@@ -8,13 +8,13 @@
 
 use eframe::egui;
 use vpaint_core::effects::{
-    EMBOSS_DEFAULT_AMOUNT, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT,
-    HUE_SATURATION_HUE_LIMIT, MAX_GAUSSIAN_RADIUS,
+    EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX,
+    GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT, MAX_GAUSSIAN_RADIUS,
     MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
     MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
     NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
     OIL_PAINT_MIN_BRUSH_SIZE, PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX,
-    SHARPEN_DEFAULT_AMOUNT, sanitize_emboss_amount, sanitize_gaussian_radius,
+    SHARPEN_DEFAULT_AMOUNT, TEMPERATURE_TINT_MAX, sanitize_emboss_amount, sanitize_gaussian_radius,
     sanitize_noise_amount, sanitize_sharpen_amount,
 };
 use vpaint_core::{
@@ -651,6 +651,115 @@ impl HueSaturationParams {
     }
 }
 
+/// Belichtungsbereich in EV (−5..=5).
+pub(crate) const EXPOSURE_RANGE: std::ops::RangeInclusive<f32> =
+    -EXPOSURE_AMOUNT_MAX..=EXPOSURE_AMOUNT_MAX;
+
+/// Parameter „Belichtung“ (0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ExposureParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for ExposureParams {
+    fn default() -> Self {
+        Self { amount: 0.0 }
+    }
+}
+
+impl ExposureParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_signed(self.amount, EXPOSURE_RANGE),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount.abs() < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Exposure {
+            amount: self.sanitized().amount,
+        }
+    }
+}
+
+/// Temperatur-/Farbton-Bereich (−1..=1).
+pub(crate) const TEMPERATURE_TINT_RANGE: std::ops::RangeInclusive<f32> =
+    -TEMPERATURE_TINT_MAX..=TEMPERATURE_TINT_MAX;
+
+/// Parameter „Temperatur/Farbton“ (0/0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TemperatureTintParams {
+    pub(crate) temperature: f32,
+    pub(crate) tint: f32,
+}
+
+impl Default for TemperatureTintParams {
+    fn default() -> Self {
+        Self {
+            temperature: 0.0,
+            tint: 0.0,
+        }
+    }
+}
+
+impl TemperatureTintParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            temperature: sanitize_signed(self.temperature, TEMPERATURE_TINT_RANGE),
+            tint: sanitize_signed(self.tint, TEMPERATURE_TINT_RANGE),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        let params = self.sanitized();
+        params.temperature.abs() < 1e-6 && params.tint.abs() < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::TemperatureTint {
+            temperature: params.temperature,
+            tint: params.tint,
+        }
+    }
+}
+
+/// Entsättigungsbereich (0..=1).
+pub(crate) const DESATURATE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+
+/// Parameter „Entsättigen“ (0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DesaturateParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for DesaturateParams {
+    fn default() -> Self {
+        Self { amount: 0.0 }
+    }
+}
+
+impl DesaturateParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_signed(self.amount, DESATURATE_RANGE),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Desaturate {
+            amount: self.sanitized().amount,
+        }
+    }
+}
+
 /// Maskierte Anwendung: außerhalb der Auswahl bleibt `base` erhalten, innerhalb
 /// wird per Coverage zwischen `base` und `effected` gemischt.
 ///
@@ -683,6 +792,11 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
             saturation,
             lightness,
         } => *hue == 0.0 && *saturation == 0.0 && *lightness == 0.0,
+        EffectSpec::Exposure { amount } => amount.abs() < 1e-6,
+        EffectSpec::TemperatureTint { temperature, tint } => {
+            temperature.abs() < 1e-6 && tint.abs() < 1e-6
+        }
+        EffectSpec::Desaturate { amount } => *amount < 1e-6,
         other => other.is_identity(),
     }
 }
@@ -827,6 +941,21 @@ impl EditorApp {
         self.show_hue_saturation_dialog = true;
     }
 
+    pub(crate) fn open_exposure_dialog(&mut self) {
+        self.exposure_params = ExposureParams::default();
+        self.show_exposure_dialog = true;
+    }
+
+    pub(crate) fn open_temperature_tint_dialog(&mut self) {
+        self.temperature_tint_params = TemperatureTintParams::default();
+        self.show_temperature_tint_dialog = true;
+    }
+
+    pub(crate) fn open_desaturate_dialog(&mut self) {
+        self.desaturate_params = DesaturateParams::default();
+        self.show_desaturate_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -878,6 +1007,15 @@ impl EditorApp {
         }
         if self.show_hue_saturation_dialog {
             self.show_hue_saturation_window(ctx);
+        }
+        if self.show_exposure_dialog {
+            self.show_exposure_window(ctx);
+        }
+        if self.show_temperature_tint_dialog {
+            self.show_temperature_tint_window(ctx);
+        }
+        if self.show_desaturate_dialog {
+            self.show_desaturate_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -2087,6 +2225,198 @@ impl EditorApp {
             self.show_hue_saturation_dialog = false;
         }
     }
+
+    /// Belichtungs-Dialog (EV −5..=5).
+    fn show_exposure_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Belichtung")
+            .id(egui::Id::new("vpaint_effect_exposure_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.exposure_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.exposure_params.amount, EXPOSURE_RANGE)
+                        .text("Belichtung")
+                        .suffix(" EV")
+                        .step_by(0.05)
+                        .fixed_decimals(2),
+                );
+                if self.exposure_params.is_noop() {
+                    ui.label("Neutral: keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label("RGB wird mit 2^EV skaliert; Alpha bleibt byte-identisch.");
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.exposure_params = ExposureParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_exposure_dialog = false;
+            self.apply_effect_to_active_layer(self.exposure_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_exposure_dialog = false;
+        }
+    }
+
+    /// Temperatur/Farbton-Dialog (je −1..=1).
+    fn show_temperature_tint_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Temperatur/Farbton")
+            .id(egui::Id::new("vpaint_effect_temperature_tint_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.temperature_tint_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.temperature_tint_params.temperature,
+                        TEMPERATURE_TINT_RANGE,
+                    )
+                    .text("Temperatur")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.temperature_tint_params.tint,
+                        TEMPERATURE_TINT_RANGE,
+                    )
+                    .text("Farbton")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+                );
+                if self.temperature_tint_params.is_noop() {
+                    ui.label("Neutral: keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Temperatur verschiebt Rot/Blau, Farbton Grün; Alpha bleibt byte-identisch.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.temperature_tint_params = TemperatureTintParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_temperature_tint_dialog = false;
+            self.apply_effect_to_active_layer(self.temperature_tint_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_temperature_tint_dialog = false;
+        }
+    }
+
+    /// Entsättigungs-Dialog (0..=1).
+    fn show_desaturate_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Entsättigen")
+            .id(egui::Id::new("vpaint_effect_desaturate_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.desaturate_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.desaturate_params.amount, DESATURATE_RANGE)
+                        .text("Stärke")
+                        .step_by(0.01)
+                        .fixed_decimals(2),
+                );
+                if self.desaturate_params.is_noop() {
+                    ui.label("Neutral: keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label("Mischung zur Rec.601-Luma; Alpha bleibt byte-identisch.");
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.desaturate_params = DesaturateParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_desaturate_dialog = false;
+            self.apply_effect_to_active_layer(self.desaturate_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_desaturate_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2686,5 +3016,84 @@ mod tests {
         let base = Surface::new(4, 4, vpaint_core::Rgba8::BLACK);
         let effected = Surface::new(5, 4, vpaint_core::Rgba8::WHITE);
         assert!(compose_masked_effect(&base, &effected, None).is_none());
+    }
+    #[test]
+    fn exposure_temperature_desaturate_params_and_noop() {
+        // Belichtung: Default 0, Clamp −5..=5, NaN -> 0, 0 = NoOp.
+        let exposure = ExposureParams::default();
+        assert_eq!(exposure.amount, 0.0);
+        assert!(exposure.is_noop());
+        assert!(effect_is_noop(&exposure.into_spec()));
+        let clamped = ExposureParams { amount: 99.0 }.sanitized();
+        assert_eq!(clamped.amount, *EXPOSURE_RANGE.end());
+        let clamped = ExposureParams { amount: -99.0 }.sanitized();
+        assert_eq!(clamped.amount, *EXPOSURE_RANGE.start());
+        assert_eq!(ExposureParams { amount: f32::NAN }.sanitized().amount, 0.0);
+        assert!(!ExposureParams { amount: 1.5 }.is_noop());
+        let spec = ExposureParams { amount: 2.0 }.into_spec();
+        match spec {
+            EffectSpec::Exposure { amount } => assert_eq!(amount, 2.0),
+            other => panic!("expected Exposure, got {other:?}"),
+        }
+
+        // Temperatur/Farbton: beide 0 = NoOp, Clamp/NaN.
+        let neutral = TemperatureTintParams::default();
+        assert!(neutral.is_noop());
+        assert!(effect_is_noop(&neutral.into_spec()));
+        let clamped = TemperatureTintParams {
+            temperature: 5.0,
+            tint: -5.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.temperature, *TEMPERATURE_TINT_RANGE.end());
+        assert_eq!(clamped.tint, *TEMPERATURE_TINT_RANGE.start());
+        let nan = TemperatureTintParams {
+            temperature: f32::NAN,
+            tint: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!((nan.temperature, nan.tint), (0.0, 0.0));
+        assert!(
+            !TemperatureTintParams {
+                temperature: 0.5,
+                tint: 0.0
+            }
+            .is_noop()
+        );
+        let spec = TemperatureTintParams {
+            temperature: 0.25,
+            tint: -0.5,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::TemperatureTint { temperature, tint } => {
+                assert_eq!(temperature, 0.25);
+                assert_eq!(tint, -0.5);
+            }
+            other => panic!("expected TemperatureTint, got {other:?}"),
+        }
+        assert!(!effect_is_noop(&spec));
+
+        // Entsättigen: 0..=1, NaN -> 0, 0 = NoOp.
+        assert!(DesaturateParams::default().is_noop());
+        assert!(effect_is_noop(&DesaturateParams::default().into_spec()));
+        assert_eq!(
+            DesaturateParams { amount: 5.0 }.sanitized().amount,
+            *DESATURATE_RANGE.end()
+        );
+        assert_eq!(DesaturateParams { amount: -2.0 }.sanitized().amount, 0.0);
+        assert_eq!(
+            DesaturateParams { amount: f32::NAN }.sanitized().amount,
+            0.0
+        );
+        let spec = DesaturateParams { amount: 0.75 }.into_spec();
+        match spec {
+            EffectSpec::Desaturate { amount } => assert_eq!(amount, 0.75),
+            other => panic!("expected Desaturate, got {other:?}"),
+        }
+        assert!(!effect_is_noop(&spec));
+
+        // Alpha invertieren ist nie ein NoOp.
+        assert!(!effect_is_noop(&EffectSpec::InvertAlpha));
     }
 }

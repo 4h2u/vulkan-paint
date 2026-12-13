@@ -165,3 +165,17 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - Identity: alle drei 0 (byte-exakt)
 - GPU ≤1 LSB (HSL-Pfad im pointwise-Shader)
 - UI: „Farbton/Sättigung…“ mit drei Slidern + EffectPreview
+
+## Exposure / Temperature-Tint / Desaturate / Invert Alpha (v1.28)
+
+| Effekt | ID | Formel | Identity |
+|---|---|---|---|
+| **Exposure** | 19 | `c' = clamp(c · 2^amount)`, amount −5..5 | 0 |
+| **Temperature/Tint** | 20 | `r *= 1+.3t`, `b *= 1−.3t`, `g *= 1+.3tint`, t/tint −1..1 | 0/0 |
+| **Desaturate** | 21 | `c' = lerp(c, Rec.601-Luma, amount)`, 0..1 | 0 |
+| **Invert Alpha** | 22 | `alpha' = 255−alpha`, RGB unverändert | nie |
+
+- `COUNT = 23`; GPU pointwise, CPU/GPU ≤1 LSB (Exposure/Desat/Invert 0)
+- Alpha byte-identisch außer InvertAlpha (absichtlich Alpha-invertierend)
+- UI: Belichtung…, Temperatur/Farbton…, Entsättigen…, Alpha invertieren
+  (Direkt/Preview-Bestätigung), jeweils EffectPreview

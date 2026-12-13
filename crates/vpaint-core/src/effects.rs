@@ -130,6 +130,14 @@
 //!   to RGB; alpha is copied byte-identically. `hue` is clamped to `[-180, 180]`,
 //!   `saturation`/`lightness` to `[-1, 1]` (NaN -> 0); all three zero is the
 //!   identity.
+//! * `Exposure { amount }`: `c' = clamp(c * 2^amount)`, amount in `[-5, 5]`
+//!   (NaN -> 0); alpha byte-identically preserved; `amount == 0` is the identity.
+//! * `TemperatureTint { temperature, tint }`: `r *= 1 + 0.3*temperature`,
+//!   `b *= 1 - 0.3*temperature`, `g *= 1 + 0.3*tint`, clamped; both in `[-1, 1]`
+//!   (NaN -> 0); alpha preserved; both zero is the identity.
+//! * `Desaturate { amount }`: `c' = lerp(c, Rec.601-luma, amount)`, amount in
+//!   `[0, 1]` (NaN -> 0); alpha preserved; `amount == 0` is the identity.
+//! * `InvertAlpha`: `alpha' = 255 - alpha`, RGB untouched; never an identity.
 
 use serde::{Deserialize, Serialize};
 
@@ -205,6 +213,11 @@ pub const MOTION_BLUR_DEFAULT_DISTANCE: f32 = 8.0;
 pub const MOTION_BLUR_DEFAULT_ANGLE: f32 = 0.0;
 /// Largest absolute [`EffectSpec::HueSaturation`] hue shift in degrees.
 pub const HUE_SATURATION_HUE_LIMIT: f32 = 180.0;
+
+/// Largest accepted [`EffectSpec::Exposure`] amount (stops).
+pub const EXPOSURE_AMOUNT_MAX: f32 = 5.0;
+/// Largest accepted absolute [`EffectSpec::TemperatureTint`] value.
+pub const TEMPERATURE_TINT_MAX: f32 = 1.0;
 
 /// Largest accepted [`EffectSpec::PencilSketch`] strength.
 pub const PENCIL_SKETCH_STRENGTH_MAX: f32 = 4.0;
@@ -582,6 +595,114 @@ pub fn hue_saturation(input: &Surface, hue: f32, saturation: f32, lightness: f32
         let [r, g, b] = hsl_to_rgb(shifted_hue, shifted_saturation, shifted_lightness);
         out.pixels_mut()[index] =
             Rgba8::from_f32([r, g, b, f32::from(pixel.a) / 255.0]).with_alpha(pixel.a);
+    }
+    out
+}
+
+/// Clamp an [`EffectSpec::Exposure`] amount into `[-5, 5]`; NaN -> `0`.
+pub fn sanitize_exposure_amount(amount: f32) -> f32 {
+    clamp_range_or(amount, -EXPOSURE_AMOUNT_MAX, EXPOSURE_AMOUNT_MAX, 0.0)
+}
+
+/// Clamp an [`EffectSpec::TemperatureTint`] component into `[-1, 1]`; NaN -> `0`.
+pub fn sanitize_temperature_tint(value: f32) -> f32 {
+    clamp_range_or(value, -TEMPERATURE_TINT_MAX, TEMPERATURE_TINT_MAX, 0.0)
+}
+
+/// Clamp a [`EffectSpec::Desaturate`] amount into `[0, 1]`; NaN -> `0`.
+pub fn sanitize_desaturate_amount(amount: f32) -> f32 {
+    clamp_range_or(amount, 0.0, 1.0, 0.0)
+}
+
+/// Clamp one channel value (`NaN` -> `0`) and saturate into `[0, 1]`.
+#[inline]
+fn color_channel(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Exposure in stops; alpha is copied byte-identically.
+///
+/// `c' = clamp(c * 2^amount)` with `amount` clamped to `[-5, 5]` (NaN -> 0).
+pub fn exposure(input: &Surface, amount: f32) -> Surface {
+    let amount = sanitize_exposure_amount(amount);
+    let factor = 2.0f32.powf(amount);
+    let mut out = input.clone();
+    for (index, pixel) in input.pixels().iter().enumerate() {
+        let [r, g, b, _] = pixel.to_f32();
+        out.pixels_mut()[index] = Rgba8::from_f32([
+            color_channel(r * factor),
+            color_channel(g * factor),
+            color_channel(b * factor),
+            f32::from(pixel.a) / 255.0,
+        ])
+        .with_alpha(pixel.a);
+    }
+    out
+}
+
+/// Warm/cool temperature plus green/magenta tint; alpha copied byte-identically.
+///
+/// `r *= 1 + 0.3*temperature`, `b *= 1 - 0.3*temperature`, `g *= 1 + 0.3*tint`,
+/// both components clamped to `[-1, 1]` (NaN -> 0) and each channel saturated
+/// into `[0, 1]`.
+pub fn temperature_tint(input: &Surface, temperature: f32, tint: f32) -> Surface {
+    let temperature = sanitize_temperature_tint(temperature);
+    let tint = sanitize_temperature_tint(tint);
+    let red_factor = 1.0 + 0.3 * temperature;
+    let blue_factor = 1.0 - 0.3 * temperature;
+    let green_factor = 1.0 + 0.3 * tint;
+    let mut out = input.clone();
+    for (index, pixel) in input.pixels().iter().enumerate() {
+        let [r, g, b, _] = pixel.to_f32();
+        out.pixels_mut()[index] = Rgba8::from_f32([
+            color_channel(r * red_factor),
+            color_channel(g * green_factor),
+            color_channel(b * blue_factor),
+            f32::from(pixel.a) / 255.0,
+        ])
+        .with_alpha(pixel.a);
+    }
+    out
+}
+
+/// Blend RGB towards the Rec.601 luma; alpha is copied byte-identically.
+///
+/// `c' = lerp(c, luma, amount)` with `amount` clamped to `[0, 1]` (NaN -> 0);
+/// `amount == 1` produces a greyscale image, `0` is the identity.
+pub fn desaturate(input: &Surface, amount: f32) -> Surface {
+    let amount = sanitize_desaturate_amount(amount);
+    let mut out = input.clone();
+    if amount <= 0.0 {
+        return out;
+    }
+    if amount >= 1.0 {
+        for (index, pixel) in input.pixels().iter().enumerate() {
+            let grey = color_channel(luma(*pixel));
+            out.pixels_mut()[index] =
+                Rgba8::from_f32([grey, grey, grey, f32::from(pixel.a) / 255.0]).with_alpha(pixel.a);
+        }
+        return out;
+    }
+    for (index, pixel) in input.pixels().iter().enumerate() {
+        let [r, g, b, _] = pixel.to_f32();
+        let grey = luma(*pixel);
+        let mix = |channel: f32| color_channel(channel + (grey - channel) * amount);
+        out.pixels_mut()[index] =
+            Rgba8::from_f32([mix(r), mix(g), mix(b), f32::from(pixel.a) / 255.0])
+                .with_alpha(pixel.a);
+    }
+    out
+}
+
+/// Invert the alpha channel, keeping RGB untouched (`alpha' = 255 - alpha`).
+pub fn invert_alpha(input: &Surface) -> Surface {
+    let mut out = input.clone();
+    for (destination, source) in out.pixels_mut().iter_mut().zip(input.pixels()) {
+        destination.a = 255 - source.a;
     }
     out
 }
@@ -1069,6 +1190,21 @@ pub enum EffectSpec {
         saturation: f32,
         lightness: f32,
     },
+    /// Exposure in stops: `c' = clamp(c * 2^amount)`, `amount` in `[-5, 5]`.
+    Exposure {
+        amount: f32,
+    },
+    /// Warm/cool colour temperature plus green/magenta tint, both in `[-1, 1]`.
+    TemperatureTint {
+        temperature: f32,
+        tint: f32,
+    },
+    /// Blend the RGB channels towards their Rec.601 luma, `amount` in `[0, 1]`.
+    Desaturate {
+        amount: f32,
+    },
+    /// Invert the alpha channel only (`alpha' = 255 - alpha`), keeping RGB.
+    InvertAlpha,
 }
 
 impl Default for EffectSpec {
@@ -1085,7 +1221,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 23] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -1143,6 +1279,13 @@ impl EffectSpec {
             saturation: 0.0,
             lightness: 0.0,
         },
+        Self::Exposure { amount: 0.0 },
+        Self::TemperatureTint {
+            temperature: 0.0,
+            tint: 0.0,
+        },
+        Self::Desaturate { amount: 0.0 },
+        Self::InvertAlpha,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -1151,7 +1294,8 @@ impl EffectSpec {
     /// 0 Invert, 1 Grayscale, 2 BrightnessContrast, 3 Sepia, 4 GaussianBlur,
     /// 5 Levels, 6 Posterize, 7 Pixelate, 8 EdgeDetect, 9 Threshold,
     /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow, 15 OilPaint,
-    /// 16 MotionBlur, 17 PencilSketch, 18 HueSaturation.
+    /// 16 MotionBlur, 17 PencilSketch, 18 HueSaturation, 19 Exposure,
+    /// 20 TemperatureTint, 21 Desaturate, 22 InvertAlpha.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -1173,6 +1317,10 @@ impl EffectSpec {
             Self::MotionBlur { .. } => 16,
             Self::PencilSketch { .. } => 17,
             Self::HueSaturation { .. } => 18,
+            Self::Exposure { .. } => 19,
+            Self::TemperatureTint { .. } => 20,
+            Self::Desaturate { .. } => 21,
+            Self::InvertAlpha => 22,
         }
     }
 
@@ -1236,6 +1384,13 @@ impl EffectSpec {
                 saturation: 0.0,
                 lightness: 0.0,
             }),
+            19 => Some(Self::Exposure { amount: 0.0 }),
+            20 => Some(Self::TemperatureTint {
+                temperature: 0.0,
+                tint: 0.0,
+            }),
+            21 => Some(Self::Desaturate { amount: 0.0 }),
+            22 => Some(Self::InvertAlpha),
             _ => None,
         }
     }
@@ -1261,6 +1416,10 @@ impl EffectSpec {
             Self::MotionBlur { .. } => "Motion Blur",
             Self::PencilSketch { .. } => "Pencil Sketch",
             Self::HueSaturation { .. } => "Hue/Saturation",
+            Self::Exposure { .. } => "Exposure",
+            Self::TemperatureTint { .. } => "Temperature/Tint",
+            Self::Desaturate { .. } => "Desaturate",
+            Self::InvertAlpha => "Invert Alpha",
         }
     }
 
@@ -1301,6 +1460,17 @@ impl EffectSpec {
                 saturation: clamp_unit_signed(saturation),
                 lightness: clamp_unit_signed(lightness),
             },
+            Self::Exposure { amount } => Self::Exposure {
+                amount: sanitize_exposure_amount(amount),
+            },
+            Self::TemperatureTint { temperature, tint } => Self::TemperatureTint {
+                temperature: sanitize_temperature_tint(temperature),
+                tint: sanitize_temperature_tint(tint),
+            },
+            Self::Desaturate { amount } => Self::Desaturate {
+                amount: sanitize_desaturate_amount(amount),
+            },
+            Self::InvertAlpha => Self::InvertAlpha,
             Self::Levels {
                 black,
                 white,
@@ -1382,6 +1552,11 @@ impl EffectSpec {
                 saturation,
                 lightness,
             } => hue == 0.0 && saturation == 0.0 && lightness == 0.0,
+            Self::Exposure { amount } => amount == 0.0,
+            Self::TemperatureTint { temperature, tint } => temperature == 0.0 && tint == 0.0,
+            Self::Desaturate { amount } => amount == 0.0,
+            // Inverting alpha always changes opaque/transparent pixels.
+            Self::InvertAlpha => false,
             _ => false,
         }
     }
@@ -1573,6 +1748,33 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
             f32::from(curve_channel(pixel.g, points)) / 255.0,
             f32::from(curve_channel(pixel.b, points)) / 255.0,
         ),
+        EffectSpec::Exposure { amount } => {
+            let factor = 2.0f32.powf(sanitize_exposure_amount(amount));
+            (
+                color_channel(r * factor),
+                color_channel(g * factor),
+                color_channel(b * factor),
+            )
+        }
+        EffectSpec::TemperatureTint { temperature, tint } => {
+            let temperature = sanitize_temperature_tint(temperature);
+            let tint = sanitize_temperature_tint(tint);
+            (
+                color_channel(r * (1.0 + 0.3 * temperature)),
+                color_channel(g * (1.0 + 0.3 * tint)),
+                color_channel(b * (1.0 - 0.3 * temperature)),
+            )
+        }
+        EffectSpec::Desaturate { amount } => {
+            let amount = sanitize_desaturate_amount(amount);
+            let grey = color_channel(LUMA_RED * r + LUMA_GREEN * g + LUMA_BLUE * b);
+            (
+                color_channel(r + (grey - r) * amount),
+                color_channel(g + (grey - g) * amount),
+                color_channel(b + (grey - b) * amount),
+            )
+        }
+        EffectSpec::InvertAlpha => (r, g, b),
         EffectSpec::HueSaturation {
             hue,
             saturation,
@@ -1632,6 +1834,12 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
             saturation,
             lightness,
         } => return hue_saturation(input, hue, saturation, lightness),
+        EffectSpec::Exposure { amount } => return exposure(input, amount),
+        EffectSpec::TemperatureTint { temperature, tint } => {
+            return temperature_tint(input, temperature, tint);
+        }
+        EffectSpec::Desaturate { amount } => return desaturate(input, amount),
+        EffectSpec::InvertAlpha => return invert_alpha(input),
         _ => {}
     }
     let mut out = input.clone();
@@ -1763,7 +1971,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(19), None);
+        assert_eq!(EffectSpec::from_mode_id(23), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -1914,6 +2122,13 @@ mod tests {
                 saturation: 0.25,
                 lightness: -0.1,
             },
+            EffectSpec::Exposure { amount: 1.25 },
+            EffectSpec::TemperatureTint {
+                temperature: 0.4,
+                tint: -0.2,
+            },
+            EffectSpec::Desaturate { amount: 0.75 },
+            EffectSpec::InvertAlpha,
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -2235,6 +2450,12 @@ mod tests {
                 saturation: 0.3,
                 lightness: 0.2,
             },
+            EffectSpec::Exposure { amount: -0.5 },
+            EffectSpec::TemperatureTint {
+                temperature: -0.3,
+                tint: 0.6,
+            },
+            EffectSpec::Desaturate { amount: 0.4 },
         ] {
             let out = apply_effect(&input, &spec);
             assert_eq!(out.size(), input.size());
@@ -3351,6 +3572,12 @@ mod tests {
                 saturation: 0.3,
                 lightness: 0.2,
             },
+            EffectSpec::Exposure { amount: -0.5 },
+            EffectSpec::TemperatureTint {
+                temperature: -0.3,
+                tint: 0.6,
+            },
+            EffectSpec::Desaturate { amount: 0.4 },
         ] {
             let json = serde_json::to_string(&spec).unwrap();
             assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
@@ -3689,12 +3916,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 19);
+        assert_eq!(EffectSpec::COUNT, 23);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(19), None);
+        assert_eq!(EffectSpec::from_mode_id(23), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -3861,7 +4088,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 19);
+        assert_eq!(EffectSpec::COUNT, 23);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -3885,7 +4112,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(19), None);
+        assert_eq!(EffectSpec::from_mode_id(23), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -4268,13 +4495,24 @@ mod tests {
             .label(),
             "Hue/Saturation"
         );
+        assert_eq!(EffectSpec::Exposure { amount: 1.0 }.label(), "Exposure");
+        assert_eq!(
+            EffectSpec::TemperatureTint {
+                temperature: 0.5,
+                tint: -0.5
+            }
+            .label(),
+            "Temperature/Tint"
+        );
+        assert_eq!(EffectSpec::Desaturate { amount: 0.5 }.label(), "Desaturate");
+        assert_eq!(EffectSpec::InvertAlpha.label(), "Invert Alpha");
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 19);
+        assert_eq!(EffectSpec::COUNT, 23);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(19), None);
+        assert_eq!(EffectSpec::from_mode_id(23), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -4452,8 +4690,19 @@ mod tests {
             .label(),
             "Hue/Saturation"
         );
+        assert_eq!(EffectSpec::Exposure { amount: 1.0 }.label(), "Exposure");
+        assert_eq!(
+            EffectSpec::TemperatureTint {
+                temperature: 0.5,
+                tint: -0.5
+            }
+            .label(),
+            "Temperature/Tint"
+        );
+        assert_eq!(EffectSpec::Desaturate { amount: 0.5 }.label(), "Desaturate");
+        assert_eq!(EffectSpec::InvertAlpha.label(), "Invert Alpha");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 19);
+        assert_eq!(EffectSpec::COUNT, 23);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -4467,7 +4716,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(19), None);
+        assert_eq!(EffectSpec::from_mode_id(23), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -4695,6 +4944,17 @@ mod tests {
             .label(),
             "Hue/Saturation"
         );
+        assert_eq!(EffectSpec::Exposure { amount: 1.0 }.label(), "Exposure");
+        assert_eq!(
+            EffectSpec::TemperatureTint {
+                temperature: 0.5,
+                tint: -0.5
+            }
+            .label(),
+            "Temperature/Tint"
+        );
+        assert_eq!(EffectSpec::Desaturate { amount: 0.5 }.label(), "Desaturate");
+        assert_eq!(EffectSpec::InvertAlpha.label(), "Invert Alpha");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
         assert!(!EffectSpec::PencilSketch { strength: 0.0 }.is_identity());
         assert!(!EffectSpec::PencilSketch { strength: 4.0 }.is_identity());
@@ -4802,12 +5062,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 19);
+        assert_eq!(EffectSpec::COUNT, 23);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(19), None);
+        assert_eq!(EffectSpec::from_mode_id(23), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -5038,5 +5298,376 @@ mod tests {
             let [rr, gg, bb] = hsl_to_rgb(h, s, l);
             assert!((rr - r).abs() <= 2e-3 && (gg - g).abs() <= 2e-3 && (bb - b).abs() <= 2e-3);
         }
+    }
+    // -----------------------------------------------------------------------
+    // Exposure / Temperature-Tint / Desaturate / Invert Alpha
+    // -----------------------------------------------------------------------
+
+    fn color_spec_alpha_at(surface: &Surface, x: i32, y: i32) -> u8 {
+        surface.get(Point::new(x, y)).map_or(0, |p| p.a)
+    }
+
+    #[test]
+    fn color_pack_metadata_modes_and_serde() {
+        assert_eq!(EffectSpec::Exposure { amount: 1.0 }.label(), "Exposure");
+        assert_eq!(
+            EffectSpec::TemperatureTint {
+                temperature: 0.5,
+                tint: -0.5
+            }
+            .label(),
+            "Temperature/Tint"
+        );
+        assert_eq!(EffectSpec::Desaturate { amount: 0.5 }.label(), "Desaturate");
+        assert_eq!(EffectSpec::InvertAlpha.label(), "Invert Alpha");
+        assert_eq!(EffectSpec::COUNT, 23);
+        assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
+        assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
+
+        for (id, spec) in [
+            (19u32, EffectSpec::Exposure { amount: 0.0 }),
+            (
+                20,
+                EffectSpec::TemperatureTint {
+                    temperature: 0.0,
+                    tint: 0.0,
+                },
+            ),
+            (21, EffectSpec::Desaturate { amount: 0.0 }),
+            (22, EffectSpec::InvertAlpha),
+        ] {
+            assert_eq!(spec.mode_id(), id);
+            assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
+        }
+        assert_eq!(EffectSpec::from_mode_id(23), None);
+
+        // Sanitizing / clamping.
+        assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
+        assert_eq!(sanitize_exposure_amount(100.0), 5.0);
+        assert_eq!(sanitize_exposure_amount(-100.0), -5.0);
+        assert_eq!(sanitize_temperature_tint(f32::NAN), 0.0);
+        assert_eq!(sanitize_temperature_tint(2.0), 1.0);
+        assert_eq!(sanitize_temperature_tint(-2.0), -1.0);
+        assert_eq!(sanitize_desaturate_amount(f32::NAN), 0.0);
+        assert_eq!(sanitize_desaturate_amount(-1.0), 0.0);
+        assert_eq!(sanitize_desaturate_amount(2.0), 1.0);
+        assert_eq!(
+            EffectSpec::Exposure { amount: f32::NAN }.sanitized(),
+            EffectSpec::Exposure { amount: 0.0 }
+        );
+        assert_eq!(
+            EffectSpec::TemperatureTint {
+                temperature: 7.0,
+                tint: -7.0
+            }
+            .sanitized(),
+            EffectSpec::TemperatureTint {
+                temperature: 1.0,
+                tint: -1.0
+            }
+        );
+        assert_eq!(
+            EffectSpec::Desaturate { amount: -3.0 }.sanitized(),
+            EffectSpec::Desaturate { amount: 0.0 }
+        );
+
+        // Identity rules.
+        assert!(EffectSpec::Exposure { amount: 0.0 }.is_identity());
+        assert!(!EffectSpec::Exposure { amount: 0.01 }.is_identity());
+        assert!(
+            EffectSpec::TemperatureTint {
+                temperature: 0.0,
+                tint: 0.0
+            }
+            .is_identity()
+        );
+        assert!(
+            !EffectSpec::TemperatureTint {
+                temperature: 0.0,
+                tint: 0.01
+            }
+            .is_identity()
+        );
+        assert!(EffectSpec::Desaturate { amount: 0.0 }.is_identity());
+        assert!(!EffectSpec::Desaturate { amount: 0.01 }.is_identity());
+        assert!(!EffectSpec::InvertAlpha.is_identity());
+
+        // Stable serde names.
+        assert_eq!(
+            serde_json::to_string(&EffectSpec::Exposure { amount: 1.5 }).unwrap(),
+            "{\"exposure\":{\"amount\":1.5}}"
+        );
+        assert_eq!(
+            serde_json::to_string(&EffectSpec::TemperatureTint {
+                temperature: 0.25,
+                tint: -0.5
+            })
+            .unwrap(),
+            "{\"temperature_tint\":{\"temperature\":0.25,\"tint\":-0.5}}"
+        );
+        assert_eq!(
+            serde_json::to_string(&EffectSpec::Desaturate { amount: 0.5 }).unwrap(),
+            "{\"desaturate\":{\"amount\":0.5}}"
+        );
+        assert_eq!(
+            serde_json::to_string(&EffectSpec::InvertAlpha).unwrap(),
+            "\"invert_alpha\""
+        );
+        for spec in [
+            EffectSpec::Exposure { amount: -2.5 },
+            EffectSpec::TemperatureTint {
+                temperature: -1.0,
+                tint: 1.0,
+            },
+            EffectSpec::Desaturate { amount: 1.0 },
+            EffectSpec::InvertAlpha,
+        ] {
+            let json = serde_json::to_string(&spec).unwrap();
+            assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
+        }
+    }
+
+    #[test]
+    fn exposure_scales_channels_by_powers_of_two() {
+        let pixel = Rgba8::new(100, 200, 50, 77);
+        let surface = Surface::from_pixels(1, 1, vec![pixel]).unwrap();
+        // amount 0 is byte-exact identity.
+        let pattern = oil_surface(5, 4, 3);
+        assert_eq!(
+            apply_effect(&pattern, &EffectSpec::Exposure { amount: 0.0 }),
+            pattern
+        );
+
+        let doubled = apply_effect(&surface, &EffectSpec::Exposure { amount: 1.0 });
+        assert_eq!(
+            doubled.get(Point::new(0, 0)).unwrap(),
+            Rgba8::new(200, 255, 100, 77)
+        );
+        let halved = apply_effect(&surface, &EffectSpec::Exposure { amount: -1.0 });
+        assert_eq!(
+            halved.get(Point::new(0, 0)).unwrap(),
+            Rgba8::new(50, 100, 25, 77)
+        );
+        // Large amounts saturate / crush to black.
+        let bright = apply_effect(&surface, &EffectSpec::Exposure { amount: 5.0 });
+        assert_eq!(
+            bright.get(Point::new(0, 0)).unwrap(),
+            Rgba8::new(255, 255, 255, 77)
+        );
+        let dark = apply_effect(&surface, &EffectSpec::Exposure { amount: -5.0 });
+        assert_eq!(dark.get(Point::new(0, 0)).unwrap(), Rgba8::new(3, 6, 2, 77));
+        // Clamp: out-of-range amounts behave like the bounds.
+        assert_eq!(
+            exposure(&surface, 100.0),
+            exposure(&surface, EXPOSURE_AMOUNT_MAX)
+        );
+        assert_eq!(
+            exposure(&surface, -100.0),
+            exposure(&surface, -EXPOSURE_AMOUNT_MAX)
+        );
+        // NaN is the identity.
+        assert_eq!(
+            apply_effect(&pattern, &EffectSpec::Exposure { amount: f32::NAN }),
+            pattern
+        );
+        // Alpha preserved on every pixel.
+        for (src, dst) in pattern
+            .pixels()
+            .iter()
+            .zip(apply_effect(&pattern, &EffectSpec::Exposure { amount: 0.75 }).pixels())
+        {
+            assert_eq!(src.a, dst.a);
+        }
+    }
+
+    #[test]
+    fn temperature_tint_warms_cools_and_tints() {
+        let pixel = Rgba8::opaque(100, 128, 200);
+        let surface = Surface::from_pixels(1, 1, vec![pixel]).unwrap();
+        let warm = apply_effect(
+            &surface,
+            &EffectSpec::TemperatureTint {
+                temperature: 1.0,
+                tint: 0.0,
+            },
+        );
+        assert_eq!(
+            warm.get(Point::new(0, 0)).unwrap(),
+            Rgba8::opaque(130, 128, 140)
+        );
+        let cool = apply_effect(
+            &surface,
+            &EffectSpec::TemperatureTint {
+                temperature: -1.0,
+                tint: 0.0,
+            },
+        );
+        // b = 200 * 1.3 = 260 clamps to 255.
+        assert_eq!(
+            cool.get(Point::new(0, 0)).unwrap(),
+            Rgba8::opaque(70, 128, 255)
+        );
+        let green = apply_effect(
+            &surface,
+            &EffectSpec::TemperatureTint {
+                temperature: 0.0,
+                tint: 1.0,
+            },
+        );
+        assert_eq!(
+            green.get(Point::new(0, 0)).unwrap(),
+            Rgba8::opaque(100, 166, 200)
+        );
+        let combined = apply_effect(
+            &surface,
+            &EffectSpec::TemperatureTint {
+                temperature: 1.0,
+                tint: 1.0,
+            },
+        );
+        assert_eq!(
+            combined.get(Point::new(0, 0)).unwrap(),
+            Rgba8::opaque(130, 166, 140)
+        );
+
+        // Identity and clamping.
+        let pattern = oil_surface(5, 4, 9);
+        assert_eq!(
+            apply_effect(
+                &pattern,
+                &EffectSpec::TemperatureTint {
+                    temperature: 0.0,
+                    tint: 0.0
+                }
+            ),
+            pattern
+        );
+        assert_eq!(
+            temperature_tint(&surface, 100.0, -100.0),
+            temperature_tint(&surface, 1.0, -1.0)
+        );
+        // Alpha preserved.
+        let alpha_pattern = oil_surface(6, 3, 13);
+        let out = apply_effect(
+            &alpha_pattern,
+            &EffectSpec::TemperatureTint {
+                temperature: 0.5,
+                tint: -0.25,
+            },
+        );
+        for (src, dst) in alpha_pattern.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+        }
+    }
+
+    #[test]
+    fn desaturate_blends_towards_rec601_luma() {
+        let pixel = Rgba8::opaque(200, 100, 50);
+        let surface = Surface::from_pixels(1, 1, vec![pixel]).unwrap();
+        // Rec.601 luma = 124.2 -> 124 for full desaturation.
+        let grey = apply_effect(&surface, &EffectSpec::Desaturate { amount: 1.0 });
+        assert_eq!(
+            grey.get(Point::new(0, 0)).unwrap(),
+            Rgba8::opaque(124, 124, 124)
+        );
+        let half = apply_effect(&surface, &EffectSpec::Desaturate { amount: 0.5 });
+        let half = half.get(Point::new(0, 0)).unwrap();
+        assert!((161..=163).contains(&half.r), "{half:?}");
+        assert!((111..=113).contains(&half.g), "{half:?}");
+        assert!((86..=88).contains(&half.b), "{half:?}");
+        // amount 0 is byte-exact identity.
+        let pattern = oil_surface(5, 4, 17);
+        assert_eq!(
+            apply_effect(&pattern, &EffectSpec::Desaturate { amount: 0.0 }),
+            pattern
+        );
+        // Clamping and NaN.
+        assert_eq!(desaturate(&surface, 5.0), desaturate(&surface, 1.0));
+        assert_eq!(
+            apply_effect(&surface, &EffectSpec::Desaturate { amount: f32::NAN }),
+            surface
+        );
+        // Greyscale input stays greyscale; alpha preserved.
+        let mut mixed = oil_surface(5, 3, 23);
+        for y in 0..3 {
+            for x in 0..5 {
+                mixed.set(
+                    Point::new(x, y),
+                    Rgba8::new(90, 90, 90, (x * 40 + y * 10) as u8),
+                );
+            }
+        }
+        let out = apply_effect(&mixed, &EffectSpec::Desaturate { amount: 1.0 });
+        for (src, dst) in mixed.pixels().iter().zip(out.pixels()) {
+            assert_eq!((dst.r, dst.g, dst.b), (90, 90, 90));
+            assert_eq!(src.a, dst.a);
+        }
+    }
+
+    #[test]
+    fn invert_alpha_swaps_transparency_and_keeps_rgb() {
+        let surface = Surface::from_pixels(
+            4,
+            1,
+            vec![
+                Rgba8::new(10, 20, 30, 0),
+                Rgba8::new(40, 50, 60, 128),
+                Rgba8::new(70, 80, 90, 255),
+                Rgba8::new(200, 100, 50, 1),
+            ],
+        )
+        .unwrap();
+        let out = apply_effect(&surface, &EffectSpec::InvertAlpha);
+        for (src, dst) in surface.pixels().iter().zip(out.pixels()) {
+            assert_eq!(
+                (dst.r, dst.g, dst.b),
+                (src.r, src.g, src.b),
+                "RGB unchanged"
+            );
+            assert_eq!(dst.a, 255 - src.a, "alpha inverted");
+        }
+        assert_eq!(out.get(Point::new(0, 0)).unwrap().a, 255);
+        assert_eq!(out.get(Point::new(1, 0)).unwrap().a, 127);
+        assert_eq!(out.get(Point::new(2, 0)).unwrap().a, 0);
+        assert_eq!(out.get(Point::new(3, 0)).unwrap().a, 254);
+        // Involution and never-identity.
+        assert_eq!(invert_alpha(&out), surface);
+        assert!(!EffectSpec::InvertAlpha.is_identity());
+        assert_eq!(
+            apply_effect(&surface, &EffectSpec::InvertAlpha),
+            invert_alpha(&surface)
+        );
+        // Non-pointwise helper keeps RGB for the alpha-only effect.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &EffectSpec::InvertAlpha),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn color_pack_handles_empty_surfaces() {
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            for spec in [
+                EffectSpec::Exposure { amount: 1.0 },
+                EffectSpec::TemperatureTint {
+                    temperature: 1.0,
+                    tint: 1.0,
+                },
+                EffectSpec::Desaturate { amount: 1.0 },
+                EffectSpec::InvertAlpha,
+            ] {
+                let out = apply_effect(&empty, &spec);
+                assert_eq!(out.size(), empty.size(), "{spec:?}");
+                assert!(out.pixels().is_empty(), "{spec:?}");
+            }
+        }
+        // 1x1 sanity for all four helpers.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        assert_eq!(exposure(&single, 0.0), single);
+        assert_eq!(temperature_tint(&single, 0.0, 0.0), single);
+        assert_eq!(desaturate(&single, 0.0), single);
+        assert_eq!(invert_alpha(&single).get(Point::new(0, 0)).unwrap().a, 178);
+        assert_eq!(color_spec_alpha_at(&single, 0, 0), 77);
     }
 }

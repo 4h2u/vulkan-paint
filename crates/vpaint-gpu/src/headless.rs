@@ -489,10 +489,28 @@ fn apply_effect_preserves_alpha_and_input() {
         for (index, (out_pixel, input_pixel)) in
             out.pixels().iter().zip(original.pixels()).enumerate()
         {
-            assert_eq!(
-                out_pixel.a, input_pixel.a,
-                "{spec:?}: Alpha von Pixel {index} veraendert"
-            );
+            match spec {
+                // InvertAlpha is the one effect that deliberately flips alpha
+                // while leaving RGB untouched.
+                EffectSpec::InvertAlpha => {
+                    assert_eq!(
+                        out_pixel.a,
+                        255 - input_pixel.a,
+                        "{spec:?}: Alpha von Pixel {index} nicht invertiert"
+                    );
+                    assert_eq!(
+                        (out_pixel.r, out_pixel.g, out_pixel.b),
+                        (input_pixel.r, input_pixel.g, input_pixel.b),
+                        "{spec:?}: RGB von Pixel {index} veraendert"
+                    );
+                }
+                _ => {
+                    assert_eq!(
+                        out_pixel.a, input_pixel.a,
+                        "{spec:?}: Alpha von Pixel {index} veraendert"
+                    );
+                }
+            }
         }
     }
 }
@@ -747,7 +765,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_nineteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_twenty_three_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -2535,4 +2553,185 @@ fn all_fourteen_blend_modes_boundaries_and_padding_match_cpu() {
             }
         }
     }
+}
+
+#[test]
+fn color_tone_effects_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    // Padding sizes plus an alpha-palette surface.
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push(effect_surface_of(width, height));
+    }
+    let mut alpha_surface = Surface::new(9, 4, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(alpha_surface);
+
+    let mut specs = Vec::new();
+    for amount in [
+        -5.0f32,
+        -2.5,
+        -1.0,
+        0.0,
+        1.0,
+        2.5,
+        5.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        10.0,
+        -10.0,
+    ] {
+        specs.push(EffectSpec::Exposure { amount });
+    }
+    for (temperature, tint) in [
+        (1.0f32, 1.0f32),
+        (-1.0, -1.0),
+        (1.0, -1.0),
+        (-0.5, 0.5),
+        (f32::NAN, f32::INFINITY),
+        (-2.0, 2.0),
+        (0.0, 0.0),
+        (0.25, -0.75),
+    ] {
+        specs.push(EffectSpec::TemperatureTint { temperature, tint });
+    }
+    for amount in [
+        0.0f32,
+        0.25,
+        0.5,
+        1.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -1.0,
+        2.0,
+    ] {
+        specs.push(EffectSpec::Desaturate { amount });
+    }
+    specs.push(EffectSpec::InvertAlpha);
+
+    for surface in &surfaces {
+        for spec in &specs {
+            let gpu = engine
+                .apply_effect(surface, spec)
+                .unwrap_or_else(|error| panic!("GPU-Effekt {spec:?} fehlgeschlagen: {error}"));
+            let cpu = vpaint_core::apply_effect(surface, spec);
+            assert_eq!(
+                (gpu.width(), gpu.height()),
+                (surface.width(), surface.height()),
+                "{spec:?}: Dimensionen"
+            );
+            for (index, (gpu_pixel, cpu_pixel)) in gpu.pixels().iter().zip(cpu.pixels()).enumerate()
+            {
+                let gpu_channels = gpu_pixel.to_array();
+                let cpu_channels = cpu_pixel.to_array();
+                for channel in 0..4 {
+                    let difference =
+                        (i16::from(gpu_channels[channel]) - i16::from(cpu_channels[channel])).abs();
+                    assert!(
+                        difference <= 2,
+                        "{spec:?}: Pixel {index} Kanal {channel} GPU={gpu_channels:?} \
+                         CPU={cpu_channels:?} Abweichung={difference}"
+                    );
+                }
+                match spec {
+                    EffectSpec::InvertAlpha => assert_eq!(
+                        gpu_pixel.a,
+                        255 - surface.pixels()[index].a,
+                        "InvertAlpha: Alpha Pixel {index}"
+                    ),
+                    _ => assert_eq!(
+                        gpu_pixel.a,
+                        surface.pixels()[index].a,
+                        "{spec:?}: Alpha muss byte-identisch bleiben"
+                    ),
+                }
+            }
+            if matches!(spec, EffectSpec::InvertAlpha) {
+                for (index, (gpu_pixel, input_pixel)) in
+                    gpu.pixels().iter().zip(surface.pixels()).enumerate()
+                {
+                    assert_eq!(
+                        (gpu_pixel.r, gpu_pixel.g, gpu_pixel.b),
+                        (input_pixel.r, input_pixel.g, input_pixel.b),
+                        "InvertAlpha: RGB Pixel {index} veraendert"
+                    );
+                }
+            }
+        }
+    }
+
+    // Reference values from the contract / core-dev.
+    fn reference(engine: &mut GpuEngine, surface: &Surface, spec: &EffectSpec) -> [u8; 4] {
+        engine
+            .apply_effect(surface, spec)
+            .expect("GPU effect")
+            .pixels()[0]
+            .to_array()
+    }
+    let base = Surface::new(1, 1, Rgba8::new(100, 200, 50, 77));
+    for (amount, expected) in [
+        (1.0f32, [200u8, 255, 100, 77]),
+        (-1.0, [50, 100, 25, 77]),
+        (-5.0, [3, 6, 2, 77]),
+    ] {
+        let result = reference(&mut engine, &base, &EffectSpec::Exposure { amount });
+        for (channel, expected_byte) in result.iter().zip(expected) {
+            assert!(
+                (i16::from(*channel) - i16::from(expected_byte)).abs() <= 1,
+                "Exposure {amount}: GPU={result:?} erwartet {expected:?}"
+            );
+        }
+    }
+    let temperature = Surface::new(1, 1, Rgba8::new(100, 128, 200, 255));
+    for (temp, tint, expected) in [
+        (1.0f32, 0.0f32, [130u8, 128, 140, 255]),
+        (-1.0, 0.0, [70, 128, 255, 255]),
+        (0.0, 1.0, [100, 166, 200, 255]),
+    ] {
+        let result = reference(
+            &mut engine,
+            &temperature,
+            &EffectSpec::TemperatureTint {
+                temperature: temp,
+                tint,
+            },
+        );
+        for (channel, expected_byte) in result.iter().zip(expected) {
+            assert!(
+                (i16::from(*channel) - i16::from(expected_byte)).abs() <= 1,
+                "TemperatureTint({temp},{tint}): GPU={result:?} erwartet {expected:?}"
+            );
+        }
+    }
+    let desaturate = Surface::new(1, 1, Rgba8::new(200, 100, 50, 255));
+    for (amount, expected) in [(0.5f32, [162u8, 112, 87, 255]), (1.0, [124, 124, 124, 255])] {
+        let result = reference(&mut engine, &desaturate, &EffectSpec::Desaturate { amount });
+        for (channel, expected_byte) in result.iter().zip(expected) {
+            assert!(
+                (i16::from(*channel) - i16::from(expected_byte)).abs() <= 1,
+                "Desaturate {amount}: GPU={result:?} erwartet {expected:?}"
+            );
+        }
+    }
+    let alpha = Surface::new(1, 1, Rgba8::new(10, 20, 30, 128));
+    let result = reference(&mut engine, &alpha, &EffectSpec::InvertAlpha);
+    assert_eq!(result, [10, 20, 30, 127], "InvertAlpha 128 -> 127");
+    let alpha = Surface::new(1, 1, Rgba8::new(10, 20, 30, 0));
+    let result = reference(&mut engine, &alpha, &EffectSpec::InvertAlpha);
+    assert_eq!(result, [10, 20, 30, 255], "InvertAlpha 0 -> 255");
+    let alpha = Surface::new(1, 1, Rgba8::new(10, 20, 30, 255));
+    let result = reference(&mut engine, &alpha, &EffectSpec::InvertAlpha);
+    assert_eq!(result, [10, 20, 30, 0], "InvertAlpha 255 -> 0");
 }

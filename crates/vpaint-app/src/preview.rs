@@ -454,4 +454,49 @@ mod tests {
         let neutral_preview = build_preview(&base, None, &neutral).expect("preview");
         assert_eq!(neutral_preview, small);
     }
+    #[test]
+    fn color_effect_previews_match_cpu_reference_and_neutrals() {
+        let base = gradient_surface(300, 120);
+        let specs = [
+            EffectSpec::Exposure { amount: 1.5 },
+            EffectSpec::TemperatureTint {
+                temperature: 0.4,
+                tint: -0.2,
+            },
+            EffectSpec::Desaturate { amount: 0.75 },
+            EffectSpec::InvertAlpha,
+        ];
+        let small = {
+            let (w, h) = preview_dimensions(base.width(), base.height());
+            base.resampled(w, h, ResampleFilter::Bilinear)
+        };
+        for spec in specs {
+            let preview = build_preview(&base, None, &spec).expect("preview");
+            assert_eq!(
+                preview,
+                apply_effect(&small, &spec),
+                "preview mismatch for {spec:?}"
+            );
+        }
+
+        // Neutrale Parameter -> reine Downscale-Basis.
+        for spec in [
+            EffectSpec::Exposure { amount: 0.0 },
+            EffectSpec::TemperatureTint {
+                temperature: 0.0,
+                tint: 0.0,
+            },
+            EffectSpec::Desaturate { amount: 0.0 },
+        ] {
+            let preview = build_preview(&base, None, &spec).expect("preview");
+            assert_eq!(preview, small, "neutral preview for {spec:?}");
+        }
+
+        // InvertAlpha: Alpha invertiert, RGB bleibt gleich.
+        let preview = build_preview(&base, None, &EffectSpec::InvertAlpha).expect("preview");
+        for (before, after) in small.pixels().iter().zip(preview.pixels().iter()).take(64) {
+            assert_eq!((before.r, before.g, before.b), (after.r, after.g, after.b));
+            assert_eq!(after.a, 255 - before.a);
+        }
+    }
 }

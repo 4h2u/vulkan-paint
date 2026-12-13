@@ -38,6 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
+    assert_eq!(EffectSpec::COUNT, 23);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -62,7 +63,11 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Oil Paint",
             "Motion Blur",
             "Pencil Sketch",
-            "Hue/Saturation"
+            "Hue/Saturation",
+            "Exposure",
+            "Temperature/Tint",
+            "Desaturate",
+            "Invert Alpha"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -134,6 +139,16 @@ fn effect_spec_identity_and_metadata_are_stable() {
             },
             18,
         ),
+        (EffectSpec::Exposure { amount: 1.5 }, 19),
+        (
+            EffectSpec::TemperatureTint {
+                temperature: 0.5,
+                tint: -0.25,
+            },
+            20,
+        ),
+        (EffectSpec::Desaturate { amount: 0.75 }, 21),
+        (EffectSpec::InvertAlpha, 22),
     ] {
         assert_eq!(spec.mode_id(), expected_id, "parameterized {spec:?}");
     }
@@ -346,6 +361,36 @@ fn effect_spec_identity_and_metadata_are_stable() {
         .sanitized()
         .is_identity()
     );
+    // Exposure/Temperature-Tint/Desaturate are identities exactly at neutral
+    // (all) parameters; InvertAlpha intentionally changes alpha and is never one.
+    assert!(EffectSpec::Exposure { amount: 0.0 }.is_identity());
+    assert!(EffectSpec::Exposure { amount: f32::NAN }.is_identity());
+    assert!(!EffectSpec::Exposure { amount: 0.01 }.is_identity());
+    assert!(
+        EffectSpec::TemperatureTint {
+            temperature: 0.0,
+            tint: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::TemperatureTint {
+            temperature: 0.01,
+            tint: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::TemperatureTint {
+            temperature: 0.0,
+            tint: -0.01
+        }
+        .is_identity()
+    );
+    assert!(EffectSpec::Desaturate { amount: 0.0 }.is_identity());
+    assert!(EffectSpec::Desaturate { amount: f32::NAN }.is_identity());
+    assert!(!EffectSpec::Desaturate { amount: 0.01 }.is_identity());
+    assert!(!EffectSpec::InvertAlpha.is_identity());
 }
 
 #[test]
@@ -440,6 +485,22 @@ fn effect_spec_serialisation_schema_is_stable() {
             },
             "{\"hue_saturation\":{\"hue\":30.0,\"saturation\":-0.5,\"lightness\":0.25}}",
         ),
+        (
+            EffectSpec::Exposure { amount: -1.5 },
+            "{\"exposure\":{\"amount\":-1.5}}",
+        ),
+        (
+            EffectSpec::TemperatureTint {
+                temperature: 0.5,
+                tint: -0.25,
+            },
+            "{\"temperature_tint\":{\"temperature\":0.5,\"tint\":-0.25}}",
+        ),
+        (
+            EffectSpec::Desaturate { amount: 0.75 },
+            "{\"desaturate\":{\"amount\":0.75}}",
+        ),
+        (EffectSpec::InvertAlpha, "\"invert_alpha\""),
     ];
     for (spec, expected) in cases {
         assert_eq!(serde_json::to_string(&spec).unwrap(), expected);

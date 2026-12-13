@@ -926,6 +926,151 @@ fn gpu_hue_saturation_matches_cpu_on_padding_sizes_and_reference_colors() {
 }
 
 #[test]
+fn gpu_color_tone_effects_match_cpu_on_padding_sizes() {
+    let Some(mut engine) = headless_engine("color-tone") else {
+        return;
+    };
+    let specs = [
+        // Exposure: stops, sanitizing edge cases.
+        EffectSpec::Exposure { amount: -5.0 },
+        EffectSpec::Exposure { amount: -2.5 },
+        EffectSpec::Exposure { amount: -1.0 },
+        EffectSpec::Exposure { amount: 0.0 },
+        EffectSpec::Exposure { amount: 1.0 },
+        EffectSpec::Exposure { amount: 2.5 },
+        EffectSpec::Exposure { amount: 5.0 },
+        EffectSpec::Exposure { amount: f32::NAN },
+        EffectSpec::Exposure {
+            amount: f32::INFINITY,
+        },
+        EffectSpec::Exposure {
+            amount: f32::NEG_INFINITY,
+        },
+        EffectSpec::Exposure { amount: 10.0 },
+        // Temperature/tint combinations incl. clamps and non-finite values.
+        EffectSpec::TemperatureTint {
+            temperature: 1.0,
+            tint: 1.0,
+        },
+        EffectSpec::TemperatureTint {
+            temperature: -1.0,
+            tint: -1.0,
+        },
+        EffectSpec::TemperatureTint {
+            temperature: 1.0,
+            tint: -1.0,
+        },
+        EffectSpec::TemperatureTint {
+            temperature: -0.5,
+            tint: 0.5,
+        },
+        EffectSpec::TemperatureTint {
+            temperature: f32::NAN,
+            tint: f32::INFINITY,
+        },
+        EffectSpec::TemperatureTint {
+            temperature: -2.0,
+            tint: 2.0,
+        },
+        EffectSpec::TemperatureTint {
+            temperature: 0.25,
+            tint: -0.75,
+        },
+        // Desaturate: 0/part/full and sanitizing edge cases.
+        EffectSpec::Desaturate { amount: 0.0 },
+        EffectSpec::Desaturate { amount: 0.25 },
+        EffectSpec::Desaturate { amount: 0.5 },
+        EffectSpec::Desaturate { amount: 1.0 },
+        EffectSpec::Desaturate { amount: f32::NAN },
+        EffectSpec::Desaturate {
+            amount: f32::INFINITY,
+        },
+        EffectSpec::Desaturate {
+            amount: f32::NEG_INFINITY,
+        },
+        EffectSpec::Desaturate { amount: -1.0 },
+        EffectSpec::Desaturate { amount: 2.0 },
+        // Invert alpha (RGB unchanged, alpha intentionally flipped).
+        EffectSpec::InvertAlpha,
+    ];
+    // Padding sizes: 70 px rows = 280 bytes -> aligned to 512 by the readback.
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in &specs {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            // gpu-dev measured 0 LSB for Exposure/Desaturate/InvertAlpha and 1 for
+            // TemperatureTint (CPU-prepared factors); assert the documented <=1.
+            assert_effect_parity(&gpu, &cpu, 1, &format!("{width}x{height} {spec:?}"));
+        }
+    }
+
+    // Alpha contract: the three colour effects preserve every alpha byte,
+    // InvertAlpha flips it exactly (255 - a) and keeps RGB untouched.
+    let surface = gradient_surface(13, 7);
+    for spec in &specs {
+        let gpu = engine.apply_effect(&surface, spec).expect("gpu effect");
+        let cpu = apply_effect(&surface, spec);
+        for (index, (source, result)) in surface.pixels().iter().zip(gpu.pixels()).enumerate() {
+            match spec {
+                EffectSpec::InvertAlpha => {
+                    assert_eq!(
+                        result.a,
+                        255 - source.a,
+                        "InvertAlpha alpha at pixel {index}"
+                    );
+                    assert_eq!(
+                        (result.r, result.g, result.b),
+                        (source.r, source.g, source.b),
+                        "InvertAlpha RGB at pixel {index}"
+                    );
+                }
+                _ => assert_eq!(
+                    source.a, result.a,
+                    "{spec:?}: alpha at pixel {index} must be byte-identical"
+                ),
+            }
+            // The GPU matches the CPU alpha exactly for all four effects.
+            assert_eq!(result.a, cpu.pixels()[index].a, "{spec:?}: GPU alpha");
+        }
+    }
+
+    // Independent reference values (tolerance 1) on a single pixel.
+    let reference = Surface::new(1, 1, Rgba8::opaque(100, 200, 50));
+    let gpu = engine
+        .apply_effect(&reference, &EffectSpec::Exposure { amount: 1.0 })
+        .expect("exposure reference");
+    let pixel = gpu.get(vpaint_core::Point::new(0, 0)).unwrap();
+    for (actual, expected) in [(pixel.r, 200u8), (pixel.g, 255), (pixel.b, 100)] {
+        assert!(actual.abs_diff(expected) <= 1, "exposure {pixel:?}");
+    }
+    let tinted = Surface::new(1, 1, Rgba8::opaque(100, 128, 200));
+    let gpu = engine
+        .apply_effect(
+            &tinted,
+            &EffectSpec::TemperatureTint {
+                temperature: 1.0,
+                tint: 0.0,
+            },
+        )
+        .expect("temperature reference");
+    let pixel = gpu.get(vpaint_core::Point::new(0, 0)).unwrap();
+    for (actual, expected) in [(pixel.r, 130u8), (pixel.g, 128), (pixel.b, 140)] {
+        assert!(actual.abs_diff(expected) <= 1, "temperature {pixel:?}");
+    }
+    let coloured = Surface::new(1, 1, Rgba8::opaque(200, 100, 50));
+    let gpu = engine
+        .apply_effect(&coloured, &EffectSpec::Desaturate { amount: 1.0 })
+        .expect("desaturate reference");
+    let pixel = gpu.get(vpaint_core::Point::new(0, 0)).unwrap();
+    for channel in [pixel.r, pixel.g, pixel.b] {
+        assert!(channel.abs_diff(124) <= 1, "desaturate {pixel:?}");
+    }
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -944,7 +1089,21 @@ fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     for spec in effect_specs() {
         let gpu = engine.apply_effect(&surface, &spec).expect("gpu effect");
         for (source, result) in surface.pixels().iter().zip(gpu.pixels()) {
-            assert_eq!(source.a, result.a, "{spec:?}: alpha must be byte-identical");
+            if spec == EffectSpec::InvertAlpha {
+                // InvertAlpha intentionally flips alpha: 255 - a, RGB untouched.
+                assert_eq!(
+                    result.a,
+                    255 - source.a,
+                    "{spec:?}: alpha must be 255 - source alpha"
+                );
+                assert_eq!(
+                    (result.r, result.g, result.b),
+                    (source.r, source.g, source.b),
+                    "{spec:?}: RGB must stay unchanged"
+                );
+            } else {
+                assert_eq!(source.a, result.a, "{spec:?}: alpha must be byte-identical");
+            }
         }
     }
     assert_eq!(surface, before, "the immutable input must not change");

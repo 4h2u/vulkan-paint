@@ -169,6 +169,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let coord = vec2<i32>(i32(gid.x), i32(gid.y));
     let src = textureLoad(src_tex, coord, 0);
     let c = src.rgb;
+    var out_alpha = src.a;
 
     var out: vec3<f32>;
     if (params.mode == 0u) {
@@ -245,6 +246,53 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let shifted_saturation = clamp(hsl.y + params.p1, 0.0, 1.0);
         let shifted_lightness = clamp(hsl.z + params.p2, 0.0, 1.0);
         out = hsl_to_rgb(shifted_hue, shifted_saturation, shifted_lightness);
+    } else if (params.mode == 19u) {
+        // Exposure: p0 is the CPU-precomputed factor `2^amount`.
+        let rgb = vec3<f32>(
+            exact_channel(c.r),
+            exact_channel(c.g),
+            exact_channel(c.b),
+        );
+        out = rgb * params.p0;
+    } else if (params.mode == 20u) {
+        // Temperature/tint: p0..p2 are the CPU-precomputed channel factors
+        // (`1 + 0.3*temperature`, `1 + 0.3*tint`, `1 - 0.3*temperature`), so the
+        // GPU does not fuse the factor computation differently from the CPU.
+        let rgb = vec3<f32>(
+            exact_channel(c.r),
+            exact_channel(c.g),
+            exact_channel(c.b),
+        );
+        out = vec3<f32>(
+            rgb.r * params.p0,
+            rgb.g * params.p1,
+            rgb.b * params.p2,
+        );
+    } else if (params.mode == 21u) {
+        // Desaturate: lerp towards the Rec.601 luma; the CPU special-cases the
+        // 0 and >= 1 endpoints, which we mirror exactly.
+        let rgb = vec3<f32>(
+            exact_channel(c.r),
+            exact_channel(c.g),
+            exact_channel(c.b),
+        );
+        let grey = 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
+        let amount = params.p0;
+        if (amount <= 0.0) {
+            out = rgb;
+        } else if (amount >= 1.0) {
+            out = vec3<f32>(grey, grey, grey);
+        } else {
+            out = rgb + (vec3<f32>(grey) - rgb) * amount;
+        }
+    } else if (params.mode == 22u) {
+        // InvertAlpha: RGB bytes untouched, alpha' = 255 - alpha.
+        out = vec3<f32>(
+            exact_channel(c.r),
+            exact_channel(c.g),
+            exact_channel(c.b),
+        );
+        out_alpha = 1.0 - src.a;
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
         // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so
@@ -253,5 +301,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let rgb = vec3<f32>(cpu_round(out.r), cpu_round(out.g), cpu_round(out.b));
-    textureStore(dst_tex, coord, vec4<f32>(rgb, src.a));
+    textureStore(dst_tex, coord, vec4<f32>(rgb, cpu_round(out_alpha)));
 }

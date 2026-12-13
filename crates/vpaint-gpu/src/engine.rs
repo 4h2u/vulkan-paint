@@ -161,6 +161,21 @@ impl EffectParams {
                 params.p1 = saturation;
                 params.p2 = lightness;
             }
+            EffectSpec::Exposure { amount } => {
+                // Precompute the CPU factor `2^amount` so the GPU does not
+                // depend on its own powf/exp2 implementation.
+                params.p0 = 2.0f32.powf(amount);
+            }
+            EffectSpec::TemperatureTint { temperature, tint } => {
+                // Precompute the same factors the CPU reference uses so the
+                // shader only multiplies and cannot fuse the factor math.
+                params.p0 = 1.0 + 0.3 * temperature;
+                params.p1 = 1.0 + 0.3 * tint;
+                params.p2 = 1.0 - 0.3 * temperature;
+            }
+            EffectSpec::Desaturate { amount } => {
+                params.p0 = amount;
+            }
             _ => {}
         };
         params
