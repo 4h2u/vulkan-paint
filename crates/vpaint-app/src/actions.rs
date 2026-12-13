@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use vpaint_core::{
-    CanvasAnchor, Document, GradientOptions, Point, Rgba8, SelectionCombineMode, ShapeOptions,
-    Surface, Tool,
+    CanvasAnchor, Document, GradientOptions, History, Point, Rgba8, SelectionCombineMode,
+    ShapeOptions, Surface, Tool,
     blend::BlendMode,
     brush::{BrushKind, paint_line},
     clone_line, clone_stamp,
@@ -68,6 +68,35 @@ pub(crate) fn shape_rect(start: Point, current: Point) -> Option<Rect> {
 /// Linie aus zwei Drag-Punkten; `None`, wenn Anfang und Ende gleich sind.
 pub(crate) fn shape_line(start: Point, current: Point) -> Option<(Point, Point)> {
     (start != current).then_some((start, current))
+}
+
+/// Führt eine Selektionsänderung mit Lazy-History aus: Der Snapshot wird nur
+/// dann in die History gelegt, wenn die Änderung tatsächlich etwas verändert.
+pub(crate) fn apply_selection_change_with_history(
+    doc: &mut Document,
+    history: &mut History,
+    change: impl FnOnce(&mut Document) -> bool,
+) -> bool {
+    let before = doc.snapshot();
+    if change(doc) {
+        history.record(before);
+        true
+    } else {
+        false
+    }
+}
+
+/// `true`, wenn die Auswahl das ganze Dokument mit voller Deckung umfasst.
+pub(crate) fn selection_covers_document(
+    selection: Option<&Selection>,
+    width: u32,
+    height: u32,
+) -> bool {
+    selection.is_some_and(|selection| {
+        selection.width() == width
+            && selection.height() == height
+            && selection.mask().iter().all(|coverage| *coverage == 255)
+    })
 }
 
 fn clamp_stroke_width(width: f32) -> f32 {
@@ -680,6 +709,35 @@ impl EditorApp {
         }
     }
 
+    /// Alles auswählen (Ctrl+A); History nur, wenn sich etwas ändert.
+    pub(crate) fn select_all_selection(&mut self) {
+        if selection_covers_document(self.doc.selection(), self.doc.width(), self.doc.height()) {
+            self.status = "Alles ist bereits ausgewählt.".to_owned();
+            return;
+        }
+        if apply_selection_change_with_history(&mut self.doc, &mut self.history, |doc| {
+            doc.select_all();
+            true
+        }) {
+            self.dirty = true;
+            self.gpu_dirty = true;
+            self.status = "Alles ausgewählt".to_owned();
+        }
+    }
+
+    /// Auswahl invertieren (Ctrl+I); ohne Auswahl wird alles ausgewählt.
+    pub(crate) fn invert_selection(&mut self) {
+        if apply_selection_change_with_history(&mut self.doc, &mut self.history, |doc| {
+            doc.invert_selection()
+        }) {
+            self.dirty = true;
+            self.gpu_dirty = true;
+            self.status = "Auswahl invertiert".to_owned();
+        } else {
+            self.status = "Auswahl invertieren: keine Änderung.".to_owned();
+        }
+    }
+
     pub(crate) fn delete_selection(&mut self) {
         if self.active_bitmap_layer_mut("Löschen").is_none() {
             return;
@@ -1251,6 +1309,34 @@ impl EditorApp {
         self.clipboard_copy_or_cut(true);
     }
 
+    /// Legt ein Bild in der System-Zwischenablage ab; liefert `true` bei Erfolg.
+    fn set_clipboard_image(
+        &mut self,
+        image: &crate::clipboard::ClipboardImage,
+        label: &str,
+    ) -> bool {
+        let Some(arboard_image) = image.to_arboard() else {
+            self.status = "Zwischenablage: Bild konnte nicht konvertiert werden.".to_owned();
+            return false;
+        };
+        match arboard::Clipboard::new() {
+            Ok(mut clipboard) => match clipboard.set_image(arboard_image) {
+                Ok(()) => {
+                    self.status = format!("Kopiert ({label}: {}×{})", image.width, image.height);
+                    true
+                }
+                Err(err) => {
+                    self.status = format!("Zwischenablage: Kopieren fehlgeschlagen: {err}");
+                    false
+                }
+            },
+            Err(err) => {
+                self.status = format!("Zwischenablage nicht verfügbar: {err}");
+                false
+            }
+        }
+    }
+
     fn clipboard_copy_or_cut(&mut self, cut: bool) {
         let action = if cut { "Ausschneiden" } else { "Kopieren" };
         if self.active_bitmap_layer_mut(action).is_none() {
@@ -1265,29 +1351,26 @@ impl EditorApp {
             self.status = "Zwischenablage: nichts zu kopieren (leere Auswahl?).".to_owned();
             return;
         };
-        let Some(arboard_image) = image.to_arboard() else {
-            self.status = "Zwischenablage: Bild konnte nicht konvertiert werden.".to_owned();
+        let copied = self.set_clipboard_image(&image, "Ebene");
+        if copied && cut {
+            self.delete_selection();
+            self.status = format!(
+                "Ausgeschnitten ({}×{}) — Auswahl geleert",
+                image.width, image.height
+            );
+        }
+    }
+
+    /// Kopiert das zusammengeführte Dokument (Composite) in die Zwischenablage;
+    /// eine aktive Selection begrenzt Bounds und Coverage.
+    pub(crate) fn copy_merged_to_clipboard(&mut self) {
+        let composite = self.doc.composite();
+        let selection = self.doc.selection().cloned();
+        let Some(image) = crate::clipboard::copy_surface(&composite, selection.as_ref()) else {
+            self.status = "Zusammengeführt kopieren: nichts zu kopieren.".to_owned();
             return;
         };
-        match arboard::Clipboard::new() {
-            Ok(mut clipboard) => match clipboard.set_image(arboard_image) {
-                Ok(()) => {
-                    let size = format!("{}×{}", image.width, image.height);
-                    if cut {
-                        self.delete_selection();
-                        self.status = format!("Ausgeschnitten ({size}) — Auswahl geleert");
-                    } else {
-                        self.status = format!("Kopiert ({size})");
-                    }
-                }
-                Err(err) => {
-                    self.status = format!("Zwischenablage: Kopieren fehlgeschlagen: {err}");
-                }
-            },
-            Err(err) => {
-                self.status = format!("Zwischenablage nicht verfügbar: {err}");
-            }
-        }
+        self.set_clipboard_image(&image, "zusammengeführt");
     }
 
     pub(crate) fn paste_layer_from_clipboard(&mut self) {
@@ -1740,5 +1823,76 @@ mod tests {
             "Urlaub"
         );
         assert_eq!(import_layer_name(std::path::Path::new("")), "Importiert");
+    }
+    #[test]
+    fn selection_actions_record_history_only_on_change() {
+        let mut doc = Document::new(4, 3);
+        let mut history = vpaint_core::History::new(8);
+        assert!(!selection_covers_document(doc.selection(), 4, 3));
+
+        // Alles auswählen über den Lazy-History-Helfer.
+        assert!(apply_selection_change_with_history(
+            &mut doc,
+            &mut history,
+            |doc| {
+                doc.select_all();
+                true
+            }
+        ));
+        assert_eq!(history.undo_len(), 1);
+        assert!(selection_covers_document(doc.selection(), 4, 3));
+
+        // Keine Änderung -> kein zusätzlicher History-Eintrag.
+        assert!(!apply_selection_change_with_history(
+            &mut doc,
+            &mut history,
+            |_| false
+        ));
+        assert_eq!(history.undo_len(), 1);
+
+        // Invertieren mit Auswahl -> Satz ändert sich -> History-Eintrag.
+        assert!(apply_selection_change_with_history(
+            &mut doc,
+            &mut history,
+            |doc| doc.invert_selection()
+        ));
+        assert_eq!(history.undo_len(), 2);
+        assert!(!selection_covers_document(doc.selection(), 4, 3));
+
+        // Undo stellt die Vollauswahl wieder her.
+        let before = history.undo(&doc).expect("snapshot");
+        doc.restore(before);
+        assert!(selection_covers_document(doc.selection(), 4, 3));
+    }
+
+    #[test]
+    fn invert_without_selection_selects_all() {
+        let mut doc = Document::new(3, 2);
+        assert!(doc.selection().is_none());
+        assert!(doc.invert_selection());
+        assert!(selection_covers_document(doc.selection(), 3, 2));
+    }
+
+    #[test]
+    fn copy_merged_uses_composite_and_selection_bounds() {
+        let mut doc = Document::new(6, 4);
+        doc.layers_mut()[0].surface = Surface::new(6, 4, Rgba8::opaque(10, 20, 30));
+        let index = doc.add_layer("Oben");
+        doc.layers_mut()[index].surface = Surface::new(6, 4, Rgba8::opaque(200, 100, 50));
+        let composite = doc.composite();
+        assert_eq!(
+            composite.get(Point::new(0, 0)),
+            Some(Rgba8::opaque(200, 100, 50)),
+            "zusammengeführtes Bild muss die obere Ebene zeigen"
+        );
+
+        // Mit Selection zählt nur die Bounds.
+        let selection = vpaint_core::selection::Selection::rectangle(6, 4, Rect::new(1, 1, 2, 2));
+        let image = crate::clipboard::copy_surface(&composite, Some(&selection)).expect("image");
+        assert_eq!((image.width, image.height), (2, 2));
+
+        // Ohne Selection die ganze Composite-Größe.
+        let full = crate::clipboard::copy_surface(&composite, None).expect("full");
+        assert_eq!((full.width, full.height), (6, 4));
     }
 }

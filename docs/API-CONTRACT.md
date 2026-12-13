@@ -334,3 +334,20 @@ EffectSpec::PencilSketch { strength: f32 }            // mode 17, COUNT = 18
   strength,0..1)`, Ausgabe `255*(1-edge)` auf RGB, Alpha byte-identisch; strength
   0..=4 (NaN→1), nie Identity
 - CPU/GPU-Parität ≤2 LSB
+
+## Selection/Clipboard-Polish (additiv, v1.6)
+
+```rust
+impl Selection {
+    /// `255 - coverage` per pixel.
+    pub fn inverted(&self) -> Selection;
+}
+impl Document {
+    pub fn select_all(&mut self);          // existiert
+    pub fn invert_selection(&mut self) -> bool;
+}
+```
+
+- UI: **Strg+A** Auswahl alles, **Strg+I** Auswahl invertieren, **Esc** aufheben
+- Clipboard: **Ctrl+Shift+C** „Kopiert zusammengefügt“ (Composite statt aktive
+  Ebene, Selection-Bounds/Coverage); Paste unverändert.

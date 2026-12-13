@@ -353,6 +353,15 @@ impl Selection {
         }
     }
 
+    /// Return the inverted mask (`255 - coverage` per pixel). The receiver is
+    /// unchanged; anti-aliased coverage values are complemented, so a soft edge
+    /// stays soft.
+    pub fn inverted(&self) -> Selection {
+        let mut out = self.clone();
+        out.invert();
+        out
+    }
+
     /// Invert the mask (preserves anti-aliased edges).
     pub fn invert(&mut self) {
         for v in &mut self.mask {
@@ -641,6 +650,29 @@ mod tests {
         sel.invert();
         assert_eq!(sel.coverage(Point::new(2, 2)), 255);
         assert_eq!(sel.coverage(Point::new(0, 0)), 0);
+    }
+
+    #[test]
+    fn inverted_complements_coverage_without_mutating_the_receiver() {
+        let soft = mask(&[0, 1, 128, 254, 255]);
+        let inverted = soft.inverted();
+        assert_eq!(inverted.mask(), &[255, 254, 127, 1, 0]);
+        assert_eq!(soft.mask(), &[0, 1, 128, 254, 255], "receiver unchanged");
+        assert_eq!(
+            (inverted.width(), inverted.height()),
+            (soft.width(), soft.height())
+        );
+        // Empty <-> full.
+        assert_eq!(Selection::empty(3, 2).inverted(), Selection::full(3, 2));
+        assert_eq!(Selection::full(3, 2).inverted(), Selection::empty(3, 2));
+        // Involution.
+        assert_eq!(soft.inverted().inverted(), soft);
+        // Soft rectangle edges stay soft after inversion.
+        let ellipse = Selection::ellipse(12, 12, Rect::new(0, 0, 12, 12));
+        let complement = ellipse.inverted();
+        for index in 0..ellipse.mask().len() {
+            assert_eq!(complement.mask()[index], 255 - ellipse.mask()[index]);
+        }
     }
 
     #[test]

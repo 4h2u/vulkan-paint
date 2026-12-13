@@ -179,6 +179,8 @@ mod api_contract {
         let _: fn(&mut Selection, &Selection, SelectionCombineMode) -> bool =
             Selection::try_combine;
         let _: fn(&Selection, f32) -> Selection = Selection::feather;
+        let _: fn(&Selection) -> Selection = Selection::inverted;
+        let _: fn(&mut Document) -> bool = Document::invert_selection;
         let _: fn(&Surface, Point, u8, MagicWandOptions) -> Selection = magic_wand;
         let _magic_options = [MagicWandOptions::Contiguous, MagicWandOptions::Global];
         let _modes = [

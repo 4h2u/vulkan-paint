@@ -1085,6 +1085,9 @@ impl EditorApp {
                 quit: cmd && key(egui::Key::Q),
                 delete: key(egui::Key::Delete),
                 escape: key(egui::Key::Escape),
+                select_all: cmd && !shift && key(egui::Key::A),
+                invert_selection: cmd && !shift && key(egui::Key::I),
+                copy_merged: cmd && shift && key(egui::Key::C),
                 actual_size: cmd && key(egui::Key::Num0),
                 zoom_in: !cmd && key(egui::Key::Plus),
                 zoom_out: !cmd && key(egui::Key::Minus),
@@ -1115,6 +1118,15 @@ impl EditorApp {
             }
         });
 
+        if shortcut.select_all {
+            self.select_all_selection();
+        }
+        if shortcut.invert_selection {
+            self.invert_selection();
+        }
+        if shortcut.copy_merged {
+            self.copy_merged_to_clipboard();
+        }
         if shortcut.escape {
             let closed_dialog = self.close_transient_dialogs();
             if !closed_dialog {
@@ -1234,6 +1246,9 @@ struct Shortcuts {
     quit: bool,
     delete: bool,
     escape: bool,
+    select_all: bool,
+    invert_selection: bool,
+    copy_merged: bool,
     actual_size: bool,
     zoom_in: bool,
     zoom_out: bool,

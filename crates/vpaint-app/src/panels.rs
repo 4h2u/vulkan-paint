@@ -104,6 +104,15 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     ui.separator();
+                    if ui.button("Alles auswählen    Ctrl+A").clicked() {
+                        self.select_all_selection();
+                        ui.close_menu();
+                    }
+                    if ui.button("Auswahl invertieren    Ctrl+I").clicked() {
+                        self.invert_selection();
+                        ui.close_menu();
+                    }
+                    ui.separator();
                     if ui
                         .add_enabled(
                             self.doc.selection().is_some(),
@@ -146,6 +155,13 @@ impl super::app::EditorApp {
                     }
                     if ui.button("Einfügen    Ctrl+V").clicked() {
                         self.paste_layer_from_clipboard();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button("Kopieren (zusammengeführt)    Ctrl+Shift+C")
+                        .clicked()
+                    {
+                        self.copy_merged_to_clipboard();
                         ui.close_menu();
                     }
                 });
@@ -1745,7 +1761,9 @@ impl super::app::EditorApp {
                     ("Ctrl+O", "Öffnen"),
                     ("Ctrl+N", "Neu"),
                     ("Ctrl+C / Ctrl+X", "Kopieren / Ausschneiden"),
+                    ("Ctrl+Shift+C", "Kopieren (zusammengeführt)"),
                     ("Ctrl+V", "Als neue Ebene einfügen"),
+                    ("Ctrl+A / Ctrl+I", "Alles auswählen / Auswahl invertieren"),
                     ("Alt+Klick (Kopierstempel)", "Quelle setzen"),
                     ("Entf", "Auswahl löschen"),
                     ("Esc", "Auswahl aufheben / Dialog schließen"),

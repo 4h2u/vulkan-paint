@@ -562,6 +562,26 @@ impl Document {
         self.selection = None;
     }
 
+    /// Invert the current selection.
+    ///
+    /// Without a selection everything is selected. An existing mask is replaced
+    /// by its coverage complement (`255 - coverage`, so anti-aliased edges stay
+    /// soft). A mask whose dimensions no longer match the document is replaced
+    /// by a full selection. Returns `true`: after the call a selection always
+    /// exists. History bookkeeping is the caller's responsibility.
+    pub fn invert_selection(&mut self) -> bool {
+        self.selection = Some(match self.selection.take() {
+            None => Selection::full(self.width, self.height),
+            Some(selection)
+                if selection.width() == self.width && selection.height() == self.height =>
+            {
+                selection.inverted()
+            }
+            Some(_) => Selection::full(self.width, self.height),
+        });
+        true
+    }
+
     pub fn select_rect(&mut self, rect: Rect) {
         self.selection = Some(Selection::rectangle(self.width, self.height, rect));
     }
@@ -3114,5 +3134,104 @@ mod tests {
             doc.restore(snapshot);
         }
         assert_eq!(doc.size(), Size::new(6, 5));
+    }
+    // -----------------------------------------------------------------------
+    // Selection inversion
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn invert_selection_without_selection_selects_everything() {
+        let mut doc = Document::new(4, 3);
+        assert!(doc.invert_selection());
+        let selection = doc.selection().expect("selection exists after invert");
+        assert_eq!((selection.width(), selection.height()), (4, 3));
+        for y in 0..3 {
+            for x in 0..4 {
+                assert_eq!(selection.coverage(Point::new(x, y)), 255);
+            }
+        }
+        assert_eq!(selection.bounds(), Some(Rect::new(0, 0, 4, 3)));
+    }
+
+    #[test]
+    fn invert_selection_complements_rectangle_and_soft_masks() {
+        let mut doc = Document::new(6, 5);
+        doc.select_rect(Rect::new(1, 1, 2, 2));
+        assert!(doc.invert_selection());
+        let inverted = doc.selection().unwrap();
+        assert_eq!(inverted.coverage(Point::new(0, 0)), 255);
+        assert_eq!(inverted.coverage(Point::new(1, 1)), 0);
+        assert_eq!(inverted.coverage(Point::new(2, 2)), 0);
+        assert_eq!(inverted.coverage(Point::new(4, 4)), 255);
+        assert_eq!((inverted.width(), inverted.height()), (6, 5));
+
+        // Soft/anti-aliased coverage is complemented, not binarised.
+        doc.select_ellipse(Rect::new(0, 0, 6, 5));
+        let original = doc.selection().unwrap().clone();
+        assert!(doc.invert_selection());
+        let inverted = doc.selection().unwrap();
+        for y in 0..5 {
+            for x in 0..6 {
+                let point = Point::new(x, y);
+                assert_eq!(
+                    inverted.coverage(point),
+                    255 - original.coverage(point),
+                    "coverage at {point:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn invert_selection_empty_full_and_idempotence() {
+        // Empty mask -> full mask.
+        let mut doc = Document::new(3, 3);
+        doc.set_selection(Some(Selection::empty(3, 3)));
+        assert!(doc.invert_selection());
+        assert_eq!(doc.selection().unwrap().pixel_count(), 9);
+
+        // Full mask -> empty mask (selection still exists).
+        assert!(doc.invert_selection());
+        let empty = doc.selection().unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(empty.bounds(), None);
+
+        // Two inversions restore the previous mask exactly.
+        doc.select_rect(Rect::new(0, 0, 2, 2));
+        let original = doc.selection().unwrap().clone();
+        assert!(doc.invert_selection());
+        assert!(doc.invert_selection());
+        assert_eq!(doc.selection().unwrap(), &original);
+
+        // No selection -> all -> none -> all.
+        let mut doc = Document::new(2, 2);
+        assert!(doc.invert_selection());
+        assert_eq!(doc.selection().unwrap().pixel_count(), 4);
+        assert!(doc.invert_selection());
+        assert_eq!(doc.selection().unwrap().pixel_count(), 0);
+        assert!(doc.invert_selection());
+        assert_eq!(doc.selection().unwrap().pixel_count(), 4);
+    }
+
+    #[test]
+    fn invert_selection_replaces_stale_dimensions_with_full_mask() {
+        let mut doc = Document::new(4, 4);
+        doc.set_selection(Some(Selection::empty(2, 2)));
+        assert!(doc.invert_selection());
+        let selection = doc.selection().unwrap();
+        assert_eq!((selection.width(), selection.height()), (4, 4));
+        assert_eq!(selection.pixel_count(), 16);
+    }
+
+    #[test]
+    fn invert_selection_does_not_touch_pixels() {
+        let mut doc = Document::new(4, 4);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 2), Rgba8::RED);
+        let before = doc.snapshot();
+        assert!(doc.invert_selection());
+        assert_eq!(doc.layers()[0].surface, before.layers[0].surface);
+        assert_eq!(doc.total_layer_count(), before.layers.len());
     }
 }

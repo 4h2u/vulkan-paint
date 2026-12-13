@@ -27,6 +27,8 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 - **Formen:** Rechteck (U), Ellipse (O), Linie (L), Filled/Outline + Konturbreite
 - **Farbverlauf (G):** Linear/Radial, Primär→Sekundärfarbe, Live-Vorschau, Selection
 - **Kopierstempel (S):** Alt+Klick Quelle, Snapshot ohne Feedback, Selection/Undo
+- **Auswahl:** Select All (Ctrl+A), Invertieren (Ctrl+I), Deselect (Esc);
+  **Copy Merged** (Ctrl+Shift+C) aus dem Composite
 - **Text (T):** fontdue/DejaVu Sans, mehrzeilig, Wortumbruch, Größe/Farbe, Selection-Clipping
 - Undo/Redo mit 64 Snapshots (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y)
 - **GPU-Effekte:** Invert, Grayscale, Brightness/Contrast, Sepia, Gauß-Blur,
@@ -41,7 +43,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Eigenschaften-Panel, Color-Picker, Brush-Settings, Drag&Drop
 - **Settings-Persistenz** (XDG JSON, atomar), **MRU** (max. 10) und
   **Clipboard** Copy/Cut/Paste (Ctrl+C/X/V)
-- 857 automatisierte Tests (476 Workspace + 381 QA), Clippy/Fmt clean
+- 877 automatisierte Tests (485 Workspace + 392 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -122,7 +124,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **476 Workspace-Tests + 381 QA-Tests grün**, 32 Headless-Vulkan-Tests,
+Aktuell: **485 Workspace-Tests + 392 QA-Tests grün**, 32 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

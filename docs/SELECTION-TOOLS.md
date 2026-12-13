@@ -42,3 +42,11 @@ UI: *Auswahl weichzeichnen…* mit Radius-Dialog.
 - QA: `tests/feather_magic_wand.rs` (15 Tests), `blur_combine_cpu.rs`
 - GPU-Effekt-Maskierung: 19 Headless-Vulkan-Tests
 - Gesamtstand: 258 Workspace + 164 QA
+
+## Select All / Invert / Deselect (v1.6)
+
+- **Ctrl+A**: alles auswählen; bei bereits voller Auswahl kein Undo-Eintrag
+- **Ctrl+I**: Auswahl invertieren (`Selection::inverted`, `255 - coverage`,
+  weiche Kanten bleiben weich; ohne Auswahl → alles auswählen)
+- **Esc**: Auswahl aufheben
+- History/Undo nur bei echter Änderung; Statusmeldungen
