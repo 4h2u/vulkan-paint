@@ -879,6 +879,11 @@ pub(crate) fn format_mib(bytes: u64) -> String {
     format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
 }
 
+/// Text fürs Verlauf-Panel: "N komprimiert" (komprimierte Undo-Snapshots).
+pub(crate) fn history_compressed_text(count: usize) -> String {
+    format!("{count} komprimiert")
+}
+
 /// Text fürs Verlauf-Panel: "3.5 / 1024 MiB" (Limit 0 = unbegrenzt).
 pub(crate) fn history_memory_text(used_bytes: u64, limit_bytes: u64) -> String {
     if limit_bytes == 0 {
@@ -2790,6 +2795,10 @@ mod tests {
         );
         assert_eq!(history_memory_text(0, 0), "0.0 MiB / unbegrenzt");
 
+        // Formatierung der komprimierten Anzeige.
+        assert_eq!(history_compressed_text(0), "0 komprimiert");
+        assert_eq!(history_compressed_text(3), "3 komprimiert");
+
         // Startanwendung: Default-Limit und leerer Verbrauch.
         let mut app = EditorApp::test_new(Document::new(4, 4));
         assert_eq!(app.undo_memory_mb, crate::settings::DEFAULT_UNDO_MEMORY_MB);
@@ -2798,10 +2807,27 @@ mod tests {
             app.history.memory_limit(),
             undo_memory_limit_bytes(crate::settings::DEFAULT_UNDO_MEMORY_MB)
         );
+        assert_eq!(app.history.compressed_count(), 0);
         app.record_before_labeled("Test");
         assert!(
             app.history.memory_usage() > 0,
             "History muss nach einem Eintrag Speicher melden"
+        );
+
+        // Headless-Limit: Kompression/Eviction hält das Byte-Limit ein, die
+        // Anzeige bleibt konsistent (komprimierte Einträge <= Undo-Einträge).
+        app.history.set_memory_limit(64 * 1024);
+        for index in 0..20 {
+            app.record_before_labeled(format!("Schritt {index}"));
+        }
+        assert!(
+            app.history.memory_usage() <= app.history.memory_limit(),
+            "Speicherverbrauch muss unter dem Limit bleiben"
+        );
+        assert!(app.history.compressed_count() <= app.history.undo_len());
+        assert_eq!(
+            history_compressed_text(app.history.compressed_count()),
+            format!("{} komprimiert", app.history.compressed_count())
         );
     }
 }

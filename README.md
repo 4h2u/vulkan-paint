@@ -70,7 +70,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   **Bild-Informationen** (Maße, DPI, Ebenen, Auswahl, Backend)
 - **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
   (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
-- 1413 automatisierte Tests (763 Workspace + 650 QA), Clippy/Fmt clean
+- 1426 automatisierte Tests (771 Workspace + 655 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -191,7 +191,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **763 Workspace-Tests + 650 QA-Tests grün**, 62 Headless-Vulkan-Tests,
+Aktuell: **771 Workspace-Tests + 655 QA-Tests grün**, 62 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

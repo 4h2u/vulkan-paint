@@ -788,3 +788,18 @@ Zwei Effekte (Mode-IDs 35/36, `COUNT = 37`):
   nie Identity.
 - GPU Neighborhood; CPU/GPU ≤2 LSB; UI „Schwarzweiß…“ (RGB-Gewichte),
   „Median…“ (Radius) mit Preview.
+
+## Komprimierte History (v1.42)
+
+- `DocumentSnapshot` wird bei Speicherdruck transparent mit `flate2` (Level 1)
+  komprimiert; älteste Undo-Einträge zuerst.
+- `HistoryEntry` intern `Plain | Compressed { data, bytes }`; `undo`/`redo`
+  dekomprimieren transparent; Labels/Count/Semantik unverändert.
+- `memory_usage` zählt komprimierte Bytes (geschätzt inkl. Header);
+  `compressed_count()` neu für Diagnose/UI.
+- Reihenfolge: erst komprimieren, dann evictieren, bis Limit gehalten;
+  mindestens der neueste Eintrag bleibt.
+- Snapshot-Codec (`encode_snapshot`/`decode_snapshot`) ist privat/öffentlich
+  testbar: Dimensionen, Layer-Baum inkl. Gruppen, Surface-Bytes, Selection,
+  Pfad, IDs, Name, DPI; fehlerhafte Daten → `None`, kein Panic.
+- UI: Verlauf-Panel zeigt zusätzlich „n komprimiert“.

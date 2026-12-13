@@ -386,7 +386,7 @@ pub struct Document {
 /// Immutable deep copy of a [`Document`]. The history stack stores these; layer
 /// surfaces (including group children) are cloned, so snapshots are independent
 /// of later edits.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DocumentSnapshot {
     pub width: u32,
     pub height: u32,
@@ -440,6 +440,287 @@ fn layer_bytes(layer: &Layer) -> u64 {
         + layer.name.len() as u64
         + layer.surface.as_bytes().len() as u64
         + layer.children.iter().map(layer_bytes).sum::<u64>()
+}
+
+/// Magic header of the binary snapshot codec.
+const SNAPSHOT_CODEC_MAGIC: [u8; 4] = *b"VPSS";
+/// Version of the binary snapshot codec.
+pub const SNAPSHOT_CODEC_VERSION: u8 = 1;
+/// Upper bound for a snapshot name (document or layer) in the codec.
+const SNAPSHOT_MAX_NAME_BYTES: usize = 1 << 20;
+/// Upper bound for the number of layers / children in one snapshot.
+const SNAPSHOT_MAX_LAYERS: usize = 4096;
+/// Upper bound for `active_path` entries.
+const SNAPSHOT_MAX_PATH: usize = 4096;
+/// Maximum nesting depth accepted by the snapshot decoder (the document model
+/// only supports one group level; deeper trees are rejected).
+const SNAPSHOT_MAX_DEPTH: u32 = 64;
+
+fn push_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn push_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+/// Encode a [`DocumentSnapshot`] into the compact binary codec used by the
+/// compressed history.
+///
+/// The format is versioned (magic `VPSS`, version byte) and contains the
+/// document dimensions, name, DPI, active path (plus the legacy active index),
+/// `next_layer_id`, the recursive layer tree (id, name, visible flag, group
+/// flag, opacity, blend mode, surface pixels, children), and the optional
+/// selection mask and bytes. `decode_snapshot` is its strict inverse.
+pub fn encode_snapshot(snapshot: &DocumentSnapshot) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&SNAPSHOT_CODEC_MAGIC);
+    out.push(SNAPSHOT_CODEC_VERSION);
+    push_u32(&mut out, snapshot.width);
+    push_u32(&mut out, snapshot.height);
+    push_u64(&mut out, snapshot.next_layer_id);
+    out.extend_from_slice(&snapshot.dpi_x.to_bits().to_le_bytes());
+    out.extend_from_slice(&snapshot.dpi_y.to_bits().to_le_bytes());
+    encode_string(&mut out, &snapshot.name);
+    push_u32(&mut out, snapshot.active_path.len() as u32);
+    for entry in &snapshot.active_path {
+        push_u32(&mut out, *entry as u32);
+    }
+    push_u32(&mut out, snapshot.active_layer as u32);
+    push_u32(&mut out, snapshot.layers.len() as u32);
+    for layer in &snapshot.layers {
+        encode_layer(&mut out, layer);
+    }
+    match &snapshot.selection {
+        None => out.push(0),
+        Some(selection) => {
+            out.push(1);
+            push_u32(&mut out, selection.width());
+            push_u32(&mut out, selection.height());
+            out.extend_from_slice(selection.mask());
+        }
+    }
+    out
+}
+
+fn encode_string(out: &mut Vec<u8>, value: &str) {
+    push_u32(out, value.len() as u32);
+    out.extend_from_slice(value.as_bytes());
+}
+
+fn encode_layer(out: &mut Vec<u8>, layer: &Layer) {
+    push_u64(out, layer.id);
+    let mut flags = 0u8;
+    if layer.visible {
+        flags |= 1;
+    }
+    if layer.is_group() {
+        flags |= 2;
+    }
+    out.push(flags);
+    out.extend_from_slice(&layer.opacity.to_bits().to_le_bytes());
+    push_u32(out, layer.blend_mode.shader_id());
+    encode_string(out, &layer.name);
+    push_u32(out, layer.surface.width());
+    push_u32(out, layer.surface.height());
+    out.extend_from_slice(layer.surface.as_bytes());
+    push_u32(out, layer.children.len() as u32);
+    for child in &layer.children {
+        encode_layer(out, child);
+    }
+}
+
+/// Decode a snapshot produced by [`encode_snapshot`].
+///
+/// Returns `None` for any malformed input (bad magic/version, truncation,
+/// trailing bytes, out-of-range dimensions/counts/strings, unknown blend modes,
+/// invalid selection masks, nested groups or non-finite metadata) instead of
+/// panicking.
+pub fn decode_snapshot(bytes: &[u8]) -> Option<DocumentSnapshot> {
+    let mut reader = SnapshotReader {
+        data: bytes,
+        position: 0,
+    };
+    if reader.take(4)? != SNAPSHOT_CODEC_MAGIC {
+        return None;
+    }
+    if reader.take_u8()? != SNAPSHOT_CODEC_VERSION {
+        return None;
+    }
+    let width = reader.take_u32()?;
+    let height = reader.take_u32()?;
+    if !valid_snapshot_dimension(width) || !valid_snapshot_dimension(height) {
+        return None;
+    }
+    let next_layer_id = reader.take_u64()?;
+    let dpi_x = reader.take_f32()?;
+    let dpi_y = reader.take_f32()?;
+    if !dpi_x.is_finite() || !dpi_y.is_finite() {
+        return None;
+    }
+    let name = reader.take_string()?;
+    let path_len = reader.take_u32()? as usize;
+    if path_len > SNAPSHOT_MAX_PATH {
+        return None;
+    }
+    let mut active_path = Vec::with_capacity(path_len);
+    for _ in 0..path_len {
+        active_path.push(reader.take_u32()? as usize);
+    }
+    let active_layer = reader.take_u32()? as usize;
+    let layer_count = reader.take_u32()? as usize;
+    if layer_count == 0 || layer_count > SNAPSHOT_MAX_LAYERS {
+        return None;
+    }
+    let mut layers = Vec::with_capacity(layer_count);
+    for _ in 0..layer_count {
+        layers.push(decode_layer(&mut reader, 0)?);
+    }
+    let selection = match reader.take_u8()? {
+        0 => None,
+        1 => {
+            let selection_width = reader.take_u32()?;
+            let selection_height = reader.take_u32()?;
+            if !valid_snapshot_dimension(selection_width)
+                || !valid_snapshot_dimension(selection_height)
+            {
+                return None;
+            }
+            let len = u64::from(selection_width) * u64::from(selection_height);
+            let mask = reader.take(len as usize)?.to_vec();
+            Selection::from_mask(selection_width, selection_height, mask)
+        }
+        _ => return None,
+    };
+    if reader.position != bytes.len() {
+        return None;
+    }
+    Some(DocumentSnapshot {
+        width,
+        height,
+        layers,
+        active_path,
+        active_layer,
+        selection,
+        next_layer_id,
+        name,
+        dpi_x,
+        dpi_y,
+    })
+}
+
+fn valid_snapshot_dimension(value: u32) -> bool {
+    u64::from(value) <= u64::from(MAX_IMAGE_DIMENSION)
+}
+
+fn decode_layer(reader: &mut SnapshotReader<'_>, depth: u32) -> Option<Layer> {
+    if depth > SNAPSHOT_MAX_DEPTH {
+        return None;
+    }
+    let id = reader.take_u64()?;
+    let flags = reader.take_u8()?;
+    if flags & !0b11 != 0 {
+        return None;
+    }
+    let visible = flags & 1 != 0;
+    let is_group = flags & 2 != 0;
+    let opacity = reader.take_f32()?;
+    if !opacity.is_finite() {
+        return None;
+    }
+    let blend_mode = BlendMode::from_shader_id(reader.take_u32()?)?;
+    let name = reader.take_string()?;
+    let surface_width = reader.take_u32()?;
+    let surface_height = reader.take_u32()?;
+    if !valid_snapshot_dimension(surface_width) || !valid_snapshot_dimension(surface_height) {
+        return None;
+    }
+    let pixel_count = u64::from(surface_width) * u64::from(surface_height);
+    let byte_count = pixel_count.checked_mul(4)?;
+    if byte_count > reader.remaining() as u64 {
+        return None;
+    }
+    let raw = reader.take(byte_count as usize)?;
+    let pixels = raw
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| Rgba8::new(chunk[0], chunk[1], chunk[2], chunk[3]))
+        .collect::<Vec<_>>();
+    let surface = Surface::from_pixels(surface_width, surface_height, pixels)?;
+    let child_count = reader.take_u32()? as usize;
+    if !is_group && child_count != 0 {
+        return None;
+    }
+    if child_count > SNAPSHOT_MAX_LAYERS {
+        return None;
+    }
+    let mut children = Vec::with_capacity(child_count);
+    for _ in 0..child_count {
+        children.push(decode_layer(reader, depth + 1)?);
+    }
+    if children.iter().any(Layer::is_group) {
+        // The document model supports exactly one group level.
+        return None;
+    }
+    let mut layer = if is_group {
+        let mut group = Layer::group(id, name, surface_width, surface_height, children);
+        group.surface = surface;
+        group
+    } else {
+        Layer::new(id, name, surface)
+    };
+    layer.visible = visible;
+    layer.opacity = opacity;
+    layer.blend_mode = blend_mode;
+    Some(layer)
+}
+
+struct SnapshotReader<'a> {
+    data: &'a [u8],
+    position: usize,
+}
+
+impl<'a> SnapshotReader<'a> {
+    fn remaining(&self) -> usize {
+        self.data.len().saturating_sub(self.position)
+    }
+
+    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+        let end = self.position.checked_add(len)?;
+        let slice = self.data.get(self.position..end)?;
+        self.position = end;
+        Some(slice)
+    }
+
+    fn take_u8(&mut self) -> Option<u8> {
+        self.take(1).map(|bytes| bytes[0])
+    }
+
+    fn take_u32(&mut self) -> Option<u32> {
+        let bytes = self.take(4)?;
+        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    fn take_u64(&mut self) -> Option<u64> {
+        let bytes = self.take(8)?;
+        Some(u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
+    }
+
+    fn take_f32(&mut self) -> Option<f32> {
+        Some(f32::from_bits(self.take_u32()?))
+    }
+
+    fn take_string(&mut self) -> Option<String> {
+        let len = self.take_u32()? as usize;
+        if len > SNAPSHOT_MAX_NAME_BYTES {
+            return None;
+        }
+        let bytes = self.take(len)?;
+        String::from_utf8(bytes.to_vec()).ok()
+    }
 }
 
 impl Document {
@@ -3876,5 +4157,103 @@ mod tests {
         let composite = document.composite();
         assert_eq!(composite.get(Point::new(0, 0)).unwrap().r, 255);
         assert_eq!(snapshot_dpi.dpi_x, 144.0);
+    }
+    // -----------------------------------------------------------------------
+    // Snapshot codec (compressed history)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn snapshot_codec_roundtrips_everything() {
+        let mut doc = Document::new_with_dpi(6, 5, 300.0, 150.0);
+        doc.name = "Projekt".into();
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 1), Rgba8::RED);
+        doc.add_layer("Second");
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(4, 3), Rgba8::BLUE);
+        let group = doc.add_group("Gruppe");
+        let child = doc.add_layer_to_group(group, "Kind").unwrap();
+        doc.layers_mut()[group].children[child]
+            .surface
+            .set(Point::new(0, 0), Rgba8::GREEN);
+        doc.set_selection(Some(Selection::ellipse(6, 5, Rect::new(1, 0, 4, 4))));
+
+        let snapshot = doc.snapshot();
+        let bytes = encode_snapshot(&snapshot);
+        assert_eq!(
+            encode_snapshot(&snapshot),
+            bytes,
+            "encoding is deterministic"
+        );
+        let decoded = decode_snapshot(&bytes).expect("valid snapshot decodes");
+        assert_eq!(decoded, snapshot);
+        // The codec preserves the group structure and metadata.
+        assert_eq!(decoded.layers[group].name, "Gruppe");
+        assert!(decoded.layers[group].is_group());
+        assert_eq!(decoded.layers[group].children.len(), 1);
+        assert_eq!(decoded.dpi_x, 300.0);
+        assert_eq!(decoded.dpi_y, 150.0);
+        assert_eq!(decoded.name, "Projekt");
+        assert_eq!(decoded.next_layer_id, snapshot.next_layer_id);
+        assert_eq!(decoded.active_path, snapshot.active_path);
+        assert_eq!(decoded.selection, snapshot.selection);
+        // Re-encoding the decoded snapshot reproduces the same bytes.
+        assert_eq!(encode_snapshot(&decoded), bytes);
+    }
+
+    #[test]
+    fn snapshot_codec_handles_empty_surfaces_and_documents() {
+        let empty = Document::from_surface(Surface::transparent(0, 0), "leer");
+        let snapshot = empty.snapshot();
+        let bytes = encode_snapshot(&snapshot);
+        assert_eq!(decode_snapshot(&bytes), Some(snapshot.clone()));
+        // No selection is encoded as a single zero byte.
+        assert!(snapshot.selection.is_none());
+    }
+
+    #[test]
+    fn snapshot_codec_rejects_malformed_data() {
+        let doc = Document::new(4, 3);
+        let bytes = encode_snapshot(&doc.snapshot());
+        assert!(decode_snapshot(&bytes).is_some());
+        // Empty and garbage input.
+        assert_eq!(decode_snapshot(&[]), None);
+        assert_eq!(decode_snapshot(&[0u8; 64]), None);
+        // Truncation at every interesting point.
+        for len in [1usize, 2, 3, 4, 5, 10, 20, bytes.len() / 2, bytes.len() - 1] {
+            assert_eq!(
+                decode_snapshot(&bytes[..len]),
+                None,
+                "truncated at {len} bytes"
+            );
+        }
+        // Trailing bytes are rejected (strict framing).
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert_eq!(decode_snapshot(&trailing), None);
+        // Wrong magic / version.
+        let mut bad_magic = bytes.clone();
+        bad_magic[0] = b'X';
+        assert_eq!(decode_snapshot(&bad_magic), None);
+        let mut bad_version = bytes.clone();
+        bad_version[4] = 99;
+        assert_eq!(decode_snapshot(&bad_version), None);
+        // Absurd name length must not allocate: patch the name-length field
+        // (magic 4 + version 1 + width 4 + height 4 + next_id 8 + dpi 8 = 29).
+        let mut huge_name = bytes.clone();
+        huge_name[29..33].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(decode_snapshot(&huge_name), None);
+        // Oversized dimensions are rejected before reading pixel data.
+        let mut huge_dimensions = bytes.clone();
+        huge_dimensions[5..9].copy_from_slice(&(MAX_IMAGE_DIMENSION + 1).to_le_bytes());
+        assert_eq!(decode_snapshot(&huge_dimensions), None);
+        // Corrupted deflate payload is not a codec concern (history handles it),
+        // but random flips inside the pixel payload must not panic.
+        let mut flipped = bytes.clone();
+        let last = flipped.len() - 1;
+        flipped[last] ^= 0xFF;
+        let _ = decode_snapshot(&flipped);
     }
 }

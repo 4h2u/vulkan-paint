@@ -1044,6 +1044,8 @@ impl super::app::EditorApp {
             ))
             .monospace(),
         );
+        let compressed = self.history.compressed_count();
+        ui.label(egui::RichText::new(crate::app::history_compressed_text(compressed)).monospace());
         if !self.history.can_undo() && !self.history.can_redo() {
             ui.label("(kein Verlauf)");
             return;

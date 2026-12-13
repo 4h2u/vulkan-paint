@@ -46,3 +46,15 @@ Bild: <Aktion>, Einfügen, Import.
 - Redo zählt in die Nutzung, wird aber erst durch neuen Record verworfen
 - Settings: **Undo-Speicher 64–8192 MiB** (Default 1024); Verlauf-Panel zeigt
   „x.x MiB / y.y MiB“ bzw. „/ unbegrenzt“
+
+## Kompression (v1.42)
+
+- Snapshot-Codec `VPSS` v1 (`encode_snapshot`/`decode_snapshot`): Layer-Baum inkl.
+  Gruppen, Surface-Bytes, Selection, Pfad, IDs, Name, DPI; streng/panikfrei
+- `History` speichert `Plain` oder `Compressed` (flate2 Level 1)
+- Unter Speicherdruck: **erst älteste Undo-Einträge komprimieren**, dann
+  evictieren; mindestens der neueste bleibt
+- `undo`/`redo` dekomprimieren transparent; Labels/Count unverändert
+- `memory_usage()` zählt komprimierte Bytes; `compressed_count()` für die UI
+- Verlauf-Panel zeigt „N komprimiert“
+- Messwerte: 1×1 286→83 B, 32×32 flat 4378→127 B, 64×64 Rauschen 16666→12967 B

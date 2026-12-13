@@ -1,12 +1,85 @@
-use crate::document::{Document, DocumentSnapshot, snapshot_bytes};
+use std::io::{Read, Write};
+
+use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+
+use crate::document::{
+    Document, DocumentSnapshot, decode_snapshot, encode_snapshot, snapshot_bytes,
+};
 
 /// Default label for [`History::record`] entries.
 pub const DEFAULT_HISTORY_LABEL: &str = "Änderung";
 
+/// Stored form of one history entry.
+#[derive(Clone, Debug)]
+enum EntryData {
+    /// Uncompressed snapshot (the original form).
+    Plain(DocumentSnapshot),
+    /// Deflate level-1 compressed binary snapshot.
+    Compressed { data: Vec<u8> },
+}
+
 #[derive(Clone, Debug)]
 struct Entry {
-    snapshot: DocumentSnapshot,
+    data: EntryData,
     label: String,
+}
+
+impl Entry {
+    fn plain(snapshot: DocumentSnapshot, label: String) -> Self {
+        Self {
+            data: EntryData::Plain(snapshot),
+            label,
+        }
+    }
+
+    fn is_compressed(&self) -> bool {
+        matches!(self.data, EntryData::Compressed { .. })
+    }
+
+    /// Estimated bytes this entry occupies; compressed entries count their
+    /// actual deflate payload (which already includes the codec framing).
+    fn byte_len(&self) -> u64 {
+        match &self.data {
+            EntryData::Plain(snapshot) => snapshot_bytes(snapshot),
+            EntryData::Compressed { data } => data.len() as u64,
+        }
+    }
+
+    /// Compress the entry in place. Returns `false` when it is already
+    /// compressed or compression failed (the entry then stays plain).
+    fn compress(&mut self) -> bool {
+        let EntryData::Plain(snapshot) = &self.data else {
+            return false;
+        };
+        let Some(data) = compress_snapshot(snapshot) else {
+            return false;
+        };
+        self.data = EntryData::Compressed { data };
+        true
+    }
+
+    fn snapshot(&self) -> Option<DocumentSnapshot> {
+        match &self.data {
+            EntryData::Plain(snapshot) => Some(snapshot.clone()),
+            EntryData::Compressed { data } => decompress_snapshot(data),
+        }
+    }
+}
+
+/// Deflate level-1 compression of the binary snapshot codec representation.
+fn compress_snapshot(snapshot: &DocumentSnapshot) -> Option<Vec<u8>> {
+    let encoded = encode_snapshot(snapshot);
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&encoded).ok()?;
+    encoder.finish().ok()
+}
+
+/// Inverse of [`compress_snapshot`]; `None` for corrupt data.
+fn decompress_snapshot(data: &[u8]) -> Option<DocumentSnapshot> {
+    let mut decoder = ZlibDecoder::new(data);
+    let mut decoded = Vec::new();
+    decoder.read_to_end(&mut decoded).ok()?;
+    decode_snapshot(&decoded)
 }
 
 /// Undo/redo stack of full document snapshots with human-readable labels.
@@ -16,8 +89,11 @@ struct Entry {
 /// other during undo/redo, so duplicate states are preserved and redo always
 /// replays the exact states that undoing produced. Labels move together with
 /// their snapshots: an action keeps its label on the undo stack and on the redo
-/// stack. The optional memory limit bounds the estimated snackhot bytes of both
-/// stacks; a limit of `0` means unlimited.
+/// stack.
+///
+/// With a memory limit set, the oldest entries are transparently deflate level-1
+/// compressed first; only if compressing everything cannot satisfy the limit are
+/// the oldest undo entries evicted (the newest entry always survives).
 #[derive(Clone, Debug)]
 pub struct History {
     undo: Vec<Entry>,
@@ -43,8 +119,8 @@ impl History {
     }
 
     /// Record the pre-mutation snapshot with the default label
-    /// ([`DEFAULT_HISTORY_LABEL`]). Clears the redo stack and drops the oldest
-    /// undo entries once the limit is exceeded.
+    /// ([`DEFAULT_HISTORY_LABEL`]). Clears the redo stack and enforces the count
+    /// and memory limits.
     pub fn record(&mut self, before: DocumentSnapshot) {
         self.record_labeled(before, DEFAULT_HISTORY_LABEL);
     }
@@ -52,35 +128,32 @@ impl History {
     /// Record the pre-mutation snapshot with a custom label (for example
     /// `"Pinselstrich"` or `"Effekt: Glow"`).
     pub fn record_labeled(&mut self, before: DocumentSnapshot, label: impl Into<String>) {
-        self.undo.push(Entry {
-            snapshot: before,
-            label: label.into(),
-        });
+        self.undo.push(Entry::plain(before, label.into()));
         self.redo.clear();
         self.trim_undo();
     }
 
     /// Step back one state. Returns the snapshot to restore and stores the
-    /// document's current state (with the same label) for redo.
+    /// document's current state (with the same label) for redo. Compressed
+    /// entries are decompressed transparently; corrupt data yields `None`.
     pub fn undo(&mut self, current: &Document) -> Option<DocumentSnapshot> {
         let entry = self.undo.pop()?;
-        self.redo.push(Entry {
-            snapshot: current.snapshot(),
-            label: entry.label,
-        });
-        Some(entry.snapshot)
+        let snapshot = entry.snapshot()?;
+        self.redo
+            .push(Entry::plain(current.snapshot(), entry.label));
+        self.trim_undo();
+        Some(snapshot)
     }
 
     /// Step forward one state. Returns the snapshot to restore and stores the
     /// document's current state (with the same label) for undo.
     pub fn redo(&mut self, current: &Document) -> Option<DocumentSnapshot> {
         let entry = self.redo.pop()?;
-        self.undo.push(Entry {
-            snapshot: current.snapshot(),
-            label: entry.label,
-        });
+        let snapshot = entry.snapshot()?;
+        self.undo
+            .push(Entry::plain(current.snapshot(), entry.label));
         self.trim_undo();
-        Some(entry.snapshot)
+        Some(snapshot)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -120,18 +193,19 @@ impl History {
         self.limit
     }
 
-    /// Change the snapshot limit, trimming the oldest undo entries immediately.
+    /// Change the snapshot count limit, trimming/compressing immediately.
     pub fn set_limit(&mut self, limit: usize) {
         self.limit = limit.max(1);
         self.trim_undo();
     }
 
     /// Current estimated byte usage of both stacks (`0` for an empty history).
+    /// Compressed entries count their compressed payload.
     pub fn memory_usage(&self) -> u64 {
         self.undo
             .iter()
             .chain(self.redo.iter())
-            .map(|entry| snapshot_bytes(&entry.snapshot))
+            .map(Entry::byte_len)
             .sum()
     }
 
@@ -141,14 +215,23 @@ impl History {
         self.memory_usage()
     }
 
+    /// Number of entries currently stored in compressed form (both stacks).
+    pub fn compressed_count(&self) -> usize {
+        self.undo
+            .iter()
+            .chain(self.redo.iter())
+            .filter(|entry| entry.is_compressed())
+            .count()
+    }
+
     /// Byte limit for both stacks; `0` means unlimited.
     pub fn memory_limit(&self) -> u64 {
         self.memory_limit
     }
 
-    /// Set the estimated byte limit (`0` = unlimited) and trim the oldest undo
-    /// entries immediately. At least the newest undo entry is always kept, even
-    /// if it alone exceeds the limit.
+    /// Set the estimated byte limit (`0` = unlimited), compress the oldest
+    /// entries and trim as needed immediately. At least the newest undo entry is
+    /// always kept, even if it alone exceeds the limit.
     pub fn set_memory_limit(&mut self, bytes: u64) {
         self.memory_limit = bytes;
         self.trim_undo();
@@ -168,12 +251,40 @@ impl History {
             let excess = self.undo.len() - self.limit;
             self.undo.drain(..excess);
         }
-        // Then the byte limit: evict the oldest undo entries while the estimated
-        // usage of both stacks stays above the limit, but always keep at least one.
-        if self.memory_limit > 0 {
-            while self.undo.len() > 1 && self.memory_usage() > self.memory_limit {
-                self.undo.remove(0);
+        if self.memory_limit == 0 {
+            return;
+        }
+        // 1) Compress the oldest plain undo entries first (oldest first).
+        let positions: Vec<usize> = self
+            .undo
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !entry.is_compressed())
+            .map(|(index, _)| index)
+            .collect();
+        for index in positions {
+            if self.memory_usage() <= self.memory_limit {
+                break;
             }
+            self.undo[index].compress();
+        }
+        // 2) If the limit is still exceeded, compress the redo entries too.
+        let positions: Vec<usize> = self
+            .redo
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !entry.is_compressed())
+            .map(|(index, _)| index)
+            .collect();
+        for index in positions {
+            if self.memory_usage() <= self.memory_limit {
+                break;
+            }
+            self.redo[index].compress();
+        }
+        // 3) Only then evict the oldest undo entries, keeping at least one.
+        while self.undo.len() > 1 && self.memory_usage() > self.memory_limit {
+            self.undo.remove(0);
         }
     }
 }
@@ -549,29 +660,47 @@ mod tests {
     }
 
     #[test]
-    fn record_evicts_oldest_entries_until_the_memory_limit_holds() {
+    fn record_compresses_before_evicting_under_the_memory_limit() {
         let mut doc = Document::new(1, 1);
         let mut h = History::new(64);
         let bytes = fresh_snapshot_bytes(1, 1);
         assert_eq!(bytes, 286);
-        // Two entries fit (572 <= 600), three do not.
+        // Three plain entries need 858 bytes; level-1 compression makes them fit
+        // into 600 bytes, so the oldest entries are compressed, not evicted.
         h.set_memory_limit(600);
         for label in ["A", "B", "C"] {
             h.record_labeled(doc.snapshot(), label);
             solid(&mut doc, Rgba8::BLACK);
         }
-        assert_eq!(h.undo_len(), 2, "oldest entry evicted");
-        assert_eq!(labels(h.undo_labels()), vec!["C", "B"]);
+        assert_eq!(h.undo_len(), 3, "compression keeps all three entries");
+        assert_eq!(labels(h.undo_labels()), vec!["C", "B", "A"]);
+        assert!(h.compressed_count() >= 1, "oldest entries compressed");
         assert!(h.memory_usage() <= 600, "usage {} <= 600", h.memory_usage());
-        assert!(h.can_undo());
-        assert_eq!(h.memory_limit(), 600);
-
-        // The kept entries still undo correctly.
+        assert!(h.memory_limit() == 600);
+        // The kept entries still undo correctly (transparent decompression).
         doc.restore(h.undo(&doc).unwrap());
         assert_eq!(h.undo_label(), Some("B"));
         doc.restore(h.undo(&doc).unwrap());
+        assert_eq!(h.undo_label(), Some("A"));
+        doc.restore(h.undo(&doc).unwrap());
         assert!(!h.can_undo());
-        assert_eq!(h.redo_len(), 2);
+        assert_eq!(h.redo_len(), 3);
+    }
+
+    #[test]
+    fn eviction_happens_only_when_compression_cannot_meet_the_limit() {
+        let doc = Document::new(1, 1);
+        let mut h = History::new(64);
+        // One byte is smaller than the compressed payload of even the newest
+        // snapshot: compress everything, then evict down to the newest entry.
+        h.set_memory_limit(1);
+        for label in ["A", "B", "C"] {
+            h.record_labeled(doc.snapshot(), label);
+        }
+        assert_eq!(h.undo_len(), 1);
+        assert_eq!(labels(h.undo_labels()), vec!["C"]);
+        assert_eq!(h.compressed_count(), 1, "the survivor is compressed");
+        assert!(h.memory_usage() > 1);
     }
 
     #[test]
@@ -615,11 +744,18 @@ mod tests {
         }
         assert_eq!(h.undo_len(), 3);
         h.set_memory_limit(600);
-        assert_eq!(h.undo_len(), 2, "trimmed on set_memory_limit");
-        assert_eq!(labels(h.undo_labels()), vec!["C", "B"]);
-        // Raising the limit does not restore evicted entries.
+        // Compression happens immediately and keeps the entries within budget.
+        assert!(h.undo_len() >= 1);
+        assert!(h.undo_len() <= 3);
+        assert!(h.memory_usage() <= 600);
+        assert!(h.compressed_count() >= 1);
+        let kept = h.undo_len();
         h.set_memory_limit(10_000);
-        assert_eq!(h.undo_len(), 2);
+        assert_eq!(h.undo_len(), kept, "raising the limit restores nothing");
+        assert!(
+            h.compressed_count() >= 1,
+            "compressed entries stay compressed"
+        );
 
         // Count and memory limits both apply; the stricter one wins.
         let mut h = History::new(4);
@@ -661,5 +797,115 @@ mod tests {
         doc.restore(h.redo(&doc).unwrap());
         assert_eq!(h.undo_label(), Some("C"));
         assert_eq!(h.snapshot_bytes(), h.memory_usage());
+    }
+    // -----------------------------------------------------------------------
+    // Compressed history
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn compression_reduces_memory_and_undo_is_transparent() {
+        // A large, highly compressible snapshot (uniform fill).
+        let mut doc = Document::new(32, 32);
+        doc.active_layer_mut()
+            .surface
+            .fill(Rgba8::opaque(200, 100, 50));
+        let snapshot = doc.snapshot();
+        let plain_bytes = snapshot_bytes(&snapshot);
+        let mut h = History::new(8);
+        h.record_labeled(snapshot.clone(), "Füllen");
+        assert_eq!(h.compressed_count(), 0);
+        assert_eq!(h.memory_usage(), plain_bytes);
+        h.set_memory_limit(plain_bytes / 2);
+        assert!(h.compressed_count() >= 1, "entry compressed");
+        assert!(
+            h.memory_usage() < plain_bytes,
+            "compressed {} < plain {}",
+            h.memory_usage(),
+            plain_bytes
+        );
+        assert_eq!(h.memory_usage(), h.snapshot_bytes());
+        // Undo decompresses transparently and returns the identical snapshot.
+        let restored = h.undo(&doc).expect("undo works after compression");
+        assert_eq!(restored, snapshot);
+        doc.restore(restored);
+        assert_eq!(doc.snapshot(), snapshot);
+        // Redo works as well.
+        assert!(h.redo(&doc).is_some());
+    }
+
+    #[test]
+    fn labels_and_counts_survive_compression() {
+        let mut doc = Document::new(12, 12);
+        let mut h = History::new(16);
+        // Use a uniform fill so the snapshots compress well.
+        doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+        h.set_memory_limit(10_000); // large enough to keep everything
+        for label in ["A", "B", "C"] {
+            h.record_labeled(doc.snapshot(), label);
+        }
+        let before_labels: Vec<String> = labels(h.undo_labels())
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        h.set_memory_limit(1000); // force compression but keep all entries
+        assert_eq!(h.undo_len(), 3, "compression keeps the entries");
+        assert!(h.compressed_count() >= 1);
+        let after_labels: Vec<String> = labels(h.undo_labels())
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(after_labels, before_labels, "labels unchanged");
+        assert_eq!(labels(h.undo_labels()), vec!["C", "B", "A"]);
+        // Every kept entry can still be undone.
+        for expected in ["B", "A"] {
+            doc.restore(h.undo(&doc).unwrap());
+            assert_eq!(h.undo_label(), Some(expected));
+        }
+        doc.restore(h.undo(&doc).unwrap());
+        assert!(!h.can_undo());
+        assert_eq!(labels(h.redo_labels()), vec!["A", "B", "C"]);
+    }
+
+    #[test]
+    fn undo_and_redo_are_transparent_after_compression() {
+        let mut doc = Document::new(16, 16);
+        doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+        let first = doc.snapshot();
+        let mut h = History::new(8);
+        h.record_labeled(first.clone(), "Weiß");
+        doc.active_layer_mut().surface.fill(Rgba8::BLACK);
+        let second = doc.snapshot();
+        h.record_labeled(second.clone(), "Schwarz");
+        h.set_memory_limit(1); // compress as much as possible
+        // Eviction may keep only the newest entry; both remaining paths must
+        // still be transparent.
+        assert!(h.compressed_count() >= 1);
+        let restored = h.undo(&doc).expect("undo after compression");
+        doc.restore(restored);
+        // The restored state is one of the recorded snapshots.
+        assert!(doc.snapshot() == first || doc.snapshot() == second);
+        if h.can_redo() {
+            let redone = h.redo(&doc).expect("redo after compression");
+            doc.restore(redone);
+        }
+    }
+
+    #[test]
+    fn compressed_count_and_memory_limit_zero() {
+        let doc = Document::new(8, 8);
+        let mut h = History::new(8);
+        h.record_labeled(doc.snapshot(), "A");
+        h.record_labeled(doc.snapshot(), "B");
+        assert_eq!(h.compressed_count(), 0, "unlimited history stays plain");
+        h.set_memory_limit(0);
+        assert_eq!(h.compressed_count(), 0);
+        // A tiny limit compresses everything and evicts down to one entry.
+        h.set_memory_limit(1);
+        assert_eq!(h.compressed_count(), 1);
+        assert_eq!(h.undo_len(), 1);
+        // Reset to unlimited: existing entries stay compressed (transparent).
+        h.set_memory_limit(0);
+        assert_eq!(h.compressed_count(), 1);
+        assert_eq!(h.memory_usage(), h.snapshot_bytes());
     }
 }

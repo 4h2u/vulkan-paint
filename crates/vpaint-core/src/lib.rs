@@ -33,8 +33,8 @@ pub use clone_stamp::{clone_line, clone_stamp};
 pub use color::Rgba8;
 pub use document::{
     CanvasAnchor, DPI_DEFAULT, DPI_MAX, DPI_MIN, Document, DocumentSnapshot, LAYER_OVERHEAD_BYTES,
-    MAX_IMAGE_DIMENSION, SELECTION_OVERHEAD_BYTES, SNAPSHOT_OVERHEAD_BYTES, rotated_canvas_size,
-    sanitize_dpi, snapshot_bytes,
+    MAX_IMAGE_DIMENSION, SELECTION_OVERHEAD_BYTES, SNAPSHOT_CODEC_VERSION, SNAPSHOT_OVERHEAD_BYTES,
+    decode_snapshot, encode_snapshot, rotated_canvas_size, sanitize_dpi, snapshot_bytes,
 };
 pub use effects::{
     AUTO_LEVEL_MIN_SPAN, BLACK_AND_WHITE_DEFAULT_BLUE, BLACK_AND_WHITE_DEFAULT_GREEN,
@@ -449,7 +449,11 @@ mod api_contract {
         let _: fn(&History) -> u64 = History::memory_usage;
         let _: fn(&History) -> u64 = History::snapshot_bytes;
         let _: fn(&History) -> u64 = History::memory_limit;
+        let _: fn(&History) -> usize = History::compressed_count;
         let _: fn(&DocumentSnapshot) -> u64 = crate::snapshot_bytes;
+        let _: fn(&DocumentSnapshot) -> Vec<u8> = crate::encode_snapshot;
+        let _: fn(&[u8]) -> Option<DocumentSnapshot> = crate::decode_snapshot;
+        assert_eq!(crate::SNAPSHOT_CODEC_VERSION, 1);
         assert_eq!(crate::SNAPSHOT_OVERHEAD_BYTES, 128);
         assert_eq!(crate::LAYER_OVERHEAD_BYTES, 128);
         assert_eq!(crate::SELECTION_OVERHEAD_BYTES, 64);

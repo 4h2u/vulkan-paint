@@ -161,94 +161,139 @@ fn history_memory_usage_sums_snapshots_and_defaults_to_unlimited() {
 }
 
 #[test]
-fn byte_limit_evicts_oldest_undo_entries_and_keeps_the_newest() {
-    let doc = Document::new(1, 1); // every snapshot is 286 bytes
+fn byte_limit_compresses_first_then_evicts_and_keeps_the_newest() {
+    let doc = Document::new(1, 1); // plain estimate 286 B, compressed ~83 B
     let mut history = History::new(10);
-    history.set_memory_limit(600);
-    history.record_labeled(doc.snapshot(), "A");
-    history.record_labeled(doc.snapshot(), "B");
-    history.record_labeled(doc.snapshot(), "C");
-    // 3 x 286 = 858 > 600 -> the two newest remain (572 <= 600).
-    assert_eq!(history.undo_len(), 2);
-    assert_eq!(labels(&history), ["C", "B"]);
+    history.set_memory_limit(200);
+    for label in ["A", "B", "C"] {
+        history.record_labeled(doc.snapshot(), label);
+    }
+    // Compression happens before eviction: the newest entry always survives,
+    // and compression at least reduces the footprint.
+    assert!(history.undo_len() >= 1, "newest entry must survive");
+    assert_eq!(history.undo_label(), Some("C"));
     assert!(
-        history.memory_usage() <= 600,
-        "usage {}",
-        history.memory_usage()
+        history.compressed_count() >= 1,
+        "entries must be compressed"
     );
-    assert_eq!(history.memory_usage(), 572);
-    assert_eq!(history.memory_limit(), 600);
+    assert!(
+        history.memory_usage() <= 200 || history.undo_len() == 1,
+        "usage {} len {} limit 200",
+        history.memory_usage(),
+        history.undo_len()
+    );
+    assert_eq!(history.snapshot_bytes(), history.memory_usage());
 
-    // Undo still works on the retained entries (labels unchanged).
+    // Undo/redo remain transparent over compressed entries.
+    assert_eq!(history.undo_label(), Some("C"));
     history.undo(&doc).expect("undo C");
-    assert_eq!(history.undo_label(), Some("B"));
     assert_eq!(history.redo_label(), Some("C"));
     history.redo(&doc).expect("redo C");
     assert_eq!(history.undo_label(), Some("C"));
 
-    // A limit of 1 byte keeps exactly one entry, even though it exceeds the limit.
+    // A tiny limit keeps exactly the newest entry (over the limit if needed).
     let mut history = History::new(10);
     history.set_memory_limit(1);
     for label in ["A", "B", "C"] {
         history.record_labeled(doc.snapshot(), label);
     }
-    assert_eq!(history.undo_len(), 1, "at least the newest entry survives");
+    assert_eq!(history.undo_len(), 1);
     assert_eq!(labels(&history), ["C"]);
+    assert!(history.compressed_count() >= 1);
     assert!(history.memory_usage() > 1);
-    history.undo(&doc).expect("the newest entry stays undoable");
+    history
+        .undo(&doc)
+        .expect("newest compressed entry stays undoable");
 }
 
 #[test]
-fn set_memory_limit_trims_immediately_and_raising_it_restores_nothing() {
+fn set_memory_limit_compresses_immediately_and_raising_it_restores_nothing() {
     let doc = Document::new(1, 1);
     let mut history = History::new(10);
     for label in ["A", "B", "C"] {
         history.record_labeled(doc.snapshot(), label);
     }
-    assert_eq!(history.undo_len(), 3);
-    history.set_memory_limit(600);
-    assert_eq!(history.undo_len(), 2, "trim happens immediately");
-    assert_eq!(labels(&history), ["C", "B"]);
+    assert_eq!(history.compressed_count(), 0, "no limit -> plain entries");
+    assert_eq!(history.memory_usage(), 3 * 286);
+    history.set_memory_limit(200);
+    let len_after_trim = history.undo_len();
+    assert!((1..=3).contains(&len_after_trim));
+    assert!(history.compressed_count() >= 1);
+    assert!(
+        history.memory_usage() <= 200 || len_after_trim == 1,
+        "usage {} len {len_after_trim}",
+        history.memory_usage()
+    );
+    assert_eq!(history.undo_label(), Some("C"));
 
-    // Raising the limit cannot bring evicted entries back.
+    // Raising the limit cannot bring evicted entries back (and does not
+    // decompress anything).
+    let compressed = history.compressed_count();
     history.set_memory_limit(10_000);
-    assert_eq!(history.undo_len(), 2);
+    assert_eq!(history.undo_len(), len_after_trim);
+    assert_eq!(history.compressed_count(), compressed);
     assert_eq!(history.memory_limit(), 10_000);
-    // 0 means unlimited again; new records are kept up to the count limit.
+    // 0 means unlimited again; existing compressed entries stay compressed,
+    // new records are plain and kept up to the count limit.
     history.set_memory_limit(0);
+    let compressed = history.compressed_count();
     for _ in 0..5 {
         history.record(doc.snapshot());
     }
-    assert_eq!(history.undo_len(), 7);
-    assert_eq!(history.memory_usage(), 7 * 286);
+    assert_eq!(history.undo_len(), len_after_trim + 5);
+    assert_eq!(history.compressed_count(), compressed);
+    assert_eq!(history.memory_usage(), history.snapshot_bytes());
+    // A fresh unlimited history never compresses.
+    let mut fresh = History::new(10);
+    for _ in 0..3 {
+        fresh.record(doc.snapshot());
+    }
+    assert_eq!(fresh.compressed_count(), 0);
+    assert_eq!(fresh.memory_usage(), 3 * 286);
 }
 
 #[test]
 fn count_and_byte_limits_are_independent_and_combined() {
     let doc = Document::new(1, 1);
-    // Count limit alone (no byte limit).
+    // Count limit alone (no byte limit): plain entries, exact estimates.
     let mut history = History::new(2);
     for label in ["A", "B", "C"] {
         history.record_labeled(doc.snapshot(), label);
     }
     assert_eq!(history.undo_len(), 2);
     assert_eq!(labels(&history), ["C", "B"]);
-    // Byte limit alone, generous count limit.
+    assert_eq!(history.compressed_count(), 0);
+    assert_eq!(history.memory_usage(), 2 * 286);
+    // Byte limit alone, generous count limit: compression kicks in first.
     let mut history = History::new(10);
-    history.set_memory_limit(572);
+    history.set_memory_limit(200);
     for label in ["A", "B", "C"] {
         history.record_labeled(doc.snapshot(), label);
     }
-    assert_eq!(history.undo_len(), 2);
-    // Both limits: the stricter one wins.
+    assert!(history.compressed_count() >= 1);
+    assert!(
+        history.memory_usage() <= 200 || history.undo_len() == 1,
+        "usage {}",
+        history.memory_usage()
+    );
+    assert_eq!(history.undo_label(), Some("C"));
+    // Both limits: count trims to 3 first, then compression/eviction preserve
+    // the newest labels and the byte bound.
     let mut history = History::new(3);
-    history.set_memory_limit(286 * 2);
+    history.set_memory_limit(572);
     for label in ["A", "B", "C", "D"] {
         history.record_labeled(doc.snapshot(), label);
     }
-    assert_eq!(history.undo_len(), 2);
-    assert_eq!(labels(&history), ["D", "C"]);
-    // set_limit also trims immediately and never allows zero entries.
+    assert!(history.undo_len() >= 1 && history.undo_len() <= 3);
+    assert_eq!(history.undo_label(), Some("D"));
+    assert!(history.compressed_count() >= 1);
+    assert!(
+        history.memory_usage() <= 572 || history.undo_len() == 1,
+        "usage {} len {}",
+        history.memory_usage(),
+        history.undo_len()
+    );
+    // set_limit trims immediately and never allows zero entries.
     history.set_limit(1);
     assert_eq!(history.undo_len(), 1);
     assert_eq!(labels(&history), ["D"]);
@@ -260,28 +305,31 @@ fn count_and_byte_limits_are_independent_and_combined() {
 fn redo_entries_count_towards_usage_but_are_only_dropped_by_new_records() {
     let doc = Document::new(1, 1);
     let mut history = History::new(10);
-    history.set_memory_limit(600);
-    for label in ["A", "B", "C"] {
+    for label in ["A", "B"] {
         history.record_labeled(doc.snapshot(), label);
     }
-    assert_eq!(history.undo_len(), 2); // A was evicted by the byte limit
-    history.undo(&doc).expect("undo C");
     history.undo(&doc).expect("undo B");
-    assert_eq!(history.redo_len(), 2);
-    // Redo entries are part of memory_usage.
-    assert_eq!(history.memory_usage(), 2 * 286);
-    // Trimming must not delete redo entries; there is no undo entry to evict.
-    history.set_memory_limit(286);
+    history.undo(&doc).expect("undo A");
     assert_eq!(history.undo_len(), 0);
     assert_eq!(history.redo_len(), 2);
     assert_eq!(history.memory_usage(), 2 * 286);
-    // Redo stack iteration is newest-first: C was undone first, B last.
-    assert_eq!(redo_labels(&history), ["B", "C"]);
-    // A new record clears redo (standard semantics) and then trims.
+    // A tight limit compresses the redo entries (there is no undo entry to
+    // evict) and keeps them usable.
+    history.set_memory_limit(10);
+    assert_eq!(history.undo_len(), 0);
+    assert_eq!(history.redo_len(), 2);
+    assert_eq!(history.compressed_count(), 2);
+    assert_eq!(redo_labels(&history), ["A", "B"]);
+    assert_eq!(history.memory_usage(), history.snapshot_bytes());
+    assert_eq!(history.redo_label(), Some("A"));
+    history.redo(&doc).expect("redo A over compressed entry");
+    // A new record clears redo (standard semantics) and is compressed itself.
     history.record_labeled(doc.snapshot(), "D");
     assert_eq!(history.redo_len(), 0);
+    // The tight byte limit compresses/evicts down to the newest entry again.
     assert_eq!(history.undo_len(), 1);
     assert_eq!(labels(&history), ["D"]);
+    assert_eq!(history.compressed_count(), 1);
 }
 
 #[test]
