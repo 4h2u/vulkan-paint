@@ -621,3 +621,17 @@ Vier neue pointwise Effekte (Mode-IDs 19–22, `COUNT = 23`):
 - `layers == 0`/inkonsistente Länge → Fehler; Cap 64 Layer; Datei-/Pixel-Limits
   bleiben.
 - Ein-Ebenen-Verhalten unverändert; Export weiterhin nein.
+
+## Auto-Level (v1.30)
+
+`EffectSpec::AutoLevel` (mode 23, `COUNT = 24`):
+
+- CPU: pro RGB-Kanal min/max über alle Pixel (Alpha ignoriert, Alpha bleibt
+  byte-identisch); `c' = clamp((c−min)/(max−min))`; Kanal mit `max−min < 1/255`
+  bleibt unverändert.
+- GPU: CPU berechnet die sechs min/max-Werte und lädt sie als Uniform; Shader
+  wendet dieselbe Streckung an (≤2 LSB).
+- UI: **Effekte → Automatischer Kontrast** als Direkt-Effekt mit EffectPreview;
+  Ergebnis kann identisch sein (dann kein History-Schritt über den bestehenden
+  No-Op-Check? App darf einen Schritt erzeugen, wenn Pixel gleich sind? Besser:
+  vergleicht Vor/Nach und recordet nur bei Änderung).

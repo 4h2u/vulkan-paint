@@ -2345,4 +2345,59 @@ mod tests {
         assert_eq!(app.history.undo_len(), 0);
         assert!(app.layer_properties.path.is_empty());
     }
+    #[test]
+    fn auto_level_without_change_skips_history() {
+        // Ebene enthält pro Kanal bereits 0 und 255 -> Auto-Level ändert nichts.
+        let mut doc = Document::new(2, 1);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(0, 0), Rgba8::BLACK);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 0), Rgba8::WHITE);
+        let before = doc.active_layer().surface.clone();
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.apply_effect_to_active_layer(vpaint_core::EffectSpec::AutoLevel);
+        assert_eq!(app.history.undo_len(), 0, "kein leerer History-Schritt");
+        assert_eq!(
+            app.doc.active_layer().surface,
+            before,
+            "Fläche bleibt unverändert"
+        );
+        assert!(
+            app.status.contains("keine Änderung"),
+            "Status: {}",
+            app.status
+        );
+    }
+
+    #[test]
+    fn auto_level_change_is_one_history_step_and_undoable() {
+        let mut doc = Document::new(2, 1);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(0, 0), Rgba8::opaque(50, 50, 50));
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 0), Rgba8::opaque(150, 150, 150));
+        let mut app = crate::app::EditorApp::test_new(doc);
+        let before = app.doc.active_layer().surface.clone();
+        app.apply_effect_to_active_layer(vpaint_core::EffectSpec::AutoLevel);
+        assert_eq!(app.history.undo_len(), 1);
+        assert_ne!(app.doc.active_layer().surface, before);
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(Rgba8::BLACK)
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(1, 0)),
+            Some(Rgba8::WHITE)
+        );
+        app.undo();
+        assert_eq!(
+            app.doc.active_layer().surface,
+            before,
+            "Undo stellt das Original wieder her"
+        );
+    }
 }

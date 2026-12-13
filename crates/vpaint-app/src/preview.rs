@@ -499,4 +499,18 @@ mod tests {
             assert_eq!(after.a, 255 - before.a);
         }
     }
+    #[test]
+    fn auto_level_preview_matches_cpu_reference() {
+        let base = gradient_surface(300, 120);
+        let spec = EffectSpec::AutoLevel;
+        let preview = build_preview(&base, None, &spec).expect("preview");
+        let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
+        assert_eq!(preview, apply_effect(&small, &spec));
+
+        // Bereits voll gestreckte Fläche (0/255 vorhanden) -> unverändert.
+        let mut flat = Surface::new(2, 1, Rgba8::BLACK);
+        flat.set(Point::new(1, 0), Rgba8::WHITE);
+        let preview = build_preview(&flat, None, &spec).expect("preview");
+        assert_eq!(preview, flat);
+    }
 }

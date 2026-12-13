@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 23);
+    assert_eq!(EffectSpec::COUNT, 24);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -67,7 +67,8 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Exposure",
             "Temperature/Tint",
             "Desaturate",
-            "Invert Alpha"
+            "Invert Alpha",
+            "Auto Level"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -149,6 +150,7 @@ fn effect_spec_identity_and_metadata_are_stable() {
         ),
         (EffectSpec::Desaturate { amount: 0.75 }, 21),
         (EffectSpec::InvertAlpha, 22),
+        (EffectSpec::AutoLevel, 23),
     ] {
         assert_eq!(spec.mode_id(), expected_id, "parameterized {spec:?}");
     }
@@ -391,6 +393,9 @@ fn effect_spec_identity_and_metadata_are_stable() {
     assert!(EffectSpec::Desaturate { amount: f32::NAN }.is_identity());
     assert!(!EffectSpec::Desaturate { amount: 0.01 }.is_identity());
     assert!(!EffectSpec::InvertAlpha.is_identity());
+    // Auto Level is data-dependent (flat images are a no-op) and has no
+    // parameters, so it is never a parameter-level identity.
+    assert!(!EffectSpec::AutoLevel.is_identity());
 }
 
 #[test]
@@ -501,6 +506,7 @@ fn effect_spec_serialisation_schema_is_stable() {
             "{\"desaturate\":{\"amount\":0.75}}",
         ),
         (EffectSpec::InvertAlpha, "\"invert_alpha\""),
+        (EffectSpec::AutoLevel, "\"auto_level\""),
     ];
     for (spec, expected) in cases {
         assert_eq!(serde_json::to_string(&spec).unwrap(), expected);

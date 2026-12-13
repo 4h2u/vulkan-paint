@@ -531,6 +531,13 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .add_enabled(has_active, egui::Button::new("Automatischer Kontrast"))
+                        .clicked()
+                    {
+                        self.request_direct_effect(EffectSpec::AutoLevel);
+                        ui.close_menu();
+                    }
+                    if ui
                         .add_enabled(has_active, egui::Button::new("Pixelieren…"))
                         .clicked()
                     {

@@ -13,8 +13,8 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 
 use vpaint_core::{
-    Document, EffectSpec, Layer, LayerId, MAX_GAUSSIAN_RADIUS, Rect, Rgba8, Surface, curves_lut,
-    gaussian_kernel, levels_lut, posterize_lut,
+    Document, EffectSpec, Layer, LayerId, MAX_GAUSSIAN_RADIUS, Rect, Rgba8, Surface,
+    auto_level_channel_stats, curves_lut, gaussian_kernel, levels_lut, posterize_lut,
 };
 
 use crate::error::GpuError;
@@ -92,8 +92,11 @@ struct EffectParams {
     p1: f32,
     p2: f32,
     p3: f32,
+    // AutoLevel: per-channel (min, span) for B in m0/m1 (R/G use p0..p3).
+    m0: f32,
+    m1: f32,
     // WGSL rounds the struct up to 32 bytes (uniform struct alignment 16).
-    _padding: [u32; 3],
+    _padding: [u32; 1],
 }
 
 impl EffectParams {
@@ -111,7 +114,9 @@ impl EffectParams {
             p1: 0.0,
             p2: 0.0,
             p3: 0.0,
-            _padding: [0; 3],
+            m0: 0.0,
+            m1: 0.0,
+            _padding: [0; 1],
         };
         match sanitized {
             EffectSpec::BrightnessContrast {
@@ -1167,7 +1172,31 @@ impl GpuEngine {
                 .write_buffer(&self.effect_lut_buffer, 0, bytemuck::bytes_of(&lut_words));
         }
 
-        let params = EffectParams::from_spec(&sanitized);
+        let mut params = EffectParams::from_spec(&sanitized);
+        if matches!(sanitized, EffectSpec::AutoLevel) {
+            // AutoLevel is not parameterized by the spec: the CPU computes the
+            // per-channel (min, span) statistics of this input surface and the
+            // shader applies the same stretch. The span decision mirrors the
+            // CPU exactly, i.e. in 8-bit steps: a one-step channel (100/101) is
+            // stretched, only a zero-step channel is passed as span 0 and kept.
+            let stats = auto_level_channel_stats(input);
+            let mut channels = [(0.0f32, 0.0f32); 3];
+            for (channel, (min, max)) in stats.iter().enumerate() {
+                let span_steps = (max * 255.0).round() - (min * 255.0).round();
+                let span = if span_steps < 1.0 {
+                    0.0
+                } else {
+                    span_steps / 255.0
+                };
+                channels[channel] = (*min, span);
+            }
+            params.p0 = channels[0].0;
+            params.p1 = channels[0].1;
+            params.p2 = channels[1].0;
+            params.p3 = channels[1].1;
+            params.m0 = channels[2].0;
+            params.m1 = channels[2].1;
+        }
         self.queue
             .write_buffer(&self.effect_uniform_buffer, 0, bytemuck::bytes_of(&params));
 

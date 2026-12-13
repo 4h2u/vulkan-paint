@@ -138,6 +138,10 @@
 //! * `Desaturate { amount }`: `c' = lerp(c, Rec.601-luma, amount)`, amount in
 //!   `[0, 1]` (NaN -> 0); alpha preserved; `amount == 0` is the identity.
 //! * `InvertAlpha`: `alpha' = 255 - alpha`, RGB untouched; never an identity.
+//! * `AutoLevel`: per RGB channel stretch to the full range using the channel
+//!   min/max over all pixels: `c' = clamp((c - min) / (max - min))`; a channel
+//!   with `max - min < 1/255` is left unchanged. Alpha is byte-identical.
+//!   Never a parameter-level identity (but flat images stay unchanged).
 
 use serde::{Deserialize, Serialize};
 
@@ -218,6 +222,10 @@ pub const HUE_SATURATION_HUE_LIMIT: f32 = 180.0;
 pub const EXPOSURE_AMOUNT_MAX: f32 = 5.0;
 /// Largest accepted absolute [`EffectSpec::TemperatureTint`] value.
 pub const TEMPERATURE_TINT_MAX: f32 = 1.0;
+
+/// Minimum channel span for [`EffectSpec::AutoLevel`] to stretch a channel
+/// (`1/255`): a channel with a smaller range is copied unchanged.
+pub const AUTO_LEVEL_MIN_SPAN: f32 = 1.0 / 255.0;
 
 /// Largest accepted [`EffectSpec::PencilSketch`] strength.
 pub const PENCIL_SKETCH_STRENGTH_MAX: f32 = 4.0;
@@ -595,6 +603,69 @@ pub fn hue_saturation(input: &Surface, hue: f32, saturation: f32, lightness: f32
         let [r, g, b] = hsl_to_rgb(shifted_hue, shifted_saturation, shifted_lightness);
         out.pixels_mut()[index] =
             Rgba8::from_f32([r, g, b, f32::from(pixel.a) / 255.0]).with_alpha(pixel.a);
+    }
+    out
+}
+
+/// Per-RGB-channel minimum/maximum over all pixels, normalized to `0..=1` and
+/// in `(min, max)` order for R, G and B (alpha is ignored).
+///
+/// An empty surface has no pixel range; it reports the neutral full range
+/// `[(0, 1); 3]` so that [`auto_level`] leaves nothing to stretch.
+pub fn auto_level_channel_stats(input: &Surface) -> [(f32, f32); 3] {
+    if input.is_empty() {
+        return [(0.0, 1.0); 3];
+    }
+    let mut minima = [255u8; 3];
+    let mut maxima = [0u8; 3];
+    for pixel in input.pixels() {
+        for (channel, value) in [pixel.r, pixel.g, pixel.b].into_iter().enumerate() {
+            minima[channel] = minima[channel].min(value);
+            maxima[channel] = maxima[channel].max(value);
+        }
+    }
+    [
+        (f32::from(minima[0]) / 255.0, f32::from(maxima[0]) / 255.0),
+        (f32::from(minima[1]) / 255.0, f32::from(maxima[1]) / 255.0),
+        (f32::from(minima[2]) / 255.0, f32::from(maxima[2]) / 255.0),
+    ]
+}
+
+/// Stretch every RGB channel to the full `0..=1` range; alpha is copied
+/// byte-identically.
+///
+/// Uses [`auto_level_channel_stats`]; a channel whose 8-bit `max - min` span is
+/// below [`AUTO_LEVEL_MIN_SPAN`] (`1/255`, i.e. zero steps) is copied unchanged,
+/// otherwise `c' = clamp((c - min) / (max - min))`. The comparison happens in
+/// 8-bit units so a one-step span (e.g. 100 and 101) is stretched, not skipped.
+pub fn auto_level(input: &Surface) -> Surface {
+    let mut out = input.clone();
+    if input.is_empty() {
+        return out;
+    }
+    let stats = auto_level_channel_stats(input);
+    // Compare the span in 8-bit units: the normalized f32 difference of two
+    // u8/255 values can be one ULP below 1/255, which must still count as a
+    // one-step span (`max - min < 1/255` is only true for an empty range).
+    let spans = [
+        (stats[0].1 * 255.0).round() - (stats[0].0 * 255.0).round(),
+        (stats[1].1 * 255.0).round() - (stats[1].0 * 255.0).round(),
+        (stats[2].1 * 255.0).round() - (stats[2].0 * 255.0).round(),
+    ];
+    for (index, pixel) in input.pixels().iter().enumerate() {
+        let channels = [pixel.r, pixel.g, pixel.b];
+        let mut stretched = [0u8; 3];
+        for channel in 0..3 {
+            stretched[channel] = if spans[channel] < 1.0 {
+                channels[channel]
+            } else {
+                let span = spans[channel] / 255.0;
+                let value = (f32::from(channels[channel]) / 255.0 - stats[channel].0) / span;
+                let stretched_channel = color_channel(value);
+                (stretched_channel * 255.0).round() as u8
+            };
+        }
+        out.pixels_mut()[index] = Rgba8::new(stretched[0], stretched[1], stretched[2], pixel.a);
     }
     out
 }
@@ -1205,6 +1276,8 @@ pub enum EffectSpec {
     },
     /// Invert the alpha channel only (`alpha' = 255 - alpha`), keeping RGB.
     InvertAlpha,
+    /// Per-RGB-channel auto-level stretch to the full range.
+    AutoLevel,
 }
 
 impl Default for EffectSpec {
@@ -1221,7 +1294,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -1286,6 +1359,7 @@ impl EffectSpec {
         },
         Self::Desaturate { amount: 0.0 },
         Self::InvertAlpha,
+        Self::AutoLevel,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -1295,7 +1369,7 @@ impl EffectSpec {
     /// 5 Levels, 6 Posterize, 7 Pixelate, 8 EdgeDetect, 9 Threshold,
     /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow, 15 OilPaint,
     /// 16 MotionBlur, 17 PencilSketch, 18 HueSaturation, 19 Exposure,
-    /// 20 TemperatureTint, 21 Desaturate, 22 InvertAlpha.
+    /// 20 TemperatureTint, 21 Desaturate, 22 InvertAlpha, 23 AutoLevel.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -1321,6 +1395,7 @@ impl EffectSpec {
             Self::TemperatureTint { .. } => 20,
             Self::Desaturate { .. } => 21,
             Self::InvertAlpha => 22,
+            Self::AutoLevel => 23,
         }
     }
 
@@ -1391,6 +1466,7 @@ impl EffectSpec {
             }),
             21 => Some(Self::Desaturate { amount: 0.0 }),
             22 => Some(Self::InvertAlpha),
+            23 => Some(Self::AutoLevel),
             _ => None,
         }
     }
@@ -1420,6 +1496,7 @@ impl EffectSpec {
             Self::TemperatureTint { .. } => "Temperature/Tint",
             Self::Desaturate { .. } => "Desaturate",
             Self::InvertAlpha => "Invert Alpha",
+            Self::AutoLevel => "Auto Level",
         }
     }
 
@@ -1471,6 +1548,7 @@ impl EffectSpec {
                 amount: sanitize_desaturate_amount(amount),
             },
             Self::InvertAlpha => Self::InvertAlpha,
+            Self::AutoLevel => Self::AutoLevel,
             Self::Levels {
                 black,
                 white,
@@ -1557,6 +1635,9 @@ impl EffectSpec {
             Self::Desaturate { amount } => amount == 0.0,
             // Inverting alpha always changes opaque/transparent pixels.
             Self::InvertAlpha => false,
+            // Auto-level is data-dependent (flat images stay unchanged), but it
+            // has no parameters, so it is never a parameter-level identity.
+            Self::AutoLevel => false,
             _ => false,
         }
     }
@@ -1775,6 +1856,8 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
             )
         }
         EffectSpec::InvertAlpha => (r, g, b),
+        // Auto-level needs the global channel range: not pointwise.
+        EffectSpec::AutoLevel => (r, g, b),
         EffectSpec::HueSaturation {
             hue,
             saturation,
@@ -1840,6 +1923,7 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         }
         EffectSpec::Desaturate { amount } => return desaturate(input, amount),
         EffectSpec::InvertAlpha => return invert_alpha(input),
+        EffectSpec::AutoLevel => return auto_level(input),
         _ => {}
     }
     let mut out = input.clone();
@@ -1971,7 +2055,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(23), None);
+        assert_eq!(EffectSpec::from_mode_id(24), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -2129,6 +2213,7 @@ mod tests {
             },
             EffectSpec::Desaturate { amount: 0.75 },
             EffectSpec::InvertAlpha,
+            EffectSpec::AutoLevel,
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -2456,6 +2541,7 @@ mod tests {
                 tint: 0.6,
             },
             EffectSpec::Desaturate { amount: 0.4 },
+            EffectSpec::AutoLevel,
         ] {
             let out = apply_effect(&input, &spec);
             assert_eq!(out.size(), input.size());
@@ -3578,6 +3664,7 @@ mod tests {
                 tint: 0.6,
             },
             EffectSpec::Desaturate { amount: 0.4 },
+            EffectSpec::AutoLevel,
         ] {
             let json = serde_json::to_string(&spec).unwrap();
             assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
@@ -3916,12 +4003,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 23);
+        assert_eq!(EffectSpec::COUNT, 24);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(23), None);
+        assert_eq!(EffectSpec::from_mode_id(24), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -4088,7 +4175,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 23);
+        assert_eq!(EffectSpec::COUNT, 24);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -4112,7 +4199,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(23), None);
+        assert_eq!(EffectSpec::from_mode_id(24), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -4506,13 +4593,14 @@ mod tests {
         );
         assert_eq!(EffectSpec::Desaturate { amount: 0.5 }.label(), "Desaturate");
         assert_eq!(EffectSpec::InvertAlpha.label(), "Invert Alpha");
+        assert_eq!(EffectSpec::AutoLevel.label(), "Auto Level");
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 23);
+        assert_eq!(EffectSpec::COUNT, 24);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(23), None);
+        assert_eq!(EffectSpec::from_mode_id(24), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -4701,8 +4789,9 @@ mod tests {
         );
         assert_eq!(EffectSpec::Desaturate { amount: 0.5 }.label(), "Desaturate");
         assert_eq!(EffectSpec::InvertAlpha.label(), "Invert Alpha");
+        assert_eq!(EffectSpec::AutoLevel.label(), "Auto Level");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 23);
+        assert_eq!(EffectSpec::COUNT, 24);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -4716,7 +4805,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(23), None);
+        assert_eq!(EffectSpec::from_mode_id(24), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -4955,6 +5044,7 @@ mod tests {
         );
         assert_eq!(EffectSpec::Desaturate { amount: 0.5 }.label(), "Desaturate");
         assert_eq!(EffectSpec::InvertAlpha.label(), "Invert Alpha");
+        assert_eq!(EffectSpec::AutoLevel.label(), "Auto Level");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
         assert!(!EffectSpec::PencilSketch { strength: 0.0 }.is_identity());
         assert!(!EffectSpec::PencilSketch { strength: 4.0 }.is_identity());
@@ -5062,12 +5152,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 23);
+        assert_eq!(EffectSpec::COUNT, 24);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(23), None);
+        assert_eq!(EffectSpec::from_mode_id(24), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -5320,7 +5410,8 @@ mod tests {
         );
         assert_eq!(EffectSpec::Desaturate { amount: 0.5 }.label(), "Desaturate");
         assert_eq!(EffectSpec::InvertAlpha.label(), "Invert Alpha");
-        assert_eq!(EffectSpec::COUNT, 23);
+        assert_eq!(EffectSpec::AutoLevel.label(), "Auto Level");
+        assert_eq!(EffectSpec::COUNT, 24);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -5339,7 +5430,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(23), None);
+        assert_eq!(EffectSpec::from_mode_id(24), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -5669,5 +5760,181 @@ mod tests {
         assert_eq!(desaturate(&single, 0.0), single);
         assert_eq!(invert_alpha(&single).get(Point::new(0, 0)).unwrap().a, 178);
         assert_eq!(color_spec_alpha_at(&single, 0, 0), 77);
+    }
+    // -----------------------------------------------------------------------
+    // Auto Level
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn auto_level_metadata_mode_and_serde() {
+        assert_eq!(EffectSpec::AutoLevel.label(), "Auto Level");
+        assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
+        assert_eq!(EffectSpec::COUNT, 24);
+        assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
+        assert_eq!(EffectSpec::from_mode_id(24), None);
+        assert!(!EffectSpec::AutoLevel.is_identity());
+        assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
+        assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
+        assert_eq!(
+            serde_json::to_string(&EffectSpec::AutoLevel).unwrap(),
+            "\"auto_level\""
+        );
+        // Not pointwise: the single-pixel helper is the identity.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &EffectSpec::AutoLevel),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn auto_level_channel_stats_report_normalized_min_max() {
+        let surface = Surface::from_pixels(
+            3,
+            1,
+            vec![
+                Rgba8::new(10, 0, 50, 0),
+                Rgba8::new(100, 128, 50, 128),
+                Rgba8::new(200, 255, 50, 255),
+            ],
+        )
+        .unwrap();
+        let stats = auto_level_channel_stats(&surface);
+        assert_eq!(
+            stats,
+            [
+                (10.0 / 255.0, 200.0 / 255.0),
+                (0.0, 1.0),
+                (50.0 / 255.0, 50.0 / 255.0)
+            ]
+        );
+        // Empty surfaces report the neutral full range.
+        assert_eq!(
+            auto_level_channel_stats(&Surface::transparent(0, 0)),
+            [(0.0, 1.0); 3]
+        );
+        // Single pixel: min == max for every channel.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(7, 9, 11, 200)]).unwrap();
+        assert_eq!(
+            auto_level_channel_stats(&single),
+            [
+                (7.0 / 255.0, 7.0 / 255.0),
+                (9.0 / 255.0, 9.0 / 255.0),
+                (11.0 / 255.0, 11.0 / 255.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn auto_level_stretches_each_channel_to_the_full_range() {
+        let surface = Surface::from_pixels(
+            3,
+            1,
+            vec![
+                Rgba8::new(10, 0, 50, 10),
+                Rgba8::new(100, 128, 50, 128),
+                Rgba8::new(200, 255, 50, 255),
+            ],
+        )
+        .unwrap();
+        let out = apply_effect(&surface, &EffectSpec::AutoLevel);
+        assert_eq!(out, auto_level(&surface));
+        assert_eq!(out.get(Point::new(0, 0)).unwrap(), Rgba8::new(0, 0, 50, 10));
+        // R: (100 - 10) / (200 - 10) = 90/190 -> 121; G unchanged (full range).
+        let middle = out.get(Point::new(1, 0)).unwrap();
+        assert_eq!((middle.r, middle.g, middle.b), (121, 128, 50));
+        assert_eq!(
+            out.get(Point::new(2, 0)).unwrap(),
+            Rgba8::new(255, 255, 50, 255)
+        );
+        // Alpha stays byte-identical.
+        for (src, dst) in surface.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+        }
+    }
+
+    #[test]
+    fn auto_level_leaves_flat_and_single_span_channels_unchanged() {
+        // Completely flat image: every channel has max-min == 0.
+        for color in [
+            Rgba8::new(0, 0, 0, 0),
+            Rgba8::opaque(128, 128, 128),
+            Rgba8::new(10, 200, 50, 77),
+        ] {
+            let flat = Surface::new(6, 4, color);
+            assert_eq!(auto_level(&flat), flat, "flat {color:?}");
+            assert_eq!(apply_effect(&flat, &EffectSpec::AutoLevel), flat);
+        }
+
+        // A span of exactly 1/255 is still stretched (threshold is strict `<`).
+        let span = Surface::from_pixels(
+            2,
+            1,
+            vec![Rgba8::opaque(100, 100, 100), Rgba8::opaque(101, 101, 101)],
+        )
+        .unwrap();
+        let out = auto_level(&span);
+        assert_eq!(
+            out.get(Point::new(0, 0)).unwrap(),
+            Rgba8::opaque(0, 0, 0),
+            "minimum maps to black"
+        );
+        assert_eq!(
+            out.get(Point::new(1, 0)).unwrap(),
+            Rgba8::opaque(255, 255, 255),
+            "maximum maps to white"
+        );
+        // One channel flat, another with a span: only the span channel changes.
+        let mixed = Surface::from_pixels(
+            2,
+            1,
+            vec![Rgba8::opaque(100, 50, 7), Rgba8::opaque(200, 50, 9)],
+        )
+        .unwrap();
+        let out = apply_effect(&mixed, &EffectSpec::AutoLevel);
+        for (index, (src, dst)) in mixed.pixels().iter().zip(out.pixels()).enumerate() {
+            assert_eq!(dst.g, 50, "flat green channel untouched");
+            assert_eq!(dst.a, src.a);
+            assert!(matches!(index, 0 | 1));
+        }
+        // R spans 100..200, B spans 7..9.
+        assert_eq!(out.get(Point::new(0, 0)).unwrap(), Rgba8::opaque(0, 50, 0));
+        assert_eq!(
+            out.get(Point::new(1, 0)).unwrap(),
+            Rgba8::opaque(255, 50, 255)
+        );
+    }
+
+    #[test]
+    fn auto_level_greyscale_and_empty_surfaces() {
+        // Greyscale gradient: all three channels share min/max and stay grey.
+        let gradient = Surface::from_pixels(
+            3,
+            1,
+            vec![
+                Rgba8::opaque(100, 100, 100),
+                Rgba8::opaque(150, 150, 150),
+                Rgba8::opaque(200, 200, 200),
+            ],
+        )
+        .unwrap();
+        let out = auto_level(&gradient);
+        for (index, dst) in out.pixels().iter().enumerate() {
+            assert_eq!((dst.r, dst.g, dst.b).0, (dst.r, dst.g, dst.b).1);
+            assert_eq!(dst.g, dst.b);
+            let expected = match index {
+                0 => 0,
+                1 => 128, // 0.5 * 255 = 127.5 rounds half away to 128
+                _ => 255,
+            };
+            assert_eq!(dst.r, expected, "grey pixel {index}");
+        }
+        for (w, h) in [(0, 0), (0, 4), (4, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = auto_level(&empty);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+            let out = apply_effect(&empty, &EffectSpec::AutoLevel);
+            assert_eq!(out.size(), empty.size());
+        }
     }
 }

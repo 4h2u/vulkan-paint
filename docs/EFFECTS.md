@@ -179,3 +179,15 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - Alpha byte-identisch außer InvertAlpha (absichtlich Alpha-invertierend)
 - UI: Belichtung…, Temperatur/Farbton…, Entsättigen…, Alpha invertieren
   (Direkt/Preview-Bestätigung), jeweils EffectPreview
+
+## Auto Level (v1.30)
+
+- `EffectSpec::AutoLevel`, mode 23, `COUNT = 24`
+- CPU: pro RGB-Kanal min/max über alle Pixel (Alpha ignoriert);
+  `span_steps = round(max·255) − round(min·255)`;
+  `span_steps < 1` → Kanal unverändert, sonst `c' = clamp((c/255 − min)/span)`
+- Alpha byte-identisch; Flatbilder bleiben unverändert
+- GPU: CPU berechnet `(min, span)` pro Kanal, Shader streckt identisch
+  → ≤1 LSB
+- UI: **Effekte → Automatischer Kontrast** (Direkt-Effekt, EffectPreview);
+  pixelgleiches Ergebnis → kein Undo-Schritt

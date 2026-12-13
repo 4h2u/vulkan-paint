@@ -1071,6 +1071,152 @@ fn gpu_color_tone_effects_match_cpu_on_padding_sizes() {
 }
 
 #[test]
+fn gpu_auto_level_matches_cpu_on_padding_sizes() {
+    let Some(mut engine) = headless_engine("auto-level") else {
+        return;
+    };
+    let spec = EffectSpec::AutoLevel;
+    // Padding sizes and analytic surfaces (gradient) with per-channel ranges.
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        let gpu = engine
+            .apply_effect(&surface, &spec)
+            .expect("gpu auto level");
+        let cpu = apply_effect(&surface, &spec);
+        // CPU-prepared (min, span) uniforms, GPU division: measured max 1 LSB.
+        assert_effect_parity(&gpu, &cpu, 1, &format!("{width}x{height} auto level"));
+        for (index, (source, result)) in surface.pixels().iter().zip(gpu.pixels()).enumerate() {
+            assert_eq!(
+                source.a, result.a,
+                "alpha at pixel {index} must be identical"
+            );
+        }
+    }
+
+    // Flat image: no channel has a range -> byte-exact no-op (GPU and CPU).
+    let flat = Surface::new(9, 4, Rgba8::new(40, 80, 120, 200));
+    let gpu_flat = engine.apply_effect(&flat, &spec).expect("gpu flat");
+    assert_eq!(gpu_flat, flat, "flat image must stay byte-exact");
+    assert_eq!(apply_effect(&flat, &spec), flat);
+
+    // 1x1 image is flat by definition.
+    let single = Surface::new(1, 1, Rgba8::new(17, 34, 51, 128));
+    assert_eq!(
+        engine.apply_effect(&single, &spec).expect("gpu 1x1"),
+        single
+    );
+
+    // Grayscale wedge 100/150/200 -> 0/128/255 (tolerance 1).
+    let mut wedge = Surface::transparent(3, 1);
+    for (x, level) in [100u8, 150, 200].into_iter().enumerate() {
+        wedge.set(
+            vpaint_core::Point::new(x as i32, 0),
+            Rgba8::new(level, level, level, 255),
+        );
+    }
+    let gpu = engine.apply_effect(&wedge, &spec).expect("gpu wedge");
+    let pixel = |x: i32| gpu.get(vpaint_core::Point::new(x, 0)).unwrap();
+    for (actual, expected) in [(pixel(0).r, 0u8), (pixel(1).r, 128), (pixel(2).r, 255)] {
+        assert!(
+            actual.abs_diff(expected) <= 1,
+            "wedge {actual} vs {expected}"
+        );
+    }
+    assert_eq!(pixel(0).a, 255);
+    assert_eq!(pixel(1).a, 255);
+    assert_eq!(pixel(2).a, 255);
+
+    // Documented 3x1 reference -> (0,0,50), (121,128,50), (255,255,50) (+/-1).
+    let mut reference = Surface::transparent(3, 1);
+    for (x, color) in [(100, 0, 50), (100, 128, 50), (200, 255, 50)]
+        .into_iter()
+        .enumerate()
+    {
+        reference.set(
+            vpaint_core::Point::new(x as i32, 0),
+            Rgba8::opaque(color.0, color.1, color.2),
+        );
+    }
+    // The first pixel must be 10 to make R span 10..200.
+    reference.set(vpaint_core::Point::new(0, 0), Rgba8::opaque(10, 0, 50));
+    let gpu = engine
+        .apply_effect(&reference, &spec)
+        .expect("gpu reference");
+    let expected = [
+        Rgba8::opaque(0, 0, 50),
+        Rgba8::opaque(121, 128, 50),
+        Rgba8::opaque(255, 255, 50),
+    ];
+    for x in 0..3 {
+        let actual = gpu.get(vpaint_core::Point::new(x, 0)).unwrap();
+        let wanted = expected[x as usize];
+        for channel in 0..3 {
+            assert!(
+                actual.to_array()[channel].abs_diff(wanted.to_array()[channel]) <= 1,
+                "reference pixel {x}: {actual:?} vs {wanted:?}"
+            );
+        }
+        assert_eq!(actual.a, 255);
+    }
+
+    // Full 0..255 ramp is byte-exact (already spans the full range).
+    let mut ramp = Surface::transparent(256, 1);
+    for x in 0..256 {
+        ramp.set(
+            vpaint_core::Point::new(x, 0),
+            Rgba8::new(x as u8, x as u8, x as u8, 255),
+        );
+    }
+    let gpu = engine.apply_effect(&ramp, &spec).expect("gpu ramp");
+    assert_effect_parity(&gpu, &ramp, 0, "0..255 ramp must stay byte-exact");
+
+    // Constant R channel (span 0) stays untouched while G/B stretch.
+    let constant = Surface::from_pixels(
+        2,
+        1,
+        vec![Rgba8::new(7, 0, 100, 255), Rgba8::new(7, 10, 120, 255)],
+    )
+    .expect("surface");
+    let gpu = engine
+        .apply_effect(&constant, &spec)
+        .expect("gpu constant R");
+    assert_eq!(gpu.pixels()[0].r, 7);
+    assert_eq!(gpu.pixels()[1].r, 7);
+    assert_effect_parity(&gpu, &apply_effect(&constant, &spec), 1, "constant R");
+
+    // One-step channel range (100/101) is stretched to 0/255, not skipped.
+    let one_step = Surface::from_pixels(
+        2,
+        1,
+        vec![Rgba8::opaque(100, 50, 100), Rgba8::opaque(101, 50, 101)],
+    )
+    .expect("surface");
+    let gpu = engine.apply_effect(&one_step, &spec).expect("gpu one-step");
+    assert_eq!(gpu.pixels()[0].r, 0);
+    assert_eq!(gpu.pixels()[1].r, 255);
+    assert_eq!(gpu.pixels()[0].g, 50, "flat G channel unchanged");
+    assert_eq!(gpu.pixels()[1].g, 50);
+    assert_effect_parity(&gpu, &apply_effect(&one_step, &spec), 1, "one-step range");
+
+    // Alpha palette is preserved byte-exactly by Auto Level.
+    let mut alpha_surface = Surface::transparent(16, 4);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 17) as u8,
+        );
+    }
+    let gpu = engine
+        .apply_effect(&alpha_surface, &spec)
+        .expect("gpu alpha palette");
+    for (index, (source, result)) in alpha_surface.pixels().iter().zip(gpu.pixels()).enumerate() {
+        assert_eq!(source.a, result.a, "auto level alpha at pixel {index}");
+    }
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;

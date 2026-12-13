@@ -838,6 +838,14 @@ impl EditorApp {
             return;
         };
 
+        // Keine Pixeländerung (z. B. Auto-Level auf bereits gestreckter Ebene):
+        // keinen leeren History-Schritt erzeugen.
+        if result == base {
+            self.error = gpu_error.map(|message| format!("{message} (CPU-Fallback genutzt)"));
+            self.status = format!("Effekt „{}“: keine Änderung.", spec.label());
+            return;
+        }
+
         self.record_before_labeled(crate::app::effect_history_label(&spec));
         self.doc.active_layer_mut().surface = result;
         self.dirty = true;

@@ -31,6 +31,10 @@ struct EffectParams {
     p1: f32,
     p2: f32,
     p3: f32,
+    // AutoLevel (mode 23): p0/p1 = R (min, span), p2/p3 = G (min, span),
+    // m0/m1 = B (min, span). A span of 0 leaves the channel unchanged.
+    m0: f32,
+    m1: f32,
 };
 
 @group(0) @binding(0) var<uniform> params: EffectParams;
@@ -293,6 +297,27 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             exact_channel(c.b),
         );
         out_alpha = 1.0 - src.a;
+    } else if (params.mode == 23u) {
+        // AutoLevel: per-channel stretch with the CPU-computed (min, span).
+        // Span 0 means the CPU kept this channel unchanged (< 1/255 range).
+        let rgb = vec3<f32>(
+            exact_channel(c.r),
+            exact_channel(c.g),
+            exact_channel(c.b),
+        );
+        let mins = vec3<f32>(params.p0, params.p2, params.m0);
+        let spans = vec3<f32>(params.p1, params.p3, params.m1);
+        var stretched = rgb;
+        if (spans.r > 0.0) {
+            stretched.r = clamp((rgb.r - mins.r) / spans.r, 0.0, 1.0);
+        }
+        if (spans.g > 0.0) {
+            stretched.g = clamp((rgb.g - mins.g) / spans.g, 0.0, 1.0);
+        }
+        if (spans.b > 0.0) {
+            stretched.b = clamp((rgb.b - mins.b) / spans.b, 0.0, 1.0);
+        }
+        out = stretched;
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
         // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so

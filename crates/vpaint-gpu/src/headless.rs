@@ -765,7 +765,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_twenty_three_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_twenty_four_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -2734,4 +2734,174 @@ fn color_tone_effects_gpu_matches_cpu() {
     let alpha = Surface::new(1, 1, Rgba8::new(10, 20, 30, 255));
     let result = reference(&mut engine, &alpha, &EffectSpec::InvertAlpha);
     assert_eq!(result, [10, 20, 30, 0], "InvertAlpha 255 -> 0");
+}
+
+#[test]
+fn auto_level_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    // Gradient/padding sizes: every channel has a real span.
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push((
+            format!("Gradient {width}x{height}"),
+            effect_surface_of(width, height),
+        ));
+    }
+    // Flat surface: every channel has span 0 and must stay unchanged.
+    surfaces.push((
+        "Flat".to_string(),
+        Surface::new(9, 4, Rgba8::opaque(128, 128, 128)),
+    ));
+    // Grey gradient: identical stats in all three channels.
+    let mut grey = Surface::new(16, 5, Rgba8::TRANSPARENT);
+    for y in 0..5i32 {
+        for x in 0..16i32 {
+            let value = (x * 16) as u8;
+            grey.set(
+                Point::new(x, y),
+                Rgba8::new(value, value, value, (x * 13) as u8),
+            );
+        }
+    }
+    surfaces.push(("Grey gradient".to_string(), grey));
+    // One constant channel (R), two varying channels (G, B).
+    let mut partial = Surface::new(11, 3, Rgba8::TRANSPARENT);
+    for y in 0..3i32 {
+        for x in 0..11i32 {
+            partial.set(
+                Point::new(x, y),
+                Rgba8::new(
+                    200,
+                    (x * 23) as u8,
+                    (50 + x * 9) as u8,
+                    (x * 31 + y * 7) as u8,
+                ),
+            );
+        }
+    }
+    surfaces.push(("Constant R".to_string(), partial.clone()));
+    // Very low contrast: one channel spans 100..=101, the others are flat.
+    let mut low = Surface::new(8, 2, Rgba8::opaque(110, 120, 130));
+    for x in 0..8i32 {
+        low.set(
+            Point::new(x, 0),
+            Rgba8::new(if x % 2 == 0 { 100 } else { 101 }, 120, 130, (x * 3) as u8),
+        );
+    }
+    surfaces.push(("Low contrast".to_string(), low));
+
+    for (name, surface) in &surfaces {
+        let gpu = engine
+            .apply_effect(surface, &EffectSpec::AutoLevel)
+            .unwrap_or_else(|error| panic!("GPU AutoLevel {name} fehlgeschlagen: {error}"));
+        let cpu = vpaint_core::apply_effect(surface, &EffectSpec::AutoLevel);
+        assert_eq!(
+            (gpu.width(), gpu.height()),
+            (surface.width(), surface.height()),
+            "{name}: Dimensionen"
+        );
+        for (index, (gpu_pixel, cpu_pixel)) in gpu.pixels().iter().zip(cpu.pixels()).enumerate() {
+            let gpu_channels = gpu_pixel.to_array();
+            let cpu_channels = cpu_pixel.to_array();
+            for channel in 0..3 {
+                let difference =
+                    (i16::from(gpu_channels[channel]) - i16::from(cpu_channels[channel])).abs();
+                assert!(
+                    difference <= 2,
+                    "{name}: Pixel {index} Kanal {channel} GPU={gpu_channels:?} \
+                     CPU={cpu_channels:?} Abweichung={difference}"
+                );
+            }
+            assert_eq!(
+                gpu_pixel.a,
+                surface.pixels()[index].a,
+                "{name}: Alpha Pixel {index} veraendert"
+            );
+        }
+    }
+
+    // Flat and 1x1 surfaces have no channel span: byte-identical passthrough.
+    for surface in [
+        Surface::new(9, 4, Rgba8::opaque(128, 128, 128)),
+        Surface::new(1, 1, Rgba8::new(17, 99, 201, 42)),
+    ] {
+        let gpu = engine
+            .apply_effect(&surface, &EffectSpec::AutoLevel)
+            .expect("GPU AutoLevel passthrough");
+        assert_eq!(gpu.pixels(), surface.pixels(), "kein Span -> unveraendert");
+    }
+
+    // Full-range stretch: a gradient from 0..=255 per channel maps to itself.
+    let mut ramp = Surface::new(256, 1, Rgba8::TRANSPARENT);
+    for x in 0..256i32 {
+        ramp.set(Point::new(x, 0), Rgba8::new(x as u8, x as u8, x as u8, 77));
+    }
+    let gpu = engine
+        .apply_effect(&ramp, &EffectSpec::AutoLevel)
+        .expect("GPU AutoLevel ramp");
+    assert_eq!(gpu.pixels(), ramp.pixels(), "0..255-Rampe bleibt erhalten");
+
+    // Reference values from the contract / core-dev.
+    fn auto_level_row(engine: &mut GpuEngine, pixels: &[[u8; 3]]) -> Vec<[u8; 4]> {
+        let mut surface = Surface::new(pixels.len() as u32, 1, Rgba8::TRANSPARENT);
+        for (x, rgb) in pixels.iter().enumerate() {
+            surface.set(
+                Point::new(x as i32, 0),
+                Rgba8::new(rgb[0], rgb[1], rgb[2], 42),
+            );
+        }
+        engine
+            .apply_effect(&surface, &EffectSpec::AutoLevel)
+            .expect("GPU AutoLevel reference")
+            .pixels()
+            .iter()
+            .map(|pixel| pixel.to_array())
+            .collect()
+    }
+    let reference = auto_level_row(&mut engine, &[[10, 0, 50], [100, 128, 50], [200, 255, 50]]);
+    for (pixel, expected) in
+        reference
+            .iter()
+            .zip([[0u8, 0, 50, 42], [121, 128, 50, 42], [255, 255, 50, 42]])
+    {
+        for (channel, expected_byte) in pixel.iter().zip(expected) {
+            assert!(
+                (i16::from(*channel) - i16::from(expected_byte)).abs() <= 1,
+                "AutoLevel Referenz: GPU={pixel:?} erwartet {expected:?}"
+            );
+        }
+    }
+    let grey_ramp = auto_level_row(
+        &mut engine,
+        &[[100, 100, 100], [150, 150, 150], [200, 200, 200]],
+    );
+    for (pixel, expected) in grey_ramp.iter().zip([0u8, 128, 255]) {
+        for channel in &pixel[..3] {
+            assert!(
+                (i16::from(*channel) - i16::from(expected)).abs() <= 1,
+                "Graukeil: GPU={pixel:?} erwartet {expected}"
+            );
+        }
+    }
+    // A one-step channel (100/101) is stretched, not skipped.
+    let one_step = auto_level_row(&mut engine, &[[100, 10, 20], [101, 10, 20]]);
+    for (pixel, expected) in one_step.iter().zip([0u8, 255]) {
+        assert!(
+            (i16::from(pixel[0]) - i16::from(expected)).abs() <= 1,
+            "1-Stufen-Kanal: GPU={pixel:?} erwartet {expected}"
+        );
+        assert_eq!(pixel[3], 42, "Alpha unveraendert");
+    }
+
+    // Constant R channel is copied unchanged, G/B are stretched.
+    let gpu = engine
+        .apply_effect(&partial, &EffectSpec::AutoLevel)
+        .expect("GPU AutoLevel partial");
+    for (index, pixel) in gpu.pixels().iter().enumerate() {
+        assert_eq!(pixel.r, partial.pixels()[index].r, "R-Kanal konstant");
+        assert_eq!(pixel.a, partial.pixels()[index].a, "Alpha Pixel {index}");
+    }
 }
