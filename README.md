@@ -9,7 +9,8 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 
 **v0.1 MVP läuft** (Stand 2026-12-13):
 
-- Dokument-/Layer-Modell mit RGBA8-Surfaces, Sichtbarkeit, Opacity, 8 Blend-Modi
+- Dokument-/Layer-Modell mit RGBA8-Surfaces, Sichtbarkeit, Opacity,
+  **14 Blend-Modi** (Normal … Xor)
 - **Layer-Gruppen** (eine Ebene): Baum-Panel, Gruppen-Opacity/Blend/Visibility,
   Group/Ungroup, In-Gruppe-verschieben, GPU-Rendering über flache Renderliste
 - GPU-Compositor über **Vulkan** (AMD RADV getestet) mit WGSL-Compute,
@@ -61,7 +62,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Projektformat v2
 - **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
   (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
-- 1177 automatisierte Tests (628 Workspace + 549 QA), Clippy/Fmt clean
+- 1189 automatisierte Tests (633 Workspace + 556 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -182,7 +183,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **628 Workspace-Tests + 549 QA-Tests grün**, 45 Headless-Vulkan-Tests,
+Aktuell: **633 Workspace-Tests + 556 QA-Tests grün**, 46 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

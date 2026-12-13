@@ -31,8 +31,9 @@ struct LayerParams {
 @group(0) @binding(3) var src_tex: texture_2d<f32>;
 
 // Blend modes, matching `vpaint_core::BlendMode::shader_id()`:
-// 0 Normal, 1 Multiply, 2 Screen, 3 Overlay,
-// 4 Darken, 5 Lighten, 6 Difference, 7 Add.
+// 0 Normal, 1 Multiply, 2 Screen, 3 Overlay, 4 Darken, 5 Lighten,
+// 6 Difference, 7 Add, 8 ColorBurn, 9 ColorDodge, 10 Reflect, 11 Glow,
+// 12 Negation, 13 Xor.
 //
 // Mirrors `vpaint_core::blend::blend_channel`: inputs and the result are
 // clamped into [0, 1] (`unit()` in the core reference).
@@ -58,8 +59,44 @@ fn blend_channel(mode: u32, base: f32, src: f32) -> f32 {
         out = max(b, s);
     } else if (mode == 6u) {
         out = abs(b - s);
-    } else {
+    } else if (mode == 7u) {
         out = min(b + s, 1.0);
+    } else if (mode == 8u) {
+        // ColorBurn: a zero source gives black.
+        if (s <= 0.0) {
+            out = 0.0;
+        } else {
+            out = 1.0 - min((1.0 - b) / s, 1.0);
+        }
+    } else if (mode == 9u) {
+        // ColorDodge: a full source gives white.
+        if (s >= 1.0) {
+            out = 1.0;
+        } else {
+            out = min(b / (1.0 - s), 1.0);
+        }
+    } else if (mode == 10u) {
+        // Reflect: s == 1 saturates to white.
+        if (s >= 1.0) {
+            out = 1.0;
+        } else {
+            out = min((b * b) / (1.0 - s), 1.0);
+        }
+    } else if (mode == 11u) {
+        // Glow: b == 1 saturates to white.
+        if (b >= 1.0) {
+            out = 1.0;
+        } else {
+            out = min((s * s) / (1.0 - b), 1.0);
+        }
+    } else if (mode == 12u) {
+        // Negation: 1 - |1 - b - s|.
+        out = 1.0 - abs(1.0 - b - s);
+    } else if (mode == 13u) {
+        // Xor: b + s - 2*b*s.
+        out = b + s - 2.0 * b * s;
+    } else {
+        out = s;
     }
     return clamp(out, 0.0, 1.0);
 }
@@ -70,6 +107,19 @@ fn blend_rgb(mode: u32, base: vec3<f32>, src: vec3<f32>) -> vec3<f32> {
         blend_channel(mode, base.y, src.y),
         blend_channel(mode, base.z, src.z),
     );
+}
+
+// The CPU stores every compositing step through `Rgba8::from_f32`, which is
+// `round(clamp(v, 0, 1) * 255)` with half away from zero. Doing the same
+// explicit rounding here (comparison-based, so `x + 0.5` cannot round up in
+// f32) makes the per-layer unorm rounding match the CPU exactly.
+fn cpu_round(value: f32) -> f32 {
+    let scaled = clamp(value, 0.0, 1.0) * 255.0;
+    let base = floor(scaled);
+    if (scaled - base >= 0.5) {
+        return (base + 1.0) / 255.0;
+    }
+    return base / 255.0;
 }
 
 @compute @workgroup_size(8, 8)
@@ -118,5 +168,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let blended = blend_rgb(params.mode, base.rgb, src.rgb);
     let effective = (1.0 - ba) * src.rgb + ba * blended;
     let out_rgb = (sa * effective + (1.0 - sa) * ba * base.rgb) / out_a;
-    textureStore(dst_tex, coord, vec4<f32>(out_rgb, out_a));
+    textureStore(
+        dst_tex,
+        coord,
+        vec4<f32>(
+            cpu_round(out_rgb.r),
+            cpu_round(out_rgb.g),
+            cpu_round(out_rgb.b),
+            cpu_round(out_a),
+        ),
+    );
 }

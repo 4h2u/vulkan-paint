@@ -559,3 +559,15 @@ pub fn srgb_profile_bytes() -> Option<Vec<u8>>; // lcms2-generiert, für Tests/E
 - `.png` Import: iCCP-Chunk (keyword, zlib) wird extrahiert; wenn vorhanden und konvertierbar, werden Pixel nach sRGB konvertiert; sonst unverändert.
 - Kein Embedded-Profile-Roundtrip beim Export (Dokument ist sRGB).
 - Tests: sRGB-Profil-Identität ±Toleranz, ungültiges Profil, fehlende lib, PNG-iCCP-Pfad.
+
+## Weitere Blend-Modi (v1.25)
+
+`BlendMode` erhält sechs Modi (Shader-IDs 8–13):
+- **ColorBurn**: `1 - min(1, (1 - b) / s)`; `s == 0` → 0
+- **ColorDodge**: `min(1, b / (1 - s))`; `s == 1` → 1
+- **Reflect**: `min(1, b² / (1 - s))`
+- **Glow**: `min(1, s² / (1 - b))`
+- **Negation**: `1 - |1 - b - s|`
+- **Xor**: `b + s - 2·b·s`
+- `ALL`/`COUNT` = 14, Labels/serde stabil, GPU `blend.wgsl` IDs 8..13
+- CPU/GPU-Parität wie bisher (Toleranz ≤2, Alpha exakt)

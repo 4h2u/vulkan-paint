@@ -2450,3 +2450,89 @@ fn partial_upload_byte_savings_evidence() {
         (SIZE as f64 * SIZE as f64) / (dirty.width as f64 * dirty.height as f64),
     );
 }
+
+/// Document with palette edge values (0/1/127/128/200/254/255) in every layer,
+/// used to exercise the blend-mode boundaries on arbitrary canvas sizes.
+fn boundary_blend_document(width: u32, height: u32, mode: BlendMode) -> Document {
+    const PALETTE: [u8; 7] = [0, 1, 127, 128, 200, 254, 255];
+    const ALPHA: [u8; 4] = [0, 64, 128, 255];
+    let mut doc = Document::new(width, height);
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let index = (x as usize * 3 + y as usize * 5) % PALETTE.len();
+            doc.layers_mut()[0].surface.set(
+                Point::new(x, y),
+                Rgba8::new(
+                    PALETTE[index],
+                    PALETTE[(index + 2) % PALETTE.len()],
+                    PALETTE[(index + 4) % PALETTE.len()],
+                    ALPHA[(x as usize + y as usize) % ALPHA.len()],
+                ),
+            );
+        }
+    }
+    doc.layers_mut()[0].opacity = 0.85;
+
+    let middle = doc.add_layer("Middle");
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let index = (x as usize + y as usize * 2) % PALETTE.len();
+            doc.layers_mut()[middle].surface.set(
+                Point::new(x, y),
+                Rgba8::new(
+                    PALETTE[(index + 1) % PALETTE.len()],
+                    PALETTE[(index + 3) % PALETTE.len()],
+                    PALETTE[(index + 6) % PALETTE.len()],
+                    ALPHA[(x as usize * 2 + y as usize + 1) % ALPHA.len()],
+                ),
+            );
+        }
+    }
+    doc.layers_mut()[middle].blend_mode = mode;
+    doc.layers_mut()[middle].opacity = 0.6;
+
+    let top = doc.add_layer("Top");
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let index = (x as usize * 2 + y as usize) % PALETTE.len();
+            doc.layers_mut()[top].surface.set(
+                Point::new(x, y),
+                Rgba8::new(
+                    PALETTE[index],
+                    PALETTE[(index + 5) % PALETTE.len()],
+                    PALETTE[(index + 2) % PALETTE.len()],
+                    ALPHA[(x as usize + y as usize * 3 + 2) % ALPHA.len()],
+                ),
+            );
+        }
+    }
+    doc.layers_mut()[top].opacity = 0.5;
+    doc
+}
+
+#[test]
+fn all_fourteen_blend_modes_boundaries_and_padding_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    // Widths include 256-byte row padding (4 B, 12 B, 52 B, 280 B).
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        for mode in BlendMode::ALL {
+            let doc = boundary_blend_document(width, height, mode);
+            engine.composite(&doc);
+            assert_matches_cpu(&engine, &doc, 2, &format!("{mode:?} {width}x{height}"));
+            // Alpha is byte-identical: both sides use the same f32 out.a
+            // formula and per-layer unorm rounding.
+            let gpu = engine.read_display_rgba();
+            let cpu = doc.composite();
+            for index in (3..gpu.len()).step_by(4) {
+                assert_eq!(
+                    gpu[index],
+                    cpu.as_bytes()[index],
+                    "{mode:?} {width}x{height}: Alpha Pixel {}",
+                    index / 4
+                );
+            }
+        }
+    }
+}

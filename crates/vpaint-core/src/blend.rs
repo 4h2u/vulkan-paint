@@ -16,10 +16,16 @@ pub enum BlendMode {
     Lighten,
     Difference,
     Add,
+    ColorBurn,
+    ColorDodge,
+    Reflect,
+    Glow,
+    Negation,
+    Xor,
 }
 
 impl BlendMode {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 14] = [
         Self::Normal,
         Self::Multiply,
         Self::Screen,
@@ -28,6 +34,12 @@ impl BlendMode {
         Self::Lighten,
         Self::Difference,
         Self::Add,
+        Self::ColorBurn,
+        Self::ColorDodge,
+        Self::Reflect,
+        Self::Glow,
+        Self::Negation,
+        Self::Xor,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -42,6 +54,12 @@ impl BlendMode {
             Self::Lighten => "Lighten",
             Self::Difference => "Difference",
             Self::Add => "Add",
+            Self::ColorBurn => "Color Burn",
+            Self::ColorDodge => "Color Dodge",
+            Self::Reflect => "Reflect",
+            Self::Glow => "Glow",
+            Self::Negation => "Negation",
+            Self::Xor => "Xor",
         }
     }
 
@@ -60,6 +78,12 @@ impl BlendMode {
             5 => Some(Self::Lighten),
             6 => Some(Self::Difference),
             7 => Some(Self::Add),
+            8 => Some(Self::ColorBurn),
+            9 => Some(Self::ColorDodge),
+            10 => Some(Self::Reflect),
+            11 => Some(Self::Glow),
+            12 => Some(Self::Negation),
+            13 => Some(Self::Xor),
             _ => None,
         }
     }
@@ -106,6 +130,42 @@ pub fn blend_channel(mode: BlendMode, base: f32, src: f32) -> f32 {
         BlendMode::Lighten => base.max(src),
         BlendMode::Difference => (base - src).abs(),
         BlendMode::Add => (base + src).min(1.0),
+        // ColorBurn: 1 - min(1, (1 - b) / s); a zero source gives black.
+        BlendMode::ColorBurn => {
+            if src <= 0.0 {
+                0.0
+            } else {
+                1.0 - ((1.0 - base) / src).min(1.0)
+            }
+        }
+        // ColorDodge: min(1, b / (1 - s)); a full source gives white.
+        BlendMode::ColorDodge => {
+            if src >= 1.0 {
+                1.0
+            } else {
+                (base / (1.0 - src)).min(1.0)
+            }
+        }
+        // Reflect: min(1, b^2 / (1 - s)); s == 1 saturates to white.
+        BlendMode::Reflect => {
+            if src >= 1.0 {
+                1.0
+            } else {
+                ((base * base) / (1.0 - src)).min(1.0)
+            }
+        }
+        // Glow: min(1, s^2 / (1 - b)); b == 1 saturates to white.
+        BlendMode::Glow => {
+            if base >= 1.0 {
+                1.0
+            } else {
+                ((src * src) / (1.0 - base)).min(1.0)
+            }
+        }
+        // Negation: 1 - |1 - b - s|.
+        BlendMode::Negation => 1.0 - (1.0 - base - src).abs(),
+        // Xor: b + s - 2*b*s.
+        BlendMode::Xor => base + src - 2.0 * base * src,
     };
     unit(out)
 }
@@ -235,7 +295,10 @@ mod tests {
             // White source over a black opaque backdrop.
             let out = blend_over(Rgba8::BLACK, Rgba8::WHITE, mode, 1.0);
             let expected_black = match mode {
-                BlendMode::Multiply | BlendMode::Overlay | BlendMode::Darken => Rgba8::BLACK,
+                BlendMode::Multiply
+                | BlendMode::Overlay
+                | BlendMode::Darken
+                | BlendMode::ColorBurn => Rgba8::BLACK,
                 _ => Rgba8::WHITE,
             };
             assert_eq!(out, expected_black, "{mode:?} over black");
@@ -243,7 +306,10 @@ mod tests {
             // Black source over a white opaque backdrop.
             let out = blend_over(Rgba8::WHITE, Rgba8::BLACK, mode, 1.0);
             let expected_white = match mode {
-                BlendMode::Normal | BlendMode::Multiply | BlendMode::Darken => Rgba8::BLACK,
+                BlendMode::Normal
+                | BlendMode::Multiply
+                | BlendMode::Darken
+                | BlendMode::ColorBurn => Rgba8::BLACK,
                 _ => Rgba8::WHITE,
             };
             assert_eq!(out, expected_white, "{mode:?} over white");
@@ -370,5 +436,143 @@ mod tests {
         // NaN base channel contributes nothing; 0.5 source over transparent
         // base rounds to 128.
         assert_eq!((out.r, out.g, out.b), (0, 128, 128));
+    }
+    #[test]
+    fn new_blend_modes_reference_formulas() {
+        // ColorBurn.
+        assert_close(blend_channel(BlendMode::ColorBurn, 0.5, 0.5), 0.0);
+        assert_close(blend_channel(BlendMode::ColorBurn, 0.5, 1.0), 0.5);
+        assert_close(blend_channel(BlendMode::ColorBurn, 1.0, 0.5), 1.0);
+        assert_close(blend_channel(BlendMode::ColorBurn, 0.0, 1.0), 0.0);
+        assert_close(blend_channel(BlendMode::ColorBurn, 0.75, 0.25), 0.0);
+        // s == 0 -> black regardless of the backdrop.
+        for base in [0.0f32, 0.25, 0.5, 1.0] {
+            assert_close(blend_channel(BlendMode::ColorBurn, base, 0.0), 0.0);
+        }
+
+        // ColorDodge.
+        assert_close(blend_channel(BlendMode::ColorDodge, 0.5, 0.5), 1.0);
+        assert_close(blend_channel(BlendMode::ColorDodge, 0.25, 0.5), 0.5);
+        assert_close(blend_channel(BlendMode::ColorDodge, 0.0, 0.5), 0.0);
+        assert_close(blend_channel(BlendMode::ColorDodge, 0.5, 0.0), 0.5);
+        // s == 1 -> white regardless of the backdrop.
+        for base in [0.0f32, 0.25, 0.5, 1.0] {
+            assert_close(blend_channel(BlendMode::ColorDodge, base, 1.0), 1.0);
+        }
+
+        // Reflect: b^2 / (1 - s), clamped; s == 1 -> white (no 0/0).
+        assert_close(blend_channel(BlendMode::Reflect, 0.5, 0.5), 0.5);
+        assert_close(blend_channel(BlendMode::Reflect, 0.25, 0.5), 0.125);
+        assert_close(blend_channel(BlendMode::Reflect, 1.0, 0.0), 1.0);
+        assert_close(blend_channel(BlendMode::Reflect, 0.0, 0.5), 0.0);
+        assert_close(blend_channel(BlendMode::Reflect, 1.0, 1.0), 1.0);
+        for base in [0.0f32, 0.5, 1.0] {
+            assert_close(blend_channel(BlendMode::Reflect, base, 1.0), 1.0);
+        }
+
+        // Glow: s^2 / (1 - b), clamped; b == 1 -> white (no 0/0).
+        assert_close(blend_channel(BlendMode::Glow, 0.5, 0.5), 0.5);
+        assert_close(blend_channel(BlendMode::Glow, 0.5, 0.75), 1.0);
+        assert_close(blend_channel(BlendMode::Glow, 0.0, 0.5), 0.25);
+        assert_close(blend_channel(BlendMode::Glow, 1.0, 0.0), 1.0);
+        assert_close(blend_channel(BlendMode::Glow, 1.0, 1.0), 1.0);
+        for src in [0.0f32, 0.5, 1.0] {
+            assert_close(blend_channel(BlendMode::Glow, 1.0, src), 1.0);
+        }
+
+        // Negation: 1 - |1 - b - s|.
+        assert_close(blend_channel(BlendMode::Negation, 0.5, 0.5), 1.0);
+        assert_close(blend_channel(BlendMode::Negation, 1.0, 1.0), 0.0);
+        assert_close(blend_channel(BlendMode::Negation, 0.0, 0.0), 0.0);
+        assert_close(blend_channel(BlendMode::Negation, 0.25, 0.5), 0.75);
+
+        // Xor: b + s - 2*b*s.
+        assert_close(blend_channel(BlendMode::Xor, 0.5, 0.5), 0.5);
+        assert_close(blend_channel(BlendMode::Xor, 1.0, 0.0), 1.0);
+        assert_close(blend_channel(BlendMode::Xor, 0.0, 1.0), 1.0);
+        assert_close(blend_channel(BlendMode::Xor, 1.0, 1.0), 0.0);
+        assert_close(blend_channel(BlendMode::Xor, 0.25, 0.75), 0.625);
+    }
+
+    #[test]
+    fn new_blend_modes_clamp_and_sanitize_inputs() {
+        for mode in [
+            BlendMode::ColorBurn,
+            BlendMode::ColorDodge,
+            BlendMode::Reflect,
+            BlendMode::Glow,
+            BlendMode::Negation,
+            BlendMode::Xor,
+        ] {
+            for (base, src) in [
+                (f32::NAN, 0.5f32),
+                (0.5, f32::NAN),
+                (f32::INFINITY, 0.5),
+                (-1.0, 0.5),
+                (2.0, 0.5),
+                (0.5, -1.0),
+                (0.5, 2.0),
+            ] {
+                let value = blend_channel(mode, base, src);
+                assert!(
+                    (0.0..=1.0).contains(&value),
+                    "{mode:?}({base}, {src}) out of range: {value}"
+                );
+            }
+        }
+        // NaN is treated as 0 by the shared input sanitizer.
+        assert_close(blend_channel(BlendMode::ColorDodge, 0.5, f32::NAN), 0.5);
+        assert_close(blend_channel(BlendMode::ColorBurn, f32::NAN, 0.5), 0.0);
+    }
+
+    #[test]
+    fn new_blend_modes_metadata_ids_and_serde() {
+        assert_eq!(BlendMode::COUNT, 14);
+        assert_eq!(BlendMode::ALL.len(), 14);
+        let expected = [
+            (BlendMode::ColorBurn, 8u32, "Color Burn", "\"color_burn\""),
+            (BlendMode::ColorDodge, 9, "Color Dodge", "\"color_dodge\""),
+            (BlendMode::Reflect, 10, "Reflect", "\"reflect\""),
+            (BlendMode::Glow, 11, "Glow", "\"glow\""),
+            (BlendMode::Negation, 12, "Negation", "\"negation\""),
+            (BlendMode::Xor, 13, "Xor", "\"xor\""),
+        ];
+        for (mode, id, label, json) in expected {
+            assert_eq!(mode.shader_id(), id);
+            assert_eq!(BlendMode::from_shader_id(id), Some(mode));
+            assert_eq!(mode.label(), label);
+            assert_eq!(mode.to_string(), label);
+            assert_eq!(serde_json::to_string(&mode).unwrap(), json);
+            assert_eq!(serde_json::from_str::<BlendMode>(json).unwrap(), mode);
+            assert_eq!(BlendMode::ALL[id as usize], mode);
+        }
+        assert_eq!(BlendMode::from_shader_id(14), None);
+        assert_eq!(BlendMode::from_shader_id(u32::MAX), None);
+    }
+
+    #[test]
+    fn new_blend_modes_keep_source_over_semantics() {
+        let base = Rgba8::opaque(128, 64, 192);
+        let src = Rgba8::opaque(200, 100, 50);
+        for mode in [
+            BlendMode::ColorBurn,
+            BlendMode::ColorDodge,
+            BlendMode::Reflect,
+            BlendMode::Glow,
+            BlendMode::Negation,
+            BlendMode::Xor,
+        ] {
+            // Over a transparent backdrop the plain source survives.
+            let over_transparent = blend_over(Rgba8::TRANSPARENT, src, mode, 1.0);
+            assert_rgba_near(over_transparent, src, 1);
+            // Over an opaque backdrop the formula result is used (reference f32).
+            let expected = blend_over_f32(base.to_f32(), src.to_f32(), mode, 1.0);
+            let actual = blend_over(base, src, mode, 1.0);
+            assert_rgba_near(actual, Rgba8::from_f32(expected), 1);
+            // Alpha is unaffected by the blend function.
+            let translucent = Rgba8::new(200, 100, 50, 90);
+            let result = blend_over(base, translucent, mode, 1.0);
+            assert_eq!(result.a, 255);
+        }
     }
 }

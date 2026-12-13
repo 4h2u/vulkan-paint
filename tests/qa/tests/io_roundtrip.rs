@@ -314,10 +314,15 @@ fn project_roundtrip_preserves_every_blend_mode() {
         let mut layer = Layer::new(
             index as u64 + 1,
             format!("mode-{}", mode.label()),
-            Surface::new(width, height, Rgba8::opaque(index as u8 * 20, 40, 60)),
+            Surface::new(
+                width,
+                height,
+                Rgba8::opaque((index as u32 * 20 % 256) as u8, 40, 60),
+            ),
         );
         layer.blend_mode = *mode;
-        layer.opacity = 0.25 + index as f32 * 0.1;
+        // Project save clamps opacity to 0..=1: keep every layer in range.
+        layer.opacity = 0.3 + index as f32 * 0.05;
         layers.push(layer);
     }
     let doc = Document::from_layers(width, height, "all-modes", layers).expect("document");
