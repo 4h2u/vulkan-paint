@@ -79,6 +79,10 @@ impl super::app::EditorApp {
                         self.open_dialog(FileDialog::ExportPdf);
                         ui.close_menu();
                     }
+                    if ui.button("Als Paint.NET (.pdn) speichern…").clicked() {
+                        self.open_dialog(FileDialog::SavePdn);
+                        ui.close_menu();
+                    }
                     ui.separator();
                     if ui.button("Beenden    Ctrl+Q").clicked() {
                         self.request_quit(ctx);

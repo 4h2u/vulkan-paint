@@ -7,9 +7,10 @@
 //!   JPEG, WebP, BMP, TGA, TIFF, QOI, DDS and (default `avif` feature) AVIF;
 //!   export writes PNG, JPEG, WebP, BMP, TGA, TIFF, QOI and uncompressed DDS.
 //!   AVIF is import-only (no enabled encoder) and is rejected by `save_image`.
-//! - [`load_pdn`]: Paint.NET 3 (`.pdn`) import with up to [`MAX_PDN_LAYERS`]
-//!   layers (names "Ebene 1…N", metadata approximated); `.pdn` is also routed
-//!   through [`load_image`] by file extension.
+//! - [`load_pdn`] / [`save_pdn`]: Paint.NET (`.pdn`) import and export through
+//!   the `jflib-img-pdn` codec, including layer metadata, DPI and ICC profiles.
+//!   `.pdn` is also routed by [`load_image`], [`load_project`] and
+//!   [`save_project`].
 //! - [`save_pdf`]: single-page PDF 1.4 export of the composite (A4, Letter or
 //!   image-sized page, RGB over white, `FlateDecode` image XObject).
 //! - JPEG XL (`.jxl`) is optional and uses the external `djxl`/`cjxl` programs
@@ -35,7 +36,7 @@
 //! | DDS | yes (DXT via `image`; uncompressed BGRA via built-in fallback) | yes (uncompressed 32-bit BGRA) |
 //! | AVIF | yes via `image`/avif-native if the default `avif` feature is enabled (system libdav1d) | yes via external `avifenc` at q90 (alpha q100) |
 //! | JXL | yes via external `djxl` (optional, libjxl-tools) | yes via external `cjxl` at quality 90 |
-//! | PDN (Paint.NET 3) | yes via [`load_pdn`] (single- and multi-layer up to [`MAX_PDN_LAYERS`]; per-layer metadata approximated) | no (export is `.vpaint`/raster formats) |
+//! | PDN (Paint.NET) | yes via [`load_pdn`] (all layers with name/opacity/visibility/blend/DPI/ICC) | yes via [`save_pdn`] (jflib-img-pdn, atomic) |
 //!
 //! PNG files with an embedded `iCCP` ICC profile are converted to sRGB on import
 //! through the optional system liblcms2 (`vpaint_color`). If the library or the
@@ -79,5 +80,5 @@ pub use error::IoError;
 pub use image_io::{load_image, save_image};
 pub use limits::{MAX_DECODED_BYTES, MAX_IMAGE_DIMENSION, MAX_PROJECT_FILE_BYTES};
 pub use pdf::{MAX_PDF_PAGE_POINTS, PdfOptions, PdfPageSize, save_pdf};
-pub use pdn::{MAX_PDN_LAYERS, load_pdn};
+pub use pdn::{MAX_PDN_LAYERS, load_pdn, save_pdn};
 pub use project::{PROJECT_FILE_VERSION, PROJECT_FILE_VERSION_V1, load_project, save_project};

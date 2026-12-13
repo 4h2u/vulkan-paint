@@ -203,13 +203,17 @@ struct GroupOut {
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Load a `.vpaint` project (schema version 1 or 2).
+/// Load a `.vpaint` project (schema version 1 or 2) or a Paint.NET `.pdn` file.
 ///
 /// Top-level and nested surfaces must match the document dimensions and the
 /// decoded pixels of all surfaces must fit the [`crate::MAX_DECODED_BYTES`]
 /// budget. Groups own a transparent placeholder surface, so they count towards
 /// the budget as well.
 pub fn load_project(path: &Path) -> anyhow::Result<Document> {
+    // `.pdn` files are project documents as well (MS-NRBF based, not JSON).
+    if crate::pdn::is_pdn_path(path) {
+        return crate::pdn::load_pdn(path);
+    }
     let data = read_project_bytes(path)?;
     let header: ProjectHeader =
         serde_json::from_slice(&data).map_err(|source| IoError::ProjectJson {
@@ -227,7 +231,7 @@ pub fn load_project(path: &Path) -> anyhow::Result<Document> {
     }
 }
 
-/// Save a project atomically.
+/// Save a project atomically (`.vpaint` JSON, or Paint.NET `.pdn`).
 ///
 /// Documents with groups — or with a non-default resolution — are written as
 /// schema version 2 (which stores `dpi_x`/`dpi_y`); group-free documents at the
@@ -235,6 +239,9 @@ pub fn load_project(path: &Path) -> anyhow::Result<Document> {
 /// layer metadata is preserved and opacities outside `0.0..=1.0` are clamped so
 /// the file always satisfies the schema.
 pub fn save_project(doc: &Document, path: &Path) -> anyhow::Result<()> {
+    if crate::pdn::is_pdn_path(path) {
+        return crate::pdn::save_pdn(doc, path);
+    }
     validate_document(doc.width(), doc.height(), doc.total_layer_count())?;
     let contains_groups = doc
         .layers()

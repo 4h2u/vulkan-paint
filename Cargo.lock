@@ -1318,6 +1318,101 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jflib-compress"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17fd60ff2a53ed688c58f2c48ccc35f0ba2ffa2a82a2a60704ad16a5659b846a"
+
+[[package]]
+name = "jflib-crypto"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a170814e73319c0069f818d7ece9e55d47ca5dd978467db6a48e2333b657ff32"
+
+[[package]]
+name = "jflib-gfx"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff14f2fe097e4cc3cdce939b32fcd54844a1deb266b4d277f25c5f6db672c6ac"
+dependencies = [
+ "jflib-modrt",
+ "jflib-rt",
+ "jflib-simd",
+]
+
+[[package]]
+name = "jflib-img-core"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3c23691b3331ff18452ef44663a4a29467be4f492e50603a15ec58582a6da87"
+dependencies = [
+ "jflib-compress",
+ "jflib-gfx",
+ "jflib-modrt",
+ "jflib-rt",
+ "jflib-simd",
+]
+
+[[package]]
+name = "jflib-img-pdn"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27cc8bcd3fa4fd9c772a118d822e96b8542e17ff596b148f92b19ebb196f3722"
+dependencies = [
+ "jflib-gfx",
+ "jflib-img-core",
+ "jflib-img-png",
+ "jflib-plat",
+ "jflib-rt",
+ "jflib-simd",
+]
+
+[[package]]
+name = "jflib-img-png"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "950764f547e1e7dd271f8bdb6f67a0ad2e1477adc2a1575c7e5fecbfb337277a"
+dependencies = [
+ "jflib-gfx",
+ "jflib-img-core",
+ "jflib-rt",
+ "jflib-simd",
+]
+
+[[package]]
+name = "jflib-modrt"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "586bd9370bc5d7e0ff1ac1a34c027f3ade4eae091ee94cca7912fe9f63abd8d0"
+
+[[package]]
+name = "jflib-plat"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "904a8e82222f8aa8cee1bf2f29905b474f3783de952002323f5591b07732cc58"
+dependencies = [
+ "jflib-compress",
+ "jflib-crypto",
+ "jflib-rt",
+]
+
+[[package]]
+name = "jflib-rt"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90acfbb588a49d60961e2abbd7dcb612bb26ae3aaaab1036f17267668253909c"
+
+[[package]]
+name = "jflib-simd"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "990a79560ca688a3ee35852230b1b625e1f0919f93608a42545b19276902224e"
+dependencies = [
+ "jflib-modrt",
+ "jflib-rt",
+]
+
+[[package]]
 name = "jiff"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2996,6 +3091,10 @@ dependencies = [
  "base64",
  "flate2",
  "image",
+ "jflib-gfx",
+ "jflib-img-core",
+ "jflib-img-pdn",
+ "jflib-plat",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

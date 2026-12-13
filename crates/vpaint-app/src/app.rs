@@ -37,6 +37,7 @@ pub(crate) enum FileDialog {
     Export,
     ImportLayer,
     ExportPdf,
+    SavePdn,
 }
 
 impl FileDialog {
@@ -47,6 +48,7 @@ impl FileDialog {
             Self::Export => "Als Bild exportieren",
             Self::ImportLayer => "Bild als Ebene importieren",
             Self::ExportPdf => "Als PDF exportieren",
+            Self::SavePdn => "Als Paint.NET (.pdn) speichern",
         }
     }
 
@@ -62,6 +64,9 @@ impl FileDialog {
             }
             Self::ExportPdf => {
                 "Zielpfad für ein PDF, Standardendung .pdf (Enter = weiter zu Seitenformat/Rand)"
+            }
+            Self::SavePdn => {
+                "Zielpfad für einen Paint.NET-Container, Standardendung .pdn (Enter = speichern)"
             }
         }
     }
@@ -2598,5 +2603,15 @@ mod tests {
         assert_eq!(state.name, layer.name);
         assert_eq!(state.path, vec![0]);
         assert!(state.sanitized_name().is_some());
+    }
+    #[test]
+    fn pdn_file_dialog_has_title_and_hint() {
+        assert_eq!(
+            FileDialog::SavePdn.title(),
+            "Als Paint.NET (.pdn) speichern"
+        );
+        assert!(FileDialog::SavePdn.hint().contains(".pdn"));
+        // Andere Dialog-Titel bleiben unverändert.
+        assert_eq!(FileDialog::ExportPdf.title(), "Als PDF exportieren");
     }
 }

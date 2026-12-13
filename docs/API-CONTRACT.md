@@ -646,3 +646,14 @@ Vier neue pointwise Effekte (Mode-IDs 19–22, `COUNT = 23`):
   `falloff = t·t·(3−2t)`; `factor = 1−amount·falloff`; RGB×factor; Alpha exakt
 - Identity: amount 0; GPU pointwise (Dimensionen aus `textureDimensions`)
 - UI: „Vignette…“ mit Stärke/Radius, EffectPreview
+
+## PDN über jflib-img-pdn (v1.32)
+
+Ersetzt den eigenen PDN-Parser durch `jflib-img-pdn 0.2.2`:
+- **Import** (`load_pdn`/`load_image .pdn`): alle Layer bottom-up mit
+  Pixel/BGRA→RGBA, Name, Opacity (u8/255), Visible, Blend (PDNB_* → `BlendMode`),
+  DPI (unit/dpux/dpuy), ICC via `vpaint-color`; Gruppen gibt es in PDN nicht.
+- **Export** (`save_pdn`): DocRef aus unseren Layern (Name/Opacity/Visible/Blend/
+  DPI, sRGB-ICC), MS-NRBF + XML/Thumbnail; `.pdn` als Projektpfad.
+- Limits: Datei ≤1 GiB, `ImgDec.maxpx` passend zu 16384²; Fehler → `IoError`.
+- `.vpaint`-Projekt bleibt primär; `.pdn` über Open/Save-Dialog.

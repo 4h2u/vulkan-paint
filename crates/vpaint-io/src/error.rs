@@ -271,7 +271,22 @@ pub enum IoError {
         max: u64,
     },
 
-    /// The PDN container is malformed (magic, XML header, dimensions).
+    /// `jflib-img-pdn` rejected the file while decoding.
+    #[error("PDN decoder failed (jflib-img-pdn error {code})")]
+    PdnDecode {
+        /// Negative jflib error code (`ERR_HDR`, `ERR_LIMIT`, ...).
+        code: i32,
+    },
+
+    /// `jflib-img-pdn` failed while encoding the document.
+    #[error("PDN encoder failed (jflib-img-pdn error {code})")]
+    PdnEncode {
+        /// Negative jflib error code (`ERR_DIMS`, `ERR_NOMEM`, ...).
+        code: i32,
+    },
+
+    /// The PDN container is malformed (pre-jflib parser; kept for API
+    /// compatibility, no longer produced by the jflib-based importer).
     #[error("invalid PDN file: {detail}")]
     PdnFormat {
         /// What exactly is wrong.

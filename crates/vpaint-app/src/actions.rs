@@ -25,6 +25,13 @@ use crate::{ops, selection_ui};
 pub(crate) fn load_document(path: &Path) -> anyhow::Result<Document> {
     let mut doc = if is_project_path(path) {
         vpaint_io::load_project(path)?
+    } else if is_pdn_path(path) {
+        // Paint.NET-Container: mehrschichtig über load_pdn; fällt bei nicht
+        // unterstützten Varianten auf den normalen Bild-Import zurück.
+        match vpaint_io::load_pdn(path) {
+            Ok(doc) => doc,
+            Err(_) => vpaint_io::load_image(path)?,
+        }
     } else {
         vpaint_io::load_image(path)?
     };
@@ -38,6 +45,28 @@ pub(crate) fn is_project_path(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("vpaint"))
+}
+
+/// `true` für Paint.NET-Container (`.pdn`, case-insensitiv).
+pub(crate) fn is_pdn_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdn"))
+}
+
+/// Default-Zielpfad für „Als Paint.NET speichern…“: `<stem>.pdn`.
+pub(crate) fn default_pdn_path(current: Option<&Path>, doc_name: &str) -> String {
+    match current {
+        Some(path) => {
+            let stem = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| sanitize_stem(doc_name));
+            let dir = path.parent().unwrap_or_else(|| Path::new(""));
+            dir.join(format!("{stem}.pdn")).display().to_string()
+        }
+        None => format!("{}.pdn", sanitize_stem(doc_name)),
+    }
 }
 
 pub(crate) fn sanitize_stem(name: &str) -> String {
@@ -1659,6 +1688,8 @@ impl EditorApp {
     pub(crate) fn save_to(&mut self, path: &Path) {
         let result = if is_project_path(path) {
             vpaint_io::save_project(&self.doc, path)
+        } else if is_pdn_path(path) {
+            vpaint_io::save_pdn(&self.doc, path)
         } else {
             vpaint_io::save_image(&self.doc, path)
         };
@@ -1728,6 +1759,24 @@ impl EditorApp {
         }
     }
 
+    /// Speichert das Dokument als Paint.NET-Container (keine History-Änderung).
+    pub(crate) fn save_pdn_to(&mut self, path: &Path) {
+        match vpaint_io::save_pdn(&self.doc, path) {
+            Ok(()) => {
+                self.error = None;
+                self.remember_recent(path);
+                self.status = format!("Als Paint.NET gespeichert: {}", path.display());
+            }
+            Err(err) => {
+                self.status = "Paint.NET-Speichern fehlgeschlagen.".to_owned();
+                self.error = Some(format!(
+                    "Paint.NET-Speichern fehlgeschlagen ({}): {err:#}",
+                    path.display()
+                ));
+            }
+        }
+    }
+
     pub(crate) fn open_dialog(&mut self, kind: FileDialog) {
         self.path_input = match kind {
             FileDialog::Open => self
@@ -1744,6 +1793,7 @@ impl EditorApp {
                 .map(|dir| dir.join("").display().to_string())
                 .unwrap_or_default(),
             FileDialog::ExportPdf => self.default_pdf_path(),
+            FileDialog::SavePdn => default_pdn_path(self.path.as_deref(), &self.doc.name),
         };
         self.dialog = Some(kind);
     }
@@ -1839,6 +1889,12 @@ impl EditorApp {
             }
             FileDialog::ImportLayer => {
                 self.import_layer_from_path(&path);
+            }
+            FileDialog::SavePdn => {
+                if path.extension().is_none() {
+                    path.set_extension("pdn");
+                }
+                self.save_pdn_to(&path);
             }
             FileDialog::ExportPdf => {
                 if path.extension().is_none() {
@@ -2399,5 +2455,58 @@ mod tests {
             before,
             "Undo stellt das Original wieder her"
         );
+    }
+    #[test]
+    fn pdn_routing_and_default_path() {
+        assert!(is_pdn_path(Path::new("/tmp/bild.pdn")));
+        assert!(is_pdn_path(Path::new("C:/x/BILD.PDN")));
+        assert!(!is_pdn_path(Path::new("/tmp/bild.png")));
+        assert!(!is_pdn_path(Path::new("/tmp/bild.vpaint")));
+        assert!(!is_pdn_path(Path::new("/tmp/pdn")));
+        // .vpaint bleibt Projekt, .pdn wird eigens geroutet.
+        assert!(is_project_path(Path::new("/tmp/bild.vpaint")));
+        assert!(!is_project_path(Path::new("/tmp/bild.pdn")));
+
+        assert_eq!(
+            default_pdn_path(Some(Path::new("/tmp/urlaub.png")), "egal"),
+            "/tmp/urlaub.pdn"
+        );
+        assert_eq!(
+            default_pdn_path(Some(Path::new("/tmp/projekt.vpaint")), "egal"),
+            "/tmp/projekt.pdn"
+        );
+        assert_eq!(default_pdn_path(None, "Mein Bild"), "Mein Bild.pdn");
+        assert_eq!(default_pdn_path(None, ""), "unbenannt.pdn");
+    }
+    #[test]
+    fn save_pdn_routes_and_reopens_all_layers() {
+        let mut doc = Document::new(4, 3);
+        doc.active_layer_mut().name = "Hintergrund".to_owned();
+        let top = doc.add_layer("Oben");
+        doc.layers_mut()[top].set_opacity(0.5);
+        let mut app = crate::app::EditorApp::test_new(doc);
+
+        let dir = std::env::temp_dir().join(format!("vpaint-pdn-ui-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("test.pdn");
+
+        app.save_pdn_to(&path);
+        assert!(app.error.is_none(), "Fehler: {:?}", app.error);
+        assert!(path.is_file(), "PDN muss geschrieben werden");
+        assert!(app.status.contains("Paint.NET gespeichert"));
+        assert_eq!(
+            app.recent_files.first().map(std::path::PathBuf::as_path),
+            Some(path.as_path()),
+            "MRU muss den PDN-Pfad enthalten"
+        );
+
+        // Wieder öffnen: Routing erkennt .pdn und lädt alle Layer.
+        let loaded = load_document(&path).expect("pdn laden");
+        assert_eq!((loaded.width(), loaded.height()), (4, 3));
+        assert_eq!(loaded.layers().len(), 2);
+        assert_eq!(loaded.layers()[0].name, "Hintergrund");
+        assert_eq!(loaded.layers()[1].name, "Oben");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

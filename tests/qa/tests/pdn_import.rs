@@ -1,64 +1,116 @@
-//! Cross-crate tests: Paint.NET 3 (`.pdn`) import — **multi-layer** (v1.29).
+//! Cross-crate tests: PDN import/export through the `jflib-img-pdn` codec
+//! (task-199). QA builds its own fixtures with `img_pdn::encode` (independent of
+//! the editor's exporter) and validates the adapter semantics documented in
+//! `vpaint-io/src/pdn.rs`:
 //!
-//! QA builds synthetic PDN3 containers (magic + u24 XML length + XML +
-//! concatenated gzip streams, BGRA8 pixels, layers × width × height × 4 bytes in
-//! container order). Documented semantics: up to [`MAX_PDN_LAYERS`] layers,
-//! each named "Ebene 1"…"Ebene N", visible, opaque and Normal; per-layer
-//! metadata is approximated. Fewer/more pixel bytes are a
-//! `PdnLengthMismatch`, too many layers a `PdnTooManyLayers`.
+//! * import: all layers bottom-up, BGRA→RGBA, name (lossy UTF-8), opacity
+//!   (u8/255), visibility, all 14 Paint.NET blend modes, DPI (inch/cm/pixel) and
+//!   best-effort ICC→sRGB conversion;
+//! * export: `DocRef` from `render_layers()` (groups rendered), metadata, DPI,
+//!   sRGB ICC, atomic overwrite;
+//! * `.pdn` routing through `load_image`/`load_project`/`save_project`,
+//!   `save_image` still rejects PDN export;
+//! * corrupt data → `PdnDecode` (negative jflib code), oversized files →
+//!   `PdnTooLarge`, dimension limits on import.
 
 mod common;
 
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
 
 use common::TempDir;
-use flate2::Compression;
-use flate2::write::GzEncoder;
-use vpaint_core::{Document, Point, Rgba8, Surface};
+use gfx::{FMT_ARGB, Surface as GfxSurface};
+use img_pdn::{
+    DocRef, LayerRef, PDNB_ADDITIVE, PDNB_COLORBURN, PDNB_COLORDODGE, PDNB_DARKEN, PDNB_DIFFERENCE,
+    PDNB_GLOW, PDNB_LIGHTEN, PDNB_MULTIPLY, PDNB_NEGATION, PDNB_NORMAL, PDNB_OVERLAY, PDNB_REFLECT,
+    PDNB_SCREEN, PDNB_XOR, PDU_CM, PDU_INCH, PDU_PIXEL,
+};
+use vpaint_core::{BlendMode, Document, Layer, Point, Rgba8, Surface};
 use vpaint_io::{
-    IoError, MAX_DECODED_BYTES, MAX_IMAGE_DIMENSION, MAX_PDN_LAYERS, MAX_PROJECT_FILE_BYTES,
-    load_image, load_pdn, save_image,
+    IoError, MAX_IMAGE_DIMENSION, MAX_PROJECT_FILE_BYTES, load_image, load_pdn, load_project,
+    save_image, save_pdn, save_project,
 };
 
-const MAGIC: [u8; 4] = *b"PDN3";
+// ---------------------------------------------------------------------------
+// Independent jflib fixtures
+// ---------------------------------------------------------------------------
 
-fn gzip(data: &[u8]) -> Vec<u8> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(data).expect("gzip write");
-    encoder.finish().expect("gzip finish")
+struct SyntheticLayer {
+    name: String,
+    /// Straight-alpha RGBA pixels (converted to BGRA for jflib).
+    colors: Vec<[u8; 4]>,
+    opacity: u8,
+    visible: u8,
+    blend: u8,
 }
 
-fn xml(width: u32, height: u32, layers: u32) -> String {
-    format!(
-        "<pdnImage width=\"{width}\" height=\"{height}\" layers=\"{layers}\" \
-         savedWithVersion=\"3.36.7.0\" />"
-    )
-}
-
-fn pdn_raw(xml_bytes: &[u8], chunks: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&MAGIC);
-    let length = u32::try_from(xml_bytes.len()).expect("xml length");
-    out.extend_from_slice(&length.to_le_bytes()[..3]);
-    out.extend_from_slice(xml_bytes);
-    for chunk in chunks {
-        out.extend_from_slice(chunk);
+fn gfx_surface(width: u32, height: u32, colors: &[[u8; 4]]) -> GfxSurface {
+    assert_eq!(colors.len(), (width * height) as usize);
+    let mut surface = GfxSurface::new(width as i32, height as i32, FMT_ARGB);
+    let stride = surface.stride as usize;
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let [r, g, b, a] = colors[y * width as usize + x];
+            let offset = y * stride + x * 4;
+            surface.px[offset..offset + 4].copy_from_slice(&[b, g, r, a]);
+        }
     }
-    out
+    surface
 }
 
-fn pdn(xml_text: &str, chunks: &[Vec<u8>]) -> Vec<u8> {
-    pdn_raw(xml_text.as_bytes(), chunks)
-}
-
-/// PDN stores straight-alpha BGRA.
-fn bgra(colors: &[[u8; 4]]) -> Vec<u8> {
-    colors
+fn synthetic_pdn(
+    width: u32,
+    height: u32,
+    unit: u32,
+    dpux: f64,
+    dpuy: f64,
+    icc: &[u8],
+    layers: &[SyntheticLayer],
+) -> Vec<u8> {
+    let surfaces: Vec<GfxSurface> = layers
         .iter()
-        .flat_map(|[r, g, b, a]| [*b, *g, *r, *a])
-        .collect()
+        .map(|layer| gfx_surface(width, height, &layer.colors))
+        .collect();
+    let refs: Vec<LayerRef> = surfaces
+        .iter()
+        .zip(layers.iter())
+        .enumerate()
+        .map(|(index, (surface, layer))| LayerRef {
+            sf: surface,
+            name: layer.name.as_bytes(),
+            opacity: layer.opacity,
+            visible: layer.visible,
+            blend: layer.blend,
+            isbg: u8::from(index == 0),
+            meta: &[],
+        })
+        .collect();
+    let doc = DocRef {
+        w: width,
+        h: height,
+        unit,
+        dpux,
+        dpuy,
+        layers: refs,
+        nvc: &[],
+        icc,
+    };
+    img_pdn::encode(&doc, None).expect("encode synthetic PDN")
+}
+
+fn pattern(width: u32, height: u32, seed: u8) -> Vec<[u8; 4]> {
+    let mut colors = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            colors.push([
+                (x as u8).wrapping_mul(31).wrapping_add(seed),
+                (y as u8).wrapping_mul(47).wrapping_add(seed),
+                ((x + y) as u8).wrapping_mul(19).wrapping_add(seed),
+                ((x * 23 + y * 41 + seed as u32) % 256) as u8,
+            ]);
+        }
+    }
+    colors
 }
 
 fn write(dir: &TempDir, name: &str, bytes: &[u8]) -> PathBuf {
@@ -73,44 +125,16 @@ fn io_error(error: anyhow::Error) -> IoError {
         .unwrap_or_else(|other| panic!("expected IoError, got {other:?}"))
 }
 
-/// Distinct colours per layer seed (RGBA); every fourth pixel gets a layer-
-/// specific alpha, so layer order and alpha survive the BGRA conversion.
-fn palette(seed: u8, count: usize) -> Vec<[u8; 4]> {
-    (0..count)
-        .map(|index| {
-            let index = index as u8;
-            [
-                index.wrapping_mul(17).wrapping_add(seed.wrapping_mul(29)),
-                index.wrapping_mul(31).wrapping_add(seed.wrapping_mul(53)),
-                index.wrapping_mul(47).wrapping_add(seed.wrapping_mul(11)),
-                if index.is_multiple_of(4) { seed } else { 255 },
-            ]
-        })
-        .collect()
-}
-
-fn concat_layers(layers: &[Vec<[u8; 4]>]) -> Vec<u8> {
-    let mut raw = Vec::new();
-    for layer in layers {
-        raw.extend_from_slice(&bgra(layer));
-    }
-    raw
-}
-
-fn assert_layer(doc: &Document, index: usize, width: u32, height: u32, expected: &[[u8; 4]]) {
+fn assert_layer(
+    doc: &Document,
+    index: usize,
+    width: u32,
+    height: u32,
+    name: &str,
+    expected: &[[u8; 4]],
+) {
     let layer = &doc.layers()[index];
-    assert_eq!(
-        layer.name,
-        format!("Ebene {}", index + 1),
-        "layer {index} name"
-    );
-    assert!(layer.visible, "layer {index} visible");
-    assert_eq!(layer.opacity, 1.0, "layer {index} opacity");
-    assert_eq!(
-        layer.blend_mode,
-        vpaint_core::BlendMode::Normal,
-        "layer {index} blend mode"
-    );
+    assert_eq!(layer.name, name, "layer {index} name");
     assert_eq!(
         (layer.surface.width(), layer.surface.height()),
         (width, height)
@@ -120,91 +144,328 @@ fn assert_layer(doc: &Document, index: usize, width: u32, height: u32, expected:
         assert_eq!(
             pixel.to_array(),
             *color,
-            "layer {index} pixel {pixel_index} (BGRA→RGBA)"
+            "layer {index} pixel {pixel_index} (BGRA→RGBA / straight alpha)"
         );
     }
 }
 
 // ---------------------------------------------------------------------------
-// Single/multi-layer success
+// Import: metadata, order, pixels, DPI
 // ---------------------------------------------------------------------------
 
 #[test]
-fn single_layer_pdn_still_imports_with_documented_naming() {
-    let dir = TempDir::new("pdn-single");
-    let colors = palette(7, 15);
-    let path = write(
-        &dir,
-        "My-Image.pdn",
-        &pdn(&xml(5, 3, 1), &[gzip(&bgra(&colors))]),
-    );
-    let doc = load_pdn(&path).expect("load single-layer PDN");
-    assert_eq!(doc.name, "My-Image");
-    assert_eq!(doc.total_layer_count(), 1);
-    assert_eq!(doc.active_layer().name, "Ebene 1");
-    assert_layer(&doc, 0, 5, 3, &colors);
-    // Fully transparent pixels keep their RGB channels and alpha 0.
-    let transparent = [10u8, 20, 30, 0];
-    let path = write(
-        &dir,
-        "alpha.pdn",
-        &pdn(&xml(1, 1, 1), &[gzip(&bgra(&[transparent]))]),
-    );
-    let doc = load_pdn(&path).expect("load transparent PDN");
-    assert_eq!(
-        doc.layers()[0].surface.get(Point::new(0, 0)),
-        Some(Rgba8::new(10, 20, 30, 0))
-    );
-}
-
-#[test]
-fn two_layers_are_split_in_container_order_with_names() {
-    let dir = TempDir::new("pdn-two");
-    let (width, height) = (4, 3);
-    let bottom = palette(1, (width * height) as usize);
-    let top = palette(2, (width * height) as usize);
-    let raw = concat_layers(&[bottom.clone(), top.clone()]);
-    // Split across the layer boundary: first chunk ends inside layer 1.
-    let split = width as usize * height as usize * 4;
-    let chunks = vec![
-        gzip(&raw[..split - 5]),
-        gzip(&raw[split - 5..split + 9]),
-        gzip(&raw[split + 9..]),
-    ];
-    let path = write(&dir, "two.pdn", &pdn(&xml(width, height, 2), &chunks));
-    let doc = load_pdn(&path).expect("load two-layer PDN");
-    assert_eq!(doc.layers().len(), 2);
-    assert_eq!(doc.name, "two");
-    assert_layer(&doc, 0, width, height, &bottom);
-    assert_layer(&doc, 1, width, height, &top);
-    // The layers are visually distinct, so swapping is detectable.
-    assert_ne!(
-        doc.layers()[0].surface.pixels(),
-        doc.layers()[1].surface.pixels()
-    );
-}
-
-#[test]
-fn three_layers_with_alpha_import_in_order() {
-    let dir = TempDir::new("pdn-three");
+fn import_maps_layer_order_names_opacity_visibility_blends_dpi_and_pixels() {
+    let dir = TempDir::new("pdn-import-metadata");
     let (width, height) = (3, 2);
-    let layers = vec![palette(3, 6), palette(9, 6), palette(21, 6)];
-    let raw = concat_layers(&layers);
-    let chunks: Vec<Vec<u8>> = raw.chunks(7).map(gzip).collect();
-    let path = write(&dir, "three.pdn", &pdn(&xml(width, height, 3), &chunks));
-    let doc = load_pdn(&path).expect("load three-layer PDN");
+    let bottom = pattern(width, height, 1);
+    let middle = pattern(width, height, 7);
+    let top = vec![[10u8, 20, 30, 0]; 6];
+    let pdn = synthetic_pdn(
+        width,
+        height,
+        PDU_INCH,
+        300.0,
+        150.0,
+        &[],
+        &[
+            SyntheticLayer {
+                name: "Background".to_owned(),
+                colors: bottom.clone(),
+                opacity: 255,
+                visible: 1,
+                blend: PDNB_NORMAL,
+            },
+            SyntheticLayer {
+                name: "Mittel Ä".to_owned(),
+                colors: middle.clone(),
+                opacity: 128,
+                visible: 0,
+                blend: PDNB_MULTIPLY,
+            },
+            SyntheticLayer {
+                name: "Oben".to_owned(),
+                colors: top.clone(),
+                opacity: 0,
+                visible: 1,
+                blend: PDNB_COLORBURN,
+            },
+        ],
+    );
+    let path = write(&dir, "metadata.pdn", &pdn);
+    let doc = load_pdn(&path).expect("load synthetic PDN");
+    assert_eq!(doc.name, "metadata");
     assert_eq!(doc.layers().len(), 3);
-    for (index, expected) in layers.iter().enumerate() {
-        assert_layer(&doc, index, width, height, expected);
+    assert!((doc.dpi_x() - 300.0).abs() < 0.01, "dpi x {}", doc.dpi_x());
+    assert!((doc.dpi_y() - 150.0).abs() < 0.01, "dpi y {}", doc.dpi_y());
+
+    assert_layer(&doc, 0, width, height, "Background", &bottom);
+    assert_layer(&doc, 1, width, height, "Mittel Ä", &middle);
+    assert_layer(&doc, 2, width, height, "Oben", &top);
+
+    let layers = doc.layers();
+    assert!(layers[0].visible);
+    assert_eq!(layers[0].opacity, 1.0);
+    assert_eq!(layers[0].blend_mode, BlendMode::Normal);
+    assert!(!layers[1].visible);
+    assert!((layers[1].opacity - 128.0 / 255.0).abs() < 1e-6);
+    assert_eq!(layers[1].blend_mode, BlendMode::Multiply);
+    assert!(layers[2].visible);
+    assert_eq!(layers[2].opacity, 0.0);
+    assert_eq!(layers[2].blend_mode, BlendMode::ColorBurn);
+}
+
+#[test]
+fn import_maps_all_fourteen_paint_net_blend_modes() {
+    let dir = TempDir::new("pdn-import-blends");
+    let modes: [(u8, BlendMode); 14] = [
+        (PDNB_NORMAL, BlendMode::Normal),
+        (PDNB_MULTIPLY, BlendMode::Multiply),
+        (PDNB_ADDITIVE, BlendMode::Add),
+        (PDNB_COLORBURN, BlendMode::ColorBurn),
+        (PDNB_COLORDODGE, BlendMode::ColorDodge),
+        (PDNB_REFLECT, BlendMode::Reflect),
+        (PDNB_GLOW, BlendMode::Glow),
+        (PDNB_OVERLAY, BlendMode::Overlay),
+        (PDNB_DIFFERENCE, BlendMode::Difference),
+        (PDNB_NEGATION, BlendMode::Negation),
+        (PDNB_LIGHTEN, BlendMode::Lighten),
+        (PDNB_DARKEN, BlendMode::Darken),
+        (PDNB_SCREEN, BlendMode::Screen),
+        (PDNB_XOR, BlendMode::Xor),
+    ];
+    let layers: Vec<SyntheticLayer> = modes
+        .iter()
+        .enumerate()
+        .map(|(index, (pdn_blend, mode))| SyntheticLayer {
+            name: format!("Modus {} ({mode:?})", index + 1),
+            colors: vec![[index as u8, 0, 0, 255]; 2],
+            opacity: 255,
+            visible: 1,
+            blend: *pdn_blend,
+        })
+        .collect();
+    let pdn = synthetic_pdn(2, 1, PDU_INCH, 96.0, 96.0, &[], &layers);
+    let path = write(&dir, "blends.pdn", &pdn);
+    let doc = load_pdn(&path).expect("load blend PDN");
+    assert_eq!(doc.layers().len(), 14);
+    for (index, (_, expected)) in modes.iter().enumerate() {
+        assert_eq!(doc.layers()[index].blend_mode, *expected, "blend {index}");
+        assert_eq!(doc.layers()[index].name, layers[index].name);
     }
-    // Alpha is per layer/per pixel preserved (palette sets seed alpha every 4th px).
-    for (index, expected) in layers.iter().enumerate() {
-        for (pixel_index, color) in expected.iter().enumerate() {
-            if pixel_index.is_multiple_of(4) {
+}
+
+#[test]
+fn import_converts_inch_centimeter_and_pixel_units_to_dpi() {
+    let dir = TempDir::new("pdn-import-units");
+    let layer = SyntheticLayer {
+        name: "L".to_owned(),
+        colors: vec![[1u8, 2, 3, 255]; 1],
+        opacity: 255,
+        visible: 1,
+        blend: PDNB_NORMAL,
+    };
+    for (name, unit, dpux, dpuy, expected) in [
+        ("inch.pdn", PDU_INCH, 144.0, 72.0, (144.0f32, 72.0f32)),
+        ("cm.pdn", PDU_CM, 100.0, 50.0, (254.0, 127.0)),
+        ("pixel.pdn", PDU_PIXEL, 300.0, 400.0, (96.0, 96.0)),
+    ] {
+        let pdn = synthetic_pdn(1, 1, unit, dpux, dpuy, &[], std::slice::from_ref(&layer));
+        let path = write(&dir, name, &pdn);
+        let doc = load_pdn(&path).expect("load PDN");
+        assert!(
+            (doc.dpi_x() - expected.0).abs() < 0.1 && (doc.dpi_y() - expected.1).abs() < 0.1,
+            "{name}: dpi {:?} expected {expected:?}",
+            doc.dpi()
+        );
+    }
+}
+
+#[test]
+fn import_converts_srgb_icc_identity_and_keeps_pixels_for_corrupt_profiles() {
+    let dir = TempDir::new("pdn-import-icc");
+    let colors = pattern(3, 2, 5);
+    let layer = SyntheticLayer {
+        name: "ICC".to_owned(),
+        colors: colors.clone(),
+        opacity: 255,
+        visible: 1,
+        blend: PDNB_NORMAL,
+    };
+    if !vpaint_color::available() {
+        eprintln!("[pdn] skipping ICC checks: liblcms2 is not available");
+        return;
+    }
+    let Some(profile) = vpaint_color::srgb_profile_bytes() else {
+        eprintln!("[pdn] skipping ICC checks: lcms2 could not serialize sRGB");
+        return;
+    };
+    // An sRGB profile is a near-identity transform (<=1 LSB RGB, alpha exact).
+    let pdn = synthetic_pdn(
+        3,
+        2,
+        PDU_INCH,
+        96.0,
+        96.0,
+        &profile,
+        std::slice::from_ref(&layer),
+    );
+    let path = write(&dir, "srgb.pdn", &pdn);
+    let doc = load_pdn(&path).expect("load sRGB ICC PDN");
+    let loaded = &doc.layers()[0].surface;
+    for (index, (before, after)) in colors.iter().zip(loaded.pixels()).enumerate() {
+        assert_eq!(before[3], after.a, "alpha at pixel {index}");
+        let after = after.to_array();
+        for (channel, source) in before.iter().take(3).enumerate() {
+            assert!(
+                source.abs_diff(after[channel]) <= 1,
+                "sRGB ICC pixel {index} channel {channel}: {source} vs {}",
+                after[channel]
+            );
+        }
+    }
+
+    // A corrupt ICC profile is ignored (best effort): pixels stay byte-exact.
+    let pdn = synthetic_pdn(
+        3,
+        2,
+        PDU_INCH,
+        96.0,
+        96.0,
+        b"this is not an ICC profile",
+        std::slice::from_ref(&layer),
+    );
+    let path = write(&dir, "corrupt-icc.pdn", &pdn);
+    let doc = load_pdn(&path).expect("load corrupt ICC PDN");
+    assert_layer(&doc, 0, 3, 2, "ICC", &colors);
+}
+
+// ---------------------------------------------------------------------------
+// Export / roundtrip
+// ---------------------------------------------------------------------------
+
+fn document_with_layers(count: usize) -> Document {
+    let layers: Vec<Layer> = (0..count)
+        .map(|index| {
+            let mut surface = Surface::transparent(4, 3);
+            for (pixel_index, color) in pattern(4, 3, (index * 37) as u8).into_iter().enumerate() {
+                surface.set(
+                    Point::new((pixel_index % 4) as i32, (pixel_index / 4) as i32),
+                    Rgba8::new(color[0], color[1], color[2], color[3]),
+                );
+            }
+            let mut layer = Layer::new(index as u64 + 1, format!("Ebene {index} ä"), surface);
+            layer.opacity = 0.25 + index as f32 * 0.25;
+            layer.visible = index % 2 == 0;
+            layer.blend_mode = BlendMode::ALL[index % BlendMode::COUNT];
+            layer
+        })
+        .collect();
+    let mut doc = Document::from_layers(4, 3, "Roundtrip", layers).expect("document");
+    doc.set_dpi(300.0, 150.0);
+    doc
+}
+
+#[test]
+fn roundtrip_preserves_one_two_and_three_layers_metadata_and_pixels() {
+    let dir = TempDir::new("pdn-roundtrip");
+    for count in [1usize, 2, 3] {
+        let path = dir.file(&format!("roundtrip-{count}.pdn"));
+        let doc = document_with_layers(count);
+        save_pdn(&doc, &path).expect("save PDN");
+        let loaded = load_pdn(&path).expect("load PDN");
+        assert_eq!(loaded.layers().len(), count);
+        assert_eq!(loaded.name, format!("roundtrip-{count}"));
+        assert!(
+            (loaded.dpi_x() - 300.0).abs() < 0.05,
+            "dpi x {}",
+            loaded.dpi_x()
+        );
+        assert!(
+            (loaded.dpi_y() - 150.0).abs() < 0.05,
+            "dpi y {}",
+            loaded.dpi_y()
+        );
+        for (index, (actual, expected)) in loaded.layers().iter().zip(doc.layers()).enumerate() {
+            assert_eq!(actual.name, expected.name, "layer {index} name");
+            assert_eq!(actual.visible, expected.visible, "layer {index} visible");
+            assert_eq!(
+                actual.blend_mode, expected.blend_mode,
+                "layer {index} blend"
+            );
+            assert!(
+                (actual.opacity - expected.opacity).abs() <= 1.0 / 255.0 + 1e-6,
+                "layer {index} opacity {} vs {}",
+                actual.opacity,
+                expected.opacity
+            );
+            let actual_pixels = actual.surface.pixels();
+            let expected_pixels = expected.surface.pixels();
+            assert_eq!(actual_pixels.len(), expected_pixels.len());
+            for (pixel_index, (actual, expected)) in
+                actual_pixels.iter().zip(expected_pixels).enumerate()
+            {
                 assert_eq!(
-                    doc.layers()[index].surface.pixels()[pixel_index].a,
-                    color[3],
+                    actual.a, expected.a,
                     "layer {index} pixel {pixel_index} alpha"
+                );
+                for channel in 0..3 {
+                    let (actual, expected) =
+                        (actual.to_array()[channel], expected.to_array()[channel]);
+                    // The embedded sRGB ICC roundtrip may shift by one LSB.
+                    assert!(
+                        actual.abs_diff(expected) <= 1,
+                        "layer {index} pixel {pixel_index} channel {channel}: \
+                         {actual} vs {expected}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn export_renders_groups_and_preserves_rendered_layer_metadata() {
+    let dir = TempDir::new("pdn-groups");
+    let mut doc = Document::new(5, 4);
+    doc.active_layer_mut().surface = Surface::new(5, 4, Rgba8::opaque(10, 20, 30));
+    let group = doc.add_group("Gruppe");
+    assert!(doc.add_layer_to_group(group, "Kind A").is_some());
+    assert!(doc.add_layer_to_group(group, "Kind B").is_some());
+    doc.layers_mut()[group].children_mut()[0].surface =
+        Surface::new(5, 4, Rgba8::opaque(200, 100, 50));
+    doc.layers_mut()[group].children_mut()[1].surface =
+        Surface::new(5, 4, Rgba8::new(1, 2, 3, 128));
+    doc.layers_mut()[group].opacity = 0.5;
+    doc.layers_mut()[group].visible = false;
+    doc.layers_mut()[group].blend_mode = BlendMode::Screen;
+    let rendered = doc.render_layers();
+    assert_eq!(rendered.len(), 2, "background + synthetic group layer");
+
+    let path = dir.file("groups.pdn");
+    save_pdn(&doc, &path).expect("save grouped PDN");
+    let loaded = load_pdn(&path).expect("load grouped PDN");
+    assert_eq!(loaded.layers().len(), rendered.len());
+    for (index, expected) in rendered.iter().enumerate() {
+        let actual = &loaded.layers()[index];
+        assert_eq!(actual.name, expected.name, "rendered layer {index} name");
+        assert_eq!(actual.visible, expected.visible);
+        assert_eq!(actual.blend_mode, expected.blend_mode);
+        assert!((actual.opacity - expected.opacity).abs() <= 1.0 / 255.0 + 1e-6);
+        for (pixel_index, (actual, expected)) in actual
+            .surface
+            .pixels()
+            .iter()
+            .zip(expected.surface.pixels())
+            .enumerate()
+        {
+            assert_eq!(
+                actual.a, expected.a,
+                "layer {index} pixel {pixel_index} alpha"
+            );
+            for channel in 0..3 {
+                assert!(
+                    actual.to_array()[channel].abs_diff(expected.to_array()[channel]) <= 1,
+                    "layer {index} pixel {pixel_index} channel {channel}"
                 );
             }
         }
@@ -212,400 +473,158 @@ fn three_layers_with_alpha_import_in_order() {
 }
 
 #[test]
-fn leading_junk_and_junk_between_chunks_are_skipped() {
-    let dir = TempDir::new("pdn-junk");
-    let colors = palette(5, 8);
-    let raw = bgra(&colors);
-    let chunks = vec![
-        b"leading junk".to_vec(),
-        gzip(&raw[..5]),
-        b"between chunks".to_vec(),
-        gzip(&raw[5..]),
-    ];
-    let path = write(&dir, "junk.pdn", &pdn(&xml(4, 2, 1), &chunks));
-    let doc = load_pdn(&path).expect("scanner skips junk");
-    assert_layer(&doc, 0, 4, 2, &colors);
-}
-
-// ---------------------------------------------------------------------------
-// Length mismatch / layer cap / bomb
-// ---------------------------------------------------------------------------
-
-#[test]
-fn pixel_length_mismatch_is_rejected_in_both_directions() {
-    let dir = TempDir::new("pdn-length");
-    let (width, height) = (3, 2);
-    let layer_bytes = (width * height * 4) as usize;
-    let one = palette(1, (width * height) as usize);
-    let two = palette(2, (width * height) as usize);
-
-    // Two layers declared, only one layer of bytes -> actual < expected.
-    let path = write(
-        &dir,
-        "short.pdn",
-        &pdn(&xml(width, height, 2), &[gzip(&bgra(&one))]),
-    );
-    match io_error(load_pdn(&path).expect_err("missing second layer")) {
-        IoError::PdnLengthMismatch { expected, actual } => {
-            assert_eq!(expected, 2 * layer_bytes);
-            assert!(actual < expected, "actual {actual} vs expected {expected}");
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
-
-    // One layer declared, two layers of bytes -> actual > expected.
-    let path = write(
-        &dir,
-        "long.pdn",
-        &pdn(&xml(width, height, 1), &[gzip(&concat_layers(&[one, two]))]),
-    );
-    match io_error(load_pdn(&path).expect_err("too many pixel bytes")) {
-        IoError::PdnLengthMismatch { expected, actual } => {
-            assert_eq!(expected, layer_bytes);
-            assert!(actual > expected, "actual {actual} vs expected {expected}");
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
-
-    // Empty payload -> mismatch with actual 0.
-    let path = write(&dir, "empty.pdn", &pdn(&xml(width, height, 1), &[]));
-    match io_error(load_pdn(&path).expect_err("empty payload")) {
-        IoError::PdnLengthMismatch { expected, actual } => {
-            assert_eq!(expected, layer_bytes);
-            assert_eq!(actual, 0);
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
-}
-
-#[test]
-fn gzip_bomb_is_rejected_without_growing_the_buffer() {
-    let dir = TempDir::new("pdn-bomb");
-    // 4 MiB for a 2x2 single-layer surface (16 bytes).
-    let bomb = vec![0xABu8; 4 * 1024 * 1024];
-    let path = write(&dir, "bomb.pdn", &pdn(&xml(2, 2, 1), &[gzip(&bomb)]));
-    match io_error(load_pdn(&path).expect_err("single-layer bomb")) {
-        IoError::PdnLengthMismatch { expected, actual } => {
-            assert_eq!(expected, 16);
-            assert!(actual > expected);
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
-    // Same bomb for a two-layer surface (32 bytes expected).
-    let path = write(&dir, "bomb2.pdn", &pdn(&xml(2, 2, 2), &[gzip(&bomb)]));
-    match io_error(load_pdn(&path).expect_err("two-layer bomb")) {
-        IoError::PdnLengthMismatch { expected, actual } => {
-            assert_eq!(expected, 32);
-            assert!(actual > expected);
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
-}
-
-#[test]
-fn layer_cap_is_enforced_and_the_boundary_is_accepted() {
-    let dir = TempDir::new("pdn-layers");
-    let payload = gzip(&[0u8; 16]);
-    // 0 layers is a format error.
-    let path = write(
-        &dir,
-        "zero.pdn",
-        &pdn(&xml(2, 2, 0), std::slice::from_ref(&payload)),
-    );
-    assert!(matches!(
-        io_error(load_pdn(&path).expect_err("zero layers")),
-        IoError::PdnFormat { .. }
-    ));
-    // Above MAX_PDN_LAYERS is rejected before decompression.
-    for layers in [MAX_PDN_LAYERS + 1, MAX_PDN_LAYERS * 10, 1000] {
-        let path = write(
-            &dir,
-            &format!("cap-{layers}.pdn"),
-            &pdn(&xml(2, 2, layers), std::slice::from_ref(&payload)),
-        );
-        match io_error(load_pdn(&path).expect_err("layer cap")) {
-            IoError::PdnTooManyLayers { layers: found, max } => {
-                assert_eq!(found, layers);
-                assert_eq!(max, MAX_PDN_LAYERS);
-            }
-            other => panic!("{layers} layers: unexpected error: {other:?}"),
-        }
-    }
-    // Exactly MAX_PDN_LAYERS 1x1 layers import successfully in order.
-    let layers = MAX_PDN_LAYERS;
-    let raw: Vec<u8> = (0..layers as u8)
-        .flat_map(|seed| bgra(&[[seed, 1, 2, 255]]))
+fn export_is_atomic_rejects_image_export_and_routes_project_save() {
+    let dir = TempDir::new("pdn-export");
+    let path = dir.file("doc.pdn");
+    let doc = document_with_layers(2);
+    save_pdn(&doc, &path).expect("first save");
+    save_pdn(&doc, &path).expect("second save");
+    let entries: Vec<_> = fs::read_dir(dir.path())
+        .expect("read dir")
+        .map(|entry| entry.expect("entry").file_name())
         .collect();
-    let path = write(&dir, "max.pdn", &pdn(&xml(1, 1, layers), &[gzip(&raw)]));
-    let doc = load_pdn(&path).expect("boundary layer count accepted");
-    assert_eq!(doc.layers().len(), layers as usize);
-    for index in 0..layers as usize {
-        assert_eq!(doc.layers()[index].name, format!("Ebene {}", index + 1));
-        assert_eq!(
-            doc.layers()[index].surface.get(Point::new(0, 0)),
-            Some(Rgba8::new(index as u8, 1, 2, 255))
-        );
+    assert_eq!(entries.len(), 1, "no temp file may remain: {entries:?}");
+
+    // `save_project` routes `.pdn` through the PDN exporter.
+    let project_path = dir.file("project.pdn");
+    save_project(&doc, &project_path).expect("save_project routes .pdn");
+    let loaded = load_project(&project_path).expect("load_project routes .pdn");
+    assert_eq!(loaded.layers().len(), 2);
+    assert!((loaded.dpi_x() - 300.0).abs() < 0.05);
+
+    // `save_image` must still reject PDN export and create no file.
+    let image_path = dir.file("image-out.pdn");
+    match io_error(save_image(&doc, &image_path).expect_err("save_image rejects pdn")) {
+        IoError::UnsupportedExtension { .. } => {}
+        other => panic!("unexpected error: {other:?}"),
     }
+    assert!(!image_path.exists());
+
+    // `load_image` routes existing PDN files too.
+    let via_image = load_image(&path).expect("load_image routes .pdn");
+    assert_eq!(via_image.layers().len(), 2);
+    assert_eq!(via_image.name, "doc");
 }
 
 // ---------------------------------------------------------------------------
-// Header/XML/gzip/dimension limits
+// Decode errors / limits / name handling
 // ---------------------------------------------------------------------------
 
 #[test]
-fn magic_xml_and_length_errors_are_rejected() {
-    let dir = TempDir::new("pdn-header-errors");
-    let payload = gzip(&[0u8; 16]);
-
-    let mut bad_magic = pdn(&xml(2, 2, 1), std::slice::from_ref(&payload));
-    bad_magic[..4].copy_from_slice(b"PDN2");
+fn corrupt_pdn_data_is_a_decode_error_and_oversized_files_are_rejected() {
+    let dir = TempDir::new("pdn-errors");
     for (name, bytes) in [
-        ("magic.pdn", bad_magic),
-        ("short.pdn", b"PDN".to_vec()),
         ("empty.pdn", Vec::new()),
-        ("header-only.pdn", MAGIC.to_vec()),
+        ("garbage.pdn", b"definitely not a pdn file".to_vec()),
     ] {
         let path = write(&dir, name, &bytes);
-        assert!(
-            matches!(
-                io_error(load_pdn(&path).expect_err(name)),
-                IoError::PdnFormat { .. }
-            ),
-            "{name} must be a format error"
-        );
-    }
-
-    let mut zero_length = MAGIC.to_vec();
-    zero_length.extend_from_slice(&[0, 0, 0]);
-    zero_length.extend_from_slice(&payload);
-    let path = write(&dir, "zero-xml.pdn", &zero_length);
-    assert!(matches!(
-        io_error(load_pdn(&path).expect_err("zero xml")),
-        IoError::PdnFormat { .. }
-    ));
-    let mut beyond = MAGIC.to_vec();
-    beyond.extend_from_slice(&[100, 0, 0]);
-    beyond.extend_from_slice(b"<pdnImage");
-    let path = write(&dir, "beyond.pdn", &beyond);
-    assert!(matches!(
-        io_error(load_pdn(&path).expect_err("xml beyond file")),
-        IoError::PdnFormat { .. }
-    ));
-    let mut huge_xml = Vec::new();
-    huge_xml.extend_from_slice(&MAGIC);
-    let declared: u32 = 1024 * 1024 + 1;
-    huge_xml.extend_from_slice(&declared.to_le_bytes()[..3]);
-    let path = write(&dir, "huge-xml.pdn", &huge_xml);
-    assert!(matches!(
-        io_error(load_pdn(&path).expect_err("xml limit")),
-        IoError::PdnFormat { .. }
-    ));
-
-    let invalid_utf8 = pdn_raw(&[0xff, 0xfe, 0xfd], std::slice::from_ref(&payload));
-    let path = write(&dir, "utf8.pdn", &invalid_utf8);
-    assert!(matches!(
-        io_error(load_pdn(&path).expect_err("invalid utf8")),
-        IoError::PdnFormat { .. }
-    ));
-    for (index, header) in [
-        "no root element",
-        "<pdnImageX width=\"2\" height=\"2\" layers=\"1\" />",
-        "<pdnImage height=\"2\" layers=\"1\" />",
-        "<pdnImage width=\"2\" layers=\"1\" />",
-        "<pdnImage width=\"2\" height=\"2\" />",
-        "<pdnImage width=\"two\" height=\"2\" layers=\"1\" />",
-        "<pdnImage width=\"2\" height=\"2\" layers=\"-1\" />",
-    ]
-    .iter()
-    .enumerate()
-    {
-        let path = write(
-            &dir,
-            &format!("xml-{index}.pdn"),
-            &pdn(header, std::slice::from_ref(&payload)),
-        );
-        assert!(
-            matches!(
-                io_error(load_pdn(&path).expect_err(header)),
-                IoError::PdnFormat { .. }
-            ),
-            "header {index}: {header}"
-        );
-    }
-}
-
-#[test]
-fn gzip_and_pixel_errors_are_rejected() {
-    let dir = TempDir::new("pdn-gzip-errors");
-    let colors = palette(4, 6);
-    let raw = bgra(&colors);
-
-    // No gzip stream at all -> incomplete pixel data (length mismatch).
-    let path = write(
-        &dir,
-        "plain.pdn",
-        &pdn(&xml(3, 2, 1), &[b"not gzip".to_vec()]),
-    );
-    match io_error(load_pdn(&path).expect_err("no gzip stream")) {
-        IoError::PdnLengthMismatch { expected, actual } => {
-            assert_eq!(expected, 24);
-            assert_eq!(actual, 0);
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
-
-    // Valid but too short decompressed data -> length mismatch.
-    let path = write(
-        &dir,
-        "short-pixels.pdn",
-        &pdn(&xml(3, 2, 1), &[gzip(&raw[..10])]),
-    );
-    assert!(matches!(
-        io_error(load_pdn(&path).expect_err("incomplete pixels")),
-        IoError::PdnLengthMismatch { .. }
-    ));
-
-    // Corrupt deflate body / truncated trailer -> PdnPixels.
-    let mut corrupt = gzip(&raw);
-    let body_offset = 10usize.min(corrupt.len() - 1);
-    corrupt[body_offset] ^= 0xFF;
-    let path = write(&dir, "corrupt.pdn", &pdn(&xml(3, 2, 1), &[corrupt]));
-    assert!(matches!(
-        io_error(load_pdn(&path).expect_err("corrupt gzip")),
-        IoError::PdnPixels { .. }
-    ));
-    let mut truncated = gzip(&raw);
-    truncated.truncate(truncated.len() / 2);
-    let path = write(&dir, "truncated.pdn", &pdn(&xml(3, 2, 1), &[truncated]));
-    assert!(matches!(
-        io_error(load_pdn(&path).expect_err("truncated gzip")),
-        IoError::PdnPixels { .. }
-    ));
-}
-
-#[test]
-fn dimension_budget_and_file_limits_are_enforced() {
-    let dir = TempDir::new("pdn-limits");
-    let payload = gzip(&[0u8; 16]);
-
-    for (width, height) in [
-        (MAX_IMAGE_DIMENSION + 1, 1),
-        (1, MAX_IMAGE_DIMENSION + 1),
-        (u32::MAX, 2),
-    ] {
-        let path = write(
-            &dir,
-            &format!("dim-{width}x{height}.pdn"),
-            &pdn(&xml(width, height, 1), std::slice::from_ref(&payload)),
-        );
-        match io_error(load_pdn(&path).expect_err("dimension limit")) {
-            IoError::DimensionTooLarge {
-                width: found_width,
-                height: found_height,
-                max,
-            } => {
-                assert_eq!((found_width, found_height), (width, height));
-                assert_eq!(max, MAX_IMAGE_DIMENSION);
-            }
-            other => panic!("unexpected dimension error: {other:?}"),
+        match io_error(load_pdn(&path).expect_err(name)) {
+            IoError::PdnDecode { code } => assert!(code < 0, "jflib code {code}"),
+            other => panic!("{name}: unexpected error: {other:?}"),
         }
     }
-
-    // Full 16384² single-layer surface exceeds the decoded byte budget
-    // (1 GiB > 512 MiB) and is rejected before decompression.
-    let path = write(
-        &dir,
-        "budget.pdn",
-        &pdn(
-            &xml(MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION, 1),
-            std::slice::from_ref(&payload),
-        ),
+    // Truncating a valid file is rejected without panicking.
+    let valid = synthetic_pdn(
+        4,
+        3,
+        PDU_INCH,
+        96.0,
+        96.0,
+        &[],
+        &[SyntheticLayer {
+            name: "Layer".to_owned(),
+            colors: vec![[1u8, 2, 3, 255]; 12],
+            opacity: 255,
+            visible: 1,
+            blend: PDNB_NORMAL,
+        }],
     );
-    match io_error(load_pdn(&path).expect_err("byte budget")) {
-        IoError::ByteBudgetExceeded { max, .. } => assert_eq!(max, MAX_DECODED_BYTES),
-        other => panic!("unexpected budget error: {other:?}"),
-    }
-    // Two layers of 8192² (also 1 GiB total) exceed the budget as well.
-    let path = write(
-        &dir,
-        "budget-layers.pdn",
-        &pdn(&xml(8192, 8193, 2), std::slice::from_ref(&payload)),
-    );
+    let truncated = write(&dir, "truncated.pdn", &valid[..valid.len() / 2]);
     assert!(matches!(
-        io_error(load_pdn(&path).expect_err("layer byte budget")),
-        IoError::ByteBudgetExceeded { .. }
+        io_error(load_pdn(&truncated).expect_err("truncated")),
+        IoError::PdnDecode { .. }
     ));
-
-    // Files above MAX_PROJECT_FILE_BYTES are rejected by metadata only (sparse).
+    // Missing file is a read error.
+    assert!(matches!(
+        io_error(load_pdn(&dir.file("missing.pdn")).expect_err("missing")),
+        IoError::ReadFile { .. }
+    ));
+    // Files above the 1 GiB limit are rejected from metadata only (sparse).
     let sparse = dir.file("huge.pdn");
     let file = fs::File::create(&sparse).expect("create sparse");
-    file.set_len(MAX_PROJECT_FILE_BYTES + 1)
-        .expect("set sparse length");
-    match io_error(load_pdn(&sparse).expect_err("file size limit")) {
+    file.set_len(MAX_PROJECT_FILE_BYTES + 1).expect("set_len");
+    match io_error(load_pdn(&sparse).expect_err("too large")) {
         IoError::PdnTooLarge { bytes, max, .. } => {
             assert_eq!(bytes, MAX_PROJECT_FILE_BYTES + 1);
             assert_eq!(max, MAX_PROJECT_FILE_BYTES);
         }
-        other => panic!("unexpected file-size error: {other:?}"),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Routing / regressions
-// ---------------------------------------------------------------------------
-
-#[test]
-fn pdn_routing_is_case_insensitive_and_export_is_rejected() {
-    let dir = TempDir::new("pdn-routing");
-    let (width, height) = (2, 2);
-    let bottom = palette(1, 4);
-    let top = palette(2, 4);
-    let bytes = pdn(
-        &xml(width, height, 2),
-        &[gzip(&concat_layers(&[bottom.clone(), top.clone()]))],
-    );
-    for name in ["routed.pdn", "routed.PDN", "routed.Pdn"] {
-        let path = write(&dir, name, &bytes);
-        let doc = load_image(&path).expect("load_image routes .pdn");
-        assert_eq!(doc.name, "routed");
-        assert_eq!(doc.layers().len(), 2);
-        assert_layer(&doc, 0, width, height, &bottom);
-        assert_layer(&doc, 1, width, height, &top);
-    }
-
-    let doc = Document::from_surface(Surface::new(2, 2, Rgba8::opaque(1, 2, 3)), "out");
-    let target = dir.file("out.pdn");
-    match io_error(save_image(&doc, &target).expect_err("pdn export unsupported")) {
-        IoError::UnsupportedExtension { .. } => {}
         other => panic!("unexpected error: {other:?}"),
     }
-    assert!(!target.exists());
 }
 
 #[test]
-fn other_formats_are_unaffected_by_the_pdn_path() {
-    let dir = TempDir::new("pdn-regression");
-    let surface = {
-        let mut surface = Surface::transparent(4, 3);
-        for y in 0..3 {
-            for x in 0..4 {
-                surface.set(
-                    Point::new(x, y),
-                    Rgba8::new(x as u8 * 60, y as u8 * 80, 40, 255),
-                );
-            }
+fn import_rejects_oversized_dimensions_after_decode() {
+    let dir = TempDir::new("pdn-dims");
+    let width = MAX_IMAGE_DIMENSION + 1;
+    let colors = vec![[1u8, 2, 3, 255]; width as usize];
+    let pdn = synthetic_pdn(
+        width,
+        1,
+        PDU_INCH,
+        96.0,
+        96.0,
+        &[],
+        &[SyntheticLayer {
+            name: "Wide".to_owned(),
+            colors,
+            opacity: 255,
+            visible: 1,
+            blend: PDNB_NORMAL,
+        }],
+    );
+    let path = write(&dir, "wide.pdn", &pdn);
+    match io_error(load_pdn(&path).expect_err("width limit")) {
+        IoError::DimensionTooLarge {
+            width: found, max, ..
+        } => {
+            assert_eq!(found, width);
+            assert_eq!(max, MAX_IMAGE_DIMENSION);
         }
-        surface
-    };
-    let doc = Document::from_surface(surface, "regression");
-    for extension in ["png", "tga", "qoi", "bmp", "tiff"] {
-        let path = dir.file(&format!("regression.{extension}"));
-        save_image(&doc, &path).unwrap_or_else(|error| panic!(".{extension} save: {error}"));
-        let loaded = load_image(&path).unwrap_or_else(|error| panic!(".{extension} load: {error}"));
-        assert_eq!((loaded.width(), loaded.height()), (4, 3), ".{extension}");
+        other => panic!("unexpected error: {other:?}"),
     }
-    let project = dir.file("regression.vpaint");
-    vpaint_io::save_project(&doc, &project).expect("save project");
-    let loaded = vpaint_io::load_project(&project).expect("load project");
-    assert_eq!((loaded.width(), loaded.height()), (4, 3));
+}
+
+#[test]
+fn names_are_utf8_and_nul_is_sanitized_on_export() {
+    let dir = TempDir::new("pdn-names");
+    // UTF-8 names survive the jflib string roundtrip.
+    let layer = SyntheticLayer {
+        name: "gültig ä".to_owned(),
+        colors: vec![[9u8, 8, 7, 255]; 1],
+        opacity: 255,
+        visible: 1,
+        blend: PDNB_NORMAL,
+    };
+    let pdn = synthetic_pdn(
+        1,
+        1,
+        PDU_INCH,
+        96.0,
+        96.0,
+        &[],
+        std::slice::from_ref(&layer),
+    );
+    let path = write(&dir, "utf8.pdn", &pdn);
+    let doc = load_pdn(&path).expect("load utf8 name");
+    assert_eq!(doc.layers()[0].name, "gültig ä");
+
+    // Export sanitizes embedded NULs (NUL-terminated PDN strings) and keeps names.
+    let mut exported = Document::new(2, 2);
+    exported.layers_mut()[0].name = "Name\0mit NUL".to_owned();
+    let path = dir.file("nul.pdn");
+    save_pdn(&exported, &path).expect("save NUL name");
+    let loaded = load_pdn(&path).expect("load NUL name");
+    assert!(!loaded.layers()[0].name.contains('\0'));
+    assert!(loaded.layers()[0].name.contains("Name"));
+    assert!(loaded.layers()[0].name.contains("mit NUL"));
 }

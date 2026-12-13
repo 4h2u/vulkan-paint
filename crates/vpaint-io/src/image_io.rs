@@ -14,10 +14,10 @@
 //!   handled by the optional `avif` module through the external `avifenc` tool.
 //! * JPEG XL (`.jxl`) is handled by the optional `jxl` module through the
 //!   external `djxl`/`cjxl` tools; no other format depends on them.
-//! * Paint.NET 3 (`.pdn`) is routed by file extension to the PDN3 importer
-//!   ([`crate::load_pdn`]), which supports single- and multi-layer files (up to
-//!   `crate::MAX_PDN_LAYERS`, layer metadata approximated); `.pdn` export is not
-//!   supported.
+//! * Paint.NET (`.pdn`) import is routed by file extension to
+//!   [`crate::load_pdn`] (all layers + metadata via `jflib-img-pdn`); PDN export
+//!   goes through [`crate::save_pdn`] / [`crate::save_project`], not
+//!   [`save_image`].
 //!
 //! Import always yields a single-layer [`Document`] with straight-alpha RGBA8
 //! pixels. A PNG `iCCP` ICC profile is converted to sRGB on a best-effort basis
