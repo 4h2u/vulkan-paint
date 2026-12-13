@@ -1,0 +1,2976 @@
+//! Pointwise image effects: the CPU reference implementation for the GPU
+//! effect pass.
+//!
+//! # Color space and rounding
+//!
+//! All math runs on the stored 8-bit sRGB-encoded channels, normalized to
+//! `[0, 1]` (`channel as f32 / 255.0`). No linear <-> sRGB conversion happens,
+//! exactly like the compositor pass, which keeps GPU and CPU results comparable.
+//! Results are clamped to `[0, 1]` and rounded half away from zero
+//! ([`Rgba8::from_f32`]); the GPU writes through a normalized unorm texture and
+//! may differ by one unit per channel.
+//!
+//! Alpha is never modified by an effect: it is carried over from the input
+//! pixel, so applying an effect to a layer cannot change its coverage.
+//!
+//! # Formulas (GPU shader must mirror these)
+//!
+//! * `Invert`: `c' = 1 - c`
+//! * `Grayscale`: `y = 0.299*r + 0.587*g + 0.114*b`, `c' = y` for all channels
+//! * `Sepia`:
+//!   ```text
+//!   r' = 0.393*r + 0.769*g + 0.189*b
+//!   g' = 0.349*r + 0.686*g + 0.168*b
+//!   b' = 0.272*r + 0.534*g + 0.131*b
+//!   ```
+//! * `BrightnessContrast { brightness, contrast }` with both parameters clamped
+//!   to `[-1, 1]` and NaN mapped to `0`:
+//!   ```text
+//!   c' = clamp((c - 0.5) * (1 + contrast) + 0.5 + brightness)
+//!   ```
+//!   (`contrast = -1` collapses to a flat `0.5 + brightness` grey,
+//!   `contrast = +1` doubles the distance from mid-grey).
+//! * `GaussianBlur { radius }`: separable two-pass Gaussian on the RGB
+//!   channels. `r = round(clamp(radius, 0, 64))`,
+//!   `sigma = max(clamp(radius, 0, 64) / 2, 0.5)`, taps
+//!   `w[k] = exp(-k^2 / (2 * sigma^2))` for `k in 0..=r`, normalized so that
+//!   `w[0] + 2 * sum(w[1..]) = 1`. Horizontal pass first, then vertical; the
+//!   border is clamped (edge-repeat):
+//!   ```text
+//!   tmp(x, y) = sum_{k=-r..r} w[|k|] * src(clamp(x + k, 0, w-1), y)
+//!   out(x, y) = sum_{k=-r..r} w[|k|] * tmp(x, clamp(y + k, 0, h-1))
+//!   ```
+//!   `r = 0` is a byte-exact identity. Alpha is copied from the input.
+//! * `Levels { black, white, gamma }`: per-channel tone curve on sRGB-encoded
+//!   values with sanitized `black`/`white` in `[0, 1]` (swapped when reversed,
+//!   span forced `>= 1e-6`) and `gamma` in `[0.1, 10]`:
+//!   ```text
+//!   t  = clamp((c - black) / (white - black), 0, 1)
+//!   c' = clamp(t^(1 / gamma), 0, 1)
+//!   ```
+//! * `Posterize { levels }`: quantize to `n = clamp(levels, 2, 32)` bands:
+//!   ```text
+//!   q  = min(floor(c * n), n - 1)
+//!   c' = q / (n - 1)
+//!   ```
+//!   followed by the normal `(c' * 255).round()` store.
+//! * `Pixelate { size }`: RGB block average over `n = clamp(size, 2, 64)`
+//!   aligned to the canvas origin (`block = (x / n, y / n)`), edge blocks
+//!   averaged over the pixels that exist. Alpha is copied byte-identically from
+//!   the input pixel (not averaged). `size <= 1` is an identity.
+//! * `EdgeDetect { strength }`: Sobel on the Rec.601 luma plane, edge-repeat
+//!   border:
+//!   ```text
+//!   gx = -L(-1,-1) + L(1,-1) - 2 L(-1,0) + 2 L(1,0) - L(-1,1) + L(1,1)
+//!   gy = -L(-1,-1) - 2 L(0,-1) - L(1,-1) + L(-1,1) + 2 L(0,1) + L(1,1)
+//!   m  = clamp(sqrt(gx^2 + gy^2) / 4, 0, 1) * strength    (strength in [0, 4])
+//!   RGB = clamp(m, 0, 1), alpha copied byte-identically
+//!   ```
+//!   `strength = 0` produces black (the Sobel magnitude is zero), not the
+//!   original image, so `EdgeDetect` is never an identity.
+//! * `Threshold { level }`: Rec.601 luma `L`; `RGB = 255` when `L >= level`,
+//!   else `0` (alpha preserved). `level` is clamped to `[0, 1]`, NaN -> 0.5.
+//!   `level = 0` turns every pixel white, `level = 1` only keeps pixels whose
+//!   luma is exactly 1.0; never an identity.
+//! * `Noise { amount, monochrome }`: deterministic additive noise.
+//!   `amount` is clamped to `[0, 1]` (NaN -> 0). For every pixel the integer
+//!   hash `noise_hash(x, y, seed)` is evaluated with absolute surface
+//!   coordinates and `n = (hash >> 8) as f32 / 16777216.0` in `[0, 1)`.
+//!   Monochrome uses one `n` (seed 0) for R, G and B, colour uses seeds
+//!   0/1/2. RGB becomes `clamp(c + (n - 0.5) * amount, 0, 1)`; alpha is copied
+//!   byte-identically. `amount = 0` is an identity.
+//! * `Sharpen { amount }`: 3x3 kernel `[[0,-1,0],[-1,5,-1],[0,-1,0]]` per RGB
+//!   channel with edge-repeat, `amount` clamped to `[0, 2]` (NaN -> 1):
+//!   ```text
+//!   sharp = clamp(5 C - L - R - U - D, 0, 1)
+//!   c'    = clamp(c + (sharp - c) * amount, 0, 1)
+//!   ```
+//! * `Emboss { amount }`: 3x3 kernel `[[-2,-1,0],[-1,1,1],[0,1,2]]` on the
+//!   Rec.601 luma plane with edge-repeat, centred at `0.5`, `amount` clamped to
+//!   `[0, 2]` (NaN -> 1):
+//!   ```text
+//!   g  = clamp(sum(kernel * L) + 0.5, 0, 1)
+//!   c' = clamp(c + (g - c) * amount, 0, 1)
+//!   ```
+//!   `amount = 1` yields a grey relief (`c' = g`), `amount = 0` is the identity.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{color::Rgba8, geom::Point, selection::Selection, surface::Surface};
+
+/// Rec. 601 luma coefficients used by [`EffectSpec::Grayscale`].
+pub const LUMA_RED: f32 = 0.299;
+pub const LUMA_GREEN: f32 = 0.587;
+pub const LUMA_BLUE: f32 = 0.114;
+
+/// Rec. 601 luma of normalized sRGB channels.
+pub fn luma(color: Rgba8) -> f32 {
+    let [r, g, b, _] = color.to_f32();
+    LUMA_RED * r + LUMA_GREEN * g + LUMA_BLUE * b
+}
+
+/// Smallest allowed distance between the `Levels` `black` and `white` points.
+const MIN_LEVELS_SPAN: f32 = 1e-6;
+/// Lower gamma bound for [`EffectSpec::Levels`].
+pub const LEVELS_GAMMA_MIN: f32 = 0.1;
+/// Upper gamma bound for [`EffectSpec::Levels`].
+pub const LEVELS_GAMMA_MAX: f32 = 10.0;
+/// Lowest accepted [`EffectSpec::Posterize`] band count.
+pub const POSTERIZE_MIN_LEVELS: u32 = 2;
+/// Highest accepted [`EffectSpec::Posterize`] band count.
+pub const POSTERIZE_MAX_LEVELS: u32 = 32;
+/// Neutral/default band count for [`EffectSpec::Posterize`] (8 bands).
+pub const POSTERIZE_DEFAULT_LEVELS: u32 = 8;
+/// Largest accepted [`EffectSpec::Pixelate`] block size.
+pub const PIXELATE_MAX_SIZE: u32 = 64;
+/// Default [`EffectSpec::Pixelate`] block size.
+pub const PIXELATE_DEFAULT_SIZE: u32 = 8;
+/// Largest accepted [`EffectSpec::EdgeDetect`] strength.
+pub const EDGE_STRENGTH_MAX: f32 = 4.0;
+/// Default [`EffectSpec::EdgeDetect`] strength.
+pub const EDGE_STRENGTH_DEFAULT: f32 = 1.0;
+/// Default [`EffectSpec::Threshold`] level.
+pub const THRESHOLD_LEVEL_DEFAULT: f32 = 0.5;
+/// Default [`EffectSpec::Noise`] amount.
+pub const NOISE_DEFAULT_AMOUNT: f32 = 0.25;
+/// Largest accepted [`EffectSpec::Sharpen`] amount.
+pub const SHARPEN_AMOUNT_MAX: f32 = 2.0;
+/// Default [`EffectSpec::Sharpen`] amount.
+pub const SHARPEN_DEFAULT_AMOUNT: f32 = 1.0;
+/// Largest accepted [`EffectSpec::Emboss`] amount.
+pub const EMBOSS_AMOUNT_MAX: f32 = 2.0;
+/// Default [`EffectSpec::Emboss`] amount.
+pub const EMBOSS_DEFAULT_AMOUNT: f32 = 1.0;
+/// Seed used for monochrome noise (all channels) and for the red channel of
+/// coloured noise. Green uses `1`, blue uses `2`.
+pub const NOISE_SEED_MONO: u32 = 0;
+
+#[inline]
+fn unit_or(value: f32, fallback: f32) -> f32 {
+    if value.is_nan() {
+        fallback
+    } else {
+        value.clamp(0.0, 1.0)
+    }
+}
+
+#[inline]
+fn clamp_range_or(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
+    if value.is_nan() {
+        fallback
+    } else {
+        value.clamp(min, max)
+    }
+}
+
+/// Clamp and normalize `Levels` parameters: `black`/`white` into `[0, 1]` with
+/// NaN defaults `0`/`1`, reversed points swapped, a strictly positive span
+/// (at least `1e-6`) and `gamma` into `[0.1, 10]` with NaN default `1`.
+pub fn sanitize_levels(black: f32, white: f32, gamma: f32) -> (f32, f32, f32) {
+    let mut black = unit_or(black, 0.0);
+    let mut white = unit_or(white, 1.0);
+    if black > white {
+        std::mem::swap(&mut black, &mut white);
+    }
+    if white - black < MIN_LEVELS_SPAN {
+        white = (black + MIN_LEVELS_SPAN).min(1.0);
+        if white - black < MIN_LEVELS_SPAN {
+            black = (white - MIN_LEVELS_SPAN).max(0.0);
+        }
+    }
+    let gamma = clamp_range_or(gamma, LEVELS_GAMMA_MIN, LEVELS_GAMMA_MAX, 1.0);
+    (black, white, gamma)
+}
+
+/// Clamp a [`EffectSpec::Posterize`] band count into `[2, 32]`.
+pub fn sanitize_posterize_levels(levels: u32) -> u32 {
+    levels.clamp(POSTERIZE_MIN_LEVELS, POSTERIZE_MAX_LEVELS)
+}
+
+/// Apply the Levels curve to one normalized sRGB channel (in `[0, 1]`).
+///
+/// ```text
+/// t  = clamp((c - black) / (white - black), 0, 1)
+/// c' = clamp(t^(1 / gamma), 0, 1)
+/// ```
+///
+/// Parameters are sanitized internally, so the helper is safe for GPU parity
+/// tests built from raw UI values.
+pub fn levels_channel(channel: f32, black: f32, white: f32, gamma: f32) -> f32 {
+    let (black, white, gamma) = sanitize_levels(black, white, gamma);
+    let c = unit_or(channel, 0.0);
+    let t = ((c - black) / (white - black)).clamp(0.0, 1.0);
+    t.powf(1.0 / gamma).clamp(0.0, 1.0)
+}
+
+/// Quantize one normalized sRGB channel to `levels` bands (`2..=32`).
+///
+/// ```text
+/// q  = min(floor(c * n), n - 1)
+/// c' = q / (n - 1)
+/// ```
+pub fn posterize_channel(channel: f32, levels: u32) -> f32 {
+    let bands = sanitize_posterize_levels(levels) as f32;
+    let c = unit_or(channel, 0.0);
+    let q = (c * bands).floor().min(bands - 1.0);
+    (q / (bands - 1.0)).clamp(0.0, 1.0)
+}
+
+/// 256-entry lookup table for [`EffectSpec::Levels`] (input byte -> output byte).
+///
+/// Levels is a per-channel function, so a LUT makes the CPU path fast and lets a
+/// GPU implementation be bit-exact (upload the LUT instead of computing `pow` in
+/// the shader).
+pub fn levels_lut(black: f32, white: f32, gamma: f32) -> [u8; 256] {
+    let (black, white, gamma) = sanitize_levels(black, white, gamma);
+    let mut lut = [0u8; 256];
+    for (value, slot) in lut.iter_mut().enumerate() {
+        let c = value as f32 / 255.0;
+        *slot = (levels_channel(c, black, white, gamma) * 255.0).round() as u8;
+    }
+    lut
+}
+
+/// 256-entry lookup table for [`EffectSpec::Posterize`] (input byte -> output byte).
+pub fn posterize_lut(levels: u32) -> [u8; 256] {
+    let levels = sanitize_posterize_levels(levels);
+    let mut lut = [0u8; 256];
+    for (value, slot) in lut.iter_mut().enumerate() {
+        let c = value as f32 / 255.0;
+        *slot = (posterize_channel(c, levels) * 255.0).round() as u8;
+    }
+    lut
+}
+
+/// Canonicalize a [`EffectSpec::Pixelate`] block size: `0`/`1` stay `1`
+/// (identity), values `>= 2` are clamped to `[2, 64]`.
+pub fn sanitize_pixelate_size(size: u32) -> u32 {
+    if size <= 1 {
+        1
+    } else {
+        size.clamp(2, PIXELATE_MAX_SIZE)
+    }
+}
+
+/// Clamp an [`EffectSpec::EdgeDetect`] strength into `[0, 4]`; NaN -> `1`,
+/// infinities saturate.
+pub fn sanitize_edge_strength(strength: f32) -> f32 {
+    clamp_range_or(strength, 0.0, EDGE_STRENGTH_MAX, EDGE_STRENGTH_DEFAULT)
+}
+
+/// Clamp a [`EffectSpec::Threshold`] level into `[0, 1]`; NaN -> `0.5`.
+pub fn sanitize_threshold_level(level: f32) -> f32 {
+    unit_or(level, THRESHOLD_LEVEL_DEFAULT)
+}
+
+/// Block-average RGB, alpha copied byte-identically from the source pixel.
+///
+/// Blocks are aligned to the canvas origin (`block = (x / size, y / size)`).
+/// Edge blocks are clipped to the pixels that exist (the divisor is the actual
+/// pixel count). The average is the unweighted mean of the stored sRGB RGB
+/// channels in row-major order, rounded with [`Rgba8::from_f32`].
+pub fn pixelate(input: &Surface, size: u32) -> Surface {
+    let size = sanitize_pixelate_size(size);
+    let mut out = input.clone();
+    if size <= 1 || input.is_empty() {
+        return out;
+    }
+    let width = input.width() as usize;
+    let height = input.height() as usize;
+    let block = size as usize;
+    for block_y in (0..height).step_by(block) {
+        let rows = block.min(height - block_y);
+        for block_x in (0..width).step_by(block) {
+            let columns = block.min(width - block_x);
+            let mut sum = [0.0f32; 3];
+            for y in block_y..block_y + rows {
+                for x in block_x..block_x + columns {
+                    let [r, g, b, _] = input.pixels()[y * width + x].to_f32();
+                    sum[0] += r;
+                    sum[1] += g;
+                    sum[2] += b;
+                }
+            }
+            let count = (rows * columns) as f32;
+            let average = [sum[0] / count, sum[1] / count, sum[2] / count];
+            for y in block_y..block_y + rows {
+                for x in block_x..block_x + columns {
+                    let source = input.pixels()[y * width + x];
+                    out.pixels_mut()[y * width + x] = Rgba8::from_f32([
+                        average[0],
+                        average[1],
+                        average[2],
+                        f32::from(source.a) / 255.0,
+                    ])
+                    .with_alpha(source.a);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Sobel edge magnitude on the Rec.601 luma plane, written to all RGB channels.
+///
+/// ```text
+/// gx = -L(-1,-1) + L(1,-1) - 2 L(-1,0) + 2 L(1,0) - L(-1,1) + L(1,1)
+/// gy = -L(-1,-1) - 2 L(0,-1) - L(1,-1) + L(-1,1) + 2 L(0,1) + L(1,1)
+/// m  = clamp(sqrt(gx^2 + gy^2) / 4, 0, 1) * strength
+/// ```
+///
+/// Sampling uses edge-repeat (clamp to the border). Alpha is copied
+/// byte-identically; the result is `clamp(m, 0, 1)` on R, G and B.
+pub fn edge_detect(input: &Surface, strength: f32) -> Surface {
+    let strength = sanitize_edge_strength(strength);
+    let mut out = input.clone();
+    if input.is_empty() {
+        return out;
+    }
+    let width = input.width() as usize;
+    let height = input.height() as usize;
+    let luma_plane: Vec<f32> = input.pixels().iter().map(|pixel| luma(*pixel)).collect();
+    let sample = |x: i64, y: i64| -> f32 {
+        let x = x.clamp(0, width as i64 - 1) as usize;
+        let y = y.clamp(0, height as i64 - 1) as usize;
+        luma_plane[y * width + x]
+    };
+    for y in 0..height as i64 {
+        for x in 0..width as i64 {
+            let gx = -sample(x - 1, y - 1) + sample(x + 1, y - 1) - 2.0 * sample(x - 1, y)
+                + 2.0 * sample(x + 1, y)
+                - sample(x - 1, y + 1)
+                + sample(x + 1, y + 1);
+            let gy = -sample(x - 1, y - 1) - 2.0 * sample(x, y - 1) - sample(x + 1, y - 1)
+                + sample(x - 1, y + 1)
+                + 2.0 * sample(x, y + 1)
+                + sample(x + 1, y + 1);
+            let magnitude = ((gx * gx + gy * gy).sqrt() / 4.0).clamp(0.0, 1.0);
+            let value = (magnitude * strength).clamp(0.0, 1.0);
+            let index = y as usize * width + x as usize;
+            let alpha = input.pixels()[index].a;
+            out.pixels_mut()[index] =
+                Rgba8::from_f32([value, value, value, f32::from(alpha) / 255.0]).with_alpha(alpha);
+        }
+    }
+    out
+}
+
+/// Threshold one normalized Rec.601 luma value (`>= level` -> 1.0, else 0.0).
+///
+/// Both inputs are sanitized: luma into `[0, 1]` (NaN -> 0), level into `[0, 1]`
+/// (NaN -> 0.5).
+pub fn threshold_luma(luma: f32, level: f32) -> f32 {
+    let level = sanitize_threshold_level(level);
+    let luma = unit_or(luma, 0.0);
+    if luma >= level { 1.0 } else { 0.0 }
+}
+
+/// Clamp a [`EffectSpec::Noise`] amount to `[0, 1]`; NaN -> `0`.
+pub fn sanitize_noise_amount(amount: f32) -> f32 {
+    unit_or(amount, 0.0)
+}
+
+/// Clamp a [`EffectSpec::Sharpen`] amount to `[0, 2]`; NaN -> `1`.
+pub fn sanitize_sharpen_amount(amount: f32) -> f32 {
+    clamp_range_or(amount, 0.0, SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT)
+}
+
+/// Clamp an [`EffectSpec::Emboss`] amount to `[0, 2]`; NaN -> `1`.
+pub fn sanitize_emboss_amount(amount: f32) -> f32 {
+    clamp_range_or(amount, 0.0, EMBOSS_AMOUNT_MAX, EMBOSS_DEFAULT_AMOUNT)
+}
+
+/// Deterministic per-pixel noise hash over absolute surface coordinates.
+///
+/// Pure wrapping `u32` arithmetic, so the exact same function can be written in
+/// WGSL (integer overflow wraps in both languages):
+///
+/// ```text
+/// v = x * 0x9E3779B1 ^ y * 0x85EBCA77 ^ seed * 0xC2B2AE3D ^ 0x27D4EB2F
+/// v = (v ^ 61) ^ (v >> 16)
+/// v = v + (v << 3)
+/// v = v ^ (v >> 4)
+/// v = v * 0x27D4EB2D
+/// v = v ^ (v >> 15)
+/// ```
+///
+/// The multiplications and the addition are wrapping (`u32::wrapping_mul` /
+/// `wrapping_add`).
+pub fn noise_hash(x: u32, y: u32, seed: u32) -> u32 {
+    let mut value = x.wrapping_mul(0x9E37_79B1)
+        ^ y.wrapping_mul(0x85EB_CA77)
+        ^ seed.wrapping_mul(0xC2B2_AE3D)
+        ^ 0x27D4_EB2F;
+    value = (value ^ 61) ^ (value >> 16);
+    value = value.wrapping_add(value << 3);
+    value ^= value >> 4;
+    value = value.wrapping_mul(0x27D4_EB2D);
+    value ^ (value >> 15)
+}
+
+/// Normalized noise value in `[0, 1)` from the top 24 bits of [`noise_hash`].
+///
+/// `n = (hash >> 8) as f32 / 16777216.0` (exact in binary floating point).
+pub fn noise_unit(x: u32, y: u32, seed: u32) -> f32 {
+    (noise_hash(x, y, seed) >> 8) as f32 / 16_777_216.0
+}
+
+/// Deterministic additive noise on the RGB channels; alpha is copied
+/// byte-identically.
+///
+/// `c' = clamp(c + (n - 0.5) * amount, 0, 1)` with `n` from [`noise_unit`] using
+/// absolute pixel coordinates. Monochrome uses seed `0` for all channels,
+/// coloured noise uses seeds `0` (R), `1` (G) and `2` (B).
+pub fn noise(input: &Surface, amount: f32, monochrome: bool) -> Surface {
+    let amount = sanitize_noise_amount(amount);
+    let mut out = input.clone();
+    if amount <= 0.0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width() as usize;
+    let adjust =
+        |channel: f32, noise_value: f32| (channel + (noise_value - 0.5) * amount).clamp(0.0, 1.0);
+    for (index, pixel) in input.pixels().iter().enumerate() {
+        let x = (index % width) as u32;
+        let y = (index / width) as u32;
+        let [r, g, b, _] = pixel.to_f32();
+        let (nr, ng, nb) = if monochrome {
+            let n = noise_unit(x, y, NOISE_SEED_MONO);
+            (n, n, n)
+        } else {
+            (
+                noise_unit(x, y, NOISE_SEED_MONO),
+                noise_unit(x, y, 1),
+                noise_unit(x, y, 2),
+            )
+        };
+        out.pixels_mut()[index] = Rgba8::from_f32([
+            adjust(r, nr),
+            adjust(g, ng),
+            adjust(b, nb),
+            f32::from(pixel.a) / 255.0,
+        ])
+        .with_alpha(pixel.a);
+    }
+    out
+}
+
+/// 3x3 sharpen (`[[0,-1,0],[-1,5,-1],[0,-1,0]]`) per RGB channel, edge-repeat,
+/// blended with the original by `amount`.
+pub fn sharpen(input: &Surface, amount: f32) -> Surface {
+    let amount = sanitize_sharpen_amount(amount);
+    let mut out = input.clone();
+    if amount <= 0.0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width() as usize;
+    let height = input.height() as usize;
+    let sample = |x: i64, y: i64| -> [f32; 3] {
+        let x = x.clamp(0, width as i64 - 1) as usize;
+        let y = y.clamp(0, height as i64 - 1) as usize;
+        let [r, g, b, _] = input.pixels()[y * width + x].to_f32();
+        [r, g, b]
+    };
+    for y in 0..height as i64 {
+        for x in 0..width as i64 {
+            let centre = sample(x, y);
+            let left = sample(x - 1, y);
+            let right = sample(x + 1, y);
+            let up = sample(x, y - 1);
+            let down = sample(x, y + 1);
+            let mut result = [0.0f32; 3];
+            for channel in 0..3 {
+                let sharp = (5.0 * centre[channel]
+                    - left[channel]
+                    - right[channel]
+                    - up[channel]
+                    - down[channel])
+                    .clamp(0.0, 1.0);
+                result[channel] =
+                    (centre[channel] + (sharp - centre[channel]) * amount).clamp(0.0, 1.0);
+            }
+            let index = y as usize * width + x as usize;
+            let alpha = input.pixels()[index].a;
+            out.pixels_mut()[index] =
+                Rgba8::from_f32([result[0], result[1], result[2], f32::from(alpha) / 255.0])
+                    .with_alpha(alpha);
+        }
+    }
+    out
+}
+
+/// 3x3 emboss (`[[-2,-1,0],[-1,1,1],[0,1,2]]`) on the Rec.601 luma plane,
+/// centred at 0.5, blended towards grey by `amount`.
+pub fn emboss(input: &Surface, amount: f32) -> Surface {
+    let amount = sanitize_emboss_amount(amount);
+    let mut out = input.clone();
+    if amount <= 0.0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width() as usize;
+    let height = input.height() as usize;
+    let luma_plane: Vec<f32> = input.pixels().iter().map(|pixel| luma(*pixel)).collect();
+    let sample = |x: i64, y: i64| -> f32 {
+        let x = x.clamp(0, width as i64 - 1) as usize;
+        let y = y.clamp(0, height as i64 - 1) as usize;
+        luma_plane[y * width + x]
+    };
+    for y in 0..height as i64 {
+        for x in 0..width as i64 {
+            let convolution = -2.0 * sample(x - 1, y - 1) - sample(x, y - 1) - sample(x - 1, y)
+                + sample(x, y)
+                + sample(x + 1, y)
+                + sample(x, y + 1)
+                + 2.0 * sample(x + 1, y + 1);
+            let grey = (convolution + 0.5).clamp(0.0, 1.0);
+            let index = y as usize * width + x as usize;
+            let source = input.pixels()[index];
+            let [r, g, b, _] = source.to_f32();
+            let mix = |channel: f32| (channel + (grey - channel) * amount).clamp(0.0, 1.0);
+            out.pixels_mut()[index] =
+                Rgba8::from_f32([mix(r), mix(g), mix(b), f32::from(source.a) / 255.0])
+                    .with_alpha(source.a);
+        }
+    }
+    out
+}
+
+/// Pointwise effect description. Serialized (snake_case) because the UI stores
+/// the last used effect; the project format does not contain effect history.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectSpec {
+    Invert,
+    Grayscale,
+    /// `brightness` and `contrast` are normalized to `[-1, 1]` (0 = unchanged).
+    BrightnessContrast {
+        brightness: f32,
+        contrast: f32,
+    },
+    Sepia,
+    /// Separable Gaussian blur, `radius` in pixels clamped to `[0, 64]`.
+    GaussianBlur {
+        radius: f32,
+    },
+    /// Per-channel black/white point + gamma curve (`black`/`white` in `[0, 1]`,
+    /// `gamma` in `[0.1, 10]`).
+    Levels {
+        black: f32,
+        white: f32,
+        gamma: f32,
+    },
+    /// Quantize each channel to `levels` bands (clamped to `2..=32`).
+    Posterize {
+        levels: u32,
+    },
+    /// Block-average RGB with `size` x `size` blocks (`2..=64`); alpha is copied
+    /// from the source pixel. `size <= 1` is an identity.
+    Pixelate {
+        size: u32,
+    },
+    /// Sobel edge magnitude on the Rec.601 luma plane; `strength` in `[0, 4]`.
+    EdgeDetect {
+        strength: f32,
+    },
+    /// Black/white split of the Rec.601 luma at `level` in `[0, 1]`.
+    Threshold {
+        level: f32,
+    },
+    /// Deterministic additive RGB noise; `amount` in `[0, 1]`. Monochrome uses
+    /// one hash value for R/G/B, otherwise the channels use seeds 0/1/2.
+    Noise {
+        amount: f32,
+        monochrome: bool,
+    },
+    /// 3x3 sharpen kernel (`[[0,-1,0],[-1,5,-1],[0,-1,0]]`) blended by
+    /// `amount` in `[0, 2]`.
+    Sharpen {
+        amount: f32,
+    },
+    /// 3x3 emboss kernel on the Rec.601 luma, centred at 0.5, blended by
+    /// `amount` in `[0, 2]`; output is grey.
+    Emboss {
+        amount: f32,
+    },
+}
+
+impl Default for EffectSpec {
+    /// Identity default, so a UI that starts from `Default` never applies an
+    /// unexpected effect.
+    fn default() -> Self {
+        Self::BrightnessContrast {
+            brightness: 0.0,
+            contrast: 0.0,
+        }
+    }
+}
+
+impl EffectSpec {
+    /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
+    /// UI menus that iterate the available effects.
+    pub const ALL: [Self; 13] = [
+        Self::Invert,
+        Self::Grayscale,
+        Self::BrightnessContrast {
+            brightness: 0.0,
+            contrast: 0.0,
+        },
+        Self::Sepia,
+        Self::GaussianBlur { radius: 0.0 },
+        Self::Levels {
+            black: 0.0,
+            white: 1.0,
+            gamma: 1.0,
+        },
+        Self::Posterize {
+            levels: POSTERIZE_DEFAULT_LEVELS,
+        },
+        Self::Pixelate {
+            size: PIXELATE_DEFAULT_SIZE,
+        },
+        Self::EdgeDetect {
+            strength: EDGE_STRENGTH_DEFAULT,
+        },
+        Self::Threshold {
+            level: THRESHOLD_LEVEL_DEFAULT,
+        },
+        Self::Noise {
+            amount: NOISE_DEFAULT_AMOUNT,
+            monochrome: false,
+        },
+        Self::Sharpen {
+            amount: SHARPEN_DEFAULT_AMOUNT,
+        },
+        Self::Emboss {
+            amount: EMBOSS_DEFAULT_AMOUNT,
+        },
+    ];
+
+    pub const COUNT: usize = Self::ALL.len();
+
+    /// Stable numeric id shared with the GPU effect shader (`effect.wgsl`):
+    /// 0 Invert, 1 Grayscale, 2 BrightnessContrast, 3 Sepia, 4 GaussianBlur,
+    /// 5 Levels, 6 Posterize, 7 Pixelate, 8 EdgeDetect, 9 Threshold,
+    /// 10 Noise, 11 Sharpen, 12 Emboss.
+    pub const fn mode_id(&self) -> u32 {
+        match self {
+            Self::Invert => 0,
+            Self::Grayscale => 1,
+            Self::BrightnessContrast { .. } => 2,
+            Self::Sepia => 3,
+            Self::GaussianBlur { .. } => 4,
+            Self::Levels { .. } => 5,
+            Self::Posterize { .. } => 6,
+            Self::Pixelate { .. } => 7,
+            Self::EdgeDetect { .. } => 8,
+            Self::Threshold { .. } => 9,
+            Self::Noise { .. } => 10,
+            Self::Sharpen { .. } => 11,
+            Self::Emboss { .. } => 12,
+        }
+    }
+
+    /// Inverse of [`Self::mode_id`], with neutral brightness/contrast.
+    pub const fn from_mode_id(id: u32) -> Option<Self> {
+        match id {
+            0 => Some(Self::Invert),
+            1 => Some(Self::Grayscale),
+            2 => Some(Self::BrightnessContrast {
+                brightness: 0.0,
+                contrast: 0.0,
+            }),
+            3 => Some(Self::Sepia),
+            4 => Some(Self::GaussianBlur { radius: 0.0 }),
+            5 => Some(Self::Levels {
+                black: 0.0,
+                white: 1.0,
+                gamma: 1.0,
+            }),
+            6 => Some(Self::Posterize {
+                levels: POSTERIZE_DEFAULT_LEVELS,
+            }),
+            7 => Some(Self::Pixelate {
+                size: PIXELATE_DEFAULT_SIZE,
+            }),
+            8 => Some(Self::EdgeDetect {
+                strength: EDGE_STRENGTH_DEFAULT,
+            }),
+            9 => Some(Self::Threshold {
+                level: THRESHOLD_LEVEL_DEFAULT,
+            }),
+            10 => Some(Self::Noise {
+                amount: NOISE_DEFAULT_AMOUNT,
+                monochrome: false,
+            }),
+            11 => Some(Self::Sharpen {
+                amount: SHARPEN_DEFAULT_AMOUNT,
+            }),
+            12 => Some(Self::Emboss {
+                amount: EMBOSS_DEFAULT_AMOUNT,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Invert => "Invert",
+            Self::Grayscale => "Grayscale",
+            Self::BrightnessContrast { .. } => "Brightness/Contrast",
+            Self::Sepia => "Sepia",
+            Self::GaussianBlur { .. } => "Gaussian Blur",
+            Self::Levels { .. } => "Levels",
+            Self::Posterize { .. } => "Posterize",
+            Self::Pixelate { .. } => "Pixelate",
+            Self::EdgeDetect { .. } => "Edge Detect",
+            Self::Threshold { .. } => "Threshold",
+            Self::Noise { .. } => "Noise",
+            Self::Sharpen { .. } => "Sharpen",
+            Self::Emboss { .. } => "Emboss",
+        }
+    }
+
+    /// Clamped copy of the spec: parameters are limited to `[-1, 1]`, NaN
+    /// becomes `0` and infinities saturate. Other variants are unchanged.
+    pub fn sanitized(&self) -> Self {
+        match *self {
+            Self::BrightnessContrast {
+                brightness,
+                contrast,
+            } => Self::BrightnessContrast {
+                brightness: clamp_unit_signed(brightness),
+                contrast: clamp_unit_signed(contrast),
+            },
+            Self::GaussianBlur { radius } => Self::GaussianBlur {
+                radius: sanitize_gaussian_radius(radius),
+            },
+            Self::Levels {
+                black,
+                white,
+                gamma,
+            } => {
+                let (black, white, gamma) = sanitize_levels(black, white, gamma);
+                Self::Levels {
+                    black,
+                    white,
+                    gamma,
+                }
+            }
+            Self::Posterize { levels } => Self::Posterize {
+                levels: sanitize_posterize_levels(levels),
+            },
+            Self::Pixelate { size } => Self::Pixelate {
+                size: sanitize_pixelate_size(size),
+            },
+            Self::EdgeDetect { strength } => Self::EdgeDetect {
+                strength: sanitize_edge_strength(strength),
+            },
+            Self::Threshold { level } => Self::Threshold {
+                level: sanitize_threshold_level(level),
+            },
+            Self::Noise { amount, monochrome } => Self::Noise {
+                amount: sanitize_noise_amount(amount),
+                monochrome,
+            },
+            Self::Sharpen { amount } => Self::Sharpen {
+                amount: sanitize_sharpen_amount(amount),
+            },
+            Self::Emboss { amount } => Self::Emboss {
+                amount: sanitize_emboss_amount(amount),
+            },
+            other => other,
+        }
+    }
+
+    /// `true` when the effect provably leaves every pixel unchanged, so the UI
+    /// can skip a no-op history entry. Only a zero brightness/contrast pair
+    /// qualifies.
+    pub fn is_identity(&self) -> bool {
+        match self.sanitized() {
+            Self::BrightnessContrast {
+                brightness,
+                contrast,
+            } => brightness == 0.0 && contrast == 0.0,
+            Self::GaussianBlur { radius } => radius <= 0.0,
+            Self::Levels {
+                black,
+                white,
+                gamma,
+            } => black == 0.0 && white == 1.0 && gamma == 1.0,
+            // `levels` is clamped to 2..=32, which always quantizes. A
+            // hypothetical `levels >= 256` would be an identity, but it is
+            // unreachable by design.
+            Self::Posterize { .. } => false,
+            // Size 0/1 canonicalizes to 1 and leaves the pixels untouched.
+            Self::Pixelate { size } => size <= 1,
+            // strength 0 yields an all-black Sobel result, not the original.
+            Self::EdgeDetect { .. } => false,
+            // Threshold always rewrites pixels to black/white.
+            Self::Threshold { .. } => false,
+            // Amount 0 leaves the pixels untouched for all three.
+            Self::Noise { amount, .. } => amount <= 0.0,
+            Self::Sharpen { amount } => amount <= 0.0,
+            Self::Emboss { amount } => amount <= 0.0,
+            _ => false,
+        }
+    }
+}
+
+impl std::fmt::Display for EffectSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// Map a parameter to `[-1, 1]`; NaN becomes `0`, infinities saturate.
+pub fn clamp_unit_signed(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(-1.0, 1.0)
+    }
+}
+
+/// Hard upper bound for the Gaussian blur radius (in pixels).
+pub const MAX_GAUSSIAN_RADIUS: f32 = 64.0;
+
+/// Sanitize a blur radius: NaN becomes `0`, values are clamped to
+/// `[0, MAX_GAUSSIAN_RADIUS]`, infinities saturate.
+pub fn sanitize_gaussian_radius(radius: f32) -> f32 {
+    if radius.is_nan() {
+        0.0
+    } else {
+        radius.clamp(0.0, MAX_GAUSSIAN_RADIUS)
+    }
+}
+
+/// Integer kernel radius: `round(sanitize(radius))`, so `0.4 -> 0`,
+/// `0.5 -> 1`, `2.5 -> 3` (round half away from zero).
+pub fn gaussian_radius(radius: f32) -> usize {
+    sanitize_gaussian_radius(radius).round() as usize
+}
+
+/// Gaussian sigma `max(sanitize(radius) / 2, 0.5)` (note: based on the clamped
+/// real radius, not the rounded integer kernel radius).
+pub fn gaussian_sigma(radius: f32) -> f32 {
+    (sanitize_gaussian_radius(radius) / 2.0).max(0.5)
+}
+
+/// Normalized 1-D Gaussian taps `w[0..=r]`.
+///
+/// `w[k] = exp(-k^2 / (2 * sigma^2))` for `k in 0..=r`, then divided by
+/// `w[0] + 2 * sum(w[1..])` so the full symmetric kernel sums to exactly 1.
+/// The GPU pass can upload these taps (`<= 65` floats for `r <= 64`) and thereby
+/// avoid any `exp` mismatch with the CPU reference.
+pub fn gaussian_kernel(radius: f32) -> Vec<f32> {
+    let r = gaussian_radius(radius);
+    let sigma = gaussian_sigma(radius);
+    let two_sigma_sq = 2.0 * sigma * sigma;
+    let mut weights = Vec::with_capacity(r + 1);
+    weights.push(1.0f32);
+    for k in 1..=r {
+        let k = k as f32;
+        weights.push((-(k * k) / two_sigma_sq).exp());
+    }
+    let sum = weights[0] + 2.0 * weights[1..].iter().sum::<f32>();
+    for weight in &mut weights {
+        *weight /= sum;
+    }
+    weights
+}
+
+/// Clamp an out-of-range sample coordinate to the edge (edge-repeat border).
+#[inline]
+fn edge_index(index: i64, len: usize) -> usize {
+    index.clamp(0, len as i64 - 1) as usize
+}
+
+/// Separable Gaussian blur of the RGB channels, alpha copied byte-identically.
+///
+/// Horizontal pass into an f32 scratch buffer, then a vertical pass; both use
+/// the same normalized taps from [`gaussian_kernel`] and clamp sampling to the
+/// surface edge. See the module docs for the exact formula.
+pub fn gaussian_blur(input: &Surface, radius: f32) -> Surface {
+    let mut out = input.clone();
+    let r = gaussian_radius(radius);
+    let width = input.width() as usize;
+    let height = input.height() as usize;
+    if r == 0 || width == 0 || height == 0 {
+        return out;
+    }
+    let kernel = gaussian_kernel(radius);
+    let pixels = input.pixels();
+
+    // Horizontal pass: f32 RGB accumulator per pixel (no intermediate rounding).
+    let mut temp = vec![[0.0f32; 3]; width * height];
+    for y in 0..height {
+        let row = y * width;
+        for x in 0..width {
+            let mut acc = [0.0f32; 3];
+            for (k, &weight) in kernel.iter().enumerate() {
+                let left = row + edge_index(x as i64 - k as i64, width);
+                let [r0, g0, b0, _] = pixels[left].to_f32();
+                acc[0] += r0 * weight;
+                acc[1] += g0 * weight;
+                acc[2] += b0 * weight;
+                if k > 0 {
+                    let right = row + edge_index(x as i64 + k as i64, width);
+                    let [r1, g1, b1, _] = pixels[right].to_f32();
+                    acc[0] += r1 * weight;
+                    acc[1] += g1 * weight;
+                    acc[2] += b1 * weight;
+                }
+            }
+            temp[row + x] = acc;
+        }
+    }
+
+    // Vertical pass: sample the scratch rows, then write with the original alpha.
+    let dst = out.pixels_mut();
+    for y in 0..height {
+        for x in 0..width {
+            let mut acc = [0.0f32; 3];
+            for (k, &weight) in kernel.iter().enumerate() {
+                let top = edge_index(y as i64 - k as i64, height) * width + x;
+                acc[0] += temp[top][0] * weight;
+                acc[1] += temp[top][1] * weight;
+                acc[2] += temp[top][2] * weight;
+                if k > 0 {
+                    let bottom = edge_index(y as i64 + k as i64, height) * width + x;
+                    acc[0] += temp[bottom][0] * weight;
+                    acc[1] += temp[bottom][1] * weight;
+                    acc[2] += temp[bottom][2] * weight;
+                }
+            }
+            let alpha = pixels[y * width + x].a;
+            dst[y * width + x] =
+                Rgba8::from_f32([acc[0], acc[1], acc[2], f32::from(alpha) / 255.0])
+                    .with_alpha(alpha);
+        }
+    }
+    out
+}
+
+/// Apply a **pointwise** effect to one pixel, preserving its alpha exactly.
+///
+/// This is the single-pixel primitive behind [`apply_effect`]; it is public so
+/// the GPU parity tests and UI previews can reuse the reference math.
+/// [`EffectSpec::GaussianBlur`] is not pointwise — for that variant this
+/// function returns the pixel unchanged; use [`apply_effect`] or
+/// [`gaussian_blur`] instead.
+pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
+    let [r, g, b, _] = pixel.to_f32();
+    let (nr, ng, nb) = match spec.sanitized() {
+        EffectSpec::Invert => (1.0 - r, 1.0 - g, 1.0 - b),
+        EffectSpec::Grayscale => {
+            let y = LUMA_RED * r + LUMA_GREEN * g + LUMA_BLUE * b;
+            (y, y, y)
+        }
+        EffectSpec::Sepia => (
+            0.393 * r + 0.769 * g + 0.189 * b,
+            0.349 * r + 0.686 * g + 0.168 * b,
+            0.272 * r + 0.534 * g + 0.131 * b,
+        ),
+        EffectSpec::BrightnessContrast {
+            brightness,
+            contrast,
+        } => {
+            // Clamping happens inside `sanitized`, so both values are finite.
+            let adjust = |c: f32| ((c - 0.5) * (1.0 + contrast) + 0.5 + brightness).clamp(0.0, 1.0);
+            (adjust(r), adjust(g), adjust(b))
+        }
+        EffectSpec::Levels {
+            black,
+            white,
+            gamma,
+        } => (
+            levels_channel(r, black, white, gamma),
+            levels_channel(g, black, white, gamma),
+            levels_channel(b, black, white, gamma),
+        ),
+        EffectSpec::Posterize { levels } => (
+            posterize_channel(r, levels),
+            posterize_channel(g, levels),
+            posterize_channel(b, levels),
+        ),
+        EffectSpec::Threshold { level } => {
+            let value = threshold_luma(luma(pixel), level);
+            (value, value, value)
+        }
+        // Not pointwise; see the doc comment above.
+        EffectSpec::GaussianBlur { .. }
+        | EffectSpec::Pixelate { .. }
+        | EffectSpec::EdgeDetect { .. }
+        | EffectSpec::Noise { .. }
+        | EffectSpec::Sharpen { .. }
+        | EffectSpec::Emboss { .. } => (r, g, b),
+    };
+    Rgba8::from_f32([nr, ng, nb, pixel.a as f32 / 255.0]).with_alpha(pixel.a)
+}
+
+/// Apply `spec` to `input`. The result has the same dimensions; an empty
+/// surface yields an empty surface of the same size.
+///
+/// Pointwise specs run through [`apply_effect_pixel`]; [`EffectSpec::GaussianBlur`]
+/// dispatches to the separable [`gaussian_blur`] convolution.
+pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
+    match spec.sanitized() {
+        EffectSpec::GaussianBlur { radius } => return gaussian_blur(input, radius),
+        EffectSpec::Levels {
+            black,
+            white,
+            gamma,
+        } => return apply_lut(input, &levels_lut(black, white, gamma)),
+        EffectSpec::Posterize { levels } => return apply_lut(input, &posterize_lut(levels)),
+        EffectSpec::Pixelate { size } => return pixelate(input, size),
+        EffectSpec::EdgeDetect { strength } => return edge_detect(input, strength),
+        EffectSpec::Noise { amount, monochrome } => return noise(input, amount, monochrome),
+        EffectSpec::Sharpen { amount } => return sharpen(input, amount),
+        EffectSpec::Emboss { amount } => return emboss(input, amount),
+        _ => {}
+    }
+    let mut out = input.clone();
+    for pixel in out.pixels_mut() {
+        *pixel = apply_effect_pixel(*pixel, spec);
+    }
+    out
+}
+
+/// Apply a per-channel lookup table; alpha is copied unchanged.
+fn apply_lut(input: &Surface, lut: &[u8; 256]) -> Surface {
+    let mut out = input.clone();
+    for pixel in out.pixels_mut() {
+        *pixel = Rgba8::new(
+            lut[pixel.r as usize],
+            lut[pixel.g as usize],
+            lut[pixel.b as usize],
+            pixel.a,
+        );
+    }
+    out
+}
+
+/// Compose `effected` over `base`, weighted by `selection` coverage.
+///
+/// * `selection = None` means "no mask": `effected` replaces `base` pixel by
+///   pixel (matching how [`crate::brush::paint_line`] treats an absent
+///   selection).
+/// * `Some(mask)`: coverage 0 keeps the original pixel, coverage 255 takes the
+///   effected pixel, intermediate coverage blends linearly per RGBA channel
+///   (straight-alpha lerp; effects preserve alpha, so no fringes appear).
+/// * The output always has `base`'s dimensions. Pixels present in `base` but
+///   missing in `effected` stay original.
+pub fn apply_masked(base: &Surface, effected: &Surface, selection: Option<&Selection>) -> Surface {
+    let mut out = base.clone();
+    let width = base.width() as usize;
+    if width == 0 || base.height() == 0 {
+        return out;
+    }
+    match selection {
+        None => {
+            for (index, dst) in out.pixels_mut().iter_mut().enumerate() {
+                if let Some(src) = effected.pixels().get(index) {
+                    *dst = *src;
+                }
+            }
+        }
+        Some(mask) => {
+            for (index, dst) in out.pixels_mut().iter_mut().enumerate() {
+                let coverage =
+                    mask.coverage(Point::new((index % width) as i32, (index / width) as i32));
+                if coverage == 0 {
+                    continue;
+                }
+                if let Some(src) =
+                    effected.get(Point::new((index % width) as i32, (index / width) as i32))
+                {
+                    *dst = dst.lerp(src, f32::from(coverage) / 255.0);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::{Rect, Size};
+
+    fn pixel(r: u8, g: u8, b: u8, a: u8) -> Rgba8 {
+        Rgba8::new(r, g, b, a)
+    }
+
+    fn surface_of(pixels: &[Rgba8]) -> Surface {
+        Surface::from_pixels(pixels.len() as u32, 1, pixels.to_vec()).expect("valid surface")
+    }
+
+    #[test]
+    fn labels_and_display_are_stable() {
+        assert_eq!(EffectSpec::Invert.label(), "Invert");
+        assert_eq!(EffectSpec::Grayscale.label(), "Grayscale");
+        assert_eq!(EffectSpec::Sepia.label(), "Sepia");
+        assert_eq!(
+            EffectSpec::BrightnessContrast {
+                brightness: 0.0,
+                contrast: 0.0
+            }
+            .label(),
+            "Brightness/Contrast"
+        );
+        assert_eq!(
+            EffectSpec::GaussianBlur { radius: 3.0 }.label(),
+            "Gaussian Blur"
+        );
+        assert_eq!(
+            EffectSpec::Levels {
+                black: 0.0,
+                white: 1.0,
+                gamma: 1.0
+            }
+            .label(),
+            "Levels"
+        );
+        assert_eq!(EffectSpec::Posterize { levels: 8 }.label(), "Posterize");
+        let spec = EffectSpec::Sepia;
+        assert_eq!(format!("{spec}"), "Sepia");
+    }
+
+    #[test]
+    fn mode_ids_are_stable_and_roundtrip() {
+        assert_eq!(EffectSpec::COUNT, EffectSpec::ALL.len());
+        for (index, spec) in EffectSpec::ALL.into_iter().enumerate() {
+            assert_eq!(spec.mode_id(), index as u32);
+            assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
+        }
+        assert_eq!(EffectSpec::from_mode_id(13), None);
+        // A BrightnessContrast spec keeps its id regardless of parameters.
+        let bc = EffectSpec::BrightnessContrast {
+            brightness: 0.4,
+            contrast: -0.2,
+        };
+        assert_eq!(bc.mode_id(), 2);
+        assert_eq!(EffectSpec::from_mode_id(2), Some(EffectSpec::ALL[2]));
+        // GaussianBlur keeps id 4 and round-trips with a neutral radius.
+        let blur = EffectSpec::GaussianBlur { radius: 12.0 };
+        assert_eq!(blur.mode_id(), 4);
+        assert_eq!(
+            EffectSpec::from_mode_id(4),
+            Some(EffectSpec::GaussianBlur { radius: 0.0 })
+        );
+        assert_eq!(
+            EffectSpec::Levels {
+                black: 0.0,
+                white: 1.0,
+                gamma: 1.0
+            }
+            .mode_id(),
+            5
+        );
+        assert_eq!(EffectSpec::Posterize { levels: 8 }.mode_id(), 6);
+        assert_eq!(
+            EffectSpec::from_mode_id(5),
+            Some(EffectSpec::Levels {
+                black: 0.0,
+                white: 1.0,
+                gamma: 1.0
+            })
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(6),
+            Some(EffectSpec::Posterize { levels: 8 })
+        );
+        assert_eq!(EffectSpec::Pixelate { size: 8 }.mode_id(), 7);
+        assert_eq!(
+            EffectSpec::from_mode_id(7),
+            Some(EffectSpec::Pixelate { size: 8 })
+        );
+        assert_eq!(EffectSpec::EdgeDetect { strength: 1.0 }.mode_id(), 8);
+        assert_eq!(
+            EffectSpec::from_mode_id(8),
+            Some(EffectSpec::EdgeDetect { strength: 1.0 })
+        );
+        assert_eq!(EffectSpec::Threshold { level: 0.5 }.mode_id(), 9);
+        assert_eq!(
+            EffectSpec::from_mode_id(9),
+            Some(EffectSpec::Threshold { level: 0.5 })
+        );
+        assert_eq!(
+            EffectSpec::Noise {
+                amount: 0.25,
+                monochrome: true
+            }
+            .mode_id(),
+            10
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(10),
+            Some(EffectSpec::Noise {
+                amount: 0.25,
+                monochrome: false
+            })
+        );
+        assert_eq!(EffectSpec::Sharpen { amount: 1.0 }.mode_id(), 11);
+        assert_eq!(
+            EffectSpec::from_mode_id(11),
+            Some(EffectSpec::Sharpen { amount: 1.0 })
+        );
+        assert_eq!(EffectSpec::Emboss { amount: 1.0 }.mode_id(), 12);
+        assert_eq!(
+            EffectSpec::from_mode_id(12),
+            Some(EffectSpec::Emboss { amount: 1.0 })
+        );
+    }
+
+    #[test]
+    fn serde_roundtrip_for_every_variant() {
+        let specs = [
+            EffectSpec::Invert,
+            EffectSpec::Grayscale,
+            EffectSpec::Sepia,
+            EffectSpec::BrightnessContrast {
+                brightness: -0.25,
+                contrast: 0.75,
+            },
+            EffectSpec::GaussianBlur { radius: 3.0 },
+            EffectSpec::Levels {
+                black: 0.1,
+                white: 0.9,
+                gamma: 2.2,
+            },
+            EffectSpec::Posterize { levels: 5 },
+            EffectSpec::Pixelate { size: 6 },
+            EffectSpec::EdgeDetect { strength: 2.5 },
+            EffectSpec::Threshold { level: 0.7 },
+            EffectSpec::Noise {
+                amount: 0.3,
+                monochrome: true,
+            },
+            EffectSpec::Sharpen { amount: 1.5 },
+            EffectSpec::Emboss { amount: 1.2 },
+        ];
+        for spec in specs {
+            let json = serde_json::to_string(&spec).unwrap();
+            let back: EffectSpec = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, spec, "json: {json}");
+        }
+        assert_eq!(
+            serde_json::to_string(&EffectSpec::Sepia).unwrap(),
+            "\"sepia\""
+        );
+        assert_eq!(
+            serde_json::to_string(&EffectSpec::BrightnessContrast {
+                brightness: 0.5,
+                contrast: -0.5
+            })
+            .unwrap(),
+            "{\"brightness_contrast\":{\"brightness\":0.5,\"contrast\":-0.5}}"
+        );
+        assert!(EffectSpec::default().is_identity());
+    }
+
+    #[test]
+    fn invert_flips_rgb_and_keeps_alpha() {
+        assert_eq!(
+            apply_effect_pixel(pixel(10, 20, 30, 255), &EffectSpec::Invert),
+            pixel(245, 235, 225, 255)
+        );
+        // Semi-transparent pixels keep their alpha exactly.
+        assert_eq!(
+            apply_effect_pixel(pixel(0, 0, 0, 77), &EffectSpec::Invert),
+            pixel(255, 255, 255, 77)
+        );
+        // Fully transparent pixels stay invisible (alpha 0) even though the
+        // hidden RGB is inverted too.
+        let out = apply_effect_pixel(Rgba8::TRANSPARENT, &EffectSpec::Invert);
+        assert_eq!(out.a, 0);
+        assert_eq!((out.r, out.g, out.b), (255, 255, 255));
+    }
+
+    #[test]
+    fn invert_is_its_own_inverse() {
+        for value in [0u8, 1, 63, 128, 200, 255] {
+            let source = pixel(value, 255 - value, value / 2, 200);
+            let twice = apply_effect_pixel(
+                apply_effect_pixel(source, &EffectSpec::Invert),
+                &EffectSpec::Invert,
+            );
+            let diff = |a: u8, b: u8| (i32::from(a) - i32::from(b)).abs();
+            assert!(diff(twice.r, source.r) <= 1);
+            assert!(diff(twice.g, source.g) <= 1);
+            assert!(diff(twice.b, source.b) <= 1);
+            assert_eq!(twice.a, source.a);
+        }
+    }
+
+    #[test]
+    fn grayscale_uses_rec601_luma() {
+        let red = apply_effect_pixel(pixel(255, 0, 0, 255), &EffectSpec::Grayscale);
+        let expected = (0.299f32 * 255.0).round() as u8; // 76
+        assert_eq!((red.r, red.g, red.b), (expected, expected, expected));
+        // Pure white/black are fixed points; grey stays grey.
+        assert_eq!(
+            apply_effect_pixel(Rgba8::WHITE, &EffectSpec::Grayscale),
+            Rgba8::WHITE
+        );
+        assert_eq!(
+            apply_effect_pixel(Rgba8::BLACK, &EffectSpec::Grayscale),
+            Rgba8::BLACK
+        );
+        let grey = apply_effect_pixel(pixel(128, 128, 128, 33), &EffectSpec::Grayscale);
+        assert!((127..=128).contains(&grey.r));
+        assert_eq!(grey.a, 33);
+    }
+
+    #[test]
+    fn grayscale_of_primaries_matches_luma_coefficients() {
+        let cases = [
+            ((255, 0, 0), 0.299f32 * 255.0),
+            ((0, 255, 0), 0.587f32 * 255.0),
+            ((0, 0, 255), 0.114f32 * 255.0),
+        ];
+        for ((r, g, b), expected) in cases {
+            let out = apply_effect_pixel(pixel(r, g, b, 255), &EffectSpec::Grayscale);
+            let diff = (f32::from(out.r) - expected).abs();
+            assert!(
+                diff <= 1.0,
+                "channel {r},{g},{b}: got {} expected {expected}",
+                out.r
+            );
+            assert_eq!(out.r, out.g);
+            assert_eq!(out.g, out.b);
+        }
+    }
+
+    #[test]
+    fn sepia_matches_reference_matrix() {
+        assert_eq!(
+            apply_effect_pixel(Rgba8::BLACK, &EffectSpec::Sepia),
+            Rgba8::BLACK
+        );
+        let white = apply_effect_pixel(Rgba8::WHITE, &EffectSpec::Sepia);
+        assert_eq!((white.r, white.g, white.b), (255, 255, 239));
+        assert_eq!(white.a, 255);
+
+        let out = apply_effect_pixel(pixel(200, 100, 50, 128), &EffectSpec::Sepia);
+        let [r, g, b, _] = pixel(200, 100, 50, 0).to_f32();
+        let expect = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        assert_eq!(out.r, expect(0.393 * r + 0.769 * g + 0.189 * b));
+        assert_eq!(out.g, expect(0.349 * r + 0.686 * g + 0.168 * b));
+        assert_eq!(out.b, expect(0.272 * r + 0.534 * g + 0.131 * b));
+        assert_eq!(out.a, 128);
+    }
+
+    #[test]
+    fn brightness_contrast_zero_is_identity() {
+        for value in [0u8, 1, 64, 128, 192, 254, 255] {
+            let source = pixel(value, 255 - value, value / 2, 111);
+            let out = apply_effect_pixel(
+                source,
+                &EffectSpec::BrightnessContrast {
+                    brightness: 0.0,
+                    contrast: 0.0,
+                },
+            );
+            let diff = |a: u8, b: u8| (i32::from(a) - i32::from(b)).abs();
+            assert!(diff(out.r, source.r) <= 1 || value == 128);
+            assert!(diff(out.g, source.g) <= 1);
+            assert_eq!(out.a, source.a);
+        }
+    }
+
+    #[test]
+    fn brightness_offsets_towards_black_or_white() {
+        let mid = pixel(128, 128, 128, 255);
+        let brighter = apply_effect_pixel(
+            mid,
+            &EffectSpec::BrightnessContrast {
+                brightness: 0.25,
+                contrast: 0.0,
+            },
+        );
+        assert!(brighter.r > mid.r);
+        let darker = apply_effect_pixel(
+            mid,
+            &EffectSpec::BrightnessContrast {
+                brightness: -0.25,
+                contrast: 0.0,
+            },
+        );
+        assert!(darker.r < mid.r);
+
+        // Full swing saturates to white/black.
+        let full = EffectSpec::BrightnessContrast {
+            brightness: 1.0,
+            contrast: 0.0,
+        };
+        assert_eq!(apply_effect_pixel(mid, &full), Rgba8::WHITE);
+        let none = EffectSpec::BrightnessContrast {
+            brightness: -1.0,
+            contrast: 0.0,
+        };
+        assert_eq!(apply_effect_pixel(mid, &none), Rgba8::BLACK);
+    }
+
+    #[test]
+    fn contrast_pushes_away_from_mid_grey() {
+        let spec = EffectSpec::BrightnessContrast {
+            brightness: 0.0,
+            contrast: 1.0,
+        };
+        // 25% grey becomes darker, 75% grey becomes brighter.
+        let dark = apply_effect_pixel(pixel(64, 64, 64, 255), &spec);
+        let bright = apply_effect_pixel(pixel(192, 192, 192, 255), &spec);
+        assert!(dark.r < 64, "got {}", dark.r);
+        assert!(bright.r > 192, "got {}", bright.r);
+        // Mid grey (127.5 in normalized space) stays put within 1 LSB; 128
+        // rounds up to 129 because the exact result is 128.5.
+        let mid = apply_effect_pixel(pixel(128, 128, 128, 255), &spec).r;
+        assert!(
+            (128..=129).contains(&mid),
+            "mid grey fixed point, got {mid}"
+        );
+
+        // Minimum contrast flattens to 50 % grey.
+        let flat = EffectSpec::BrightnessContrast {
+            brightness: 0.0,
+            contrast: -1.0,
+        };
+        let out = apply_effect_pixel(pixel(10, 200, 90, 255), &flat);
+        assert!((127..=128).contains(&out.r));
+        assert!((127..=128).contains(&out.g));
+        assert!((127..=128).contains(&out.b));
+    }
+
+    #[test]
+    fn brightness_contrast_parameters_are_clamped() {
+        let saturating = EffectSpec::BrightnessContrast {
+            brightness: 5.0,
+            contrast: 0.0,
+        };
+        assert_eq!(
+            apply_effect_pixel(pixel(0, 0, 0, 255), &saturating),
+            Rgba8::WHITE
+        );
+        assert_eq!(
+            saturating.sanitized(),
+            EffectSpec::BrightnessContrast {
+                brightness: 1.0,
+                contrast: 0.0
+            }
+        );
+
+        let negative = EffectSpec::BrightnessContrast {
+            brightness: -7.0,
+            contrast: 12.0,
+        };
+        assert_eq!(
+            negative.sanitized(),
+            EffectSpec::BrightnessContrast {
+                brightness: -1.0,
+                contrast: 1.0
+            }
+        );
+
+        // Contrast -1 dominates: everything becomes 0.5 + brightness.
+        let flat = EffectSpec::BrightnessContrast {
+            brightness: 0.0,
+            contrast: -5.0,
+        };
+        let out = apply_effect_pixel(pixel(0, 255, 30, 255), &flat);
+        assert!((127..=128).contains(&out.r));
+        assert!((127..=128).contains(&out.g));
+        assert!((127..=128).contains(&out.b));
+    }
+
+    #[test]
+    fn nan_and_infinity_parameters_are_sanitized() {
+        let nan = EffectSpec::BrightnessContrast {
+            brightness: f32::NAN,
+            contrast: f32::NAN,
+        };
+        assert_eq!(
+            nan.sanitized(),
+            EffectSpec::BrightnessContrast {
+                brightness: 0.0,
+                contrast: 0.0
+            }
+        );
+        assert!(nan.is_identity());
+        // NaN must not poison pixels: output equals identity within rounding.
+        let source = pixel(10, 20, 30, 200);
+        let out = apply_effect_pixel(source, &nan);
+        assert_eq!((out.r, out.g, out.b), (10, 20, 30));
+        assert_eq!(out.a, 200);
+
+        let inf = EffectSpec::BrightnessContrast {
+            brightness: f32::INFINITY,
+            contrast: f32::NEG_INFINITY,
+        };
+        assert_eq!(
+            inf.sanitized(),
+            EffectSpec::BrightnessContrast {
+                brightness: 1.0,
+                contrast: -1.0
+            }
+        );
+        let out = apply_effect_pixel(source, &inf);
+        // brightness 1 saturates, contrast -1 flattens, then +1 clamps to white.
+        assert_eq!((out.r, out.g, out.b), (255, 255, 255));
+    }
+
+    #[test]
+    fn apply_effect_preserves_dimensions_alpha_and_leaves_input_untouched() {
+        let input = surface_of(&[
+            pixel(1, 2, 3, 0),
+            pixel(4, 5, 6, 1),
+            pixel(7, 8, 9, 128),
+            pixel(10, 11, 12, 255),
+        ]);
+        let before = input.clone();
+        for spec in [
+            EffectSpec::Invert,
+            EffectSpec::Grayscale,
+            EffectSpec::Sepia,
+            EffectSpec::BrightnessContrast {
+                brightness: 0.2,
+                contrast: -0.3,
+            },
+            EffectSpec::Levels {
+                black: 0.1,
+                white: 0.9,
+                gamma: 2.0,
+            },
+            EffectSpec::Posterize { levels: 4 },
+            EffectSpec::Pixelate { size: 3 },
+            EffectSpec::EdgeDetect { strength: 1.5 },
+            EffectSpec::Threshold { level: 0.5 },
+            EffectSpec::Noise {
+                amount: 0.3,
+                monochrome: false,
+            },
+            EffectSpec::Sharpen { amount: 1.0 },
+            EffectSpec::Emboss { amount: 1.0 },
+        ] {
+            let out = apply_effect(&input, &spec);
+            assert_eq!(out.size(), input.size());
+            for (src, dst) in input.pixels().iter().zip(out.pixels()) {
+                assert_eq!(src.a, dst.a, "{spec:?} changed alpha");
+            }
+        }
+        assert_eq!(input, before, "input surface must not be mutated");
+    }
+
+    #[test]
+    fn apply_effect_handles_empty_surfaces() {
+        for (w, h) in [(0, 0), (0, 5), (5, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = apply_effect(&empty, &EffectSpec::Invert);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+            let masked = apply_masked(&empty, &empty, None);
+            assert_eq!(masked.size(), empty.size());
+        }
+    }
+
+    #[test]
+    fn masked_without_selection_applies_everywhere() {
+        let base = surface_of(&[pixel(1, 2, 3, 255), pixel(4, 5, 6, 255)]);
+        let effected = surface_of(&[pixel(10, 20, 30, 255), pixel(40, 50, 60, 255)]);
+        assert_eq!(apply_masked(&base, &effected, None), effected);
+    }
+
+    #[test]
+    fn masked_with_full_selection_equals_effected() {
+        let base = Surface::new(4, 4, Rgba8::BLACK);
+        let effected = Surface::new(4, 4, Rgba8::WHITE);
+        let full = Selection::full(4, 4);
+        assert_eq!(apply_masked(&base, &effected, Some(&full)), effected);
+    }
+
+    #[test]
+    fn masked_with_empty_selection_keeps_original() {
+        let base = Surface::new(4, 4, Rgba8::BLACK);
+        let effected = Surface::new(4, 4, Rgba8::WHITE);
+        let empty = Selection::empty(4, 4);
+        assert_eq!(apply_masked(&base, &effected, Some(&empty)), base);
+    }
+
+    #[test]
+    fn masked_blends_exactly_at_the_selection_edge() {
+        let base = Surface::new(4, 1, Rgba8::BLACK);
+        let effected = Surface::new(4, 1, Rgba8::WHITE);
+        let selection = Selection::rectangle(4, 1, Rect::new(1, 0, 2, 1));
+        let out = apply_masked(&base, &effected, Some(&selection));
+        assert_eq!(out.get(Point::new(0, 0)), Some(Rgba8::BLACK));
+        assert_eq!(out.get(Point::new(1, 0)), Some(Rgba8::WHITE));
+        assert_eq!(out.get(Point::new(2, 0)), Some(Rgba8::WHITE));
+        assert_eq!(out.get(Point::new(3, 0)), Some(Rgba8::BLACK));
+    }
+
+    #[test]
+    fn masked_uses_fractional_coverage_for_soft_edges() {
+        let base = Surface::new(1, 1, Rgba8::BLACK);
+        let effected = Surface::new(1, 1, Rgba8::WHITE);
+        let mut selection = Selection::empty(1, 1);
+        assert!(selection.set_coverage(Point::new(0, 0), 128));
+        let out = apply_masked(&base, &effected, Some(&selection));
+        let p = out.get(Point::new(0, 0)).unwrap();
+        for channel in [p.r, p.g, p.b] {
+            assert!((126..=129).contains(&channel), "got {p:?}");
+        }
+        assert_eq!(p.a, 255);
+
+        // 25 % and 75 % coverage stay ordered.
+        for (coverage, expected) in [(64u8, 64i32), (192u8, 192i32)] {
+            assert!(selection.set_coverage(Point::new(0, 0), coverage));
+            let out = apply_masked(&base, &effected, Some(&selection));
+            let got = i32::from(out.get(Point::new(0, 0)).unwrap().r);
+            assert!(
+                (got - expected).abs() <= 1,
+                "coverage {coverage}: got {got}"
+            );
+        }
+    }
+
+    #[test]
+    fn masked_edge_anti_aliasing_from_ellipse_selection() {
+        let base = Surface::new(16, 16, Rgba8::BLACK);
+        let effected = Surface::new(16, 16, Rgba8::WHITE);
+        let selection = Selection::ellipse(16, 16, Rect::new(0, 0, 16, 16));
+        let out = apply_masked(&base, &effected, Some(&selection));
+        // Centre is fully effected, corners stay original.
+        assert_eq!(out.get(Point::new(8, 8)), Some(Rgba8::WHITE));
+        assert_eq!(out.get(Point::new(0, 0)), Some(Rgba8::BLACK));
+        // Some pixel on the soft edge is a partial mix (neither pure colour).
+        let has_partial = out.pixels().iter().any(|p| p.r > 0 && p.r < 255);
+        assert!(has_partial, "ellipse edge must produce partial coverage");
+    }
+
+    #[test]
+    fn masked_keeps_base_pixels_missing_from_effected() {
+        let base = Surface::new(2, 2, Rgba8::BLACK);
+        let effected = Surface::new(1, 1, Rgba8::WHITE);
+        let out = apply_masked(&base, &effected, None);
+        assert_eq!(out.get(Point::new(0, 0)), Some(Rgba8::WHITE));
+        assert_eq!(out.get(Point::new(1, 1)), Some(Rgba8::BLACK));
+    }
+
+    #[test]
+    fn masked_accepts_selection_smaller_than_surface() {
+        let base = Surface::new(4, 4, Rgba8::BLACK);
+        let effected = Surface::new(4, 4, Rgba8::WHITE);
+        let selection = Selection::full(2, 2);
+        let out = apply_masked(&base, &effected, Some(&selection));
+        assert_eq!(out.get(Point::new(0, 0)), Some(Rgba8::WHITE));
+        // Out-of-mask coordinates report zero coverage.
+        assert_eq!(out.get(Point::new(3, 3)), Some(Rgba8::BLACK));
+    }
+
+    #[test]
+    fn masker_end_to_end_through_apply_effect() {
+        let base = Surface::new(4, 1, Rgba8::opaque(10, 20, 30));
+        let effected = apply_effect(&base, &EffectSpec::Invert);
+        let selection = Selection::rectangle(4, 1, Rect::new(2, 0, 2, 1));
+        let out = apply_masked(&base, &effected, Some(&selection));
+        assert_eq!(out.get(Point::new(0, 0)), Some(Rgba8::opaque(10, 20, 30)));
+        assert_eq!(
+            out.get(Point::new(2, 0)),
+            Some(Rgba8::opaque(245, 235, 225))
+        );
+        assert_eq!(
+            out.get(Point::new(3, 0)),
+            Some(Rgba8::opaque(245, 235, 225))
+        );
+    }
+
+    #[test]
+    fn identity_detection() {
+        assert!(!EffectSpec::Invert.is_identity());
+        assert!(!EffectSpec::Grayscale.is_identity());
+        assert!(!EffectSpec::Sepia.is_identity());
+        assert!(
+            EffectSpec::BrightnessContrast {
+                brightness: 0.0,
+                contrast: 0.0
+            }
+            .is_identity()
+        );
+        assert!(
+            !EffectSpec::BrightnessContrast {
+                brightness: 0.0,
+                contrast: 0.1
+            }
+            .is_identity()
+        );
+        assert!(
+            !EffectSpec::BrightnessContrast {
+                brightness: -0.1,
+                contrast: 0.0
+            }
+            .is_identity()
+        );
+        // Gaussian blur: radius <= 0 (and NaN, which sanitizes to 0) is identity.
+        assert!(EffectSpec::GaussianBlur { radius: 0.0 }.is_identity());
+        assert!(EffectSpec::GaussianBlur { radius: -3.0 }.is_identity());
+        assert!(EffectSpec::GaussianBlur { radius: f32::NAN }.is_identity());
+        assert!(!EffectSpec::GaussianBlur { radius: 0.5 }.is_identity());
+        assert!(!EffectSpec::GaussianBlur { radius: 8.0 }.is_identity());
+        // Levels is identity exactly at the neutral 0/1/1 point.
+        assert!(
+            EffectSpec::Levels {
+                black: 0.0,
+                white: 1.0,
+                gamma: 1.0
+            }
+            .is_identity()
+        );
+        assert!(
+            !EffectSpec::Levels {
+                black: 0.1,
+                white: 1.0,
+                gamma: 1.0
+            }
+            .is_identity()
+        );
+        assert!(
+            !EffectSpec::Levels {
+                black: 0.0,
+                white: 0.9,
+                gamma: 1.0
+            }
+            .is_identity()
+        );
+        assert!(
+            !EffectSpec::Levels {
+                black: 0.0,
+                white: 1.0,
+                gamma: 2.0
+            }
+            .is_identity()
+        );
+        // Posterize always quantizes: never an identity.
+        assert!(!EffectSpec::Posterize { levels: 8 }.is_identity());
+        assert!(
+            !EffectSpec::Posterize {
+                levels: POSTERIZE_MAX_LEVELS
+            }
+            .is_identity()
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Gaussian blur: kernel generation, convolution, borders, alpha
+    // -----------------------------------------------------------------------
+
+    /// Independent, non-separable 2-D reference built straight from the
+    /// documented formula. Uses the same normalized taps but a double loop, so
+    /// it cross-checks the optimized separable implementation.
+    fn reference_blur(input: &Surface, radius: f32) -> Vec<[f32; 3]> {
+        let kernel = gaussian_kernel(radius);
+        let r = kernel.len() as i32 - 1;
+        let width = input.width() as i32;
+        let height = input.height() as i32;
+        let clamp = |v: i32, max: i32| v.clamp(0, max);
+        let mut out = Vec::with_capacity((width * height) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                let mut acc = [0.0f32; 3];
+                for ky in -r..=r {
+                    for kx in -r..=r {
+                        let weight =
+                            kernel[kx.unsigned_abs() as usize] * kernel[ky.unsigned_abs() as usize];
+                        let p = input
+                            .get(Point::new(
+                                clamp(x + kx, width - 1),
+                                clamp(y + ky, height - 1),
+                            ))
+                            .unwrap()
+                            .to_f32();
+                        acc[0] += p[0] * weight;
+                        acc[1] += p[1] * weight;
+                        acc[2] += p[2] * weight;
+                    }
+                }
+                out.push(acc);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn gaussian_radius_and_sigma_follow_the_contract() {
+        assert_eq!(MAX_GAUSSIAN_RADIUS, 64.0);
+        assert_eq!(gaussian_radius(0.0), 0);
+        assert_eq!(gaussian_radius(0.4), 0);
+        assert_eq!(gaussian_radius(0.5), 1);
+        assert_eq!(gaussian_radius(1.0), 1);
+        assert_eq!(gaussian_radius(2.4), 2);
+        assert_eq!(gaussian_radius(2.5), 3);
+        assert_eq!(gaussian_radius(64.0), 64);
+        assert_eq!(gaussian_radius(1000.0), 64, "radius is clamped to 64");
+        assert_eq!(gaussian_radius(f32::NAN), 0);
+        assert_eq!(gaussian_radius(f32::INFINITY), 64);
+        assert_eq!(gaussian_radius(-5.0), 0);
+
+        // Sigma is based on the sanitized real radius, not the rounded kernel.
+        assert_eq!(gaussian_sigma(2.5), 1.25);
+        assert_eq!(gaussian_sigma(1.0), 0.5);
+        assert_eq!(gaussian_sigma(0.0), 0.5);
+        assert_eq!(gaussian_sigma(f32::NAN), 0.5);
+        assert_eq!(gaussian_sigma(1000.0), 32.0);
+        assert_eq!(sanitize_gaussian_radius(f32::NEG_INFINITY), 0.0);
+        assert_eq!(sanitize_gaussian_radius(f32::INFINITY), 64.0);
+        assert_eq!(sanitize_gaussian_radius(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn gaussian_kernel_is_symmetric_normalized_and_bounded() {
+        for radius in [
+            0.0f32,
+            0.5,
+            1.0,
+            2.0,
+            2.5,
+            5.0,
+            12.0,
+            64.0,
+            f32::NAN,
+            f32::INFINITY,
+        ] {
+            let kernel = gaussian_kernel(radius);
+            assert_eq!(kernel.len(), gaussian_radius(radius) + 1);
+            assert!(kernel.iter().all(|w| w.is_finite() && *w >= 0.0));
+            // w[0] is the largest tap and the taps decrease monotonically.
+            for pair in kernel.windows(2) {
+                assert!(
+                    pair[0] >= pair[1],
+                    "kernel not monotonic for radius {radius}"
+                );
+            }
+            let sum = kernel[0] + 2.0 * kernel[1..].iter().sum::<f32>();
+            assert!(
+                (sum - 1.0).abs() <= 1e-6,
+                "kernel for radius {radius} sums to {sum}"
+            );
+        }
+        assert_eq!(gaussian_kernel(0.0), vec![1.0]);
+    }
+
+    #[test]
+    fn blur_impulse_matches_hand_computed_kernel() {
+        // Opaque black surface with a single white pixel in the middle.
+        let mut input = Surface::new(9, 9, Rgba8::BLACK);
+        assert!(input.set(Point::new(4, 4), Rgba8::WHITE));
+        let kernel = gaussian_kernel(1.0);
+        let out = apply_effect(&input, &EffectSpec::GaussianBlur { radius: 1.0 });
+        let expected = |dx: i32, dy: i32| {
+            let weight = kernel[dx.unsigned_abs() as usize] * kernel[dy.unsigned_abs() as usize];
+            (weight * 255.0).round() as u8
+        };
+        // Centre is w0^2, direct neighbours are w0*w1, diagonal is w1^2.
+        assert_eq!(out.get(Point::new(4, 4)).unwrap().r, expected(0, 0));
+        assert_eq!(out.get(Point::new(5, 4)).unwrap().r, expected(1, 0));
+        assert_eq!(out.get(Point::new(3, 4)).unwrap().r, expected(-1, 0));
+        assert_eq!(out.get(Point::new(5, 5)).unwrap().r, expected(1, 1));
+        // Outside the kernel radius stays black.
+        assert_eq!(out.get(Point::new(7, 4)).unwrap().r, 0);
+        assert_eq!(out.get(Point::new(4, 7)).unwrap().r, 0);
+        // Every channel behaves the same for a neutral impulse.
+        let centre = out.get(Point::new(4, 4)).unwrap();
+        assert_eq!(
+            (centre.r, centre.g, centre.b),
+            (expected(0, 0), expected(0, 0), expected(0, 0))
+        );
+    }
+
+    #[test]
+    fn separable_blur_matches_independent_2d_reference() {
+        // Deterministic pattern to exercise all channels.
+        let mut input = Surface::transparent(11, 7);
+        for y in 0..7 {
+            for x in 0..11 {
+                let v = (x * 37 + y * 59) % 256;
+                input.set(
+                    Point::new(x, y),
+                    Rgba8::opaque(v as u8, (255 - v) as u8, ((v * 3) % 256) as u8),
+                );
+            }
+        }
+        for radius in [0.5f32, 1.0, 2.0, 2.5, 5.0] {
+            let out = gaussian_blur(&input, radius);
+            let reference = reference_blur(&input, radius);
+            for (index, (pixel, reference)) in out.pixels().iter().zip(reference.iter()).enumerate()
+            {
+                let got = pixel.to_f32();
+                for channel in 0..3 {
+                    let diff = (got[channel] - reference[channel]).abs() * 255.0;
+                    assert!(
+                        diff <= 1.0,
+                        "radius {radius}, pixel {index}, channel {channel}: got {} want {}",
+                        got[channel] * 255.0,
+                        reference[channel] * 255.0
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn blur_preserves_alpha_byte_exactly() {
+        let mut input = Surface::transparent(6, 5);
+        for y in 0..5 {
+            for x in 0..6 {
+                input.set(
+                    Point::new(x, y),
+                    Rgba8::new((x * 40) as u8, (y * 50) as u8, 90, (x * 30 + y * 7) as u8),
+                );
+            }
+        }
+        for radius in [1.0f32, 2.5, 8.0] {
+            let out = gaussian_blur(&input, radius);
+            for (src, dst) in input.pixels().iter().zip(out.pixels()) {
+                assert_eq!(src.a, dst.a, "radius {radius} changed alpha");
+            }
+        }
+        // Fully transparent pixels stay invisible and their alpha stays 0.
+        let transparent = Surface::transparent(4, 4);
+        let out = gaussian_blur(&transparent, 3.0);
+        assert!(out.pixels().iter().all(|p| p.a == 0));
+    }
+
+    #[test]
+    fn blur_clamps_at_edges() {
+        // A uniform opaque surface must stay uniform with edge-repeat clamping,
+        // including at the corners where the kernel samples duplicate edges.
+        let input = Surface::new(6, 5, Rgba8::opaque(100, 150, 200));
+        for radius in [1.0f32, 3.0, 12.0] {
+            let out = gaussian_blur(&input, radius);
+            for (index, pixel) in out.pixels().iter().enumerate() {
+                let [r, g, b, _] = pixel.to_f32();
+                assert!(
+                    (r - 100.0 / 255.0).abs() * 255.0 <= 1.0,
+                    "radius {radius}, pixel {index} red drifted: {pixel:?}"
+                );
+                assert!((g - 150.0 / 255.0).abs() * 255.0 <= 1.0);
+                assert!((b - 200.0 / 255.0).abs() * 255.0 <= 1.0);
+                assert_eq!(pixel.a, 255);
+            }
+        }
+
+        // Impulse at the top-left corner. Edge-repeat duplicates the corner
+        // sample, so the corner pixel receives more than the w0^2 share; the
+        // independent 2-D reference must agree exactly.
+        let mut corner = Surface::new(7, 7, Rgba8::BLACK);
+        assert!(corner.set(Point::new(0, 0), Rgba8::WHITE));
+        let out = gaussian_blur(&corner, 1.0);
+        let reference = reference_blur(&corner, 1.0);
+        let expected_corner = (reference[0][0] * 255.0).round() as u8;
+        assert_eq!(out.get(Point::new(0, 0)).unwrap().r, expected_corner);
+        assert!(
+            expected_corner > 158,
+            "edge-repeat must raise corner energy"
+        );
+        assert_eq!(out.get(Point::new(7 - 1, 7 - 1)).unwrap().r, 0);
+    }
+
+    #[test]
+    fn blur_zero_nan_negative_and_infinite_radius() {
+        let input = {
+            let mut s = Surface::transparent(5, 4);
+            assert!(s.set(Point::new(2, 2), Rgba8::opaque(10, 20, 30)));
+            s
+        };
+        // radius 0 and NaN (sanitized to 0) are byte-exact identities.
+        assert_eq!(
+            apply_effect(&input, &EffectSpec::GaussianBlur { radius: 0.0 }),
+            input
+        );
+        assert_eq!(
+            apply_effect(&input, &EffectSpec::GaussianBlur { radius: f32::NAN }),
+            input
+        );
+        assert_eq!(
+            apply_effect(&input, &EffectSpec::GaussianBlur { radius: -5.0 }),
+            input
+        );
+        // Sanitizing clamps into range; +Inf saturates to 64 and still runs.
+        assert_eq!(
+            EffectSpec::GaussianBlur {
+                radius: f32::INFINITY
+            }
+            .sanitized(),
+            EffectSpec::GaussianBlur { radius: 64.0 }
+        );
+        assert_eq!(
+            EffectSpec::GaussianBlur { radius: -2.5 }.sanitized(),
+            EffectSpec::GaussianBlur { radius: 0.0 }
+        );
+        let out = apply_effect(
+            &input,
+            &EffectSpec::GaussianBlur {
+                radius: f32::INFINITY,
+            },
+        );
+        assert_eq!(out.size(), input.size());
+        assert_eq!(out.get(Point::new(2, 2)).unwrap().a, 255);
+    }
+
+    #[test]
+    fn blur_large_radius_runs_and_normalizes() {
+        // 64x64 surface, radius 64: maximum kernel size, must not panic and the
+        // result of a uniform colour must stay that colour (normalized kernel).
+        let input = Surface::new(64, 64, Rgba8::opaque(255, 128, 0));
+        let out = gaussian_blur(&input, 64.0);
+        assert_eq!(out.size(), Size::new(64, 64));
+        for (index, pixel) in out.pixels().iter().enumerate() {
+            let [r, g, b, a] = pixel.to_f32();
+            assert!(
+                (r - 1.0).abs() <= 1.0 / 255.0,
+                "pixel {index} red {pixel:?}"
+            );
+            assert!((g - 128.0 / 255.0).abs() <= 1.5 / 255.0);
+            assert!(b <= 1.5 / 255.0);
+            assert_eq!(a, 1.0);
+        }
+        // 1x1 and 1xN surfaces clamp every tap to the same pixel.
+        let single = Surface::new(1, 1, Rgba8::opaque(12, 34, 56));
+        assert_eq!(gaussian_blur(&single, 9.0), single);
+        let column = Surface::new(1, 5, Rgba8::opaque(12, 34, 56));
+        assert_eq!(gaussian_blur(&column, 4.0), column);
+    }
+
+    #[test]
+    fn blur_handles_empty_surfaces_and_masked_composition() {
+        for (w, h) in [(0, 0), (0, 5), (5, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = apply_effect(&empty, &EffectSpec::GaussianBlur { radius: 3.0 });
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+
+        // Blur is not pointwise: the single-pixel helper leaves the pixel
+        // untouched, while apply_effect performs the convolution.
+        let pixel = Rgba8::opaque(10, 20, 30);
+        assert_eq!(
+            apply_effect_pixel(pixel, &EffectSpec::GaussianBlur { radius: 2.0 }),
+            pixel
+        );
+
+        // Masked composition of a blur respects the selection edge.
+        let base = Surface::new(8, 1, Rgba8::BLACK);
+        let blurred = gaussian_blur(&Surface::new(8, 1, Rgba8::WHITE), 2.0);
+        let selection = Selection::rectangle(8, 1, Rect::new(4, 0, 4, 1));
+        let out = apply_masked(&base, &blurred, Some(&selection));
+        assert_eq!(out.get(Point::new(0, 0)), Some(Rgba8::BLACK));
+        assert!(out.get(Point::new(4, 0)).unwrap().r > 0);
+        assert_eq!(out.get(Point::new(5, 0)), Some(Rgba8::WHITE));
+    }
+    // -----------------------------------------------------------------------
+    // Levels and Posterize
+    // -----------------------------------------------------------------------
+
+    fn channel_pixel(value: u8) -> Rgba8 {
+        Rgba8::new(value, value, value, 255)
+    }
+
+    #[test]
+    fn levels_neutral_is_byte_exact_identity() {
+        let neutral = EffectSpec::Levels {
+            black: 0.0,
+            white: 1.0,
+            gamma: 1.0,
+        };
+        let input = surface_of(&[
+            pixel(0, 0, 0, 0),
+            pixel(10, 20, 30, 1),
+            pixel(64, 128, 192, 128),
+            pixel(255, 255, 255, 255),
+        ]);
+        assert_eq!(apply_effect(&input, &neutral), input);
+        for value in [0u8, 1, 63, 128, 200, 255] {
+            assert_eq!(
+                apply_effect_pixel(channel_pixel(value), &neutral),
+                channel_pixel(value)
+            );
+        }
+    }
+
+    #[test]
+    fn levels_black_white_points_and_gamma_curve() {
+        let spec = EffectSpec::Levels {
+            black: 0.2,
+            white: 0.8,
+            gamma: 1.0,
+        };
+        assert_eq!(apply_effect_pixel(channel_pixel(0), &spec).r, 0);
+        assert_eq!(apply_effect_pixel(channel_pixel(51), &spec).r, 0);
+        let mid = apply_effect_pixel(channel_pixel(128), &spec).r;
+        assert!((128..=129).contains(&mid), "mid tone mapping: {mid}");
+        assert_eq!(apply_effect_pixel(channel_pixel(204), &spec).r, 255);
+        assert_eq!(apply_effect_pixel(channel_pixel(255), &spec).r, 255);
+
+        // gamma = 2 brightens midtones (sqrt), gamma = 0.5 darkens them.
+        let bright = EffectSpec::Levels {
+            black: 0.0,
+            white: 1.0,
+            gamma: 2.0,
+        };
+        let out = apply_effect_pixel(channel_pixel(128), &bright).r;
+        assert!((180..=181).contains(&out), "gamma 2 mapping: {out}");
+        let dark = EffectSpec::Levels {
+            black: 0.0,
+            white: 1.0,
+            gamma: 0.5,
+        };
+        let out = apply_effect_pixel(channel_pixel(128), &dark).r;
+        assert!((64..=65).contains(&out), "gamma 0.5 mapping: {out}");
+
+        // RGB channels are treated independently.
+        let coloured = apply_effect_pixel(pixel(51, 128, 255, 77), &spec);
+        assert_eq!(coloured.r, 0);
+        assert!((coloured.g as i32 - 128).abs() <= 1);
+        assert_eq!(coloured.b, 255);
+        assert_eq!(coloured.a, 77, "alpha must be preserved exactly");
+    }
+
+    #[test]
+    fn levels_reversed_black_white_is_swapped_and_sanitized() {
+        let (black, white, gamma) = sanitize_levels(0.8, 0.2, 1.0);
+        assert_eq!((black, white, gamma), (0.2, 0.8, 1.0));
+        let reversed = EffectSpec::Levels {
+            black: 0.8,
+            white: 0.2,
+            gamma: 1.0,
+        };
+        assert_eq!(
+            reversed.sanitized(),
+            EffectSpec::Levels {
+                black: 0.2,
+                white: 0.8,
+                gamma: 1.0
+            }
+        );
+        assert_eq!(
+            apply_effect_pixel(channel_pixel(128), &reversed),
+            apply_effect_pixel(
+                channel_pixel(128),
+                &EffectSpec::Levels {
+                    black: 0.2,
+                    white: 0.8,
+                    gamma: 1.0
+                }
+            )
+        );
+
+        // Equal points must not divide by zero; the span is forced positive.
+        let (black, white, _) = sanitize_levels(0.5, 0.5, 1.0);
+        assert!(white - black >= MIN_LEVELS_SPAN);
+        let degenerate = EffectSpec::Levels {
+            black: 0.5,
+            white: 0.5,
+            gamma: 1.0,
+        };
+        let below = apply_effect_pixel(channel_pixel(0), &degenerate).r;
+        let above = apply_effect_pixel(channel_pixel(255), &degenerate).r;
+        assert_eq!((below, above), (0, 255));
+
+        // gamma and black/white are clamped, NaN falls back to neutral.
+        assert_eq!(sanitize_levels(0.0, 1.0, f32::NAN).2, 1.0);
+        assert_eq!(sanitize_levels(0.0, 1.0, 0.01).2, LEVELS_GAMMA_MIN);
+        assert_eq!(sanitize_levels(0.0, 1.0, 100.0).2, LEVELS_GAMMA_MAX);
+        assert_eq!(sanitize_levels(-5.0, 5.0, 1.0), (0.0, 1.0, 1.0));
+        assert_eq!(
+            sanitize_levels(f32::NAN, f32::NAN, f32::INFINITY),
+            (0.0, 1.0, LEVELS_GAMMA_MAX)
+        );
+        assert_eq!(
+            sanitize_levels(f32::NEG_INFINITY, 0.5, f32::NEG_INFINITY),
+            (0.0, 0.5, LEVELS_GAMMA_MIN)
+        );
+    }
+
+    #[test]
+    fn posterize_quantizes_to_the_requested_band_count() {
+        let spec = EffectSpec::Posterize { levels: 4 };
+        assert_eq!(apply_effect_pixel(channel_pixel(0), &spec).r, 0);
+        assert_eq!(apply_effect_pixel(channel_pixel(64), &spec).r, 85);
+        assert_eq!(apply_effect_pixel(channel_pixel(127), &spec).r, 85);
+        assert_eq!(apply_effect_pixel(channel_pixel(128), &spec).r, 170);
+        assert_eq!(apply_effect_pixel(channel_pixel(255), &spec).r, 255);
+
+        // Two bands: hard threshold at 50 %.
+        let two = EffectSpec::Posterize { levels: 2 };
+        assert_eq!(apply_effect_pixel(channel_pixel(127), &two).r, 0);
+        assert_eq!(apply_effect_pixel(channel_pixel(128), &two).r, 255);
+        assert_eq!(apply_effect_pixel(channel_pixel(255), &two).r, 255);
+
+        // Alpha and per-channel independence.
+        let out = apply_effect_pixel(pixel(0, 255, 64, 3), &spec);
+        assert_eq!((out.r, out.g, out.b), (0, 255, 85));
+        assert_eq!(out.a, 3);
+    }
+
+    #[test]
+    fn posterize_levels_are_clamped_and_luts_match_apply_effect() {
+        assert_eq!(sanitize_posterize_levels(0), POSTERIZE_MIN_LEVELS);
+        assert_eq!(sanitize_posterize_levels(1), POSTERIZE_MIN_LEVELS);
+        assert_eq!(sanitize_posterize_levels(8), 8);
+        assert_eq!(sanitize_posterize_levels(100), POSTERIZE_MAX_LEVELS);
+        assert_eq!(sanitize_posterize_levels(u32::MAX), POSTERIZE_MAX_LEVELS);
+        assert_eq!(POSTERIZE_DEFAULT_LEVELS, 8);
+
+        // levels out of range behave exactly like the clamped version.
+        assert_eq!(
+            apply_effect(
+                &surface_of(&[pixel(10, 20, 30, 40)]),
+                &EffectSpec::Posterize { levels: 1 }
+            ),
+            apply_effect(
+                &surface_of(&[pixel(10, 20, 30, 40)]),
+                &EffectSpec::Posterize { levels: 2 }
+            )
+        );
+
+        // LUT and apply_effect must agree for every possible input byte.
+        let specs = [
+            EffectSpec::Levels {
+                black: 0.15,
+                white: 0.85,
+                gamma: 2.4,
+            },
+            EffectSpec::Levels {
+                black: 0.0,
+                white: 1.0,
+                gamma: 0.5,
+            },
+            EffectSpec::Posterize { levels: 2 },
+            EffectSpec::Posterize { levels: 5 },
+            EffectSpec::Posterize { levels: 32 },
+        ];
+        for spec in specs {
+            let lut = match spec {
+                EffectSpec::Levels {
+                    black,
+                    white,
+                    gamma,
+                } => levels_lut(black, white, gamma),
+                EffectSpec::Posterize { levels } => posterize_lut(levels),
+                _ => unreachable!(),
+            };
+            for value in 0u8..=255 {
+                let source = channel_pixel(value);
+                let applied = apply_effect(&surface_of(&[source]), &spec)
+                    .get(Point::new(0, 0))
+                    .unwrap();
+                assert_eq!(applied.r, lut[value as usize], "{spec:?} value {value}");
+                assert_eq!(applied.a, 255);
+                assert_eq!(
+                    apply_effect_pixel(source, &spec),
+                    Rgba8::new(
+                        lut[value as usize],
+                        lut[value as usize],
+                        lut[value as usize],
+                        255
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn levels_and_posterize_keep_alpha_and_handle_empty_surfaces() {
+        let input = surface_of(&[
+            pixel(1, 2, 3, 0),
+            pixel(4, 5, 6, 1),
+            pixel(7, 8, 9, 128),
+            pixel(10, 11, 12, 255),
+        ]);
+        for spec in [
+            EffectSpec::Levels {
+                black: 0.2,
+                white: 0.8,
+                gamma: 1.5,
+            },
+            EffectSpec::Posterize { levels: 3 },
+        ] {
+            let out = apply_effect(&input, &spec);
+            for (src, dst) in input.pixels().iter().zip(out.pixels()) {
+                assert_eq!(src.a, dst.a, "{spec:?} changed alpha");
+            }
+        }
+        for (w, h) in [(0, 0), (0, 4), (4, 0)] {
+            let empty = Surface::transparent(w, h);
+            for spec in [
+                EffectSpec::Levels {
+                    black: 0.1,
+                    white: 0.9,
+                    gamma: 2.0,
+                },
+                EffectSpec::Posterize { levels: 6 },
+            ] {
+                let out = apply_effect(&empty, &spec);
+                assert_eq!(out.size(), empty.size());
+                assert!(out.pixels().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn levels_serde_representation_is_stable() {
+        let levels = EffectSpec::Levels {
+            black: 0.1,
+            white: 0.9,
+            gamma: 2.0,
+        };
+        let json = serde_json::to_string(&levels).unwrap();
+        assert_eq!(
+            json,
+            "{\"levels\":{\"black\":0.1,\"white\":0.9,\"gamma\":2.0}}"
+        );
+        assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), levels);
+        let posterize = EffectSpec::Posterize { levels: 6 };
+        assert_eq!(
+            serde_json::to_string(&posterize).unwrap(),
+            "{\"posterize\":{\"levels\":6}}"
+        );
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>("{\"posterize\":{\"levels\":6}}").unwrap(),
+            posterize
+        );
+    }
+    // -----------------------------------------------------------------------
+    // Pixelate, EdgeDetect, Threshold
+    // -----------------------------------------------------------------------
+
+    fn gray_surface(width: u32, height: u32, value: impl Fn(u32, u32) -> u8) -> Surface {
+        let mut surface = Surface::transparent(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                let v = value(x, y);
+                surface.set(Point::new(x as i32, y as i32), Rgba8::opaque(v, v, v));
+            }
+        }
+        surface
+    }
+
+    #[test]
+    fn pixelate_averages_blocks_and_preserves_alpha_per_pixel() {
+        // 4x2 grayscale: value = x * 10 + row * 40.
+        let mut surface = Surface::transparent(4, 2);
+        for y in 0..2u32 {
+            for x in 0..4u32 {
+                let v = (x * 10 + y * 40) as u8;
+                let alpha = (x + y * 4) as u8 * 10;
+                surface.set(Point::new(x as i32, y as i32), Rgba8::new(v, v, v, alpha));
+            }
+        }
+        let out = apply_effect(&surface, &EffectSpec::Pixelate { size: 2 });
+        // Block 0: 0,10,40,50 -> 25; block 1: 20,30,60,70 -> 45.
+        for (x, y, expected) in [
+            (0, 0, 25u8),
+            (1, 0, 25),
+            (0, 1, 25),
+            (1, 1, 25),
+            (2, 0, 45),
+            (3, 0, 45),
+            (2, 1, 45),
+            (3, 1, 45),
+        ] {
+            let pixel = out.get(Point::new(x, y)).unwrap();
+            assert_eq!(pixel.r, expected, "block pixel ({x},{y})");
+            assert_eq!(pixel.g, expected);
+            assert_eq!(pixel.b, expected);
+            // Alpha stays the source pixel alpha (not averaged).
+            let source_alpha = surface.get(Point::new(x, y)).unwrap().a;
+            assert_eq!(pixel.a, source_alpha, "alpha at ({x},{y})");
+        }
+    }
+
+    #[test]
+    fn pixelate_clips_edge_blocks_to_existing_pixels() {
+        // 5x3, value = x * 10 + y; the last column / row blocks are partial.
+        let surface = gray_surface(5, 3, |x, y| (x * 10 + y) as u8);
+        let out = apply_effect(&surface, &EffectSpec::Pixelate { size: 2 });
+        // Block at x = 4 (single column), y rows 0..1: mean(40, 41) = 40.5
+        // (f32 rounding may land on either neighbour).
+        for y in 0..2 {
+            let value = out.get(Point::new(4, y)).unwrap().r;
+            assert!((40..=41).contains(&value), "partial column value {value}");
+        }
+        // Block at x 0..1, y = 2 (single row): values 2 and 12 -> mean 7.
+        for x in 0..2 {
+            assert_eq!(out.get(Point::new(x, 2)).unwrap().r, 7);
+        }
+        // Corner block is a single pixel: unchanged.
+        assert_eq!(out.get(Point::new(4, 2)).unwrap().r, 42);
+        // Interior block x 2..3 / y 0..1: 20, 30, 21, 31 -> mean 25.5.
+        for (x, y) in [(2, 0), (3, 0), (2, 1), (3, 1)] {
+            let value = out.get(Point::new(x, y)).unwrap().r;
+            assert!((25..=26).contains(&value), "interior value {value}");
+        }
+    }
+
+    #[test]
+    fn pixelate_sanitizes_size_and_identity_sizes_are_byte_exact() {
+        assert_eq!(sanitize_pixelate_size(0), 1);
+        assert_eq!(sanitize_pixelate_size(1), 1);
+        assert_eq!(sanitize_pixelate_size(2), 2);
+        assert_eq!(sanitize_pixelate_size(63), 63);
+        assert_eq!(sanitize_pixelate_size(64), 64);
+        assert_eq!(sanitize_pixelate_size(65), 64);
+        assert_eq!(sanitize_pixelate_size(u32::MAX), 64);
+        assert_eq!(PIXELATE_MAX_SIZE, 64);
+        assert!(EffectSpec::Pixelate { size: 0 }.is_identity());
+        assert!(EffectSpec::Pixelate { size: 1 }.is_identity());
+        assert!(EffectSpec::Pixelate { size: 0 }.sanitized() == EffectSpec::Pixelate { size: 1 });
+
+        let surface = surface_of(&[pixel(10, 20, 30, 40), pixel(50, 60, 70, 80)]);
+        for size in [0u32, 1] {
+            let spec = EffectSpec::Pixelate { size };
+            assert_eq!(apply_effect(&surface, &spec), surface, "size {size}");
+            assert_eq!(
+                apply_effect_pixel(pixel(1, 2, 3, 4), &spec),
+                pixel(1, 2, 3, 4)
+            );
+        }
+
+        // size above the maximum clamps to one 64x64 block: whole-image mean.
+        let surface = gray_surface(5, 5, |x, y| (x + y * 5) as u8);
+        let out = apply_effect(&surface, &EffectSpec::Pixelate { size: 1000 });
+        assert_eq!(out.get(Point::new(0, 0)).unwrap().r, 12);
+        assert_eq!(out.get(Point::new(4, 4)).unwrap().r, 12);
+        assert!(out.pixels().iter().all(|p| p.a == 255));
+    }
+
+    #[test]
+    fn pixelate_handles_empty_surfaces() {
+        for (w, h) in [(0, 0), (0, 4), (4, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = apply_effect(&empty, &EffectSpec::Pixelate { size: 4 });
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+    }
+
+    #[test]
+    fn edge_detect_flat_images_stay_black_and_keep_alpha() {
+        let surface = Surface::new(5, 4, Rgba8::new(100, 150, 200, 77));
+        let out = apply_effect(&surface, &EffectSpec::EdgeDetect { strength: 1.0 });
+        for pixel in out.pixels() {
+            assert_eq!((pixel.r, pixel.g, pixel.b), (0, 0, 0));
+            assert_eq!(pixel.a, 77, "alpha must be byte-identical");
+        }
+    }
+
+    #[test]
+    fn edge_detect_vertical_step_produces_white_boundary() {
+        // 4x2: left half black, right half white.
+        let mut surface = Surface::new(4, 2, Rgba8::BLACK);
+        for y in 0..2 {
+            surface.set(Point::new(2, y), Rgba8::WHITE);
+            surface.set(Point::new(3, y), Rgba8::WHITE);
+        }
+        // Vary alpha to verify per-pixel alpha preservation.
+        surface.set(Point::new(1, 0), Rgba8::new(0, 0, 0, 10));
+        surface.set(Point::new(2, 0), Rgba8::new(255, 255, 255, 20));
+        let out = apply_effect(&surface, &EffectSpec::EdgeDetect { strength: 1.0 });
+        assert_eq!(out.get(Point::new(0, 1)).unwrap().r, 0);
+        assert_eq!(out.get(Point::new(3, 1)).unwrap().r, 0);
+        // Sobel magnitude 4 / 4 = 1 at both step columns.
+        assert_eq!(out.get(Point::new(1, 1)).unwrap().r, 255);
+        assert_eq!(out.get(Point::new(2, 1)).unwrap().r, 255);
+        assert_eq!(out.get(Point::new(1, 0)).unwrap().a, 10);
+        assert_eq!(out.get(Point::new(2, 0)).unwrap().a, 20);
+        assert_eq!(out.get(Point::new(0, 0)).unwrap().a, 255);
+    }
+
+    #[test]
+    fn edge_detect_strength_scales_and_sanitizes() {
+        let mut surface = Surface::new(4, 1, Rgba8::BLACK);
+        surface.set(Point::new(2, 0), Rgba8::WHITE);
+        surface.set(Point::new(3, 0), Rgba8::WHITE);
+        let half = apply_effect(&surface, &EffectSpec::EdgeDetect { strength: 0.5 });
+        assert_eq!(
+            half.get(Point::new(1, 0)).unwrap().r,
+            128,
+            "1.0 * 0.5 -> 128"
+        );
+        let zero = apply_effect(&surface, &EffectSpec::EdgeDetect { strength: 0.0 });
+        assert!(
+            zero.pixels().iter().all(|p| p.r == 0),
+            "strength 0 is black"
+        );
+        let strong = apply_effect(&surface, &EffectSpec::EdgeDetect { strength: 4.0 });
+        assert_eq!(strong.get(Point::new(1, 0)).unwrap().r, 255);
+
+        assert_eq!(sanitize_edge_strength(f32::NAN), 1.0);
+        assert_eq!(sanitize_edge_strength(f32::INFINITY), EDGE_STRENGTH_MAX);
+        assert_eq!(sanitize_edge_strength(f32::NEG_INFINITY), 0.0);
+        assert_eq!(sanitize_edge_strength(-5.0), 0.0);
+        assert_eq!(sanitize_edge_strength(10.0), EDGE_STRENGTH_MAX);
+        assert_eq!(
+            EffectSpec::EdgeDetect { strength: f32::NAN }.sanitized(),
+            EffectSpec::EdgeDetect { strength: 1.0 }
+        );
+        assert!(!EffectSpec::EdgeDetect { strength: 0.0 }.is_identity());
+    }
+
+    #[test]
+    fn edge_detect_uses_edge_repeat_at_borders() {
+        // 2x1 black|white: both border pixels see a magnitude of 1 with repeat.
+        let surface = surface_of(&[Rgba8::BLACK, Rgba8::WHITE]);
+        let out = apply_effect(&surface, &EffectSpec::EdgeDetect { strength: 1.0 });
+        assert_eq!(out.get(Point::new(0, 0)).unwrap().r, 255);
+        assert_eq!(out.get(Point::new(1, 0)).unwrap().r, 255);
+
+        // A single pixel has no gradient.
+        let single = surface_of(&[Rgba8::WHITE]);
+        let out = apply_effect(&single, &EffectSpec::EdgeDetect { strength: 4.0 });
+        assert_eq!(out.get(Point::new(0, 0)).unwrap().r, 0);
+        assert_eq!(out.get(Point::new(0, 0)).unwrap().a, 255);
+    }
+
+    #[test]
+    fn edge_detect_handles_empty_surfaces() {
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = apply_effect(&empty, &EffectSpec::EdgeDetect { strength: 2.0 });
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+        // Not pointwise: single-pixel helper is the identity.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &EffectSpec::EdgeDetect { strength: 1.0 }),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn threshold_splits_at_the_rec601_luma() {
+        let spec = EffectSpec::Threshold { level: 0.5 };
+        assert_eq!(apply_effect_pixel(Rgba8::BLACK, &spec), Rgba8::BLACK);
+        assert_eq!(apply_effect_pixel(Rgba8::WHITE, &spec), Rgba8::WHITE);
+        // 128 grey has luma 0.50196 -> white, 127 is below 0.5 -> black.
+        let light = apply_effect_pixel(pixel(128, 128, 128, 55), &spec);
+        assert_eq!((light.r, light.g, light.b), (255, 255, 255));
+        assert_eq!(light.a, 55);
+        let dark = apply_effect_pixel(pixel(127, 127, 127, 55), &spec);
+        assert_eq!((dark.r, dark.g, dark.b), (0, 0, 0));
+        assert_eq!(dark.a, 55);
+        // Primary colour luma: green 0.587 -> white, blue 0.114 -> black.
+        assert_eq!(apply_effect_pixel(Rgba8::GREEN, &spec).r, 255);
+        assert_eq!(apply_effect_pixel(Rgba8::BLUE, &spec).r, 0);
+        assert_eq!(apply_effect_pixel(Rgba8::RED, &spec).r, 0);
+    }
+
+    #[test]
+    fn threshold_level_limits_and_sanitizing() {
+        // level 0: every pixel (even black) is white.
+        let all_white = EffectSpec::Threshold { level: 0.0 };
+        assert_eq!(apply_effect_pixel(Rgba8::BLACK, &all_white), Rgba8::WHITE);
+        assert_eq!(apply_effect_pixel(Rgba8::TRANSPARENT, &all_white).a, 0);
+        // level 1: only luma exactly 1.0 survives (pure white).
+        let all_black = EffectSpec::Threshold { level: 1.0 };
+        assert_eq!(apply_effect_pixel(Rgba8::WHITE, &all_black), Rgba8::WHITE);
+        assert_eq!(
+            apply_effect_pixel(pixel(254, 254, 254, 255), &all_black),
+            Rgba8::BLACK
+        );
+        assert_eq!(apply_effect_pixel(Rgba8::BLACK, &all_black), Rgba8::BLACK);
+
+        assert_eq!(sanitize_threshold_level(f32::NAN), 0.5);
+        assert_eq!(sanitize_threshold_level(f32::INFINITY), 1.0);
+        assert_eq!(sanitize_threshold_level(f32::NEG_INFINITY), 0.0);
+        assert_eq!(sanitize_threshold_level(-3.0), 0.0);
+        assert_eq!(sanitize_threshold_level(7.0), 1.0);
+        assert_eq!(
+            EffectSpec::Threshold { level: f32::NAN }.sanitized(),
+            EffectSpec::Threshold { level: 0.5 }
+        );
+        assert!(!EffectSpec::Threshold { level: 0.5 }.is_identity());
+        assert!(!EffectSpec::Threshold { level: 0.0 }.is_identity());
+
+        assert_eq!(threshold_luma(0.5, 0.5), 1.0);
+        assert_eq!(threshold_luma(0.499, 0.5), 0.0);
+        assert_eq!(threshold_luma(f32::NAN, 0.5), 0.0);
+        assert_eq!(threshold_luma(0.75, f32::NAN), 1.0);
+    }
+
+    #[test]
+    fn threshold_preserves_alpha_and_empty_surfaces() {
+        let input = surface_of(&[
+            pixel(0, 0, 0, 0),
+            pixel(0, 0, 0, 1),
+            pixel(200, 200, 200, 128),
+            pixel(255, 255, 255, 255),
+        ]);
+        let out = apply_effect(&input, &EffectSpec::Threshold { level: 0.5 });
+        for (src, dst) in input.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a, "alpha must be preserved");
+            assert!(dst.r == 0 || dst.r == 255);
+            assert_eq!(dst.r, dst.g);
+            assert_eq!(dst.g, dst.b);
+        }
+        for (w, h) in [(0, 0), (0, 2), (2, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = apply_effect(&empty, &EffectSpec::Threshold { level: 0.5 });
+            assert_eq!(out.size(), empty.size());
+        }
+    }
+
+    #[test]
+    fn new_effect_labels_and_serde_are_stable() {
+        assert_eq!(EffectSpec::Pixelate { size: 8 }.label(), "Pixelate");
+        assert_eq!(
+            EffectSpec::EdgeDetect { strength: 1.0 }.label(),
+            "Edge Detect"
+        );
+        assert_eq!(EffectSpec::Threshold { level: 0.5 }.label(), "Threshold");
+        assert_eq!(
+            serde_json::to_string(&EffectSpec::Pixelate { size: 8 }).unwrap(),
+            "{\"pixelate\":{\"size\":8}}"
+        );
+        assert_eq!(
+            serde_json::to_string(&EffectSpec::Threshold { level: 0.5 }).unwrap(),
+            "{\"threshold\":{\"level\":0.5}}"
+        );
+        assert_eq!(
+            serde_json::to_string(&EffectSpec::EdgeDetect { strength: 1.5 }).unwrap(),
+            "{\"edge_detect\":{\"strength\":1.5}}"
+        );
+        for spec in [
+            EffectSpec::Pixelate { size: 8 },
+            EffectSpec::EdgeDetect { strength: 1.0 },
+            EffectSpec::Threshold { level: 0.5 },
+            EffectSpec::Noise {
+                amount: 0.3,
+                monochrome: false,
+            },
+            EffectSpec::Sharpen { amount: 1.0 },
+            EffectSpec::Emboss { amount: 1.0 },
+        ] {
+            let json = serde_json::to_string(&spec).unwrap();
+            assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
+        }
+    }
+    // -----------------------------------------------------------------------
+    // Noise, Sharpen, Emboss
+    // -----------------------------------------------------------------------
+
+    fn noise_surface(width: u32, height: u32) -> Surface {
+        let mut surface = Surface::transparent(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                surface.set(
+                    Point::new(x as i32, y as i32),
+                    Rgba8::opaque((x * 17) as u8, (y * 23) as u8, 128),
+                );
+            }
+        }
+        surface
+    }
+
+    #[test]
+    fn noise_hash_is_frozen_for_the_wgsl_port() {
+        // These exact values are the GPU contract; changing the hash is a
+        // breaking change for GPU/CPU parity.
+        assert_eq!(noise_hash(0, 0, 0), 2_800_241_655);
+        assert_eq!(noise_hash(1, 0, 0), 1_284_862_383);
+        assert_eq!(noise_hash(0, 1, 0), 1_581_460_143);
+        assert_eq!(noise_hash(3, 7, 0), 3_320_702_556);
+        assert_eq!(noise_hash(3, 7, 1), 1_266_543_325);
+        assert_eq!(noise_hash(3, 7, 2), 1_019_087_654);
+        assert_eq!(noise_hash(255, 255, 0), 8_477_725);
+        assert_eq!(NOISE_SEED_MONO, 0);
+
+        // `noise_unit` is the top 24 bits divided by 2^24, so it is exact and
+        // always in [0, 1).
+        assert!((noise_unit(0, 0, 0) - 10_938_443.0 / 16_777_216.0).abs() < 1e-9);
+        for x in 0..16u32 {
+            for y in 0..16u32 {
+                for seed in 0..3u32 {
+                    let unit = noise_unit(x, y, seed);
+                    assert!((0.0..1.0).contains(&unit), "unit {unit} at {x},{y},{seed}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn noise_is_deterministic_and_monochrome_or_coloured() {
+        let surface = noise_surface(8, 6);
+        let first = noise(&surface, 0.75, false);
+        let second = noise(&surface, 0.75, false);
+        assert_eq!(first, second, "noise must be deterministic");
+
+        // Mid-grey input, so no channel clamps: monochrome shifts all three
+        // channels by the same amount, coloured noise does not.
+        let grey = Surface::new(8, 6, Rgba8::opaque(128, 128, 128));
+        let mono = noise(&grey, 0.75, true);
+        for (src, dst) in grey.pixels().iter().zip(mono.pixels()) {
+            let delta = |a: u8, b: u8| i32::from(b) - i32::from(a);
+            assert_eq!(delta(src.r, dst.r), delta(src.g, dst.g), "mono delta R/G");
+            assert_eq!(delta(src.g, dst.g), delta(src.b, dst.b), "mono delta G/B");
+        }
+        let coloured = noise(&grey, 0.75, false);
+        assert!(
+            grey.pixels()
+                .iter()
+                .zip(coloured.pixels())
+                .any(|(src, dst)| {
+                    let delta = |a: u8, b: u8| i32::from(b) - i32::from(a);
+                    delta(src.r, dst.r) != delta(src.g, dst.g)
+                }),
+            "coloured noise must decorrelate the channels"
+        );
+
+        // Absolute coordinates: (1,0) and (0,1) hash differently.
+        assert_ne!(noise_hash(1, 0, 0), noise_hash(0, 1, 0));
+        // Mid-grey avoids the clamp so the coordinate difference is visible.
+        let grey = Rgba8::opaque(128, 128, 128);
+        let wide = Surface::from_pixels(2, 1, vec![grey; 2]).unwrap();
+        let tall = Surface::from_pixels(1, 2, vec![grey; 2]).unwrap();
+        let wide_out = noise(&wide, 1.0, true);
+        let tall_out = noise(&tall, 1.0, true);
+        assert_eq!(
+            wide_out.pixels()[0].r,
+            tall_out.pixels()[0].r,
+            "both are (0,0)"
+        );
+        assert_ne!(wide_out.pixels()[1].r, tall_out.pixels()[1].r, "x=1 vs y=1");
+    }
+
+    #[test]
+    fn noise_amount_zero_is_identity_and_amount_one_stays_bounded() {
+        let surface = noise_surface(5, 4);
+        assert_eq!(
+            apply_effect(
+                &surface,
+                &EffectSpec::Noise {
+                    amount: 0.0,
+                    monochrome: false
+                }
+            ),
+            surface
+        );
+        assert!(
+            EffectSpec::Noise {
+                amount: 0.0,
+                monochrome: true
+            }
+            .is_identity()
+        );
+        assert!(
+            EffectSpec::Noise {
+                amount: f32::NAN,
+                monochrome: true
+            }
+            .is_identity()
+        );
+        assert_eq!(sanitize_noise_amount(f32::NAN), 0.0);
+        assert_eq!(sanitize_noise_amount(-2.0), 0.0);
+        assert_eq!(sanitize_noise_amount(2.0), 1.0);
+
+        // Black + amount 1: c + (n - 0.5) is in [0, 0.5), never above 127.
+        let black = Surface::new(16, 16, Rgba8::BLACK);
+        let out = noise(&black, 1.0, false);
+        assert!(
+            out.pixels()
+                .iter()
+                .all(|p| p.r <= 127 && p.g <= 127 && p.b <= 127)
+        );
+        assert!(
+            out.pixels().iter().any(|p| p.r > 0),
+            "noise must brighten some pixels"
+        );
+        assert!(
+            out.pixels().iter().any(|p| p.r == 0),
+            "noise must darken some pixels"
+        );
+        assert!(out.pixels().iter().all(|p| p.a == 255));
+    }
+
+    #[test]
+    fn noise_preserves_alpha_and_handles_empty_surfaces() {
+        let mut surface = Surface::transparent(4, 3);
+        for y in 0..3 {
+            for x in 0..4 {
+                surface.set(
+                    Point::new(x, y),
+                    Rgba8::new(200, 100, 50, (x * 20 + y * 7) as u8),
+                );
+            }
+        }
+        for monochrome in [false, true] {
+            let out = noise(&surface, 0.5, monochrome);
+            for (src, dst) in surface.pixels().iter().zip(out.pixels()) {
+                assert_eq!(src.a, dst.a, "alpha must be byte-identical");
+            }
+        }
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = apply_effect(
+                &empty,
+                &EffectSpec::Noise {
+                    amount: 0.5,
+                    monochrome: false,
+                },
+            );
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+        // Noise is not pointwise (it needs x/y): the pixel helper is identity.
+        assert_eq!(
+            apply_effect_pixel(
+                pixel(1, 2, 3, 4),
+                &EffectSpec::Noise {
+                    amount: 1.0,
+                    monochrome: false
+                }
+            ),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn sharpen_flat_images_are_unchanged_for_every_amount() {
+        let surface = Surface::new(6, 5, Rgba8::new(100, 150, 200, 77));
+        for amount in [0.0f32, 0.5, 1.0, 2.0] {
+            let out = apply_effect(&surface, &EffectSpec::Sharpen { amount });
+            assert_eq!(out, surface, "flat image, amount {amount}");
+        }
+        assert_eq!(
+            apply_effect(&surface, &EffectSpec::Sharpen { amount: 0.0 }),
+            surface
+        );
+        assert!(EffectSpec::Sharpen { amount: 0.0 }.is_identity());
+        assert!(!EffectSpec::Sharpen { amount: 0.5 }.is_identity());
+        assert_eq!(sanitize_sharpen_amount(f32::NAN), 1.0);
+        assert_eq!(sanitize_sharpen_amount(-1.0), 0.0);
+        assert_eq!(sanitize_sharpen_amount(5.0), SHARPEN_AMOUNT_MAX);
+    }
+
+    #[test]
+    fn sharpen_increases_contrast_at_edges() {
+        // 4x1 with a soft step 64|64|192|192.
+        let surface = surface_of(&[
+            Rgba8::opaque(64, 64, 64),
+            Rgba8::opaque(64, 64, 64),
+            Rgba8::opaque(192, 192, 192),
+            Rgba8::opaque(192, 192, 192),
+        ]);
+        let out = apply_effect(&surface, &EffectSpec::Sharpen { amount: 1.0 });
+        let values: Vec<u8> = out.pixels().iter().map(|p| p.r).collect();
+        assert_eq!(values, vec![64, 0, 255, 192]);
+
+        // Half amount: blend halfway towards the sharpened value.
+        let half = apply_effect(&surface, &EffectSpec::Sharpen { amount: 0.5 });
+        let low = half.pixels()[1].r;
+        let high = half.pixels()[2].r;
+        assert!((31..=33).contains(&low), "half blend dark side {low}");
+        assert!((223..=225).contains(&high), "half blend bright side {high}");
+
+        // Alpha stays byte-identical and the rows are independent.
+        let mut alpha_surface = Surface::transparent(2, 1);
+        alpha_surface.set(Point::new(0, 0), Rgba8::new(10, 20, 30, 11));
+        alpha_surface.set(Point::new(1, 0), Rgba8::new(40, 50, 60, 22));
+        let out = apply_effect(&alpha_surface, &EffectSpec::Sharpen { amount: 2.0 });
+        assert_eq!(out.pixels()[0].a, 11);
+        assert_eq!(out.pixels()[1].a, 22);
+    }
+
+    #[test]
+    fn sharpen_handles_empty_surfaces_and_is_not_pointwise() {
+        for (w, h) in [(0, 0), (0, 2), (2, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = apply_effect(&empty, &EffectSpec::Sharpen { amount: 1.0 });
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &EffectSpec::Sharpen { amount: 2.0 }),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn emboss_flat_images_map_to_the_centered_grey() {
+        // Flat L: conv = L (kernel sums to 1), g = clamp(L + 0.5).
+        let black = Surface::new(3, 3, Rgba8::BLACK);
+        let out = apply_effect(&black, &EffectSpec::Emboss { amount: 1.0 });
+        assert_eq!(out.get(Point::new(1, 1)).unwrap().r, 128);
+
+        let grey = Surface::new(3, 3, Rgba8::opaque(64, 64, 64));
+        let out = apply_effect(&grey, &EffectSpec::Emboss { amount: 1.0 });
+        let value = out.get(Point::new(1, 1)).unwrap().r;
+        assert!((191..=192).contains(&value), "flat 64 -> {value}");
+
+        let white = Surface::new(3, 3, Rgba8::WHITE);
+        let out = apply_effect(&white, &EffectSpec::Emboss { amount: 1.0 });
+        assert_eq!(out.get(Point::new(1, 1)).unwrap(), Rgba8::WHITE);
+    }
+
+    #[test]
+    fn emboss_relief_is_position_dependent_and_alpha_is_preserved() {
+        // 4x3, identical rows with column luma pattern 0, 26, 0, 26.
+        let mut surface = Surface::transparent(4, 3);
+        for y in 0..3 {
+            for x in 0..4 {
+                let value = if x % 2 == 1 { 26 } else { 0 };
+                surface.set(
+                    Point::new(x, y),
+                    Rgba8::new(value, value, value, (x * 10) as u8),
+                );
+            }
+        }
+        let out = apply_effect(&surface, &EffectSpec::Emboss { amount: 1.0 });
+        // g = clamp(conv + 0.5) with conv = -3 L(x-1) + L(x) + 3 L(x+1).
+        let values: Vec<u8> = (0..4)
+            .map(|x| out.get(Point::new(x, 1)).unwrap().r)
+            .collect();
+        let reds: Vec<u8> = values.clone();
+        assert_eq!(reds, values, "RGB must be grey");
+        // L = 26/255; conv = -3 L(x-1) + L(x) + 3 L(x+1).
+        // x0 3L+0.5, x1 L+0.5, x2 0.5, x3 L+3L+0.5.
+        assert!((205..=207).contains(&values[0]), "x0 {values:?}");
+        assert!((153..=155).contains(&values[1]), "x1 {values:?}");
+        assert!((127..=128).contains(&values[2]), "x2 {values:?}");
+        assert!((231..=233).contains(&values[3]), "x3 {values:?}");
+        for (src, dst) in surface.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a, "alpha must be byte-identical");
+        }
+    }
+
+    #[test]
+    fn emboss_amount_zero_identity_and_sanitizing() {
+        let surface = noise_surface(4, 3);
+        assert_eq!(
+            apply_effect(&surface, &EffectSpec::Emboss { amount: 0.0 }),
+            surface
+        );
+        assert!(EffectSpec::Emboss { amount: 0.0 }.is_identity());
+        assert!(!EffectSpec::Emboss { amount: 0.5 }.is_identity());
+        assert_eq!(sanitize_emboss_amount(f32::NAN), 1.0);
+        assert_eq!(sanitize_emboss_amount(f32::INFINITY), EMBOSS_AMOUNT_MAX);
+        assert_eq!(sanitize_emboss_amount(-1.0), 0.0);
+        assert_eq!(sanitize_emboss_amount(9.0), EMBOSS_AMOUNT_MAX);
+
+        // Half amount blends between the original and the grey relief.
+        let grey = Surface::new(2, 2, Rgba8::opaque(64, 64, 64));
+        let half = apply_effect(&grey, &EffectSpec::Emboss { amount: 0.5 });
+        let value = half.get(Point::new(0, 0)).unwrap().r;
+        // c = 64, g = ~191.5 -> 64 + (191.5-64)*0.5 = 127.75 -> 128.
+        assert!((127..=129).contains(&value), "half emboss {value}");
+
+        for (w, h) in [(0, 0), (0, 2), (2, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = apply_effect(&empty, &EffectSpec::Emboss { amount: 1.0 });
+            assert_eq!(out.size(), empty.size());
+        }
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &EffectSpec::Emboss { amount: 2.0 }),
+            pixel(1, 2, 3, 4)
+        );
+    }
+}

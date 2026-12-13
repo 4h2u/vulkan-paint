@@ -1,0 +1,15 @@
+[package]
+name = "vpaint-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytemuck = { workspace = true }
+thiserror = { workspace = true }
+vpaint-core = { path = "../vpaint-core" }
+wgpu = { workspace = true }
+
+[dev-dependencies]
+pollster = "1.0.1"

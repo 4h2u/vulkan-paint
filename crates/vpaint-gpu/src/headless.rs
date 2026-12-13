@@ -1,0 +1,1014 @@
+//! Headless Vulkan tests for the compositor: these run without any window and
+//! without a display server, using `pollster` to drive `wgpu`'s futures.
+//!
+//! If no Vulkan adapter is available (e.g. a container without `/dev/dri`), the
+//! tests print the exact `wgpu`/Vulkan error and skip instead of failing; the
+//! shader/pipeline creation path is still covered whenever engine creation is
+//! possible. In this environment a RADV adapter is available, so the full
+//! render-and-read-back assertions run.
+
+use std::sync::Arc;
+
+use vpaint_core::{BlendMode, Document, EffectSpec, Point, Rgba8, Surface};
+
+use crate::{GpuEngine, GpuError};
+
+/// Creates a Vulkan instance/adapter/device and a [`GpuEngine`] on top of it.
+///
+/// Returns `None` (with the precise reason on stderr) when headless Vulkan is
+/// not usable in this environment so the tests can skip instead of failing.
+fn headless_engine() -> Option<GpuEngine> {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        ..Default::default()
+    });
+    let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        force_fallback_adapter: false,
+        compatible_surface: None,
+    })) {
+        Some(adapter) => adapter,
+        None => {
+            eprintln!(
+                "[headless-gpu] SKIP: kein Vulkan-Adapter gefunden \
+                 (wgpu instance backends = VULKAN, kein kompatibles Surface)"
+            );
+            return None;
+        }
+    };
+
+    let info = adapter.get_info();
+    eprintln!(
+        "[headless-gpu] adapter: {} | backend {:?} | device_type {:?} | driver {} {}",
+        info.name, info.backend, info.device_type, info.driver, info.driver_info
+    );
+    if info.backend != wgpu::Backend::Vulkan {
+        eprintln!(
+            "[headless-gpu] SKIP: erwartet wurde das Vulkan-Backend, erhalten {:?}",
+            info.backend
+        );
+        return None;
+    }
+
+    let (device, queue) = match pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("vpaint-gpu headless"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            memory_hints: wgpu::MemoryHints::Performance,
+        },
+        None,
+    )) {
+        Ok(device_queue) => device_queue,
+        Err(error) => {
+            eprintln!("[headless-gpu] SKIP: request_device fehlgeschlagen: {error}");
+            return None;
+        }
+    };
+
+    match GpuEngine::new(Arc::new(device), Arc::new(queue)) {
+        Ok(engine) => Some(engine),
+        Err(error) => {
+            eprintln!("[headless-gpu] SKIP: GpuEngine::new fehlgeschlagen: {error}");
+            None
+        }
+    }
+}
+
+/// Compares the GPU display read-back with the CPU reference compositor.
+fn assert_matches_cpu(engine: &GpuEngine, doc: &Document, tolerance: u8, context: &str) {
+    let cpu = doc.composite();
+    let gpu = engine.read_display_rgba();
+    assert_eq!(
+        gpu.len(),
+        cpu.as_bytes().len(),
+        "{context}: unterschiedliche Pixelanzahl (GPU {} vs. CPU {})",
+        gpu.len() / 4,
+        cpu.as_bytes().len() / 4
+    );
+    for (index, (gpu_byte, cpu_byte)) in gpu.iter().zip(cpu.as_bytes()).enumerate() {
+        let difference = (*gpu_byte as i16 - *cpu_byte as i16).abs();
+        assert!(
+            difference <= i16::from(tolerance),
+            "{context}: Byte {index} ({} Kanal {}) GPU={gpu_byte} CPU={cpu_byte} \
+             Abweichung={difference} > Toleranz {tolerance}",
+            index / 4,
+            index % 4
+        );
+    }
+}
+
+fn parity_document(mode: BlendMode) -> Document {
+    let mut doc = Document::new(6, 5);
+
+    // Base layer: opaque colours, slightly transparent to exercise alpha math.
+    for y in 0..5 {
+        for x in 0..6 {
+            doc.layers_mut()[0].surface.set(
+                Point::new(x, y),
+                Rgba8::opaque((x * 40) as u8, (y * 50) as u8, 90),
+            );
+        }
+    }
+    doc.layers_mut()[0].opacity = 0.85;
+
+    // Middle layer: the layer that uses the blend mode under test.
+    let middle = doc.add_layer("middle");
+    for y in 0..5 {
+        for x in 0..6 {
+            doc.layers_mut()[middle].surface.set(
+                Point::new(x, y),
+                Rgba8::new(
+                    200,
+                    (x * 30) as u8,
+                    (y * 20) as u8,
+                    (100 + x * 20 + y * 10) as u8,
+                ),
+            );
+        }
+    }
+    doc.layers_mut()[middle].blend_mode = mode;
+    doc.layers_mut()[middle].opacity = 0.7;
+
+    // Top layer: mix of fully transparent and semi-transparent pixels.
+    let top = doc.add_layer("top");
+    for y in 0..5 {
+        for x in 0..6 {
+            let color = if (x + y) % 2 == 0 {
+                Rgba8::TRANSPARENT
+            } else {
+                Rgba8::new(250, 5, 120, 160)
+            };
+            doc.layers_mut()[top].surface.set(Point::new(x, y), color);
+        }
+    }
+
+    doc
+}
+
+#[test]
+fn shader_and_blend_mode_ids_are_in_sync() {
+    let shader = include_str!("../shaders/blend.wgsl");
+    assert!(shader.contains("@compute @workgroup_size(8, 8)"));
+    assert!(shader.contains("fn main("));
+    for (expected, mode) in BlendMode::ALL.iter().enumerate() {
+        assert_eq!(
+            mode.shader_id(),
+            expected as u32,
+            "BlendMode::shader_id() muss der WGSL-Reihenfolge entsprechen ({mode:?})"
+        );
+    }
+}
+
+#[test]
+fn headless_vulkan_engine_creates_pipeline_and_display_texture() {
+    let Some(engine) = headless_engine() else {
+        return;
+    };
+    assert_eq!(engine.display_format(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    assert_eq!(engine.size(), (1, 1));
+
+    let info = engine.backend_info();
+    eprintln!("[headless-gpu] backend_info = {info}");
+    assert!(
+        info.to_lowercase().contains("vulkan"),
+        "backend_info sollte das Vulkan-Backend nennen, war: {info}"
+    );
+}
+
+#[test]
+fn composites_two_layers_on_vulkan() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    let mut doc = Document::new(4, 4);
+    doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+    let red = doc.add_layer("Rot");
+    doc.layers_mut()[red].surface.fill(Rgba8::opaque(255, 0, 0));
+
+    engine.composite(&doc);
+    assert_eq!(engine.size(), (4, 4));
+    let view_is_display: *const wgpu::TextureView = engine.composite(&doc);
+    assert!(std::ptr::eq(view_is_display, engine.display_view()));
+
+    let pixels = engine.read_display_rgba();
+    assert_eq!(pixels.len(), 4 * 4 * 4);
+    for pixel in pixels.as_chunks::<4>().0 {
+        assert_eq!(*pixel, [255, 0, 0, 255], "oberste sichtbare Ebene gewinnt");
+    }
+}
+
+#[test]
+fn gpu_matches_cpu_for_every_blend_mode() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    for mode in BlendMode::ALL {
+        let doc = parity_document(mode);
+        engine.composite(&doc);
+        assert_eq!(engine.size(), (6, 5));
+        assert_matches_cpu(&engine, &doc, 2, &format!("BlendMode::{mode:?}"));
+    }
+}
+
+#[test]
+fn first_visible_layer_keeps_source_color_over_transparent_backdrop() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    for mode in BlendMode::ALL {
+        let mut doc = Document::new(2, 2);
+        doc.layers_mut()[0]
+            .surface
+            .fill(Rgba8::opaque(128, 90, 200));
+        doc.layers_mut()[0].blend_mode = mode;
+        engine.composite(&doc);
+        // With a transparent backdrop the source color must survive for every
+        // mode (`(1 - ba) * src` term), and the GPU has to match the CPU.
+        assert_matches_cpu(&engine, &doc, 1, &format!("erste Ebene, {mode:?}"));
+        assert_eq!(
+            doc.composite().get(Point::new(0, 0)),
+            Some(Rgba8::opaque(128, 90, 200)),
+            "CPU-Referenz: erster Layer bleibt unveraendert ({mode:?})"
+        );
+    }
+}
+
+#[test]
+fn hidden_and_zero_opacity_layers_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    let mut doc = Document::new(3, 3);
+    doc.layers_mut()[0].surface.fill(Rgba8::opaque(10, 200, 30));
+
+    let hidden = doc.add_layer("versteckt");
+    doc.layers_mut()[hidden]
+        .surface
+        .fill(Rgba8::opaque(255, 0, 0));
+    doc.layers_mut()[hidden].visible = false;
+
+    let zero_opacity = doc.add_layer("unsichtbar");
+    doc.layers_mut()[zero_opacity]
+        .surface
+        .fill(Rgba8::opaque(0, 0, 255));
+    doc.layers_mut()[zero_opacity].opacity = 0.0;
+
+    let more_than_one = doc.add_layer("opacity > 1");
+    doc.layers_mut()[more_than_one]
+        .surface
+        .fill(Rgba8::opaque(255, 255, 0));
+    doc.layers_mut()[more_than_one].opacity = 1.7;
+
+    engine.composite(&doc);
+    assert_matches_cpu(&engine, &doc, 2, "Sichtbarkeit/Deckkraft");
+}
+
+#[test]
+fn all_invisible_layers_produce_transparent_display() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    let mut doc = Document::new(2, 3);
+    doc.layers_mut()[0].visible = false;
+    let hidden = doc.add_layer("versteckt");
+    doc.layers_mut()[hidden].visible = false;
+
+    engine.composite(&doc);
+    assert_eq!(engine.size(), (2, 3));
+    let pixels = engine.read_display_rgba();
+    assert_eq!(pixels.len(), 2 * 3 * 4);
+    assert!(
+        pixels.iter().all(|byte| *byte == 0),
+        "ohne sichtbare Ebenen muss die Anzeige transparent sein"
+    );
+}
+
+#[test]
+fn resize_recreates_textures_and_keeps_content() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    let mut doc = Document::new(3, 2);
+    doc.layers_mut()[0].surface.fill(Rgba8::opaque(255, 0, 0));
+    engine.composite(&doc);
+    assert_eq!(engine.size(), (3, 2));
+
+    doc.resize_canvas(7, 5, Point::new(0, 0));
+    engine.composite(&doc);
+    assert_eq!(engine.size(), (7, 5));
+    let pixels = engine.read_display_rgba();
+    assert_eq!(pixels.len(), 7 * 5 * 4);
+    assert_eq!(
+        &pixels[..4],
+        [255, 0, 0, 255],
+        "alter Inhalt bleibt oben links"
+    );
+    let last = pixels.len() - 4;
+    assert_eq!(
+        &pixels[last..],
+        [0, 0, 0, 0],
+        "neue Flaeche ist transparent"
+    );
+    assert_matches_cpu(&engine, &doc, 0, "resize 7x5");
+
+    // Shrink back below the previous size.
+    doc.resize_canvas(1, 1, Point::new(0, 0));
+    engine.composite(&doc);
+    assert_eq!(engine.size(), (1, 1));
+    let pixels = engine.read_display_rgba();
+    assert_eq!(pixels, [255, 0, 0, 255]);
+}
+
+#[test]
+fn invalid_sizes_are_rejected_without_panics() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    let mut doc = Document::new(2, 2);
+    doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+    engine.composite(&doc);
+    assert_eq!(engine.size(), (2, 2));
+
+    // Zero-sized document (Document::new clamps to 1x1, but from_surface does
+    // not) must not panic and must leave the last valid frame untouched.
+    let zero = Document::from_surface(Surface::new(0, 0, Rgba8::TRANSPARENT), "null");
+    engine.composite(&zero);
+    assert_eq!(
+        engine.size(),
+        (2, 2),
+        "0x0 darf die Engine nicht veraendern"
+    );
+    assert!(
+        engine.read_display_rgba().iter().all(|byte| *byte == 255),
+        "das letzte gueltige Frame bleibt weiss"
+    );
+
+    // Too large for the texture limit / API contract.
+    let huge = Document::from_surface(Surface::new(70_000, 1, Rgba8::WHITE), "riesig");
+    engine.composite(&huge);
+    assert_eq!(engine.size(), (2, 2), "zu grosse Bilder werden abgelehnt");
+
+    // A layer whose surface no longer matches the document is skipped.
+    let mut mismatched = Document::new(3, 3);
+    mismatched.layers_mut()[0].surface = Surface::new(1, 1, Rgba8::BLACK);
+    engine.composite(&mismatched);
+    assert_eq!(engine.size(), (3, 3));
+    assert!(
+        engine.read_display_rgba().iter().all(|byte| *byte == 0),
+        "nicht passende Ebenen werden uebersprungen"
+    );
+}
+
+/// Reference surface for the effect parity tests: deterministic gradient plus
+/// deliberately awkward 8-bit edge values and varying alpha.
+fn effect_surface_of(width: u32, height: u32) -> Surface {
+    let mut surface = Surface::new(width, height, Rgba8::TRANSPARENT);
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let r = (x * 31 + y * 7) % 256;
+            let g = (y * 41 + x * 3) % 256;
+            let b = (x * 17 + y * 23) % 256;
+            let a = (x * 29 + y * 37) % 256;
+            surface.set(
+                Point::new(x, y),
+                Rgba8::new(r as u8, g as u8, b as u8, a as u8),
+            );
+        }
+    }
+    // Edges that make rounding differences visible.
+    for (point, color) in [
+        (Point::new(0, 0), Rgba8::new(0, 0, 0, 0)),
+        (Point::new(1, 0), Rgba8::new(255, 255, 255, 255)),
+        (Point::new(2, 0), Rgba8::new(128, 128, 128, 128)),
+        (Point::new(3, 0), Rgba8::new(1, 254, 127, 64)),
+    ] {
+        if point.x < width as i32 && point.y < height as i32 {
+            surface.set(point, color);
+        }
+    }
+    surface
+}
+
+fn effect_test_surface() -> Surface {
+    effect_surface_of(8, 6)
+}
+
+#[test]
+fn apply_effect_gpu_matches_cpu_for_all_specs() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let surface = effect_test_surface();
+    let specs = [
+        EffectSpec::Invert,
+        EffectSpec::Grayscale,
+        EffectSpec::Sepia,
+        EffectSpec::BrightnessContrast {
+            brightness: 0.25,
+            contrast: -0.5,
+        },
+        EffectSpec::BrightnessContrast {
+            brightness: -1.0,
+            contrast: 1.0,
+        },
+        EffectSpec::BrightnessContrast {
+            brightness: 0.0,
+            contrast: 0.0,
+        },
+        // NaN/infinite parameters are sanitized on the CPU side before upload.
+        EffectSpec::BrightnessContrast {
+            brightness: f32::NAN,
+            contrast: f32::INFINITY,
+        },
+        EffectSpec::BrightnessContrast {
+            brightness: -2.5,
+            contrast: 3.0,
+        },
+    ];
+
+    for spec in specs {
+        let gpu = engine
+            .apply_effect(&surface, &spec)
+            .unwrap_or_else(|error| panic!("GPU-Effekt {spec:?} fehlgeschlagen: {error}"));
+        let cpu = vpaint_core::apply_effect(&surface, &spec);
+        assert_eq!(gpu.width(), surface.width(), "{spec:?}: Breite");
+        assert_eq!(gpu.height(), surface.height(), "{spec:?}: Hoehe");
+
+        for (index, (gpu_pixel, cpu_pixel)) in gpu.pixels().iter().zip(cpu.pixels()).enumerate() {
+            let gpu_channels = gpu_pixel.to_array();
+            let cpu_channels = cpu_pixel.to_array();
+            for channel in 0..4 {
+                let difference =
+                    (i16::from(gpu_channels[channel]) - i16::from(cpu_channels[channel])).abs();
+                assert!(
+                    difference <= 2,
+                    "{spec:?}: Pixel {index} Kanal {channel} GPU={gpu_channels:?} \
+                     CPU={cpu_channels:?} Abweichung={difference} > Toleranz 2"
+                );
+            }
+            assert_eq!(
+                gpu_pixel.a, cpu_pixel.a,
+                "{spec:?}: Alpha muss byte-identisch erhalten bleiben"
+            );
+        }
+    }
+}
+
+#[test]
+fn apply_effect_preserves_alpha_and_input() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surface = Surface::new(16, 4, Rgba8::TRANSPARENT);
+    for (index, pixel) in surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 17) as u8,
+        );
+    }
+    let original = surface.clone();
+
+    for spec in EffectSpec::ALL {
+        let out = engine
+            .apply_effect(&surface, &spec)
+            .unwrap_or_else(|error| panic!("GPU-Effekt {spec:?} fehlgeschlagen: {error}"));
+        assert_eq!(
+            surface, original,
+            "{spec:?}: der Input-Surface darf nicht veraendert werden"
+        );
+        for (index, (out_pixel, input_pixel)) in
+            out.pixels().iter().zip(original.pixels()).enumerate()
+        {
+            assert_eq!(
+                out_pixel.a, input_pixel.a,
+                "{spec:?}: Alpha von Pixel {index} veraendert"
+            );
+        }
+    }
+}
+
+#[test]
+fn apply_effect_handles_one_pixel_surface_and_various_sizes() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    for (width, height) in [(1, 1), (1, 9), (9, 1), (13, 7)] {
+        let mut surface = Surface::new(width, height, Rgba8::TRANSPARENT);
+        for (index, pixel) in surface.pixels_mut().iter_mut().enumerate() {
+            let value = (index * 37) % 256;
+            *pixel = Rgba8::new(value as u8, (255 - value) as u8, 128, (value / 2) as u8);
+        }
+        let gpu = engine
+            .apply_effect(&surface, &EffectSpec::Sepia)
+            .expect("GPU-Sepia");
+        let cpu = vpaint_core::apply_effect(&surface, &EffectSpec::Sepia);
+        assert_eq!((gpu.width(), gpu.height()), (width, height));
+        for (index, (gpu_pixel, cpu_pixel)) in gpu.pixels().iter().zip(cpu.pixels()).enumerate() {
+            for channel in 0..3 {
+                let difference = (i16::from(gpu_pixel.to_array()[channel])
+                    - i16::from(cpu_pixel.to_array()[channel]))
+                .abs();
+                assert!(
+                    difference <= 2,
+                    "{width}x{height}: Pixel {index} Kanal {channel} \
+                     GPU={:?} CPU={:?}",
+                    gpu_pixel.to_array(),
+                    cpu_pixel.to_array()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn apply_effect_rejects_invalid_sizes_without_panics() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    let zero = Surface::new(0, 0, Rgba8::TRANSPARENT);
+    let error = engine
+        .apply_effect(&zero, &EffectSpec::Invert)
+        .expect_err("0x0 muss als GpuError abgelehnt werden");
+    match error {
+        GpuError::InvalidSize { width, height, .. } => {
+            assert_eq!((width, height), (0, 0));
+        }
+        other => panic!("erwartet InvalidSize, erhalten {other:?}"),
+    }
+
+    let huge = Surface::new(70_000, 1, Rgba8::WHITE);
+    let error = engine
+        .apply_effect(&huge, &EffectSpec::Sepia)
+        .expect_err("zu grosse Surfaces muessen als GpuError abgelehnt werden");
+    match error {
+        GpuError::InvalidSize { width, height, .. } => {
+            assert_eq!((width, height), (70_000, 1));
+        }
+        other => panic!("erwartet InvalidSize, erhalten {other:?}"),
+    }
+
+    // The engine must stay usable for compositing after rejected effects.
+    let mut doc = Document::new(2, 2);
+    doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+    engine.composite(&doc);
+    assert_eq!(engine.size(), (2, 2));
+    let pixels = engine.read_display_rgba();
+    assert!(pixels.iter().all(|byte| *byte == 255));
+}
+
+/// Deterministic gradient with varying alpha plus bright corner pixels, so both
+/// the kernel footprint and the edge-repeat clamp are exercised.
+fn blur_test_surface(width: u32, height: u32) -> Surface {
+    let mut surface = Surface::new(width, height, Rgba8::TRANSPARENT);
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let r = ((x * 47 + y * 13) % 256) as u8;
+            let g = ((x * 17 + y * 61) % 256) as u8;
+            let b = ((x * 89 + y * 7) % 256) as u8;
+            let a = ((x * 31 + y * 43 + 17) % 256) as u8;
+            surface.set(Point::new(x, y), Rgba8::new(r, g, b, a));
+        }
+    }
+    if width > 0 && height > 0 {
+        surface.set(Point::new(0, 0), Rgba8::new(255, 255, 255, 200));
+        surface.set(
+            Point::new(width as i32 - 1, height as i32 - 1),
+            Rgba8::new(255, 0, 0, 255),
+        );
+    }
+    surface
+}
+
+#[track_caller]
+fn assert_blur_matches_cpu(engine: &mut GpuEngine, surface: &Surface, spec: &EffectSpec) {
+    let gpu = engine
+        .apply_effect(surface, spec)
+        .unwrap_or_else(|error| panic!("GPU-Blur {spec:?} fehlgeschlagen: {error}"));
+    let cpu = vpaint_core::apply_effect(surface, spec);
+    assert_eq!(
+        (gpu.width(), gpu.height()),
+        (surface.width(), surface.height()),
+        "{spec:?}: Dimensionen"
+    );
+    for (index, (gpu_pixel, cpu_pixel)) in gpu.pixels().iter().zip(cpu.pixels()).enumerate() {
+        let gpu_channels = gpu_pixel.to_array();
+        let cpu_channels = cpu_pixel.to_array();
+        for channel in 0..4 {
+            let difference =
+                (i16::from(gpu_channels[channel]) - i16::from(cpu_channels[channel])).abs();
+            assert!(
+                difference <= 2,
+                "{spec:?} bei {}x{}: Pixel {index} Kanal {channel} GPU={gpu_channels:?} \
+                 CPU={cpu_channels:?} Abweichung={difference} > Toleranz 2",
+                surface.width(),
+                surface.height()
+            );
+        }
+        assert_eq!(
+            gpu_pixel.a, cpu_pixel.a,
+            "{spec:?}: Alpha muss byte-identisch erhalten bleiben"
+        );
+    }
+}
+
+#[test]
+fn gaussian_blur_gpu_matches_cpu_for_radii_and_sizes() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    // Widths chosen to include 256-byte row padding: 1 px = 4 B -> 256 B,
+    // 13 px = 52 B -> 256 B, 70 px = 280 B -> 512 B.
+    for (width, height) in [(1, 1), (3, 2), (13, 7), (70, 5)] {
+        let surface = blur_test_surface(width, height);
+        for radius in [0.0f32, 1.0, 2.0, 5.0, 12.0] {
+            let spec = EffectSpec::GaussianBlur { radius };
+            assert_blur_matches_cpu(&mut engine, &surface, &spec);
+        }
+    }
+}
+
+#[test]
+fn gaussian_blur_handles_sanitized_radii() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let surface = blur_test_surface(9, 9);
+    // -3 and NaN sanitize to 0, 100 saturates to 64, fractional radii round.
+    for radius in [-3.0f32, f32::NAN, 0.4, 0.5, 2.5, 100.0, 64.0] {
+        let spec = EffectSpec::GaussianBlur { radius };
+        assert_blur_matches_cpu(&mut engine, &surface, &spec);
+    }
+}
+
+#[test]
+fn gaussian_blur_edge_repeat_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    // Black surface with a single white impulse in each corner/edge: outside
+    // samples must repeat the border, not wrap or zero-fill.
+    let mut surface = Surface::new(15, 11, Rgba8::BLACK);
+    for point in [
+        Point::new(0, 0),
+        Point::new(14, 0),
+        Point::new(0, 10),
+        Point::new(14, 10),
+        Point::new(7, 5),
+    ] {
+        surface.set(point, Rgba8::new(255, 255, 255, 255));
+    }
+    for radius in [1.0f32, 3.0, 8.0] {
+        let spec = EffectSpec::GaussianBlur { radius };
+        assert_blur_matches_cpu(&mut engine, &surface, &spec);
+    }
+}
+
+#[test]
+fn gaussian_blur_rejects_invalid_sizes_without_panics() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    let zero = Surface::new(0, 0, Rgba8::TRANSPARENT);
+    let error = engine
+        .apply_effect(&zero, &EffectSpec::GaussianBlur { radius: 2.0 })
+        .expect_err("0x0 muss als GpuError abgelehnt werden");
+    match error {
+        GpuError::InvalidSize { width, height, .. } => assert_eq!((width, height), (0, 0)),
+        other => panic!("erwartet InvalidSize, erhalten {other:?}"),
+    }
+
+    let huge = Surface::new(70_000, 1, Rgba8::WHITE);
+    let error = engine
+        .apply_effect(&huge, &EffectSpec::GaussianBlur { radius: 5.0 })
+        .expect_err("zu grosse Surfaces muessen als GpuError abgelehnt werden");
+    match error {
+        GpuError::InvalidSize { width, height, .. } => assert_eq!((width, height), (70_000, 1)),
+        other => panic!("erwartet InvalidSize, erhalten {other:?}"),
+    }
+
+    // The engine must stay usable for compositing after rejected effects.
+    let mut doc = Document::new(2, 2);
+    doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+    engine.composite(&doc);
+    assert_eq!(engine.size(), (2, 2));
+}
+
+/// Compares one GPU effect result with `vpaint_core::apply_effect` per channel
+/// and asserts byte-identical alpha.
+#[track_caller]
+fn assert_effect_matches_cpu(
+    engine: &mut GpuEngine,
+    surface: &Surface,
+    spec: &EffectSpec,
+    tolerance: u8,
+) {
+    let gpu = engine
+        .apply_effect(surface, spec)
+        .unwrap_or_else(|error| panic!("GPU-Effekt {spec:?} fehlgeschlagen: {error}"));
+    let cpu = vpaint_core::apply_effect(surface, spec);
+    assert_eq!(
+        (gpu.width(), gpu.height()),
+        (surface.width(), surface.height()),
+        "{spec:?}: Dimensionen"
+    );
+    for (index, (gpu_pixel, cpu_pixel)) in gpu.pixels().iter().zip(cpu.pixels()).enumerate() {
+        let gpu_channels = gpu_pixel.to_array();
+        let cpu_channels = cpu_pixel.to_array();
+        for channel in 0..4 {
+            let difference =
+                (i16::from(gpu_channels[channel]) - i16::from(cpu_channels[channel])).abs();
+            assert!(
+                difference <= i16::from(tolerance),
+                "{spec:?} bei {}x{}: Pixel {index} Kanal {channel} GPU={gpu_channels:?} \
+                 CPU={cpu_channels:?} Abweichung={difference} > Toleranz {tolerance}",
+                surface.width(),
+                surface.height()
+            );
+        }
+        assert_eq!(
+            gpu_pixel.a, cpu_pixel.a,
+            "{spec:?}: Alpha muss byte-identisch erhalten bleiben"
+        );
+    }
+}
+
+#[test]
+fn all_thirteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    // Widths chosen to include 256-byte row padding: 4 B -> 256 B,
+    // 12 B -> 256 B, 52 B -> 256 B, 280 B -> 512 B.
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = effect_surface_of(width, height);
+        for spec in EffectSpec::ALL {
+            // Levels/Posterize run through the exact CPU LUT, Threshold only
+            // switches 0/255, and Noise uses the identical integer hash ->
+            // bit-exact. Pixelate/EdgeDetect/Sharpen/Emboss match the CPU
+            // formulas (unorm rounding may differ by one unit per channel).
+            let tolerance = match spec {
+                EffectSpec::Levels { .. }
+                | EffectSpec::Posterize { .. }
+                | EffectSpec::Threshold { .. }
+                | EffectSpec::Noise { .. } => 0,
+                _ => 2,
+            };
+            assert_effect_matches_cpu(&mut engine, &surface, &spec, tolerance);
+        }
+    }
+}
+
+#[test]
+fn levels_and_posterize_extremes_match_cpu_bit_exact() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let surface = effect_surface_of(11, 6);
+    let specs = [
+        EffectSpec::Levels {
+            black: 0.0,
+            white: 1.0,
+            gamma: 1.0,
+        },
+        EffectSpec::Levels {
+            black: 0.2,
+            white: 0.8,
+            gamma: 2.2,
+        },
+        // Reversed points are swapped by `sanitize_levels`.
+        EffectSpec::Levels {
+            black: 0.8,
+            white: 0.2,
+            gamma: 0.5,
+        },
+        // Zero span is widened to the minimum span; NaN gamma defaults to 1.
+        EffectSpec::Levels {
+            black: 0.5,
+            white: 0.5,
+            gamma: f32::NAN,
+        },
+        EffectSpec::Levels {
+            black: f32::NAN,
+            white: f32::NAN,
+            gamma: f32::NAN,
+        },
+        EffectSpec::Levels {
+            black: f32::NEG_INFINITY,
+            white: f32::INFINITY,
+            gamma: f32::INFINITY,
+        },
+        // Out-of-range parameters are clamped.
+        EffectSpec::Levels {
+            black: -3.0,
+            white: 7.0,
+            gamma: -2.0,
+        },
+        EffectSpec::Levels {
+            black: 0.0,
+            white: 1.0,
+            gamma: 0.1,
+        },
+        EffectSpec::Levels {
+            black: 0.0,
+            white: 1.0,
+            gamma: 10.0,
+        },
+        // Posterize levels are clamped to 2..=32.
+        EffectSpec::Posterize { levels: 0 },
+        EffectSpec::Posterize { levels: 1 },
+        EffectSpec::Posterize { levels: 2 },
+        EffectSpec::Posterize { levels: 3 },
+        EffectSpec::Posterize { levels: 7 },
+        EffectSpec::Posterize { levels: 8 },
+        EffectSpec::Posterize { levels: 32 },
+        EffectSpec::Posterize { levels: 33 },
+        EffectSpec::Posterize { levels: 1000 },
+    ];
+    for spec in specs {
+        assert_effect_matches_cpu(&mut engine, &surface, &spec, 0);
+    }
+}
+
+#[test]
+fn pixelate_edge_threshold_extremes_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    // Odd size so the clipped right/bottom pixelate blocks are exercised.
+    let surface = effect_surface_of(17, 9);
+    let specs = [
+        // `size <= 1` canonicalizes to 1 (identity), 2..=64 is the range and
+        // everything above clamps to 64.
+        EffectSpec::Pixelate { size: 0 },
+        EffectSpec::Pixelate { size: 1 },
+        EffectSpec::Pixelate { size: 2 },
+        EffectSpec::Pixelate { size: 3 },
+        EffectSpec::Pixelate { size: 64 },
+        EffectSpec::Pixelate { size: 65 },
+        EffectSpec::Pixelate { size: 1000 },
+        // Strength is clamped to [0, 4]; NaN defaults to 1.
+        EffectSpec::EdgeDetect { strength: 0.0 },
+        EffectSpec::EdgeDetect { strength: 0.5 },
+        EffectSpec::EdgeDetect { strength: f32::NAN },
+        EffectSpec::EdgeDetect {
+            strength: f32::INFINITY,
+        },
+        EffectSpec::EdgeDetect {
+            strength: f32::NEG_INFINITY,
+        },
+        EffectSpec::EdgeDetect { strength: -1.0 },
+        EffectSpec::EdgeDetect { strength: 4.0 },
+        EffectSpec::EdgeDetect { strength: 5.0 },
+        // Level is clamped to [0, 1]; NaN defaults to 0.5.
+        EffectSpec::Threshold { level: f32::NAN },
+        EffectSpec::Threshold {
+            level: f32::NEG_INFINITY,
+        },
+        EffectSpec::Threshold {
+            level: f32::INFINITY,
+        },
+        EffectSpec::Threshold { level: -1.0 },
+        EffectSpec::Threshold { level: 0.0 },
+        EffectSpec::Threshold { level: 0.25 },
+        EffectSpec::Threshold { level: 0.5 },
+        EffectSpec::Threshold { level: 0.75 },
+        EffectSpec::Threshold { level: 1.0 },
+        EffectSpec::Threshold { level: 2.0 },
+    ];
+    for spec in specs {
+        // Pixelate matches the CPU block mean; the only possible delta is one
+        // unit when the GPU f32 division crosses a `.5` rounding boundary (the
+        // CPU divides with IEEE round-to-nearest). Threshold only switches
+        // 0/255 and is bit-exact; EdgeDetect allows the documented sqrt drift.
+        let tolerance = match spec {
+            EffectSpec::Pixelate { .. } => 1,
+            EffectSpec::Threshold { .. } => 0,
+            _ => 2,
+        };
+        assert_effect_matches_cpu(&mut engine, &surface, &spec, tolerance);
+    }
+}
+
+#[test]
+fn noise_sharpen_emboss_extremes_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let surface = effect_surface_of(17, 9);
+    let specs = [
+        // Noise amount is clamped to [0, 1], NaN defaults to 0. Both the
+        // monochrome (one hash value) and the coloured variant are covered.
+        EffectSpec::Noise {
+            amount: 0.0,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: 0.0,
+            monochrome: true,
+        },
+        EffectSpec::Noise {
+            amount: 0.001,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: 0.25,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: 0.25,
+            monochrome: true,
+        },
+        EffectSpec::Noise {
+            amount: 1.0,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: 1.0,
+            monochrome: true,
+        },
+        EffectSpec::Noise {
+            amount: f32::NAN,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: f32::INFINITY,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: f32::NEG_INFINITY,
+            monochrome: true,
+        },
+        EffectSpec::Noise {
+            amount: -1.0,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: 2.0,
+            monochrome: true,
+        },
+        // Sharpen amount is clamped to [0, 2], NaN defaults to 1.
+        EffectSpec::Sharpen { amount: 0.0 },
+        EffectSpec::Sharpen { amount: 0.25 },
+        EffectSpec::Sharpen { amount: 1.0 },
+        EffectSpec::Sharpen { amount: 2.0 },
+        EffectSpec::Sharpen { amount: f32::NAN },
+        EffectSpec::Sharpen {
+            amount: f32::INFINITY,
+        },
+        EffectSpec::Sharpen {
+            amount: f32::NEG_INFINITY,
+        },
+        EffectSpec::Sharpen { amount: -1.0 },
+        EffectSpec::Sharpen { amount: 3.0 },
+        // Emboss amount is clamped to [0, 2], NaN defaults to 1.
+        EffectSpec::Emboss { amount: 0.0 },
+        EffectSpec::Emboss { amount: 0.25 },
+        EffectSpec::Emboss { amount: 1.0 },
+        EffectSpec::Emboss { amount: 2.0 },
+        EffectSpec::Emboss { amount: f32::NAN },
+        EffectSpec::Emboss {
+            amount: f32::INFINITY,
+        },
+        EffectSpec::Emboss {
+            amount: f32::NEG_INFINITY,
+        },
+        EffectSpec::Emboss { amount: -1.0 },
+        EffectSpec::Emboss { amount: 3.0 },
+    ];
+    for spec in specs {
+        // Noise is bit-exact (integer hash + identical f32 formula); the 3x3
+        // kernels allow the documented unorm rounding slack.
+        let tolerance = match spec {
+            EffectSpec::Noise { .. } => 0,
+            _ => 2,
+        };
+        assert_effect_matches_cpu(&mut engine, &surface, &spec, tolerance);
+    }
+
+    // Deterministic: the same surface and spec produce identical GPU pixels.
+    let noise = EffectSpec::Noise {
+        amount: 0.4,
+        monochrome: false,
+    };
+    let first = engine.apply_effect(&surface, &noise).expect("GPU noise");
+    let second = engine.apply_effect(&surface, &noise).expect("GPU noise");
+    assert_eq!(
+        first.pixels(),
+        second.pixels(),
+        "Noise muss deterministisch sein"
+    );
+}

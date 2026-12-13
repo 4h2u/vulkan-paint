@@ -1,0 +1,51 @@
+# Shapes und Text (v0.3)
+
+## Tools
+
+| Tool | Shortcut | Verhalten |
+|---|---|---|
+| Rectangle | U | Drag erzeugt Rechteck, Filled/Outline |
+| Ellipse | O | Drag erzeugt Ellipse, 4×4-Supersampling-AA |
+| Line | L | Drag erzeugt Linie mit Breite/AA |
+| Text | T | Klick setzt Position, Dialog für Text/Größe/Farbe |
+
+## Shape-Helfer (Core)
+
+```rust
+ShapeStyle { Filled, Outline }
+ShapeOptions { style, stroke_width }
+paint_rect(surface, selection, rect, color, options)
+paint_ellipse(surface, selection, rect, color, options)
+paint_line_shape(surface, selection, from, to, color, width)
+```
+
+- straight-alpha, `BlendMode::Normal`, Selection-Coverage, Surface-Clipping
+- Rect-Outline: äußeres Rect minus eingerücktes Rect (fraktionale AA-Kante)
+- Ellipse: 4×4-Supersampling, Outline = Außenellipse minus Innenellipse
+- Linie: Distanz-Coverage mit 1px-Feather; `from == to` malt einen Dot
+- Stroke-Width clamp 1..16384, NaN→1, keine Panik bei Extremkoordinaten
+
+## Text (App)
+
+- `fontdue` + eingebettete **DejaVu Sans** (`assets/DejaVuSans.ttf`)
+- Layout: harte `\n`, Wortumbruch an Canvas-Breite, zeichenweiser Umbruch
+  überlanger Wörter
+- Rasterisierung: Glyph-Coverage × Selection-Coverage × Alpha, `blend_over`,
+  Clipping; keine Änderung bei leerem Text/Alpha 0
+- Position per Klick auf Canvas; Text/Größe (4–512)/Farbe im Dialog
+- Undo/History nur bei sichtbaren Pixeln
+
+## UI
+
+- Toolbar enthält alle 13 `Tool`-Varianten
+- Panel „Formen“: Filled/Outline-Radio + Konturbreite 1–64
+- Live-Vorschau beim Ziehen; Commit bei Release
+- Text-Dialog: mehrzeilig, Größe, Farbe+Alpha, Zurücksetzen/Stempeln/Abbrechen,
+  Esc schließt
+
+## Verifikation
+
+- Core: `shapes.rs` + Tool (220 Tests)
+- UI: `text.rs`, Canvas/Actions/Panels (52 Tests)
+- QA: `tests/shapes_tools.rs` (22 Tests) + Workspace-Lauf
+- Gesamt: 328 Workspace + 240 QA, 21 Headless-Vulkan-Tests

@@ -1,0 +1,221 @@
+# API-Vertrag für den ersten Swarm
+
+Dieser Vertrag ist verbindlich, damit `gpu-dev`, `io-dev` und `ui-dev` parallel
+kompilierbaren Code liefern können. Der Lead integriert und darf Signaturen nur
+nach Absprache ändern.
+
+## vpaint-core (öffentlich)
+
+```rust
+pub struct Rgba8 { pub r: u8, pub g: u8, pub b: u8, pub a: u8 }
+pub enum BlendMode { Normal, Multiply, Screen, Overlay, Darken, Lighten, Difference, Add }
+pub struct Point { pub x: i32, pub y: i32 }
+pub struct Rect { pub x: i32, pub y: i32, pub width: u32, pub height: u32 }
+pub struct Surface { /* width,height,pixels */ }
+impl Surface {
+    pub fn new(width: u32, height: u32, fill: Rgba8) -> Self;
+    pub fn transparent(width: u32, height: u32) -> Self;
+    pub fn from_pixels(width: u32, height: u32, pixels: Vec<Rgba8>) -> Option<Self>;
+    pub fn width(&self) -> u32;
+    pub fn height(&self) -> u32;
+    pub fn pixels(&self) -> &[Rgba8];
+    pub fn pixels_mut(&mut self) -> &mut [Rgba8];
+    pub fn as_bytes(&self) -> &[u8];
+    pub fn get(&self, p: Point) -> Option<Rgba8>;
+    pub fn set(&mut self, p: Point, color: Rgba8) -> bool;
+    pub fn fill(&mut self, color: Rgba8);
+}
+pub struct Layer { pub id: u64, pub name: String, pub visible: bool, pub opacity: f32, pub blend_mode: BlendMode, pub surface: Surface }
+impl Layer { pub fn new(id: u64, name: impl Into<String>, surface: Surface) -> Self; }
+pub struct Selection { /* mask */ }
+impl Selection { pub fn rectangle(w,h,rect)->Self; pub fn ellipse(w,h,rect)->Self; pub fn coverage(&self,p:Point)->u8; }
+pub struct Document { /* ... */ }
+impl Document {
+    pub fn new(width: u32, height: u32) -> Self;
+    pub fn from_surface(surface: Surface, name: impl Into<String>) -> Self;
+    pub fn from_layers(w: u32, h: u32, name: impl Into<String>, layers: Vec<Layer>) -> Option<Self>;
+    pub fn width(&self) -> u32;
+    pub fn height(&self) -> u32;
+    pub fn layers(&self) -> &[Layer];
+    pub fn active_layer(&self) -> &Layer;
+    pub fn active_layer_mut(&mut self) -> &mut Layer;
+    pub fn add_layer(&mut self, name: impl Into<String>) -> usize;
+    pub fn remove_layer(&mut self, index: usize) -> bool;
+    pub fn duplicate_layer(&mut self, index: usize) -> Option<usize>;
+    pub fn move_layer(&mut self, from: usize, to: usize) -> bool;
+    pub fn composite(&self) -> Surface;
+    pub fn flatten(&mut self);
+    pub fn selection(&self) -> Option<&Selection>;
+    pub fn set_selection(&mut self, selection: Option<Selection>);
+    pub fn snapshot(&self) -> DocumentSnapshot;
+    pub fn restore(&mut self, snapshot: DocumentSnapshot);
+}
+pub struct History { /* ... */ }
+impl History {
+    pub fn new(limit: usize) -> Self;
+    pub fn record(&mut self, before: DocumentSnapshot);
+    pub fn undo(&mut self, current: &Document) -> Option<DocumentSnapshot>;
+    pub fn redo(&mut self, current: &Document) -> Option<DocumentSnapshot>;
+    pub fn can_undo(&self) -> bool;
+    pub fn can_redo(&self) -> bool;
+}
+pub fn paint_line(surface: &mut Surface, selection: Option<&Selection>, color: Rgba8, settings: &BrushSettings, kind: BrushKind, from: Point, to: Point);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResampleFilter { Nearest, Bilinear }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanvasAnchor {
+    TopLeft, Top, TopRight,
+    Left, Center, Right,
+    BottomLeft, Bottom, BottomRight,
+}
+
+impl Document {
+    /// Merge layer `index` (upper) over layer `index - 1` (lower); `false` at bottom.
+    pub fn merge_down(&mut self, index: usize) -> bool;
+    /// Crop every layer to `rect` (clipped to the document); selection is cleared.
+    pub fn crop(&mut self, rect: Rect) -> bool;
+    /// Crop to the current selection bounds; returns false without a selection.
+    pub fn crop_to_selection(&mut self) -> bool;
+    pub fn rotate_90_cw(&mut self) -> bool;
+    pub fn rotate_90_ccw(&mut self) -> bool;
+    pub fn flip_horizontal(&mut self) -> bool;
+    pub fn flip_vertical(&mut self) -> bool;
+    pub fn resize_image(&mut self, width: u32, height: u32, filter: ResampleFilter) -> bool;
+    /// Change the canvas size, keeping existing pixels at `anchor`.
+    pub fn resize_canvas_anchored(&mut self, width: u32, height: u32, anchor: CanvasAnchor) -> bool;
+    /// Arbitrary-angle rotation (degrees, clockwise positive), expanding the
+    /// canvas to the rotated bounds; transparent outside. Multiples of 90 use
+    /// exact pixel permutations.
+    pub fn rotate(&mut self, degrees: f32) -> bool;
+}
+
+pub enum EffectSpec {
+    Invert,
+    Grayscale,
+    BrightnessContrast { brightness: f32, contrast: f32 },
+    Sepia,
+    GaussianBlur { radius: f32 },
+    Levels { black: f32, white: f32, gamma: f32 },
+    Posterize { levels: u32 },
+    /// Block-average RGB with `size`×`size` blocks (2..=64); alpha preserved.
+    Pixelate { size: u32 },
+    /// Sobel edge magnitude on Rec.601 luma; `strength` 0..=4; alpha preserved.
+    EdgeDetect { strength: f32 },
+    /// Black/white split at `level` (0..=1) of Rec.601 luma; alpha preserved.
+    Threshold { level: f32 },
+    /// Deterministic additive RGB noise; `amount` 0..=1, monochrome optionally
+    /// uses one hash value for R/G/B. Alpha preserved.
+    Noise { amount: f32, monochrome: bool },
+    /// 3×3 sharpen kernel blended by `amount` 0..=2; alpha preserved.
+    Sharpen { amount: f32 },
+    /// 3×3 emboss on Rec.601 luma, centered at 0.5, blended by `amount` 0..=2;
+    /// alpha preserved.
+    Emboss { amount: f32 },
+}
+impl EffectSpec {
+    pub fn label(&self) -> &'static str;
+}
+/// Pointwise CPU reference (full surface, no mask).
+pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface;
+/// Masked composition of an effect result over the original surface.
+pub fn apply_masked(base: &Surface, effected: &Surface, selection: Option<&Selection>) -> Surface;
+
+/// Selection combination modes used by the selection tools.
+pub enum SelectionCombineMode { Replace, Add, Subtract, Intersect, Xor }
+impl Selection {
+    pub fn combine(&mut self, other: &Selection, mode: SelectionCombineMode);
+    /// Soften the mask edge with a separable Gaussian; radius 0 = identity.
+    pub fn feather(&self, radius: f32) -> Selection;
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MagicWandOptions { Contiguous, Global }
+/// Color-keyed selection from `surface[seed]`; tolerance is max per-channel
+/// distance in 0..=255 (including alpha). `Contiguous` uses 4-neighbour flood fill.
+pub fn magic_wand(
+    surface: &Surface,
+    seed: Point,
+    tolerance: u8,
+    options: MagicWandOptions,
+) -> Selection;
+```
+
+## vpaint-gpu
+
+```rust
+pub struct GpuEngine { /* owns device-dependent state */ }
+impl GpuEngine {
+    /// `device`/`queue` come from eframe's `RenderState` (Arc).
+    pub fn new(device: std::sync::Arc<wgpu::Device>, queue: std::sync::Arc<wgpu::Queue>) -> Result<Self, GpuError>;
+    /// Uploads all visible layers and composites them on the GPU.
+    /// Returns the sRGB display texture view for egui registration.
+    pub fn composite(&mut self, doc: &vpaint_core::Document) -> &wgpu::TextureView;
+    pub fn display_view(&self) -> &wgpu::TextureView;
+    pub fn size(&self) -> (u32, u32);
+    pub fn backend_info(&self) -> String;
+    /// Apply a pointwise effect on the GPU and read the result back into a
+    /// CPU Surface (the CPU stays the source of truth).
+    pub fn apply_effect(
+        &mut self,
+        input: &vpaint_core::Surface,
+        spec: &vpaint_core::EffectSpec,
+    ) -> Result<vpaint_core::Surface, GpuError>;
+}
+```
+
+Die Display-Textur muss `wgpu::TextureFormat::Rgba8UnormSrgb` sein (egui-Anforderung).
+`composite` darf bei Größenänderung interne Texturen neu anlegen. Fehler beim
+Erzeugen der Pipeline werden als `GpuError` zurückgegeben; die App zeigt sie an.
+
+## vpaint-io
+
+```rust
+pub fn load_image(path: &std::path::Path) -> anyhow::Result<vpaint_core::Document>;
+pub fn save_image(doc: &vpaint_core::Document, path: &std::path::Path) -> anyhow::Result<()>;
+pub fn load_project(path: &std::path::Path) -> anyhow::Result<vpaint_core::Document>;
+pub fn save_project(doc: &vpaint_core::Document, path: &std::path::Path) -> anyhow::Result<()>;
+```
+
+`.vpaint` ist eine einzelne JSON-Datei: Schema `{version:1,width,height,name,layers:[{id,name,visible,opacity,blend_mode,png_base64}]}`.
+Max. Bildgröße 16384×16384, max. 512 MB dekodierte Pixel.
+
+## vpaint-app (UI)
+
+- `EditorApp::new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self`
+- `impl eframe::App for EditorApp`
+- Tools: Brush, Eraser, RectSelect, EllipseSelect, Move, Fill, Eyedropper.
+- Tastatur: B/E/M/F/I, Ctrl+Z/Ctrl+Shift+Z, Ctrl+S, Delete.
+- UI: Top-Menü, linke Toolbar, rechte Layer-/Color-/Brush-Seite, zentrale Canvas.
+- Canvas nutzt `egui::Image` mit der von `GpuEngine` registrierten Texture-ID.
+- Jede Dokumentmutation: `history.record(before)` vorher; `dirty=true`.
+
+## Build/Test
+
+```bash
+cargo check --workspace
+cargo test --workspace
+cargo run -p vpaint-app
+scripts/headless-gpu-check.sh
+```
+
+## Shapes/Text (additiv, v0.3)
+
+`Tool` wird um `RectangleShape`, `EllipseShape`, `LineShape`, `Text` erweitert
+(Shortcuts U/O/L/T). Neue Core-Helfer:
+
+```rust
+pub enum ShapeStyle { Filled, Outline }
+pub struct ShapeOptions { pub style: ShapeStyle, pub stroke_width: f32 }
+pub fn paint_rect(surface: &mut Surface, selection: Option<&Selection>,
+                  rect: Rect, color: Rgba8, options: ShapeOptions);
+pub fn paint_ellipse(surface: &mut Surface, selection: Option<&Selection>,
+                     rect: Rect, color: Rgba8, options: ShapeOptions);
+pub fn paint_line_shape(surface: &mut Surface, selection: Option<&Selection>,
+                        from: Point, to: Point, color: Rgba8, width: f32);
+```
+
+Alle Helfer: straight alpha, BlendMode::Normal, Selection-Coverage, AA-Ränder,
+Clipping am Surface. Text wird in der App mit `fontdue` + eingebettetem
+`assets/DejaVuSans.ttf` rasterisiert und über `blend_over` in die aktive Ebene
+gestempelt; `TextParams` (text, size, color) lebt in der App.

@@ -1,0 +1,161 @@
+// GPU pointwise effect pass for Vulkan Paint.
+//
+// One dispatch applies one `vpaint_core::EffectSpec` to a whole surface. The
+// shader mirrors `vpaint_core::effects::apply_effect_pixel` exactly:
+//
+// * math runs on the stored 8-bit sRGB-encoded channels normalized to [0, 1]
+//   (`textureLoad` on an `Rgba8Unorm` texture returns `value / 255`), there is
+//   no linear <-> sRGB conversion,
+// * the result is clamped to [0, 1] (the CPU uses `Rgba8::from_f32`, which
+//   clamps as well),
+// * alpha is carried over from the input pixel unchanged.
+//
+// Mode ids (must match `EffectParams::from_spec` in `src/engine.rs`):
+// 0 Invert, 1 Grayscale (Rec. 601), 2 BrightnessContrast, 3 Sepia,
+// 4 GaussianBlur (handled by blur.wgsl and never dispatched here),
+// 5 Levels, 6 Posterize.
+//
+// Levels and Posterize are pure per-channel u8 -> u8 maps: their 256-entry LUTs
+// are computed by vpaint-core (`levels_lut` / `posterize_lut`) and uploaded as a
+// read-only storage buffer. Indexing the CPU LUT keeps the GPU output bit-exact
+// with the CPU reference (no `pow()` / `floor()` drift).
+
+struct EffectParams {
+    mode: u32,
+    // Per-mode parameters, already sanitized by the CPU side:
+    // mode 2: p0 = brightness, p1 = contrast
+    // mode 5: p0 = black, p1 = white, p2 = gamma (informational; LUT is used)
+    // mode 6: p0 = levels (informational; LUT is used)
+    p0: f32,
+    p1: f32,
+    p2: f32,
+    p3: f32,
+};
+
+@group(0) @binding(0) var<uniform> params: EffectParams;
+@group(0) @binding(1) var src_tex: texture_2d<f32>;
+@group(0) @binding(2) var dst_tex: texture_storage_2d<rgba8unorm, write>;
+// 256 entries, each the mapped 8-bit value (0..255) for that input index.
+@group(0) @binding(3) var<storage, read> lut: array<u32>;
+
+// Maps one normalized 8-bit channel through the CPU LUT. The source texture is
+// `Rgba8Unorm`, so the channel is exactly k / 255 and rounding recovers k.
+fn lut_channel(channel: f32) -> f32 {
+    let index = u32(round(clamp(channel, 0.0, 1.0) * 255.0));
+    return f32(lut[index]) / 255.0;
+}
+
+// Recovers the exact CPU normalization `byte as f32 / 255.0`. The backend's
+// unorm -> float conversion may differ from that by one ulp, which could flip
+// the Threshold comparison at a boundary.
+fn exact_channel(channel: f32) -> f32 {
+    let byte = clamp(round(clamp(channel, 0.0, 1.0) * 255.0), 0.0, 255.0);
+    return byte / 255.0;
+}
+
+// Deterministic wrapping u32 hash for the Noise effect; mirrors
+// `vpaint_core::effects::noise_hash` exactly (u32 arithmetic wraps in WGSL).
+fn noise_hash(x: u32, y: u32, seed: u32) -> u32 {
+    var value = x * 0x9e3779b1u ^ y * 0x85ebca77u ^ seed * 0xc2b2ae3du ^ 0x27d4eb2fu;
+    value = (value ^ 61u) ^ (value >> 16u);
+    value = value + (value << 3u);
+    value = value ^ (value >> 4u);
+    value = value * 0x27d4eb2du;
+    return value ^ (value >> 15u);
+}
+
+/// Normalized noise value in [0, 1) from the top 24 bits of the hash.
+fn noise_unit(x: u32, y: u32, seed: u32) -> f32 {
+    return f32(noise_hash(x, y, seed) >> 8u) / 16777216.0;
+}
+
+// The CPU stores through `Rgba8::from_f32` = `round(clamp(v, 0, 1) * 255)`
+// (round half away from zero); doing that explicitly avoids the backend's
+// unorm-store tie handling.
+fn cpu_round(value: f32) -> f32 {
+    let scaled = clamp(value, 0.0, 1.0) * 255.0;
+    return floor(scaled + 0.5) / 255.0;
+}
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let dims = textureDimensions(dst_tex);
+    if (gid.x >= dims.x || gid.y >= dims.y) {
+        return;
+    }
+    let coord = vec2<i32>(i32(gid.x), i32(gid.y));
+    let src = textureLoad(src_tex, coord, 0);
+    let c = src.rgb;
+
+    var out: vec3<f32>;
+    if (params.mode == 0u) {
+        // Invert: c' = 1 - c
+        out = vec3<f32>(1.0) - c;
+    } else if (params.mode == 1u) {
+        // Grayscale: Rec. 601 luma, same coefficients as vpaint-core.
+        let y = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+        out = vec3<f32>(y, y, y);
+    } else if (params.mode == 2u) {
+        // Brightness/Contrast: c' = (c - 0.5) * (1 + contrast) + 0.5 + brightness
+        out = (c - vec3<f32>(0.5)) * (1.0 + params.p1) + vec3<f32>(0.5)
+            + vec3<f32>(params.p0);
+    } else if (params.mode == 3u) {
+        // Sepia matrix, same coefficients as vpaint-core.
+        out = vec3<f32>(
+            0.393 * c.r + 0.769 * c.g + 0.189 * c.b,
+            0.349 * c.r + 0.686 * c.g + 0.168 * c.b,
+            0.272 * c.r + 0.534 * c.g + 0.131 * c.b,
+        );
+    } else if (params.mode == 5u || params.mode == 6u) {
+        // Levels and Posterize: identical per-channel LUT path.
+        out = vec3<f32>(
+            lut_channel(c.r),
+            lut_channel(c.g),
+            lut_channel(c.b),
+        );
+    } else if (params.mode == 9u) {
+        // Threshold: black/white split of the Rec. 601 luma at `level` (p0).
+        // The CPU clamps the luma into [0, 1] before comparing.
+        let level = params.p0;
+        let y = 0.299 * exact_channel(c.r) + 0.587 * exact_channel(c.g)
+            + 0.114 * exact_channel(c.b);
+        if (clamp(y, 0.0, 1.0) >= level) {
+            out = vec3<f32>(1.0);
+        } else {
+            out = vec3<f32>(0.0);
+        }
+    } else if (params.mode == 10u) {
+        // Noise: deterministic additive noise from the integer pixel position.
+        let amount = params.p0;
+        let x = u32(coord.x);
+        let y = u32(coord.y);
+        let base = vec3<f32>(
+            exact_channel(c.r),
+            exact_channel(c.g),
+            exact_channel(c.b),
+        );
+        if (params.p1 != 0.0) {
+            // Monochrome: one noise value for R, G and B.
+            let n = noise_unit(x, y, 0u);
+            out = base + vec3<f32>((n - 0.5) * amount);
+        } else {
+            let nr = noise_unit(x, y, 0u);
+            let ng = noise_unit(x, y, 1u);
+            let nb = noise_unit(x, y, 2u);
+            out = base
+                + vec3<f32>(
+                    (nr - 0.5) * amount,
+                    (ng - 0.5) * amount,
+                    (nb - 0.5) * amount,
+                );
+        }
+    } else {
+        // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
+        // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so
+        // a stale mode id cannot corrupt pixels.
+        out = c;
+    }
+
+    let rgb = vec3<f32>(cpu_round(out.r), cpu_round(out.g), cpu_round(out.b));
+    textureStore(dst_tex, coord, vec4<f32>(rgb, src.a));
+}

@@ -1,0 +1,147 @@
+# Vulkan Paint (`vpaint`)
+
+Linux-native Bildeditor in **Rust**, mit **wgpu/Vulkan**-GPU-Komposition. Der
+funktionale und architektonische Nachbau orientiert sich an Paint.NET 5.2.1;
+es wird **kein Paint.NET-Code** verwendet oder gelinkt. Die Paint.NET-Reports
+dienten ausschließlich als Verhaltens-/Architektur-Referenz.
+
+## Status
+
+**v0.1 MVP läuft** (Stand 2026-12-13):
+
+- Dokument-/Layer-Modell mit RGBA8-Surfaces, Sichtbarkeit, Opacity, 8 Blend-Modi
+- GPU-Compositor über **Vulkan** (AMD RADV getestet) mit WGSL-Compute,
+  Ping-Pong-Texturen und sRGB-Display-Textur für egui
+- Brush/Eraser mit Radius, Härte, Opacity, Spacing und Selection-Clipping
+- Rechteck-/Ellipse-/Lasso-Auswahl mit **Replace/Add/Subtract/Intersect/Xor**
+  (ComboBox + Shift/Alt/Ctrl-Modifier), **Feather**, **Magic Wand** (W),
+  Fill, Move, Eyedropper, Delete
+- **Bildoperationen:** Crop/Crop-to-Selection, Rotate 90° CW/CCW, freie Rotation,
+  Flip H/V, Resize (Nearest/Bilinear) mit Aspect-Lock, Canvas-Größe mit 3×3-Anker
+- **Formen:** Rechteck (U), Ellipse (O), Linie (L), Filled/Outline + Konturbreite
+- **Text (T):** fontdue/DejaVu Sans, mehrzeilig, Wortumbruch, Größe/Farbe, Selection-Clipping
+- Undo/Redo mit 64 Snapshots (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y)
+- **GPU-Effekte:** Invert, Grayscale, Brightness/Contrast, Sepia, Gauß-Blur,
+  Levels, Posterize, Pixelate, Edge Detect, Threshold, Noise, Sharpen und Emboss
+  über Vulkan-Compute mit CPU-Referenz, Selection-Maskierung, Undo und
+  automatischem CPU-Fallback
+- PNG/JPEG/WebP/BMP/GIF-Import; PNG/JPEG/WebP/BMP-Export; `.vpaint`-Projektformat
+  mit Layer-Metadaten (JSON v1, Base64-PNG je Layer)
+- eframe/egui-Editor: Menü, Toolbar, Canvas mit Zoom/Pan, Layer- und
+  Eigenschaften-Panel, Color-Picker, Brush-Settings, Drag&Drop
+- 568 automatisierte Tests (328 Workspace + 240 QA), Clippy/Fmt clean
+
+**Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
+`docs/FEATURE-MATRIX.md`):
+
+- Effekt-**Breite** (Noise/Stylize/Curves/Legacy-Effekte, Effekt-Vorschau),
+  Text-/Shape-Tools, Layergruppen, Farbmanagement/ICC, Druck/PDF,
+  Settings-Persistenz, Lokalisierung, Plugin-/Dateityp-ABI, Shell-
+  Integration/Thumbnailer, Installer/Updater.
+
+## Voraussetzungen
+
+- Linux x86_64, Rust **1.98.1** (`rust-toolchain.toml`)
+- Vulkan-Loader + ICD (getestet: Vulkan 1.4.363, AMD Radeon 780M, RADV/Mesa 26.3.1)
+- Für die UI: X11 oder Wayland; kein Windows/WPF nötig
+
+## Bauen und starten
+
+```bash
+cd '/home/fj/Schreibtisch/vulkan-paint'
+cargo build --release -p vpaint-app
+./target/release/vpaint                      # neue Datei
+./target/release/vpaint bild.png             # Bild/Projekt öffnen
+./target/release/vpaint --version
+```
+
+Die App nutzt **ausschließlich den Vulkan-Backend** (`wgpu::Backends::VULKAN`);
+ohne Vulkan-Adapter startet sie mit einer klaren Fehlermeldung und ohne
+stillen GL-/CPU-Fallback der Anzeige.
+
+## Steuerung
+
+| Eingabe | Wirkung |
+|---|---|
+| `B`, `E`, `M`, `F`, `I` | Brush, Eraser, Move, Fill, Eyedropper |
+| Rechteck-/Ellipse-/Lasso-Tool | Auswahl aufziehen |
+| `Ctrl+Z`, `Ctrl+Shift+Z` / `Ctrl+Y` | Undo/Redo |
+| `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+O`, `Ctrl+N` | Speichern/Speichern unter/Öffnen/Neu |
+| Mausrad / Mittelmaustaste | Pan |
+| `Ctrl+Mausrad` | Zoom (Cursoranker) |
+| `Entf` | Auswahl löschen / Layer leeren |
+| Rechtsklick | Farbe aufnehmen (Pipette) |
+| Drag&Drop | Bild/Projekt öffnen |
+
+## Architektur
+
+```
+Bilddatei ──vpaint-io──▶ Document (vpaint-core, CPU Source of Truth)
+                              │  Layer-Surfaces (RGBA8)
+                              ▼
+                    GpuEngine::composite(doc)
+                              │  WGSL-Compute, Vulkan
+                              ▼
+                    Rgba8UnormSrgb Display-Textur
+                              │  egui_wgpu native texture
+                              ▼
+                         egui-Canvas
+```
+
+Crates:
+
+| Crate | Inhalt |
+|---|---|
+| `vpaint-core` | Document, Layer, Surface, Selection, History, Brush, Blend, Tool |
+| `vpaint-gpu` | wgpu/Vulkan-Compositor, Layer-Upload, Ping-Pong, Shader, Resize |
+| `vpaint-io` | Bildimport/-export, `.vpaint`-Projektformat, Limits/Atomarität |
+| `vpaint-app` | eframe/egui-Editor, Canvas, Panels, Aktionen, GPU-Bridge |
+
+Details: `docs/ARCHITECTURE.md`, `docs/API-CONTRACT.md`, `docs/TESTING.md`,
+`docs/FEATURE-MATRIX.md` (Paint.NET-Paritätsplan), `docs/IMAGE-OPS.md`, `docs/SELECTION-TOOLS.md`, `docs/SHAPES-TEXT.md`.
+
+## Tests
+
+```bash
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
+bash scripts/headless-gpu-check.sh
+bash scripts/test-all.sh --clippy --with-gpu
+```
+
+Aktuell: **328 Workspace-Tests + 240 QA-Tests grün**, 21 Headless-Vulkan-Tests,
+Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
+
+## Reverse-Engineering-Grundlage
+
+Die Paint.NET-5.2.1-Analyse (Architektur, Core, Rendering, FileTypes/Plugins,
+Native/Trust, UI) liegt unter:
+
+```text
+/home/fj/Schreibtisch/re tools/reports/paintnet-reverse/
+```
+
+Die dort dokumentierten Tokens/Artefakte sind Referenz, nicht kopierter Code.
+
+## Bekannte Grenzen
+
+- GUI wurde in dieser Session nicht interaktiv gestartet (kein Display in der
+  Shell); Vulkan/GPU und CLI sind headless verifiziert.
+- GPU-Anzeige nutzt Straight-Alpha in `Rgba8UnormSrgb`; egui erwartet
+  premultiplied Alpha → an halbtransparenten Kanten sind später leichte Säume
+  möglich (v0.2: Premultiply im Shader).
+- History snapshottet das ganze Dokument; bei 4K/Layer viele Schritte teuer.
+- Layer werden bei jedem Composite neu hochgeladen; Dirty-Rect-/Tile-Optimierung
+  ist v0.2.
+- `.vpaint` ist ein JSON+Base64-PNG-Format (kein Paint.NET-`.pdn`-Import).
+
+## Nächste Schritte (Priorität)
+
+1. Effekt-Breite: Stylize, Curves/Glow, Effekt-Vorschau; Legacy-Effekt-
+   Parität als Katalog.
+2. Layergruppen, Canvas-Resize mit Hintergrundfarbe, Layer-Rotation.
+3. Clipboard/Settings/MRU, Lokalisierung.
+4. `.pdn`-Import (klassischer Container, Allow-List) und AVIF/JXL/DDS-Import.
+5. Text-/Shape-Tools, Settings-Persistenz, Clipboard/MRU, Lokalisierung.
+6. Performance: GPU-Dirty-Tracking, Tiling, History-Kompression.

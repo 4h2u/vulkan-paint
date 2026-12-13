@@ -1,0 +1,494 @@
+# Testen — Vulkan Paint
+
+Diese Datei beschreibt Testebenen, Befehle, Voraussetzungen, erwartete Ergebnisse
+und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
+`task-12` (Grundgerüst), `task-18` (Effekte), `task-23` (Blur/Selection-Combine),
+`task-27` (Layer-/Canvas-Operationen), `task-32` (Levels/Posterize/Feather/Magic Wand),
+`task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold),
+`task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text) und den
+Integrationslauf (`task-14`).
+
+## Testebenen
+
+| Ebene | Ort | Inhalt |
+|---|---|---|
+| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
+| Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer/Blend/Undo, Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
+| Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
+| Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
+
+Es gibt **keinen** automatisierten GUI-End-to-End-Test: eframe/egui braucht ein
+Display und echte Eingaben. Der GPU-Pfad wird stattdessen headless (Compute,
+ohne Surface/Swapchain) getestet; die App selbst wird per manuellem Smoke-Test
+geprüft (siehe unten).
+
+## Voraussetzungen
+
+- **Rust 1.98.1** — wird über `rust-toolchain.toml` gepinnt (rustup-kompatibel).
+  Benötigte Komponenten: `rustfmt`, `clippy` (beide im Toolchain-File gesetzt).
+- **Vulkan-Loader + ICD**: `libvulkan.so.1` und mindestens ein ICD-Manifest unter
+  `/usr/share/vulkan/icd.d/`. Getestet mit Mesa **RADV** auf einer AMD Radeon 780M
+  (Phoenix, integrated). Für andere GPUs genügt ein passender Mesa-/Hersteller-Treiber.
+- **`vulkaninfo`** aus `vulkan-tools` — optional, aber empfohlen; ohne das Tool
+  läuft der Check mit einer Warnung weiter.
+- **Kein Display nötig.** Alle automatisierten Tests laufen headless
+  (`DISPLAY`/`WAYLAND_DISPLAY` ungesetzt ist der Normalfall). Für `cargo run -p
+  vpaint-app` wird X11 oder Wayland benötigt.
+- Netzwerk wird zur Laufzeit nicht benötigt; der erste Build lädt die
+  crates.io-Abhängigkeiten des Workspace.
+
+## Befehle
+
+| Ziel | Befehl |
+|---|---|
+| Workspace-Tests (Unit + Integration, alle Targets) | `cargo test --workspace --no-fail-fast` |
+| Nur ein Crate | `cargo test -p vpaint-core` / `-p vpaint-io` / `-p vpaint-gpu` |
+| QA-Integrationstests (Core+IO+Effekte+GPU) | `cargo test --manifest-path tests/qa/Cargo.toml --target-dir target --no-fail-fast` |
+| Nur GPU-Effekt-Parität (headless Vulkan) | `cargo test --manifest-path tests/qa/Cargo.toml --target-dir target --test effects_gpu -- --nocapture` |
+| Format prüfen | `cargo fmt --all -- --check` |
+| QA-Paket formatieren | `cargo fmt --manifest-path tests/qa/Cargo.toml` |
+| Clippy | `cargo clippy --workspace --all-targets -- -D warnings` |
+| Headless-Vulkan-Nachweis | `scripts/headless-gpu-check.sh` |
+| Nur Adapter-Info, keine Tests | `scripts/headless-gpu-check.sh --info-only` |
+| Gesamter QA-Lauf | `scripts/test-all.sh --with-gpu --clippy` |
+
+`--no-fail-fast` ist wichtig: `cargo test --workspace` bricht sonst nach dem
+ersten fehlschlagenden Test-Target ab und verschweigt die restlichen Ergebnisse.
+
+### QA-Paket `tests/qa`
+
+Das Root-`Cargo.toml` ist ein virtuelles Workspace-Manifest ohne eigenes
+`tests`-Paket; Integrationstests am Repo-Root würden von Cargo nicht kompiliert.
+Deshalb liegt die QA-Suite in einem **eigenständigen Paket** (`vpaint-qa`,
+eigene `[workspace]`-Sektion, eigenes `Cargo.lock`). Vorteile: keine Änderung am
+Root-Manifest nötig, QA-Suite kann unabhängig von Worker-Crates laufen, und sie
+greift nur über die öffentlichen APIs von `vpaint-core`/`vpaint-io`/`vpaint-gpu` zu.
+`--target-dir target` teilt sich den Build-Cache mit dem Root-Workspace.
+Die GPU-Effekt-Paritätstests brauchen `wgpu`/`pollster` (dev-dependencies) und
+brauchen einen nutzbaren Vulkan-Adapter; ohne Adapter geben sie die Ursache auf
+stderr aus und kehren früh zurück (Skip statt False-Negative).
+
+| Datei | Geprüfter Bereich | Tests |
+|---|---|---|
+| `tests/core_blend_layers.rs` | `blend_over`-Referenz für alle 8 `BlendMode`s inkl. Transparenz-/Alpha-Regeln, Layer-Operationen (add/remove/move/duplicate/flatten), Composite-Reihenfolge/Opacity/Visibility, Snapshot-Tiefe, Serde-Schema der BlendModes | 20 |
+| `tests/core_history.rs` | Undo/Redo-Kette, Redo-Invalidierung bei neuem Edit, History-Limit/Eviction, Default-Limit 64, Canvas-/Selection-Restore, `clear` | 8 |
+| `tests/core_selection_brush.rs` | Rect-/Ellipse-/Polygon-Selection, Subtract/Invert, Brush-Kontinuität (horizontal/diagonal), Selection-Clipping, Erase/Opacity/Falloff, `fill_area`, Tool-Enum, `Document::paint_stroke` | 19 |
+| `tests/io_roundtrip.rs` | PNG-Roundtrip (verlustfrei für sichtbare Pixel), Export = Composite, Format-Erkennung am Inhalt, `.vpaint`-Roundtrip inkl. Layer-Metadaten und aller 8 BlendModes, JSON-Schema v1, atomares Schreiben, Fehlerfälle (fehlende Datei, korruptes PNG, falsche Version, leeres Projekt, kaputtes Base64, Nicht-PNG-Layer, Layer-Größenmismatch, Dimensions-/Byte-Budget) | 21 |
+| `tests/effects_cpu.rs` | `EffectSpec`-Metadaten/Serde-Schema (13 Varianten), Formeln für Invert/Grayscale (Rec. 601)/Sepia/Brightness-Contrast/Levels (LUT)/Posterize (LUT), Alpha-Erhalt, Parameter-Sanitizing (Clamp/NaN/Inf/Swap/Zero-Span/Band-/Block-/Strength-/Level-/Amount-Clamps), `apply_masked` mit voller/leerer/teilweiser/weicher Selection, Maskierung auf Dokument-Layer + Undo, Effekt-Layer im Projekt-Roundtrip | 21 |
+| `tests/effects_gpu.rs` | headless Vulkan-Parität `GpuEngine::apply_effect` vs. CPU: alle 13 Specs inkl. NaN/Inf/Clamp-Parameter, Levels/Posterize/Threshold/Noise **bit-exakt (Toleranz 0)**, Emboss ≤1/Sharpen ≤2/Pixelate+Edge ≤2 LSB, Noise-Determinismus über GPU-Aufrufe, Größen 1x1…70x5 inkl. 256-Byte-Row-Padding-Grenzen, Alpha byte-identisch, Input unvermutet, ungültige Größen als `GpuError::InvalidSize`, Engine danach weiter nutzbar, maskierte Komposition (Editor-Pfad) | 9 |
+| `tests/blur_combine_cpu.rs` | Gauß-Blur: Kernel/Sigma/Radius-Regeln gegen unabhängige Formel-Reimplementierung, exakte Identität bei Radius ≤0/NaN, separable Faltung vs. **unabhängige Referenzimplementierung** (Größen 1x1…70x5, Radien 0…64), Alpha byte-identisch, Impuls-Symmetrie + Edge-Repeat, Radien > Bildgröße, Masken-Komposition, Dokument/Undo. Selection-Combine: alle 5 Modi gegen dokumentierte 8-bit-Coverage-Formeln (Raster 0…255), Rechteck-Shapes, leer/voll, AA-Ellipsen-Kanten, Dimensionsmismatch, Editor-Flow + Undo | 20 |
+| `tests/blur_gpu.rs` | headless Vulkan-Parität des separablen Blur-Shaders vs. CPU: Radien 0/0.4/0.5/1/2/2.5/5/12/64 auf 1x1, 3x2, 13x7, 9x9, 70x5 (Pad-Grenzen), Identität bei Radius ≤0/NaN, Uniform-Fläche ohne Randabdunklung (Edge-Repeat), Eckimpuls, Riesenradien auf 2x1, ungültige Größen → `GpuError::InvalidSize`, maskierter Blur-Pfad | 7 |
+| `tests/layer_canvas_ops.rs` | Merge Down (Composite-Gleichheit für Normal-Unterlage über alle 8 BlendModes × Opacity-Kombinationen, Formel vs. `blend_over`, Opacity-Baking, Guard-Rejects, gemischte Sichtbarkeit, beide unsichtbar, Identität/Active-Index, Undo), Crop/Crop-to-Selection (alle Layer, Bounds-Clipping, Miss/leer, Selection-Clear, Undo), Rotate 90° CW/CCW + Flip (unabhängige Pixel-Mapping-Referenzen, Dimensions-Swap, Inversen/4×-Identität, Flip×2 = 180°, Undo), Resize Nearest/Bilinear (unabhängige Pixel-Center-/Premultiplied-Referenz, keine dunklen Fransen, Clamps [1, 16384], Same-Size-No-op, alle Layer, Selection-Clear, Undo, Filter-Metadaten), UI-Vertrag headless (UI-Predikat vs. Core-Guard für alle Sichtbarkeits-Kombinationen, Resize-Dialog-Limits) | 26 |
+| `tests/feather_magic_wand.rs` | Feather: unabhängige separable-Gauß-Referenz auf der Maske (Radien 0.5…12), Identität bei Radius ≤0/NaN, Symmetrie/weiche Kante, uniforme Masken invariant, Radius-Clamp 64, non-mutating, Undo, weiche Effekt-Maskierung, Selections ephemer (nicht im Projekt). Magic Wand: Metadata/Serde, Contiguous (4-Nachbar) vs. Global, Toleranz = max. Per-Kanal-Distanz inkl. Alpha (Grenzfälle 9/10), Bounds/Out-of-Bounds/leere Surface, binäre Maske, Combine-Integration (Add/Subtract/Intersect/Xor), Editor-Pfad „Wand-Auswahl maskiert Brush-Stroke“ | 15 |
+| `tests/canvas_resize_rotate.rs` | CanvasAnchor: Metadata/Serde/Labels (9, row-major), Offset-Formel unabhängig (wachsen/schrumpfen/ungerade Deltas, Center-floor), Resize an allen 9 Ankern gegen unabhängige Referenz, transparentes Padding, Layer-Metadaten, Clamps [1, 16384], No-Op, Undo, UI-No-Op-Regel. Freie Rotation: `rotated_canvas_size`-Formel (0/90/180/270/±/NaN/Inf, 45°/30°, Clamps), exakte 90/180/270-Permutationen, 0/360/NaN = No-Op, 10–300° gegen unabhängige inverse-bilineare Referenz, 45°-Zentrum/transparente Ecken/keine dunklen Fransen, alle Layer, Canvas-Expansion, Selection-Clear, Undo, Doppel-45°-Verhalten | 15 |
+| `tests/pixelate_edge_threshold.rs` | Pixelate: Block-Durchschnitt gegen unabhängige Referenz (Größen 5x3…7x5, Block 0/1/2/3/4/8/64), Identität 0/1, Edge-Blöcke mit tatsächlicher Pixelanzahl, Block-Ausrichtung am Ursprung, Alpha byte-exakt, Riesenblock. EdgeDetect: Sobel-Referenz (Luma-Plane, Edge-Repeat) für Größen inkl. 1x1/1x9 und Stärken 0…4/NaN/Inf, uniforme Bilder schwarz, Vertikalkanten-Symmetrie, Stärke-Skalierung. Threshold: Luma-`>=`-Regel inkl. Gleichheits-/1-ULP-Grenze, Level-Clamp/NaN, binäres RGB, Alpha; Maskierung, UI-Identitäts-Skip, Undo | 18 |
+| `tests/noise_sharpen_emboss.rs` | Noise: unabhängige wrapping-u32-Hash-Referenz (inkl. u32::MAX-Koordinaten), `noise_unit` in [0,1), Determinismus über Aufrufe + absolute Koordinaten, Monochrom (R=G=B) vs. farbig (Seeds 0/1/2), Amount-Bereich/Clamps (0/NaN = Identität, Delta-Grenzen), Alpha; Sharpen: 3×3-Kernel-Referenz inkl. Edge-Repeat (Größen 5x3…7x5/1x1/1x9, Amounts 0/0.25/0.5/1/2/NaN/Inf/-1/3), Flachbild-Fixpunkt, Amount-Blending, Alpha; Emboss: Kernel/Luma-Referenz, Flachbild → Uniform-Grau, Amount 1 → neutrales Grau, Alpha; Maskierung, UI-NoOp (amount 0), Undo | 19 |
+| `tests/shapes_tools.rs` | Shapes: `ShapeStyle`/`ShapeOptions`-Metadaten + Stroke-Clamps, Rect filled/outline (inkl. fraktionaler AA-Innenkante, Outline > Form = gefüllt) gegen unabhängige Overlap-Referenz, Ellipse gegen unabhängige 4×4-Supersampling-Referenz, Linie gegen unabhängige Distanz-zu-Segment-Referenz (Breiten 1/2/3.5, Dot, Diagonale), Clipping/Selection-Masken/Alpha-Blending, Extremkoordinaten/NaN/Inf ohne Panic, Dokument/Undo; Tools: 13er-Enum inkl. Rectangle/Ellipse/Line/Text, `is_shape`/`is_text`, Shortcuts U/O/L/T, Serde-Namen, Dispatch-Mapping der Zeichenwerkzeuge | 22 |
+
+Summe: **240 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
+
+## Headless-GPU-Check
+
+```bash
+scripts/headless-gpu-check.sh              # Vulkan-Info + cargo test -p vpaint-gpu
+scripts/headless-gpu-check.sh --info-only  # nur Loader/ICD/Adapter, keine Tests
+scripts/headless-gpu-check.sh --require-vulkaninfo  # fehlendes vulkaninfo ist fatal
+```
+
+Der Check
+
+1. protokolliert Display-/Session-Status (headless ist erwartet und in Ordnung),
+2. prüft Vulkan-Loader (`libvulkan.so.1`) und ICD-Manifeste,
+3. ruft `vulkaninfo --summary` auf und druckt Adapter, `driverID`, `driverName`,
+   `driverInfo`, `apiVersion` und `deviceType`; Software-Adapter (llvmpipe/
+   lavapipe) werden als Warnung markiert,
+4. setzt `WGPU_BACKEND=vulkan` (falls nicht überschrieben) und führt
+   `cargo test -p vpaint-gpu -- --nocapture` aus, damit die Adapter-/Backend-Zeilen
+   aus der Testausgabe sichtbar werden,
+5. fasst alles mit `RESULT: PASS|FAIL` zusammen.
+
+Exit-Codes: `0` = alle harten Checks grün (Warnungen erlaubt), `1` = harter Check
+rot (kein Vulkan-Device, GPU-Tests rot, `--require-vulkaninfo` + fehlendes Tool),
+`2` = Aufruffehler. Logs: `target/qa/vulkaninfo-summary.txt`, `target/qa/gpu-tests.log`.
+
+Erwarteter Adapter auf der Referenzmaschine (headless, ohne Display):
+
+```
+adapter : AMD Radeon 780M Graphics (RADV PHOENIX)
+driver  : radv (Mesa 26.3.1)
+apiVer  : 1.4.363
+```
+
+`vulkaninfo` schreibt im Headless-Betrieb `'DISPLAY' environment variable not
+set... skipping surface info` auf stderr. Das ist erwartet; der Check wertet es
+als Bestätigung, dass keine Surface-Prüfung nötig war.
+
+## Gesamtlauf `scripts/test-all.sh`
+
+```bash
+scripts/test-all.sh                 # fmt, check, Workspace-Tests, QA-Suite
+scripts/test-all.sh --with-gpu      # zusätzlich headless-GPU-Check
+scripts/test-all.sh --clippy        # zusätzlich clippy mit -D warnings
+```
+
+Jeder Schritt wird geloggt unter `target/qa/<schritt>.log`; am Ende steht eine
+Tabelle mit OK/FAIL, Dauer und Logpfad. Exit-Code 0 nur, wenn alle Schritte grün
+sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (Effekte)
+`task-23` (Blur/Selection-Combine), `task-32` (Levels/Posterize/Feather/Magic Wand)
+`task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold)
+`task-46` (Noise/Sharpen/Emboss) und `task-50` (Shapes/Text).
+
+## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
+
+Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
+(8/8 Schritte, 0 Failed; Logs unter `target/qa/`).
+
+| Schritt | Ergebnis |
+|---|---|
+| `cargo fmt --all -- --check` | grün (keine Diffs) |
+| `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
+| `cargo check --workspace --all-targets` | grün, keine Fehler |
+| `cargo test --workspace --no-fail-fast` | **328 Tests grün, 0 rot** — `vpaint-app` 52 (davon 10 Text-Tests), `vpaint-core` 220, `vpaint-gpu` 21, `vpaint-io` 34 + 1 Doc-Test |
+| QA-Suite `tests/qa` | **240 grün, 0 rot** (davon 16 GPU-vs-CPU-Paritätstests auf Vulkan: 9 Effekte inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss, 7 Blur) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
+| `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
+| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **21/21 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss- und Blur-Tests); Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
+
+Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
+`target/qa/test-workspace.log`, `target/qa/test-qa.log`,
+`target/qa/gpu-headless.log` und `target/qa/clippy-*.log`.
+
+## Bekannte Grenzen
+
+1. **PNG-Export ist nur für sichtbare Pixel verlustfrei.** `save_image` schreibt
+   das Composite; `blend_over` short-circuitet `src.a == 0`, daher kann das RGB
+   vollständig transparenter Pixel beim Export auf `0,0,0` normalisiert werden
+   (Alpha bleibt 0, Pixel bleibt unsichtbar). Das `.vpaint`-Projektformat speichert
+   pro Layer ein verlustfreies PNG und erhält auch RGB unter Alpha 0 exakt.
+2. **GPU-Vergleich mit Toleranz.** wgpu/unorm-Rundung erlaubt ±1 (einzelne Modi)
+   bis ±2 (Mehrfach-Komposition) pro RGB-Kanal; die GPU-Tests kodieren diese
+   Toleranz (Compositor 2, Effekt-Parität 2, maskierte Effekt-Komposition 3 durch
+   zusätzliche Lerp-Rundung). **Alpha muss bei Effekten byte-identisch bleiben**
+   und wird ohne Toleranz geprüft. Größere Abweichungen sind echte Formelfehler,
+   keine Rundung. Beim Effekt-Readback wird das 256-Byte-Row-Padding von wgpu
+   korrekt entfernt; die QA-Tests decken Breiten 1, 9, 13, 17, 63 und 65 px
+   (unter/über der 64-px-Paddinggrenze) ab. Für den Gauß-Blur gilt: max. 1 LSB
+   Abweichung gemessen (QA prüft ≤2), Alpha byte-identisch; Radien werden auf
+   `[0, 64]` geklemmt und ganzzahlig gerundet (`0.4→0`, `0.5→1`, `2.5→3`), Ränder
+   per Edge-Repeat geklemmt (keine Randabdunklung bei uniformen Flächen), und
+   Radien größer als das Bild sind gültig (kein Fehler).
+3. **Selection-Combine rundet pro Kanal.** Die Coverage-Formeln (`max`,
+   `a*(1-b)`, `a*b`, `a+b-2ab`) laufen auf 8-bit-Coverage und runden das Produkt
+   auf ganze Werte; dadurch ist die Kombination nicht exakt assoziativ. Die
+   QA-Tests prüfen deshalb die dokumentierten Formeln pixelgenau statt
+   Assoziativität.
+4. **Kein GUI-E2E-Test.** Headless kann egui-Eingaben/Canvas nicht testen. Der
+   GPU-/Core-Pfad ist abgedeckt, die App muss manuell geprüft werden.
+   Headless-automatisierbar ist die CLI-Seite (`cargo build -p vpaint-app`, dann
+   `./target/debug/vpaint`); verifiziert am 2026-12-13:
+   `--version` → `Vulkan Paint 0.1.0` (exit 0), `--help` (exit 0),
+   unbekannte Option (exit 2), Start ohne Display → saubere winit-Fehlermeldung
+   mit Vulkan-Hinweis (exit 1), fehlende Startdatei → exit 1.
+   Manueller Smoke-Test mit Display:
+   ```bash
+   cargo run -p vpaint-app                 # mit Display
+   cargo run -p vpaint-app -- bild.png    # optional mit Startdatei
+   ```
+   Ablauf: Open (PNG), Brush-Strich, Layer hinzufügen/Blend ändern,
+   Ctrl+Z/Ctrl+Shift+Z, Save `.vpaint`, Export PNG, App neu starten und Projekt
+   erneut öffnen. Effekte zusätzlich manuell prüfen: „Effekte“-Menü →
+   Invert/Grayscale/Sepia sowie Helligkeit/Kontrast-Dialog (Slider),
+   jeweils mit und ohne Selection anwenden, Ergebnis per Ctrl+Z zurücknehmen.
+   Gauß-Blur: „Effekte“-Menü → Gauß-Blur, Radius-Slider (0 = neutral → kein
+   Undo-Eintrag), auf Layer mit/ohne Selection anwenden.
+   Selection-Combine: Modus-ComboBox (Replace/Add/Subtract/Intersect/Xor) in der
+   Toolbar prüfen, neue Rect-/Ellipse-/Lasso-Auswahl mit bestehender Auswahl
+   kombinieren; Shift/Alt als Add/Subtract-Modifikatoren testen; Undo entfernt
+   die kombinierte Auswahl wieder. Die UI-nahe Effekt-/Combine-Logik selbst
+   (Parameter-Sanitizing, Masken-Komposition, identitäts-Skip, Combine-Aktionspfad)
+   ist durch `cargo test -p vpaint-app` (28 Tests) abgedeckt.
+   Layer-/Canvas-Operationen: Layer-Panel → Merge Down (auch gesperrt bei
+   gemischter Sichtbarkeit prüfen), Bild-Menü → Crop, Crop to Selection,
+   Rotate CW/CCW, Flip Horizontal/Vertical, Resize-Dialog (Seitenverhältnis-
+   Lock, Nearest/Bilinear, Min/Max-Clamps); jeweils Ctrl+Z danach.
+   Levels/Posterize/Feather/Magic Wand: Effekte-Menü → Levels… (black/white/
+   gamma) und Posterize… (Levels 2..32) mit/ohne Selection anwenden; Auswahl →
+   Feather… (Radius 0..64) auf eine bestehende Auswahl; Magic-Wand-Tool (W) im
+   Canvas klicken, Toleranz-Slider 0..255 und Contiguous-Checkbox testen,
+   Ergebnis mit Add/Subtract/Intersect/Xor kombinieren; jeweils Ctrl+Z.
+   Canvas-Größe/Rotation: Bild-Menü → Canvas-Größe… (Breite/Höhe, 3×3-Anker-
+   Grid; No-Op bei unveränderter Größe), Bild-Menü → Drehen… (freier Winkel,
+   z. B. 0/45/90/270; Canvas wächst auf die rotierte Bounding-Box, Ecken
+   transparent); jeweils Ctrl+Z.
+   Pixelate/Edge/Threshold: Effekte-Menü → Pixelate… (Blockgröße 1..64),
+   Edge Detect… (Stärke 0..4), Threshold… (Level 0..1) mit/ohne Selection
+   anwenden; Pixelate mit Größe 1 sowie Edge/Threshold dürfen nie als No-Op
+   gelten; jeweils Ctrl+Z.
+   Noise/Sharpen/Emboss: Effekte-Menü → Rauschen… (Stärke 0..1,
+   Monochrom-Checkbox), Schärfen… (0..2), Relief… (0..2) mit/ohne Selection
+   anwenden; Amount 0 muss als No-Op ohne History-Eintrag durchgehen; jeweils
+   Ctrl+Z.
+5. **`vulkaninfo` optional.** Fehlt das Tool, prüft der Check nur Loader/ICD und
+   verlässt sich auf die `cargo test -p vpaint-gpu`-Ausgabe. `--require-vulkaninfo`
+   macht das Fehlen fatal (für CI mit garantierter Tool-Umgebung).
+6. **Software-Vulkan (lavapipe/llvmpipe)** funktioniert, ist aber langsam; der
+   Headless-Check warnt. Für aussagekräftige GPU-Tests echten ICD (RADV) nutzen.
+7. **QA-Paket ist ein eigenes Workspace-Mitglied-freies Paket.** Wird es künftig
+   in `Cargo.toml` als Member aufgenommen, `[workspace]` aus
+   `tests/qa/Cargo.toml` entfernen und die Pfad-Dependencies auf
+   `workspace = true` umstellen.
+8. **Noch keine CI-Konfiguration im Repo.** Vorschlag für einen Headless-Job:
+   ```yaml
+   # Beispiel (GitHub Actions, Ubuntu mit Mesa/RADV)
+   - run: rustup toolchain install 1.98.1
+   - run: sudo apt-get install -y mesa-vulkan-drivers vulkan-tools
+   - run: cargo fmt --all -- --check
+   - run: cargo test --workspace --no-fail-fast
+   - run: cargo test --manifest-path tests/qa/Cargo.toml --target-dir target --no-fail-fast
+   - run: scripts/headless-gpu-check.sh --require-vulkaninfo
+   ```
+
+9. **Merge Down ist bewusst kein allgemeiner Composite-Ersatz.** Das ist
+   dokumentierte Semantik, kein Testfehler: Gemischte Sichtbarkeit (eine Ebene
+   sichtbar, die andere nicht) wird abgelehnt (`false`, keine Änderung), weil
+   eine gemergte Ebene nur ein Visibility-Flag hat; beide unsichtbar ist erlaubt
+   und das Ergebnis bleibt unsichtbar. Der BlendMode der **unteren** Ebene wird
+   nicht eingebacken (er wirkt nur relativ zu darunterliegenden Ebenen) und auf
+   `Normal` zurückgesetzt — bei einer unteren Ebene mit Nicht-Normal-Blend kann
+   sich das Composite dadurch sichtbar ändern. QA vergleicht deshalb nur für
+   Normal-Unterlagen exakt mit `composite()`; RGB unter vollständig
+   transparenten Pixeln ist wie beim PNG-Export nicht Teil der sichtbaren
+   Gleichheit.
+10. **Canvas-Operationen leeren die Auswahl.** `crop`, `resize_image`, Rotation
+    und Spiegelung setzen die Selection auf `None`, weil die Maske nach
+    Dimensions-/Koordinatenänderung nicht mehr passt. Die UI muss die Auswahl
+    danach neu zeichnen; das ist getestet und dokumentiert.
+11. **Bilinear resampelt in premultiplied sRGB-Werten.** Das verhindert dunkle
+    Fransen an Transparenzkanten, ist aber keine gamma-korrekte
+    Linearlicht-Interpolation; für 8-bit-Editor-Downscaling ist das die
+    erwartete, dokumentierte Näherung.
+
+12. **Levels/Posterize sind LUT-basiert und byte-exakt.** `levels_lut`/
+    `posterize_lut` sind die einzige Wahrheit; die GPU lädt sie als
+    Read-only-Storage-Buffer, daher Toleranz 0 (kein `pow`-Mismatch). Semantik:
+    Levels klemmt `black`/`white` auf `[0,1]` und tauscht vertauschte Punkte,
+    erzwingt eine Mindestspanne, `gamma` auf `[0.1, 10]` (NaN→1); neutral
+    (`0/1/1`) ist Identität. Posterize klemmt Bänder auf `[2, 32]` und
+    quantisiert immer (auch 2 Bänder), `is_identity()` ist daher immer `false`.
+13. **Feather ist eine reine Masken-Operation.** Radius wird auf `[0, 64]`
+    geklemmt und ganzzahlig gerundet (Radius ≤ 0/NaN = exakte Kopie); gefaltet
+    wird die 8-bit-Coverage mit Edge-Repeat (keine Randabdunklung, uniforme
+    Masken bleiben uniform). Die Auswahl ist Dokumentzustand und wird **nicht**
+    im `.vpaint`-Format gespeichert (Projekt-Roundtrip lädt ohne Selection).
+14. **Magic Wand liefert eine binäre Maske.** Ein Pixel ist ausgewählt, wenn die
+    **maximale Per-Kanal-Distanz inkl. Alpha** zum Seed-Farbwert `<= tolerance`
+    ist (nicht die Summe). `Contiguous` ist ein 4-Nachbar-Floodfill,
+    `Global` ignoriert Konnektivität; ein Out-of-Bounds-Seed oder eine leere
+    Surface ergibt eine leere Auswahl. Die UI kombiniert das Ergebnis über
+    `SelectionCombineMode` mit der bestehenden Auswahl.
+
+15. **Canvas-Resize ist ein reines Canvas-Reframing.** `CanvasAnchor` legt fest,
+    wie der alte Inhalt im neuen Canvas liegt: Wachsen fügt auf der
+    Gegenseite transparente Fläche hinzu, Schrumpfen schneidet ab; bei
+    ungeraden Deltas hält `Center` den `floor`-Anteil oben/links
+    (`dx.div_euclid(2)`), `0`/`dx` gelten für die äußeren Bänder. Größen werden
+    auf `[1, 16384]` geklemmt; gleiche Größe nach Clamping ist ein No-Op
+    (`false`), und die Selection wird immer geleert.
+16. **Freie Rotation expandiert auf die rotierte Bounding-Box.** 0/90/180/270
+    sind exakte Pixel-Permutationen; alle anderen Winkel laufen über inverse
+    bilineare Premultiplied-Sampling mit transparentem Außenbereich, d. h. sie
+    können Farben an Kanten anti-aliasing-bedingt mischen. Der Winkel wird in
+    `[0, 360)` normalisiert, NaN/Inf werden zu 0 (No-Op); wiederholte 45°-
+    Rotationen vergrößern den Canvas jeweils erneut, da jede Rotation neu auf
+    die Bounding-Box expandiert.
+17. **Rotation/Canvas-Resize erzeugen keine History-Snapshots selbst.** Wie
+    alle Dokumentmutationen muss die UI `history.record(before)` vorher
+    aufrufen; die QA prüft den Undo-Pfad über `DocumentSnapshot`/`History`.
+
+18. **Pixelate mittelt RGB pro achsenparallellem Block.** Blöcke sind am
+    Canvas-Ursprung ausgerichtet (`block = (x/size, y/size)`), Randblöcke werden
+    über die tatsächlich vorhandenen Pixel gemittelt. Alpha wird aus dem
+    Quellpixel kopiert (nicht gemittelt), Größe 0/1 ist Identität, sonst
+    `clamp(size, 2, 64)`. GPU weicht durch f32-Division an `.5`-Grenzen um
+    maximal 1 LSB ab (QA-Toleranz 2).
+19. **EdgeDetect ist Sobel auf der Rec.601-Luma-Ebene mit Edge-Repeat.**
+    `m = clamp(sqrt(gx²+gy²)/4, 0, 1) * strength`, `strength` in `[0, 4]`
+    (NaN→1); Ergebnis grau in allen drei Kanälen, Alpha byte-exakt.
+    `strength = 0` ergibt ein **schwarzes** Bild (kein No-Op), daher ist
+    EdgeDetect nie eine Identität; uniforme Bilder werden immer schwarz.
+20. **Threshold ist ein harter Luma-Split.** `L >= level` → RGB 255, sonst 0
+    (Gleichheit ist inklusiv); `level` in `[0, 1]` (NaN→0.5), Alpha bleibt
+    exakt erhalten. Threshold ist nie eine Identität (schreibt immer 0/255);
+    die GPU-Parität ist bit-exakt.
+
+21. **Noise ist deterministisch und ortsabhängig.** Der additiv wirkende Wert
+    kommt aus einem reinen wrapping-u32-Hash über *absolute* Pixelkoordinaten
+    (Seeds 0 bzw. 0/1/2 für R/G/B), daher ist das Ergebnis bei gleichem Bild
+    reproduzierbar, aber vom Crop-Ursprung abhängig. `amount` wird auf `[0, 1]`
+    geklemmt (NaN→0; 0 = Identität), Monochrom nutzt einen Wert für alle Kanäle.
+    Die GPU ist bit-exakt (Toleranz 0), Alpha bleibt byte-identisch.
+22. **Sharpen klemmt auf [0, 1].** Der Kernel `[0,-1,0;-1,5,-1;0,-1,0]` läuft
+    pro RGB-Kanal mit Edge-Repeat, das Ergebnis wird auf `[0,1]` geklemmt und
+    mit `amount` (`[0, 2]`, NaN→1) zum Original gemischt. Dadurch sind
+    Flachbilder und harte 0/255-Kanten (in 8-bit) Fixpunkte; Amount 0 ist
+    Identität. GPU weicht um max. 1 LSB ab (QA-Toleranz 2).
+23. **Emboss ist ein Luma-Relief.** Der Kernel `[-2,-1,0;-1,1,1;0,1,2]` läuft
+    auf der Rec.601-Luma-Ebene (Edge-Repeat), wird um 0.5 zentriert und mit
+    `amount` (`[0, 2]`, NaN→1) zum Original gemischt; `amount = 1` liefert ein
+    neutrales Graustufen-Relief, Flachbilder werden uniform grau. Alpha bleibt
+    exakt. GPU-Parität gemessen 0 LSB (QA-Toleranz 1).
+
+24. **Shape-Koordinaten sind kontinuierlich.** `Rect`-Ecken sind Pixelkanten
+    (`Rect::new(1,1,2,2)` deckt die Pixel (1,1)/(2,2) ganz), Linien-Endpunkte
+    sind Pixelmitten (`(x+0.5, y+0.5)`). Rechtecke anti-aliasen analytisch über
+    die Pixel/Rect-Überlappung (nur bei fraktionaler Outline-Breite sichtbar),
+    Ellipsen über 4×4-Supersampling, Linien über eine analytische Distanz zum
+    Segment (`clamp(breite/2 + 0.5 - distanz)`). Stroke-Breiten werden auf
+    `[1, 16384]` geklemmt (NaN→1); ist der Stroke breiter als die Form, wird
+    gefüllt. Selection-Coverage multipliziert die Shape-Coverage, Alpha wird
+    mit `BlendMode::Normal` über den bestehenden Pixel geblendet.
+25. **Text lebt in `vpaint-app` (fontdue + eingebettete DejaVu Sans).** Layout
+    bricht an harten `
+`, dann an Wortgrenzen, überlange Wörter zeichenweise;
+    Rasterisierung respektiert Selection und Surface-Clipping, Alpha 0/leerer
+    Text ist ein No-Op. Die Text-Tests laufen headless über
+    `cargo test -p vpaint-app text`, sind aber wegen der Bin-Crate nicht aus
+    `tests/qa` importierbar — QA deckt Tool-Verdrahtung und Workspace-Lauf ab.
+26. **Shape-/Text-Tools sind keine Paint-/Selection-Tools.** `Tool::is_shape()`
+    gilt nur für Rectangle/Ellipse/Line, `is_text()` nur für Text; Shortcuts
+    sind U/O/L/T. Die UI entscheidet über Filled/Outline und Stroke-Breite; QA
+    prüft das headless über `ShapeOptions`/die Dispatch-Mapping-Tests.
+
+## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
+
+Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
+`vpaint-app`-UI) wurde kreuzweise geprüft — CPU-Referenz, GPU-Pfad und
+Editor-Komposition unabhängig voneinander:
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Formeln, Alpha-Erhalt, Parameter-Sanitizing (`[−1,1]`, NaN→0, ±Inf saturierend) | `tests/effects_cpu.rs` + Core-Unit-Tests | grün |
+| Masken-Komposition (`apply_masked`): None/voll/leer/harte Rect-Kante/weiche Ellipse/fraktionale Coverage 64/128/192, Alpha-Lerp | `tests/effects_cpu.rs` | grün |
+| Dokument-/Undo-Integration (Effekt auf Layer, Selection-Maske, Ctrl+Z) und Projekt-Roundtrip des geänderten Layers | `tests/effects_cpu.rs` | grün |
+| **GPU-vs-CPU-Parität headless auf Vulkan**: alle Specs inkl. NaN/Inf/Clamp, Größen 1x1–65x2, Alpha byte-identisch, Input unverändert | `tests/effects_gpu.rs` | **6/6 grün**, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1 |
+| Ungültige Größen (`0x0`, `0x5`, `5x0`, `70000x1`) → `GpuError::InvalidSize`, Engine danach weiter nutzbar | `tests/effects_gpu.rs` | grün |
+| GPU-Effekt + Selection-Maske (Editor-Pfad) entspricht CPU-Pipeline (Toleranz 3 LSB RGB, Alpha exakt) | `tests/effects_gpu.rs` | grün |
+| CPU-Blur gegen unabhängige Neuimplementierung: Radien 0–64, Größen 1x1–70x5, Alpha byte-identisch, Impuls/Edge-Repeat, Radien > Bildgröße | `tests/blur_combine_cpu.rs` | grün |
+| Selection-Combine aller 5 Modi gegen dokumentierte 8-bit-Coverage-Formeln, AA-Kanten, leere/volle Masken, Dimensionsmismatch | `tests/blur_combine_cpu.rs` | grün |
+| **GPU-vs-CPU-Blur headless auf Vulkan**: Radien 0/0.4/0.5/1/2/2.5/5/12/64, Größen mit Pad-Grenzen, Uniform-Fläche ohne Randabdunklung, Eckimpuls, Riesenradius auf 2x1 | `tests/blur_gpu.rs` | **7/7 grün**, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1 |
+| UI-Parameter/Maskenlogik (Sanitizing, Größen-Guard `compose_masked_effect` → `None`, Identitäts-Skip), Blur-Dialog, Combine-Aktionen | `cargo test -p vpaint-app` (UI-Scope) | 25 Tests grün |
+
+Vulkan-Evidenz stammt aus `cargo test … --test effects_gpu -- --nocapture`
+(stderr-Zeile `[qa-effects-gpu] adapter: … | backend Vulkan | … | driver radv
+Mesa 26.3.1`) und aus `scripts/headless-gpu-check.sh` (`13/13` GPU-Tests).
+Ohne Vulkan-Adapter überspringen die Paritätstests mit Begründung auf stderr,
+statt falsch-rot zu werden.
+
+## Layer-/Canvas-Operationen (task-27)
+
+Merge Down, Crop/Crop-to-Selection, Rotation/Spiegelung und Bild-Resize wurden
+pixelgenau gegen unabhängige Referenzimplementierungen geprüft (nicht nur gegen
+dieselbe Hilfsfunktion) und mit Undo/Redo sowie den UI-Regeln abgeglichen:
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Merge Down == sichtbares Composite bei Normal-Unterlage (alle 8 BlendModes × 3 Opacity-Kombinationen), Formel `blend_over(lower.scaled_alpha, upper, mode, opacity)`, Opacity-Baking in Alpha | `tests/layer_canvas_ops.rs` | grün |
+| Merge-Guards: unterste Ebene, Out-of-Range, **gemischte Sichtbarkeit** (WYSIWYG) → `false` ohne Änderung; beide unsichtbar → erlaubt, Ergebnis bleibt unsichtbar; Id/Name/Active-Index/Undo | `tests/layer_canvas_ops.rs` | grün |
+| Crop/Crop-to-Selection: alle Layer identisch beschnitten, Bounds-Clipping, Miss/leeres Rect abgelehnt, Selection wird geleert, Undo | `tests/layer_canvas_ops.rs` | grün |
+| Rotate 90° CW/CCW und Flip H/V: unabhängige Pixel-Mapping-Referenzen, Dimensions-Swap, CW∘CCW = Identität, 4×-Rotation = Identität, Flip×2 = Identität, H+V = 180°, alle Layer, Selection-Clear, Undo | `tests/layer_canvas_ops.rs` | grün |
+| Resize Nearest: Pixel-Center-Mapping exakt für Up-/Downscale (1x1…10x8); Resize Bilinear: premultiplied-Alpha-Referenz exakt, keine dunklen Fransen an Transparenz-Kanten, Clamps `[1, 16384]`, Same-Size-No-op, alle Layer, Selection-Clear, Undo, Filter-Metadaten/Serde | `tests/layer_canvas_ops.rs` | grün |
+| UI-Vertrag headless: UI-Predikat `merge_down_block_reason` (Index + Sichtbarkeit) deckt sich mit dem Core-Guard für alle Sichtbarkeits-Kombinationen; Resize-Dialog-Limits = Core-Clamps | `tests/layer_canvas_ops.rs` | grün |
+| UI-Dialoge (Resize-Aspect-Lock/Clamps/Validierung, Merge-Block-Grund-Menü) | `cargo test -p vpaint-app` (UI-Scope) | 28 Tests grün |
+
+## Levels/Posterize/Feather/Magic Wand (task-32)
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Levels: LUT == dokumentierte Kurve `t^(1/gamma)` für 7 Parametersätze inkl. Swap, Zero-Span, NaN; Anwendung pro RGB-Kanal, Alpha byte-exakt; neutral = Identität | `tests/effects_cpu.rs` | grün |
+| Posterize: LUT == `floor(c*n)/(n-1)` für Bandzahlen 0/1/2/3/4/7/8/16/32/33/1000 (Clamp 2..32), ≤ n distinkte Werte, Alpha exakt; 4 Bänder = 0/85/170/255 | `tests/effects_cpu.rs` | grün |
+| **GPU-vs-CPU Levels/Posterize headless auf Vulkan**: 14 Varianten inkl. NaN/Inf/black>white/zero-span/gamma 0.1–10 und Posterize 0…1000, Größen 1x1/3x2/13x7/70x5 (Pad) → **bit-exakt (Toleranz 0)**, Alpha exakt | `tests/effects_gpu.rs` | **7/7 grün**, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1 |
+| Feather: unabhängige Gauß-Referenz auf der Maske (Radien 0.5–12, Rect/Ellipse/Voll), Radius 0/NaN = exakte Kopie, Symmetrie & weiche Kante, uniforme Masken invariant, Clamp 64, non-mutating, Undo, weiche Effekt-Maskierung | `tests/feather_magic_wand.rs` | grün |
+| Magic Wand: Contiguous (4-Nachbar) vs. Global, Toleranz = max. Per-Kanal-Distanz inkl. Alpha (Grenze 9/10), Out-of-Bounds/leere Surface → leer, binäre Maske, Combine-Modi, Brush-Maskierung | `tests/feather_magic_wand.rs` | grün |
+| UI-nahe Logik (Levels-/Posterize-Dialoge, Feather-Button, Magic-Wand-Tool/Shortcut/Slider/Checkbox, Undo) | `cargo test -p vpaint-app` (UI-Scope) | 35 Tests grün |
+
+## Canvas-Resize und freie Rotation (task-36)
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| `CanvasAnchor`-Metadaten/Serde/Labels (9 Anker, row-major), Offset-Formel unabhängig nachgerechnet für Wachsen/Schrumpfen/ungerade Deltas inkl. Center-floor | `tests/canvas_resize_rotate.rs` | grün |
+| Resize an allen 9 Ankern (7x6 grow, 2x2 shrink, ungerade 5x4/6x2) gegen unabhängige Pixel-Referenz für **alle Layer**, transparentes Padding, Layer-Metadaten erhalten, Selection-Clear, Clamps `[1, 16384]`, No-Op, Undo | `tests/canvas_resize_rotate.rs` | grün |
+| `rotated_canvas_size`: exakte Bounding-Box-Formel für 0/45/90/180/270, negative/360+/NaN/Inf-Winkel, Clamps | `tests/canvas_resize_rotate.rs` | grün |
+| Freie Rotation: 90/180/270 als exakte Pixel-Permutationen (== `rotate_90_cw/ccw`, 180 == 2x), 0/360/NaN/±Inf = No-Op ohne Änderung, 10–300° gegen unabhängige inverse-bilineare Referenz (premultiplied, außen transparent), 45°-Solid-Fläche: Zentrum deckend, Ecken transparent, keine dunklen Fransen, alle Layer, Canvas-Expansion, Selection-Clear, Undo, Doppel-45°-Verhalten | `tests/canvas_resize_rotate.rs` | grün |
+| UI-nahe Logik: Canvas-Größe-Dialog (3×3-Anker-Grid, No-Op-Regel) und Rotations-Dialog | `cargo test -p vpaint-app` (UI-Scope) | 38 Tests grün |
+
+## Pixelate/EdgeDetect/Threshold (task-41)
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Pixelate: Block-Durchschnitt RGB gegen unabhängige Referenz (Größen 5x3/6x4/7x5/1x1, Block 0/1/2/3/4/8/64), Edge-Blöcke mit tatsächlicher Pixelanzahl, Ausrichtung am Ursprung, Alpha aus Quellpixel (nicht gemittelt), Riesenblock | `tests/pixelate_edge_threshold.rs` | grün |
+| EdgeDetect: Sobel-Formel auf Rec.601-Luma gegen unabhängige Referenz (Edge-Repeat, 1x1/1x9), Stärken 0…4/NaN/Inf, uniformes Bild = schwarz, Vertikalkanten-Symmetrie, Stärke-Skalierung, Alpha exakt | `tests/pixelate_edge_threshold.rs` | grün |
+| Threshold: Luma-`>=`-Regel inklusive Gleichheitsgrenze und 1-ULP-darüber, Level-Clamp/NaN, RGB strikt 0/255, Alpha exakt; Maskierung mit weicher Auswahl; UI-Identitäts-Skip; Undo | `tests/pixelate_edge_threshold.rs` | grün |
+| **GPU-vs-CPU headless auf Vulkan**: Pixelate (0/1/2/3/7/64/1000), EdgeDetect (-1/0/0.5/1/4/5/NaN/Inf), Threshold (-1/0/0.25/0.5/0.75/1/2/NaN/Inf) auf 1x1/3x2/13x7/70x5 (Pad) — Pixelate/Edge ≤2 LSB (gemessen: Pixelate max 1, Edge 0), **Threshold bit-exakt**, Alpha exakt | `tests/effects_gpu.rs` | **8/8 grün**, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1 |
+| UI-nahe No-Op-Logik (Pixelate ≤1 = Identität, Edge/Threshold nie) + Dialoge | `tests/pixelate_edge_threshold.rs` / `cargo test -p vpaint-app` | grün (39 UI-Tests) |
+
+## Noise/Sharpen/Emboss (task-46)
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Noise: Hash-Referenz (wrapping u32, u32::MAX-Koordinaten), `noise_unit`-Bereich, Determinismus über Aufrufe und absolute Koordinaten, Monochrom-neutral vs. farbig (Seeds 0/1/2), Amount-Clamps (0/NaN = Identität), Delta-Grenzen, Alpha byte-exakt | `tests/noise_sharpen_emboss.rs` | grün |
+| Sharpen: 3×3-Kernel gegen unabhängige Referenz (Edge-Repeat, Größen 5x3…7x5/1x1/1x9, Amounts 0/0.25/0.5/1/2/-1/3/NaN/Inf), Flachbild bleibt Flachbild, Amount-0-Identität, Half-Amount-Blending, Alpha exakt | `tests/noise_sharpen_emboss.rs` | grün |
+| Emboss: Kernel/Luma-Referenz (Edge-Repeat, gleiche Größen/Amounts), Flachbild → uniformes Grau, Amount 1 → neutrales Grau-Relief, Alpha exakt | `tests/noise_sharpen_emboss.rs` | grün |
+| **GPU-vs-CPU headless auf Vulkan**: alle 13 Specs, Größen 1x1/3x2/13x7/70x5 (Pad); Noise **bit-exakt (0 LSB)**, Emboss ≤1, Sharpen ≤2, Alpha exakt; Noise-Determinismus über GPU-Aufrufe; Maskierung mit weicher Selection | `tests/effects_gpu.rs` | **9/9 grün**, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1 |
+| UI-nahe No-Op-Logik (Amount 0 = Identität, kleine Amounts nicht) + Dialoge | `tests/noise_sharpen_emboss.rs` / `cargo test -p vpaint-app` | grün (40 UI-Tests) |
+
+## Shapes und Text (task-50)
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| `ShapeStyle`/`ShapeOptions`: Metadaten, Serde, Stroke-Width-Clamp `[1, 16384]` (NaN→1, ±Inf saturierend) | `tests/shapes_tools.rs` | grün |
+| `paint_rect`: filled/outline gegen unabhängige Pixel-Overlap-Referenz, fraktionale AA-Innenkante, Outline breiter als die Form = gefüllt, Clipping, Selection-Maske (auch weich), Alpha-Blending, transparente Farbe = No-Op, Extremwerte/0-Größen | `tests/shapes_tools.rs` | grün |
+| `paint_ellipse`: gefüllt und Outline gegen unabhängige 4×4-Supersampling-Referenz, Zentrum/Kanten/transparente Ecken, Clip + Selection | `tests/shapes_tools.rs` | grün |
+| `paint_line_shape`: horizontale/diagonale Linien, Breiten 1/2/3.5 gegen unabhängige Distanz-zu-Segment-Referenz, Zero-Length-Dot, `i32::MIN/MAX`-Koordinaten und ±Inf/1e9-Breiten ohne Panic, Clipping, Selection | `tests/shapes_tools.rs` | grün |
+| Tool-Mapping headless: 13er-`Tool`-Enum inkl. Rectangle/Ellipse/Line/Text, `is_shape`/`is_text`, Shortcuts U/O/L/T, Serde-Namen, Dispatch der Zeichenwerkzeuge auf die passenden Shape-Helper, Dokument/Undo | `tests/shapes_tools.rs` | grün |
+| **Text (App-Scope, headless):** eingebettete DejaVu-Sans lädt; Layout mit harten Zeilenumbrüchen, Wort-Wrap und zeichenweisem Umbruch langer Wörter; Rasterisierung malt Pixel, respektiert Selection, clippt an Surface-Grenzen und ist bei Alpha 0/leerem/außerhalb liegendem Text ein No-Op | `cargo test -p vpaint-app text` | **10 Tests grün** (kein Display nötig) |
+
+Hinweis zur Testebene: Text-Layout/Rasterisierung lebt in der Bin-Crate
+`vpaint-app` (fontdue, eingebettete DejaVu Sans) und ist damit nicht aus
+`tests/qa` importierbar. QA verifiziert die Tool-Verdrahtung in `vpaint-core`
+sowie die Text-Tests über die Workspace-Suite; der manuelle UI-Smoke-Test deckt
+die eigentliche Bedienung ab.
+
+## Während der Worker-Phase gefundene und behobene Fehler
+
+Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
+QA nachverifiziert):
+
+| Befund | Symptom | Ursache | Status |
+|---|---|---|---|
+| GPU-Blend vs. CPU-Referenz | `headless::first_visible_layer_blend_quirks_match_cpu` und `headless::gpu_matches_cpu_for_every_blend_mode` rot auf RADV (Multiply: GPU=0, CPU=128) | `shaders/blend.wgsl` rechnete die alte Source-Over-Formel ohne `(1 - base.a) * src`-Term; core hatte ihn inzwischen | **behoben** (gpu-dev); danach GPU-vs-CPU für alle 8 Modi grün, 9/9 GPU-Tests |
+| App-Lints | `cargo clippy -D warnings` rot mit 6 Lints (`int_plus_one`, `absurd_extreme_comparisons`, 4x `collapsible_if`) | UI-Code vor Clippy-Pass | **behoben** (ui-dev); Clippy workspace + QA jetzt grün |
+| App-Formatierung | `cargo fmt --check` rot während der UI-Entwicklung | Worker-Zwischenstand | **behoben** (ui-dev) |
+| Stale Ping-Pong-Textur | erste sichtbare Ebene konnte alte Akkumulator-Werte blenden | GPU-Compositor-Logik | **behoben** (gpu-dev); `first`-Flag behandelt die Textur nur noch als transparent |
+| Gauß-Blur & Selection-Combine (task-20/21/22) | QA deckte keine Defekte auf: CPU-Blur == unabhängige Neuimplementierung, GPU-Blur ≤2 LSB/Alpha exakt, Combine-Formeln pixelgenau | – | **grün ohne Befund**; 20 CPU-/7 GPU-Tests neu |
+| Merge Down + Sichtbarkeit (task-25/27) | `merge_down` komponierte eine **ausgeblendete** obere Ebene mit ein: vorher Schwarz, nach Merge Rot (nicht WYSIWYG) | Merge kannte nur ein Visibility-Flag für das Ergebnis | **behoben** (core-dev): gemischte Sichtbarkeit → `false`/keine Änderung, beide unsichtbar erlaubt; UI sperrt den Menüpunkt über `merge_down_block_reason` (ui-dev); QA-Cross-Check grün |
+| Levels/Posterize/Feather/Magic Wand (task-29/30/31) | QA deckte keine Defekte auf: Levels/Posterize GPU **bit-exakt** über LUTs (Toleranz 0), Feather == unabhängige Gauß-Referenz, Wand-Toleranz- und Traversalsemantik korrekt, Combine-Integration grün | – | **grün ohne Befund**; 2 neue CPU-Effekt-, 1 GPU-Paritäts-, 15 Selection-Tests |
+| Canvas-Resize + freie Rotation (task-34/35) | QA deckte keine Defekte auf: alle 9 Anker == unabhängige Offset-/Pixel-Referenz, Vierteldrehungen exakt, freie Winkel == unabhängige bilineare Referenz, No-Op/Clamp/Undo korrekt | – | **grün ohne Befund**; 15 neue Canvas-/Rotationstests |
+| Pixelate/EdgeDetect/Threshold (task-38/39/40) | QA deckte keine Defekte auf: Pixelate == unabhängige Block-Referenz (max 1 LSB), Edge == unabhängige Sobel-Referenz (0 LSB), Threshold bit-exakt (0 LSB), Alpha überall byte-exakt | – | **grün ohne Befund**; 1 GPU-Paritäts-, 18 Neighborhood-CPU-Tests |
+| Noise/Sharpen/Emboss (task-43/44/45) | QA deckte keine Defekte auf: Noise-Hash bit-exakt (0 LSB) und deterministisch, Sharpen/Emboss == unabhängige 3×3-Kernel-Referenzen (Sharpen max 1 LSB, Emboss 0 LSB), Alpha exakt | – | **grün ohne Befund**; 1 GPU-Paritäts-, 19 CPU-Tests |
+| Shapes/Text (task-48/49) | QA deckte keine Defekte auf: Rect/Ellipse/Line == unabhängige Coverage-Referenzen, Selection/Alpha/Clipping korrekt, Tool-Enum/Shortcuts/Serde konsistent, Text-Tests (fontdue, Wrap, Alpha, Selection) grün | – | **grün ohne Befund**; 22 neue Shape-/Tool-Tests + 10 App-Text-Tests |
+
+## Test-Metriken und Logs
+
+- QA-Gesamtlauf: `target/qa/*.log` (pro Schritt) plus Konsolen-Summary.
+- Headless-GPU: `target/qa/vulkaninfo-summary.txt`, `target/qa/gpu-tests.log`.
+- Jeder Testlauf nennt die Zahl `passed`/`failed` in den `test result:`-Zeilen;
+  `scripts/test-all.sh` summiert sie pro Schritt.
+- GPU-Effekt-/Blur-Parität: `target/qa/test-qa.log` (Testlauf) bzw.
+  `cargo test … --test effects_gpu -- --nocapture` / `--test blur_gpu` für die Adapterzeile.
+
+## Ownership
+
+`qa-dev` schreibt ausschließlich `tests/**`, `scripts/**` und diese Datei. Tests
+ändern keine Produktionscrates (`crates/*/src`); gefundene Worker-Fehler werden
+hier mit Datei/Zeile/Fehlerbild dokumentiert und an den jeweiligen Owner gemeldet.

@@ -1,0 +1,1487 @@
+//! Effekt-UI: Menüaktionen, Helligkeit/Kontrast-Dialog und Anwendung auf den
+//! aktiven Layer.
+//!
+//! GPU zuerst (über [`crate::gpu::GpuBridge`]), sonst bzw. bei GPU-Fehler die
+//! CPU-Referenz aus `vpaint-core`. Das Ergebnis wird immer mit der aktuellen
+//! Auswahl maskiert (`apply_masked`), damit Effekte nur den ausgewählten
+//! Bereich ändern.
+
+use eframe::egui;
+use vpaint_core::effects::{
+    EMBOSS_DEFAULT_AMOUNT, MAX_GAUSSIAN_RADIUS, NOISE_DEFAULT_AMOUNT, SHARPEN_DEFAULT_AMOUNT,
+    sanitize_emboss_amount, sanitize_gaussian_radius, sanitize_noise_amount,
+    sanitize_sharpen_amount,
+};
+use vpaint_core::{
+    EffectSpec, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
+    surface::Surface,
+};
+
+use crate::app::EditorApp;
+
+/// Erlaubter Bereich für den Helligkeits-Slider (0 = unverändert).
+pub(crate) const BRIGHTNESS_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
+/// Erlaubter Bereich für den Kontrast-Slider (0 = unverändert).
+pub(crate) const CONTRAST_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
+/// Maximaler Blur-Radius laut Core (`EffectSpec::GaussianBlur`).
+pub(crate) const MAX_BLUR_RADIUS: f32 = MAX_GAUSSIAN_RADIUS;
+
+/// Parameter des Helligkeit/Kontrast-Dialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BrightnessContrastParams {
+    pub(crate) brightness: f32,
+    pub(crate) contrast: f32,
+}
+
+impl Default for BrightnessContrastParams {
+    fn default() -> Self {
+        Self {
+            brightness: 0.0,
+            contrast: 0.0,
+        }
+    }
+}
+
+impl BrightnessContrastParams {
+    /// Klemmt UI-Werte in die erlaubten Bereiche und ersetzt NaN/unendlich
+    /// durch den Neutralwert. So kann kein kaputter Slider-Zustand (z.B. nach
+    /// einem DragValue-Overflow) in den Core gelangen.
+    pub(crate) fn sanitized(self) -> Self {
+        let clean = |value: f32, range: std::ops::RangeInclusive<f32>| {
+            if value.is_nan() {
+                0.0
+            } else {
+                // `clamp` saturiert auch +/-unendlich auf die Grenzen.
+                value.clamp(*range.start(), *range.end())
+            }
+        };
+        Self {
+            brightness: clean(self.brightness, BRIGHTNESS_RANGE),
+            contrast: clean(self.contrast, CONTRAST_RANGE),
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::BrightnessContrast {
+            brightness: params.brightness,
+            contrast: params.contrast,
+        }
+    }
+}
+
+/// Parameter des Gauß-Blur-Dialogs (Radius in Pixeln, 0 = aus/neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BlurParams {
+    pub(crate) radius: f32,
+}
+
+impl Default for BlurParams {
+    fn default() -> Self {
+        Self { radius: 0.0 }
+    }
+}
+
+impl BlurParams {
+    /// Radius auf `[0, MAX_BLUR_RADIUS]` klemmen, NaN -> 0 (identisch zum Core).
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            radius: sanitize_gaussian_radius(self.radius),
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::GaussianBlur {
+            radius: self.sanitized().radius,
+        }
+    }
+}
+
+/// Slider-Bereiche des Levels-Dialogs (Core clampt identisch).
+pub(crate) const LEVELS_BLACK_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+pub(crate) const LEVELS_WHITE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+pub(crate) const LEVELS_GAMMA_RANGE: std::ops::RangeInclusive<f32> = 0.1..=10.0;
+/// Posterize-Stufen: 2..=32 (Core clampt identisch).
+pub(crate) const POSTERIZE_LEVELS_RANGE: std::ops::RangeInclusive<u32> = 2..=32;
+
+/// Parameter des Levels-Dialogs (Schwarz-/Weißpunkt 0..1, Gamma 0.1..10).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LevelsParams {
+    pub(crate) black: f32,
+    pub(crate) white: f32,
+    pub(crate) gamma: f32,
+}
+
+impl Default for LevelsParams {
+    fn default() -> Self {
+        Self {
+            black: 0.0,
+            white: 1.0,
+            gamma: 1.0,
+        }
+    }
+}
+
+impl LevelsParams {
+    pub(crate) fn sanitized(self) -> Self {
+        let clean = |value: f32, fallback: f32, range: std::ops::RangeInclusive<f32>| {
+            if value.is_nan() {
+                fallback
+            } else {
+                value.clamp(*range.start(), *range.end())
+            }
+        };
+        Self {
+            black: clean(self.black, 0.0, LEVELS_BLACK_RANGE),
+            white: clean(self.white, 1.0, LEVELS_WHITE_RANGE),
+            gamma: clean(self.gamma, 1.0, LEVELS_GAMMA_RANGE),
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Levels {
+            black: params.black,
+            white: params.white,
+            gamma: params.gamma,
+        }
+    }
+}
+
+/// Parameter des Posterize-Dialogs (Stufen 2..=32).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PosterizeParams {
+    pub(crate) levels: u32,
+}
+
+impl Default for PosterizeParams {
+    fn default() -> Self {
+        Self { levels: 8 }
+    }
+}
+
+impl PosterizeParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            levels: self.levels.clamp(
+                *POSTERIZE_LEVELS_RANGE.start(),
+                *POSTERIZE_LEVELS_RANGE.end(),
+            ),
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Posterize {
+            levels: self.sanitized().levels,
+        }
+    }
+}
+
+/// Pixelate-Blockgröße (Core clampt 2..=64).
+pub(crate) const PIXELATE_SIZE_RANGE: std::ops::RangeInclusive<u32> = 2..=64;
+/// Sobel-Stärke (0 = aus/neutral).
+pub(crate) const EDGE_STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=4.0;
+/// Threshold-Level (0..=1).
+pub(crate) const THRESHOLD_LEVEL_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+
+/// Parameter des Pixelate-Dialogs (Blockgröße n×n, 2..=64).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PixelateParams {
+    pub(crate) size: u32,
+}
+
+impl Default for PixelateParams {
+    fn default() -> Self {
+        Self { size: 8 }
+    }
+}
+
+impl PixelateParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            size: self
+                .size
+                .clamp(*PIXELATE_SIZE_RANGE.start(), *PIXELATE_SIZE_RANGE.end()),
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Pixelate {
+            size: self.sanitized().size,
+        }
+    }
+}
+
+/// Parameter des Kanten-Dialogs (Sobel-Stärke 0..=4; 0 ergibt ein schwarzes
+/// Bild, weil die Kanten-Magnitude dann 0 ist — kein No-op).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct EdgeDetectParams {
+    pub(crate) strength: f32,
+}
+
+impl Default for EdgeDetectParams {
+    fn default() -> Self {
+        Self { strength: 1.0 }
+    }
+}
+
+impl EdgeDetectParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            strength: if self.strength.is_nan() {
+                1.0
+            } else {
+                self.strength
+                    .clamp(*EDGE_STRENGTH_RANGE.start(), *EDGE_STRENGTH_RANGE.end())
+            },
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::EdgeDetect {
+            strength: self.sanitized().strength,
+        }
+    }
+}
+
+/// Parameter des Schwellenwert-Dialogs (Level 0..=1, Default 0.5).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ThresholdParams {
+    pub(crate) level: f32,
+}
+
+impl Default for ThresholdParams {
+    fn default() -> Self {
+        Self { level: 0.5 }
+    }
+}
+
+impl ThresholdParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            level: if self.level.is_nan() {
+                0.5
+            } else {
+                self.level
+                    .clamp(*THRESHOLD_LEVEL_RANGE.start(), *THRESHOLD_LEVEL_RANGE.end())
+            },
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Threshold {
+            level: self.sanitized().level,
+        }
+    }
+}
+
+/// Rausch-Stärke (0..=1).
+pub(crate) const NOISE_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+/// Schärfe-Stärke (0..=2).
+pub(crate) const SHARPEN_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
+/// Relief-Stärke (0..=2).
+pub(crate) const EMBOSS_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
+
+/// Parameter des Rauschen-Dialogs (Stärke 0..=1, optional monochrom).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NoiseParams {
+    pub(crate) amount: f32,
+    pub(crate) monochrome: bool,
+}
+
+impl Default for NoiseParams {
+    fn default() -> Self {
+        Self {
+            amount: NOISE_DEFAULT_AMOUNT,
+            monochrome: false,
+        }
+    }
+}
+
+impl NoiseParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_noise_amount(self.amount),
+            monochrome: self.monochrome,
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Noise {
+            amount: params.amount,
+            monochrome: params.monochrome,
+        }
+    }
+}
+
+/// Parameter des Schärfen-Dialogs (Stärke 0..=2; 0 = keine Änderung).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SharpenParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for SharpenParams {
+    fn default() -> Self {
+        Self {
+            amount: SHARPEN_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl SharpenParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_sharpen_amount(self.amount),
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Sharpen {
+            amount: self.sanitized().amount,
+        }
+    }
+}
+
+/// Parameter des Relief-Dialogs (Stärke 0..=2; 0 = keine Änderung).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct EmbossParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for EmbossParams {
+    fn default() -> Self {
+        Self {
+            amount: EMBOSS_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl EmbossParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_emboss_amount(self.amount),
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Emboss {
+            amount: self.sanitized().amount,
+        }
+    }
+}
+
+/// Maskierte Anwendung: außerhalb der Auswahl bleibt `base` erhalten, innerhalb
+/// wird per Coverage zwischen `base` und `effected` gemischt.
+///
+/// Gibt `None` bei abweichenden Größen zurück (dann darf nichts angewendet
+/// werden), statt in die Core-Funktion mit inkonsistenten Puffern zu laufen.
+pub(crate) fn compose_masked_effect(
+    base: &Surface,
+    effected: &Surface,
+    selection: Option<&Selection>,
+) -> Option<Surface> {
+    if base.width() != effected.width() || base.height() != effected.height() {
+        return None;
+    }
+    Some(apply_masked(base, effected, selection))
+}
+
+/// `true`, wenn der Effekt das Bild garantiert nicht ändert.
+///
+/// Für Blur zählt neben dem Core-`is_identity` auch ein Radius `< 0.5`:
+/// der Kernel-Radius wird gerundet, also ist `round(radius) == 0` byte-exakt
+/// identisch und darf keinen Undo-Schritt erzeugen.
+pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
+    match spec {
+        EffectSpec::GaussianBlur { radius } => *radius < 0.5,
+        other => other.is_identity(),
+    }
+}
+
+impl EditorApp {
+    /// Wendet `spec` auf den aktiven Layer an.
+    ///
+    /// Ablauf: Eingabe klonen (Snapshot bleibt unangetastet), GPU-Effekt über
+    /// [`crate::gpu::GpuBridge::apply_effect`] versuchen, sonst/bei Fehler die
+    /// CPU-Referenz nutzen, mit der aktuellen Auswahl maskieren, DANN
+    /// `record_before` und den Layer ersetzen.
+    pub(crate) fn apply_effect_to_active_layer(&mut self, spec: EffectSpec) {
+        let spec = spec.sanitized();
+        if effect_is_noop(&spec) {
+            self.status = format!(
+                "Effekt „{}“: neutrale Parameter, keine Änderung.",
+                spec.label()
+            );
+            self.error = None;
+            return;
+        }
+        let base = self.doc.active_layer().surface.clone();
+        let selection = self.doc.selection().cloned();
+
+        let (effected, gpu_error) = match self.gpu.apply_effect(&base, &spec) {
+            Some(Ok(surface)) => (surface, None),
+            Some(Err(message)) => (cpu_apply_effect(&base, &spec), Some(message)),
+            None => (cpu_apply_effect(&base, &spec), None),
+        };
+
+        let Some(result) = compose_masked_effect(&base, &effected, selection.as_ref()) else {
+            self.error = Some("Effekt abgebrochen: Ergebnisgröße weicht vom Layer ab.".to_owned());
+            return;
+        };
+
+        self.record_before();
+        self.doc.active_layer_mut().surface = result;
+        self.dirty = true;
+        self.gpu_dirty = true;
+        match gpu_error {
+            Some(message) => {
+                self.error = Some(format!("{message} (CPU-Fallback genutzt)"));
+            }
+            None => self.error = None,
+        }
+        self.status = format!(
+            "Effekt „{}“ auf Ebene {}{} angewendet",
+            spec.label(),
+            self.doc.active_index() + 1,
+            if selection.is_some() {
+                " (maskiert)"
+            } else {
+                ""
+            }
+        );
+    }
+
+    pub(crate) fn open_brightness_contrast_dialog(&mut self) {
+        self.effect_params = BrightnessContrastParams::default();
+        self.show_brightness_contrast = true;
+    }
+
+    pub(crate) fn open_blur_dialog(&mut self) {
+        self.blur_params = BlurParams::default();
+        self.show_blur_dialog = true;
+    }
+
+    pub(crate) fn open_levels_dialog(&mut self) {
+        self.levels_params = LevelsParams::default();
+        self.show_levels_dialog = true;
+    }
+
+    pub(crate) fn open_posterize_dialog(&mut self) {
+        self.posterize_params = PosterizeParams::default();
+        self.show_posterize_dialog = true;
+    }
+
+    pub(crate) fn open_pixelate_dialog(&mut self) {
+        self.pixelate_params = PixelateParams::default();
+        self.show_pixelate_dialog = true;
+    }
+
+    pub(crate) fn open_edge_detect_dialog(&mut self) {
+        self.edge_detect_params = EdgeDetectParams::default();
+        self.show_edge_detect_dialog = true;
+    }
+
+    pub(crate) fn open_threshold_dialog(&mut self) {
+        self.threshold_params = ThresholdParams::default();
+        self.show_threshold_dialog = true;
+    }
+
+    pub(crate) fn open_noise_dialog(&mut self) {
+        self.noise_params = NoiseParams::default();
+        self.show_noise_dialog = true;
+    }
+
+    pub(crate) fn open_sharpen_dialog(&mut self) {
+        self.sharpen_params = SharpenParams::default();
+        self.show_sharpen_dialog = true;
+    }
+
+    pub(crate) fn open_emboss_dialog(&mut self) {
+        self.emboss_params = EmbossParams::default();
+        self.show_emboss_dialog = true;
+    }
+
+    /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
+    /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
+    /// Relief).
+    pub(crate) fn show_effect_dialogs(&mut self, ctx: &egui::Context) {
+        if self.show_brightness_contrast {
+            self.show_brightness_contrast_window(ctx);
+        }
+        if self.show_blur_dialog {
+            self.show_blur_window(ctx);
+        }
+        if self.show_levels_dialog {
+            self.show_levels_window(ctx);
+        }
+        if self.show_posterize_dialog {
+            self.show_posterize_window(ctx);
+        }
+        if self.show_pixelate_dialog {
+            self.show_pixelate_window(ctx);
+        }
+        if self.show_edge_detect_dialog {
+            self.show_edge_detect_window(ctx);
+        }
+        if self.show_threshold_dialog {
+            self.show_threshold_window(ctx);
+        }
+        if self.show_noise_dialog {
+            self.show_noise_window(ctx);
+        }
+        if self.show_sharpen_dialog {
+            self.show_sharpen_window(ctx);
+        }
+        if self.show_emboss_dialog {
+            self.show_emboss_window(ctx);
+        }
+    }
+
+    /// Helligkeit/Kontrast-Dialog (offen über das Effekte-Menü).
+    fn show_brightness_contrast_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Helligkeit / Kontrast")
+            .id(egui::Id::new("vpaint_effect_bc_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(400.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.effect_params.brightness, BRIGHTNESS_RANGE)
+                        .text("Helligkeit")
+                        .fixed_decimals(2),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.effect_params.contrast, CONTRAST_RANGE)
+                        .text("Kontrast")
+                        .fixed_decimals(2),
+                );
+                ui.label(
+                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
+                     Bildern kann „Anwenden“ kurz dauern.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.effect_params = BrightnessContrastParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_brightness_contrast = false;
+            self.apply_effect_to_active_layer(self.effect_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_brightness_contrast = false;
+        }
+    }
+
+    /// Gauß-Weichzeichner-Dialog (Radius 0..=64, 0 = aus/kein Undo).
+    fn show_blur_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Gaußscher Weichzeichner")
+            .id(egui::Id::new("vpaint_effect_blur_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(400.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Weichzeichner wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.blur_params.radius, 0.0..=MAX_BLUR_RADIUS)
+                        .text("Radius")
+                        .integer(),
+                );
+                ui.label(
+                    "0 = aus (kein Undo-Schritt). Kernel: r = round(Radius), \
+                     σ = max(Radius/2, 0.5); der Rand wird fortgesetzt (edge repeat).",
+                );
+                ui.label(
+                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
+                     Bildern kann „Anwenden“ kurz dauern.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.blur_params = BlurParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_blur_dialog = false;
+            self.apply_effect_to_active_layer(self.blur_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_blur_dialog = false;
+        }
+    }
+
+    /// Levels-Dialog: Schwarzpunkt, Weißpunkt, Gamma.
+    fn show_levels_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Levels")
+            .id(egui::Id::new("vpaint_effect_levels_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.levels_params.black, LEVELS_BLACK_RANGE)
+                        .text("Schwarzpunkt")
+                        .fixed_decimals(2),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.levels_params.white, LEVELS_WHITE_RANGE)
+                        .text("Weißpunkt")
+                        .fixed_decimals(2),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.levels_params.gamma, LEVELS_GAMMA_RANGE)
+                        .text("Gamma")
+                        .logarithmic(true)
+                        .fixed_decimals(2),
+                );
+                if self.levels_params.black >= self.levels_params.white {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 180, 60),
+                        "Schwarzpunkt ≥ Weißpunkt: der Core normalisiert die Werte.",
+                    );
+                }
+                ui.label("c' = clamp(((c − Schwarzpunkt) / (Weißpunkt − Schwarzpunkt))^(1/Gamma))");
+                ui.label(
+                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
+                     Bildern kann „Anwenden“ kurz dauern.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.levels_params = LevelsParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_levels_dialog = false;
+            self.apply_effect_to_active_layer(self.levels_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_levels_dialog = false;
+        }
+    }
+
+    /// Posterize-Dialog: Anzahl Stufen (2..=32).
+    fn show_posterize_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Posterize")
+            .id(egui::Id::new("vpaint_effect_posterize_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(400.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.posterize_params.levels, POSTERIZE_LEVELS_RANGE)
+                        .text("Stufen")
+                        .integer(),
+                );
+                ui.label("Reduziert jeden Farbkanal auf die angegebene Anzahl Stufen.");
+                ui.label(
+                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
+                     Bildern kann „Anwenden“ kurz dauern.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.posterize_params = PosterizeParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_posterize_dialog = false;
+            self.apply_effect_to_active_layer(self.posterize_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_posterize_dialog = false;
+        }
+    }
+
+    /// Pixelate-Dialog: Blockgröße n×n (2..=64).
+    fn show_pixelate_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Pixelieren")
+            .id(egui::Id::new("vpaint_effect_pixelate_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(400.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.pixelate_params.size, PIXELATE_SIZE_RANGE)
+                        .text("Blockgröße")
+                        .integer(),
+                );
+                ui.label(
+                    "Mittelt die RGB-Werte je Block (n×n); Alpha bleibt erhalten, \
+                     Randblöcke werden beschnitten.",
+                );
+                ui.label(
+                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
+                     Bildern kann „Anwenden“ kurz dauern.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.pixelate_params = PixelateParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_pixelate_dialog = false;
+            self.apply_effect_to_active_layer(self.pixelate_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_pixelate_dialog = false;
+        }
+    }
+
+    /// Kanten-Dialog: Sobel-Stärke 0..=4.
+    fn show_edge_detect_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Kanten erkennen")
+            .id(egui::Id::new("vpaint_effect_edge_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(400.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.edge_detect_params.strength, EDGE_STRENGTH_RANGE)
+                        .text("Stärke")
+                        .fixed_decimals(2),
+                );
+                ui.label(
+                    "Sobel-Kantenerkennung auf Rec.601-Luma. Achtung: Stärke 0 \
+                     ergibt ein schwarzes Bild (Kanten-Magnitude 0). Alpha bleibt \
+                     erhalten.",
+                );
+                ui.label(
+                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
+                     Bildern kann „Anwenden“ kurz dauern.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.edge_detect_params = EdgeDetectParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_edge_detect_dialog = false;
+            self.apply_effect_to_active_layer(self.edge_detect_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_edge_detect_dialog = false;
+        }
+    }
+
+    /// Schwellenwert-Dialog: Level 0..=1 (Default 0.5).
+    fn show_threshold_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Schwellenwert")
+            .id(egui::Id::new("vpaint_effect_threshold_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(400.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.threshold_params.level, THRESHOLD_LEVEL_RANGE)
+                        .text("Level")
+                        .fixed_decimals(2),
+                );
+                ui.label("Luma ≥ Level wird weiß, sonst schwarz; Alpha bleibt erhalten.");
+                ui.horizontal(|ui| {
+                    if ui.small_button("Level 0,5").clicked() {
+                        self.threshold_params = ThresholdParams::default();
+                    }
+                });
+                ui.label(
+                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
+                     Bildern kann „Anwenden“ kurz dauern.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.threshold_params = ThresholdParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_threshold_dialog = false;
+            self.apply_effect_to_active_layer(self.threshold_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_threshold_dialog = false;
+        }
+    }
+
+    /// Rauschen-Dialog: Stärke 0..=1, optional monochrom.
+    fn show_noise_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Rauschen")
+            .id(egui::Id::new("vpaint_effect_noise_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(400.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.noise_params.amount, NOISE_AMOUNT_RANGE)
+                        .text("Stärke")
+                        .fixed_decimals(2),
+                );
+                ui.checkbox(
+                    &mut self.noise_params.monochrome,
+                    "Monochrom (ein Rauschwert für R/G/B)",
+                );
+                ui.label(
+                    "Deterministisches additives RGB-Rauschen; Stärke 0 = keine \
+                     Änderung (kein Undo-Schritt). Alpha bleibt erhalten.",
+                );
+                ui.label(
+                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
+                     Bildern kann „Anwenden“ kurz dauern.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.noise_params = NoiseParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_noise_dialog = false;
+            self.apply_effect_to_active_layer(self.noise_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_noise_dialog = false;
+        }
+    }
+
+    /// Schärfen-Dialog: 3×3-Schärfe-Kernel, Stärke 0..=2 (0 = neutral).
+    fn show_sharpen_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Schärfen")
+            .id(egui::Id::new("vpaint_effect_sharpen_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(400.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.sharpen_params.amount, SHARPEN_AMOUNT_RANGE)
+                        .text("Stärke")
+                        .fixed_decimals(2),
+                );
+                ui.label(
+                    "3×3-Schärfe-Kernel, mit dem Original gemischt; Stärke 0 = \
+                     keine Änderung (kein Undo-Schritt). Alpha bleibt erhalten.",
+                );
+                ui.label(
+                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
+                     Bildern kann „Anwenden“ kurz dauern.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.sharpen_params = SharpenParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_sharpen_dialog = false;
+            self.apply_effect_to_active_layer(self.sharpen_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_sharpen_dialog = false;
+        }
+    }
+
+    /// Relief-Dialog: 3×3-Emboss, Stärke 0..=2 (0 = neutral).
+    fn show_emboss_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Relief")
+            .id(egui::Id::new("vpaint_effect_emboss_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(400.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.emboss_params.amount, EMBOSS_AMOUNT_RANGE)
+                        .text("Stärke")
+                        .fixed_decimals(2),
+                );
+                ui.label(
+                    "3×3-Relief auf Rec.601-Luma, um 0.5 zentriert und grau; \
+                     Stärke 0 = keine Änderung (kein Undo-Schritt). Alpha bleibt erhalten.",
+                );
+                ui.label(
+                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
+                     Bildern kann „Anwenden“ kurz dauern.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.emboss_params = EmbossParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_emboss_dialog = false;
+            self.apply_effect_to_active_layer(self.emboss_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_emboss_dialog = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vpaint_core::geom::{Point, Rect};
+
+    #[test]
+    fn brightness_contrast_params_clamp_and_are_nan_safe() {
+        let neutral = BrightnessContrastParams::default();
+        assert_eq!(neutral.sanitized(), neutral);
+
+        let params = BrightnessContrastParams {
+            brightness: f32::NAN,
+            contrast: f32::INFINITY,
+        };
+        let clean = params.sanitized();
+        assert_eq!(clean.brightness, 0.0, "NaN must become the neutral value");
+        assert_eq!(clean.contrast, 1.0, "infinity saturates to the range end");
+
+        let params = BrightnessContrastParams {
+            brightness: 5.0,
+            contrast: -7.0,
+        };
+        let clean = params.sanitized();
+        assert_eq!(clean.brightness, 1.0);
+        assert_eq!(clean.contrast, -1.0);
+        assert!(clean.brightness.is_finite() && clean.contrast.is_finite());
+    }
+
+    #[test]
+    fn into_spec_matches_sanitized_parameters() {
+        let params = BrightnessContrastParams {
+            brightness: 9.0,
+            contrast: -9.0,
+        };
+        match params.into_spec() {
+            EffectSpec::BrightnessContrast {
+                brightness,
+                contrast,
+            } => {
+                assert_eq!(brightness, 1.0);
+                assert_eq!(contrast, -1.0);
+            }
+            other => panic!("expected BrightnessContrast, got {other:?}"),
+        }
+        // Neutral dialog defaults are a no-op spec (no history entry).
+        assert!(
+            BrightnessContrastParams::default()
+                .into_spec()
+                .is_identity()
+        );
+    }
+
+    #[test]
+    fn blur_params_clamp_nan_and_identity() {
+        assert_eq!(BlurParams::default().sanitized(), BlurParams::default());
+        assert_eq!(
+            BlurParams::default().into_spec(),
+            EffectSpec::GaussianBlur { radius: 0.0 }
+        );
+        // Radius 0 = neutral: kein Undo-Schritt in der UI.
+        assert!(BlurParams::default().into_spec().is_identity());
+
+        let nan = BlurParams { radius: f32::NAN };
+        assert_eq!(nan.sanitized(), BlurParams { radius: 0.0 });
+        assert!(nan.into_spec().is_identity());
+
+        let negative = BlurParams { radius: -5.0 };
+        assert_eq!(negative.sanitized(), BlurParams { radius: 0.0 });
+
+        let too_big = BlurParams { radius: 1_000.0 };
+        assert_eq!(too_big.sanitized().radius, MAX_BLUR_RADIUS);
+        assert_eq!(
+            too_big.into_spec(),
+            EffectSpec::GaussianBlur {
+                radius: MAX_BLUR_RADIUS
+            }
+        );
+        assert!(!too_big.into_spec().is_identity());
+
+        let infinite = BlurParams {
+            radius: f32::INFINITY,
+        };
+        assert_eq!(infinite.sanitized().radius, MAX_BLUR_RADIUS);
+
+        // Radius < 0.5 rundet auf Kernel 0 -> byte-identisch, also kein Undo.
+        assert!(effect_is_noop(&BlurParams { radius: 0.3 }.into_spec()));
+        assert!(!effect_is_noop(&BlurParams { radius: 0.5 }.into_spec()));
+        assert!(effect_is_noop(
+            &BrightnessContrastParams::default().into_spec()
+        ));
+        assert!(!effect_is_noop(&EffectSpec::Invert));
+    }
+
+    #[test]
+    fn levels_params_clamp_and_neutral_is_noop() {
+        let neutral = LevelsParams::default();
+        assert_eq!(neutral.sanitized(), neutral);
+        assert!(effect_is_noop(&neutral.into_spec()));
+
+        let nan = LevelsParams {
+            black: f32::NAN,
+            white: f32::NAN,
+            gamma: f32::NAN,
+        };
+        assert_eq!(nan.sanitized(), LevelsParams::default());
+
+        let out_of_range = LevelsParams {
+            black: -3.0,
+            white: 4.0,
+            gamma: 100.0,
+        };
+        let clean = out_of_range.sanitized();
+        assert_eq!(clean.black, 0.0);
+        assert_eq!(clean.white, 1.0);
+        assert_eq!(clean.gamma, 10.0);
+        assert!(!effect_is_noop(&clean.into_spec()));
+
+        let levels_spec = LevelsParams {
+            black: 0.2,
+            white: 0.8,
+            gamma: 1.0,
+        }
+        .into_spec();
+        match levels_spec {
+            EffectSpec::Levels { .. } => {}
+            other => panic!("expected Levels, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn posterize_params_clamp_and_are_never_identity() {
+        assert_eq!(PosterizeParams::default().levels, 8);
+        assert_eq!(PosterizeParams { levels: 0 }.sanitized().levels, 2);
+        assert_eq!(PosterizeParams { levels: 1 }.sanitized().levels, 2);
+        assert_eq!(PosterizeParams { levels: 999 }.sanitized().levels, 32);
+        // Posterize quantisiert immer -> kein NoOp, auch nicht mit Default.
+        assert!(!effect_is_noop(&PosterizeParams::default().into_spec()));
+    }
+
+    #[test]
+    fn pixelate_edge_threshold_params_clamp_and_noop() {
+        // Pixelate: Blockgröße 2..=64, Default 8.
+        assert_eq!(PixelateParams::default().size, 8);
+        assert_eq!(PixelateParams { size: 0 }.sanitized().size, 2);
+        assert_eq!(PixelateParams { size: 1 }.sanitized().size, 2);
+        assert_eq!(PixelateParams { size: 999 }.sanitized().size, 64);
+        assert!(!effect_is_noop(&PixelateParams::default().into_spec()));
+        let pixelate_spec = PixelateParams { size: 4 }.into_spec();
+        match pixelate_spec {
+            EffectSpec::Pixelate { size } => assert_eq!(size, 4),
+            other => panic!("expected Pixelate, got {other:?}"),
+        }
+
+        // Kanten: Stärke 0..=4, NaN -> Default 1. Stärke 0 ist KEIN No-op:
+        // die Sobel-Magnitude ist dann 0, das Bild wird schwarz.
+        assert_eq!(EdgeDetectParams::default().strength, 1.0);
+        assert_eq!(
+            EdgeDetectParams { strength: f32::NAN }.sanitized().strength,
+            1.0
+        );
+        assert_eq!(
+            EdgeDetectParams { strength: -2.0 }.sanitized().strength,
+            0.0
+        );
+        assert_eq!(EdgeDetectParams { strength: 9.0 }.sanitized().strength, 4.0);
+        assert!(!effect_is_noop(
+            &EdgeDetectParams { strength: 0.0 }.into_spec()
+        ));
+        assert!(!effect_is_noop(&EdgeDetectParams::default().into_spec()));
+
+        // Schwellenwert: Level 0..=1, NaN -> 0.5.
+        assert_eq!(ThresholdParams::default().level, 0.5);
+        assert_eq!(ThresholdParams { level: f32::NAN }.sanitized().level, 0.5);
+        assert_eq!(ThresholdParams { level: -1.0 }.sanitized().level, 0.0);
+        assert_eq!(ThresholdParams { level: 2.0 }.sanitized().level, 1.0);
+        let spec = ThresholdParams { level: 0.3 }.into_spec();
+        match spec {
+            EffectSpec::Threshold { level } => assert!((level - 0.3).abs() < 1e-6),
+            other => panic!("expected Threshold, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn noise_sharpen_emboss_params_clamp_and_noop() {
+        // Rauschen: Stärke 0..=1, Core-Default 0.25, farbig (monochrome=false); NaN -> 0.
+        let noise_default = NoiseParams::default();
+        assert_eq!(noise_default.amount, NOISE_DEFAULT_AMOUNT);
+        assert!(!noise_default.monochrome); // Core-Default: farbig
+        assert_eq!(
+            NoiseParams {
+                amount: f32::NAN,
+                monochrome: true
+            }
+            .sanitized()
+            .amount,
+            0.0
+        );
+        assert_eq!(
+            NoiseParams {
+                amount: -1.0,
+                monochrome: false
+            }
+            .sanitized()
+            .amount,
+            0.0
+        );
+        assert_eq!(
+            NoiseParams {
+                amount: 2.0,
+                monochrome: true
+            }
+            .sanitized()
+            .amount,
+            1.0
+        );
+        let noise_spec = NoiseParams {
+            amount: 0.4,
+            monochrome: false,
+        }
+        .into_spec();
+        match noise_spec {
+            EffectSpec::Noise { amount, monochrome } => {
+                assert!((amount - 0.4).abs() < 1e-6);
+                assert!(!monochrome);
+            }
+            other => panic!("expected Noise, got {other:?}"),
+        }
+        // amount 0 = neutral; Default ist eine echte Änderung.
+        assert!(effect_is_noop(
+            &NoiseParams {
+                amount: 0.0,
+                monochrome: true
+            }
+            .into_spec()
+        ));
+        assert!(!effect_is_noop(&NoiseParams::default().into_spec()));
+
+        // Schärfen: Stärke 0..=2, Core-Default 1.0, NaN -> 1.0, 0 = neutral.
+        assert_eq!(SharpenParams::default().amount, SHARPEN_DEFAULT_AMOUNT);
+        assert_eq!(
+            SharpenParams { amount: f32::NAN }.sanitized().amount,
+            SHARPEN_DEFAULT_AMOUNT
+        );
+        assert_eq!(SharpenParams { amount: -3.0 }.sanitized().amount, 0.0);
+        assert_eq!(SharpenParams { amount: 9.0 }.sanitized().amount, 2.0);
+        assert!(effect_is_noop(&SharpenParams { amount: 0.0 }.into_spec()));
+        assert!(!effect_is_noop(&SharpenParams::default().into_spec()));
+
+        // Relief: Stärke 0..=2, Core-Default 1.0, NaN -> 1.0, 0 = neutral.
+        assert_eq!(EmbossParams::default().amount, EMBOSS_DEFAULT_AMOUNT);
+        assert_eq!(
+            EmbossParams { amount: f32::NAN }.sanitized().amount,
+            EMBOSS_DEFAULT_AMOUNT
+        );
+        assert_eq!(EmbossParams { amount: -1.0 }.sanitized().amount, 0.0);
+        assert_eq!(EmbossParams { amount: 5.0 }.sanitized().amount, 2.0);
+        assert!(effect_is_noop(&EmbossParams { amount: 0.0 }.into_spec()));
+        assert!(!effect_is_noop(&EmbossParams::default().into_spec()));
+    }
+
+    #[test]
+    fn masked_effect_without_selection_returns_full_effect() {
+        let base = Surface::new(4, 4, vpaint_core::Rgba8::BLACK);
+        let effected = Surface::new(4, 4, vpaint_core::Rgba8::WHITE);
+        let result = compose_masked_effect(&base, &effected, None).expect("same size");
+        assert_eq!(result, effected);
+    }
+
+    #[test]
+    fn masked_effect_keeps_outside_original() {
+        let width = 8;
+        let height = 8;
+        let base = Surface::new(width, height, vpaint_core::Rgba8::BLACK);
+        let effected = Surface::new(width, height, vpaint_core::Rgba8::WHITE);
+        let selection = Selection::rectangle(width, height, Rect::new(2, 2, 4, 4));
+        let result = compose_masked_effect(&base, &effected, Some(&selection)).expect("same size");
+
+        // Outside: original black.
+        for p in [Point::new(0, 0), Point::new(7, 7), Point::new(2, 0)] {
+            assert_eq!(result.get(p), Some(vpaint_core::Rgba8::BLACK), "p={p:?}");
+        }
+        // Inside: fully effected white.
+        for p in [Point::new(2, 2), Point::new(5, 5)] {
+            assert_eq!(result.get(p), Some(vpaint_core::Rgba8::WHITE), "p={p:?}");
+        }
+    }
+
+    #[test]
+    fn masked_effect_blends_partial_coverage() {
+        let width = 9;
+        let height = 9;
+        let base = Surface::new(width, height, vpaint_core::Rgba8::BLACK);
+        let effected = Surface::new(width, height, vpaint_core::Rgba8::WHITE);
+        let selection = Selection::ellipse(width, height, Rect::new(1, 1, 7, 7));
+        let result = compose_masked_effect(&base, &effected, Some(&selection)).expect("same size");
+
+        // Find a pixel with partial coverage at the ellipse edge and check the
+        // blend lands strictly between base (0) and effected (255).
+        let mut partial = None;
+        for y in 0..height as i32 {
+            for x in 0..width as i32 {
+                let p = Point::new(x, y);
+                let coverage = selection.coverage(p);
+                if (32..=224).contains(&coverage) {
+                    partial = Some((p, coverage));
+                    break;
+                }
+            }
+            if partial.is_some() {
+                break;
+            }
+        }
+        let (point, coverage) = partial.expect("ellipse selection has a partial edge pixel");
+        let value = result.get(point).expect("pixel exists").r;
+        assert!(
+            value > 0 && value < 255,
+            "partial coverage {coverage} must blend, got {value} at {point:?}"
+        );
+    }
+
+    #[test]
+    fn size_mismatch_is_rejected() {
+        let base = Surface::new(4, 4, vpaint_core::Rgba8::BLACK);
+        let effected = Surface::new(5, 4, vpaint_core::Rgba8::WHITE);
+        assert!(compose_masked_effect(&base, &effected, None).is_none());
+    }
+}

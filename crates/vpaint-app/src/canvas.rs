@@ -1,0 +1,395 @@
+//! Zentraler Canvas: GPU-Textur, Zoom/Pan, Pointer-Mapping und Tool-Eingabe.
+
+use eframe::egui;
+use vpaint_core::{SelectionCombineMode, Tool, brush::BrushKind, geom::Rect};
+
+use crate::app::{DragState, EditorApp};
+
+impl EditorApp {
+    pub(crate) fn canvas(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| {
+                let available = ui.available_size();
+                let (response, painter) =
+                    ui.allocate_painter(available, egui::Sense::click_and_drag());
+                let rect = response.rect;
+                self.canvas_rect = rect;
+                if self.fit_pending {
+                    self.fit_to(rect);
+                    self.fit_pending = false;
+                }
+                self.draw_canvas(ctx, &painter, rect);
+                self.interact_canvas(ctx, &response, rect);
+            });
+    }
+
+    fn draw_canvas(&self, ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect) {
+        painter.rect_filled(rect, 0.0, egui::Color32::from_gray(26));
+
+        let doc_size = egui::vec2(
+            self.doc.width().max(1) as f32,
+            self.doc.height().max(1) as f32,
+        ) * self.zoom;
+        let image_rect = egui::Rect::from_min_size(rect.min + self.offset, doc_size);
+
+        if image_rect.intersects(rect) {
+            // „Papier" hinter transparenten Bereichen.
+            painter.rect_filled(image_rect, 0.0, egui::Color32::from_gray(64));
+            if let Some(texture) = self.texture_id {
+                painter.image(
+                    texture,
+                    image_rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+            painter.rect_stroke(
+                image_rect,
+                0.0,
+                egui::Stroke::new(1.0_f32, egui::Color32::from_gray(130)),
+                egui::StrokeKind::Outside,
+            );
+        }
+
+        // Aktive Auswahl als gelbe Kontur.
+        if let Some(bounds) = self
+            .doc
+            .selection()
+            .and_then(|selection| selection.bounds())
+        {
+            let selection_rect = self.screen_rect(bounds);
+            painter.rect_stroke(
+                selection_rect,
+                0.0,
+                egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 214, 64)),
+                egui::StrokeKind::Middle,
+            );
+        }
+
+        // Vorschau der Auswahl, während aufgezogen wird.
+        if let Some(DragState::Select { start, current }) = &self.drag {
+            let preview = self.screen_rect(Rect::from_points(*start, *current));
+            painter.rect_filled(
+                preview,
+                0.0,
+                egui::Color32::from_rgba_unmultiplied(70, 150, 255, 48),
+            );
+            painter.rect_stroke(
+                preview,
+                0.0,
+                egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(120, 190, 255)),
+                egui::StrokeKind::Middle,
+            );
+        }
+
+        // Vorschau der Lasso-Auswahl.
+        if let Some(DragState::Lasso { points, current }) = &self.drag {
+            let mut screen: Vec<egui::Pos2> =
+                points.iter().map(|p| self.doc_to_screen(*p)).collect();
+            screen.push(self.doc_to_screen(*current));
+            if screen.len() >= 2 {
+                painter.add(egui::Shape::closed_line(
+                    screen,
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(120, 190, 255)),
+                ));
+            }
+        }
+
+        // Vorschau der Shape-Tools (Rechteck/Ellipse/Linie).
+        if let Some(DragState::Shape { start, current }) = &self.drag {
+            let from = self.doc_to_screen(*start);
+            let to = self.doc_to_screen(*current);
+            let preview_rect = egui::Rect::from_two_pos(from, to);
+            let color = self.color;
+            let tint = egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, 90);
+            let stroke = egui::Stroke::new(
+                self.shape_stroke_width.max(1.0),
+                egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, 220),
+            );
+            match self.tool {
+                Tool::RectangleShape => {
+                    if self.shape_style == vpaint_core::ShapeStyle::Filled {
+                        painter.rect_filled(preview_rect, 0.0, tint);
+                    } else {
+                        painter.rect_stroke(preview_rect, 0.0, stroke, egui::StrokeKind::Middle);
+                    }
+                }
+                Tool::EllipseShape => {
+                    let center = preview_rect.center();
+                    let radius = preview_rect.size() / 2.0;
+                    if self.shape_style == vpaint_core::ShapeStyle::Filled {
+                        painter.add(egui::Shape::ellipse_filled(center, radius, tint));
+                    } else {
+                        painter.add(egui::Shape::ellipse_stroke(center, radius, stroke));
+                    }
+                }
+                Tool::LineShape => {
+                    painter.line_segment([from, to], stroke);
+                }
+                _ => {}
+            }
+        }
+
+        // Drag&Drop-Overlay.
+        let hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        if hovering_files {
+            painter.rect_filled(
+                rect,
+                0.0,
+                egui::Color32::from_rgba_unmultiplied(0, 0, 0, 150),
+            );
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Datei hier ablegen, um sie zu öffnen",
+                egui::FontId::proportional(24.0),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+
+    fn interact_canvas(
+        &mut self,
+        ctx: &egui::Context,
+        response: &egui::Response,
+        rect: egui::Rect,
+    ) {
+        // Pan per Mittelmaustaste.
+        if response.dragged_by(egui::PointerButton::Middle) {
+            self.offset += response.drag_delta();
+        }
+
+        // Zoom (Ctrl+Mausrad/Trackpad) und Scrollen (Mausrad).
+        if response.hovered() {
+            let (zoom_delta, scroll) = ctx.input(|i| (i.zoom_delta(), i.smooth_scroll_delta));
+            if (zoom_delta - 1.0).abs() > 0.001 {
+                if let Some(pointer) = response.hover_pos() {
+                    self.zoom_at(pointer, rect, zoom_delta);
+                }
+            } else if scroll != egui::Vec2::ZERO {
+                self.offset += scroll;
+            }
+        }
+
+        // Cursorposition in Dokumentkoordinaten merken.
+        self.cursor_doc = response.hover_pos().map(|pos| self.screen_to_doc(pos));
+
+        // Cursor-Icon.
+        if response.hovered() {
+            let moved = response.dragged_by(egui::PointerButton::Middle);
+            let icon = if moved {
+                egui::CursorIcon::Grabbing
+            } else {
+                match self.tool {
+                    Tool::Brush
+                    | Tool::Eraser
+                    | Tool::RectSelect
+                    | Tool::EllipseSelect
+                    | Tool::LassoSelect
+                    | Tool::MagicWand
+                    | Tool::Fill => egui::CursorIcon::Crosshair,
+                    Tool::RectangleShape | Tool::EllipseShape | Tool::LineShape => {
+                        egui::CursorIcon::Crosshair
+                    }
+                    Tool::Text => egui::CursorIcon::Text,
+                    Tool::Move => egui::CursorIcon::Grab,
+                    Tool::Eyedropper => egui::CursorIcon::Crosshair,
+                }
+            };
+            ctx.set_cursor_icon(icon);
+        }
+
+        let Some(pointer) = response.interact_pointer_pos() else {
+            self.finish_released(ctx);
+            return;
+        };
+        let doc_point = self.screen_to_doc(pointer);
+        let selection_mode = self.current_selection_mode(ctx);
+
+        let primary = egui::PointerButton::Primary;
+        let secondary = egui::PointerButton::Secondary;
+
+        // Pinsel/Radierer: Links = Primärfarbe, Rechts (nur Pinsel) = Zweitfarbe.
+        let brush_kind = match self.tool {
+            Tool::Brush => Some(BrushKind::Paint),
+            Tool::Eraser => Some(BrushKind::Erase),
+            _ => None,
+        };
+        if let Some(kind) = brush_kind {
+            let color = self.color;
+            if response.drag_started_by(primary) {
+                self.begin_paint(doc_point, kind, color);
+            } else if response.dragged_by(primary) {
+                if self.stroke.is_none() {
+                    self.begin_paint(doc_point, kind, color);
+                }
+                self.continue_paint(doc_point);
+            } else if response.clicked_by(primary) {
+                self.begin_paint(doc_point, kind, color);
+                self.end_stroke();
+            }
+
+            if kind == BrushKind::Paint {
+                let secondary_color = self.color2;
+                if response.drag_started_by(secondary) {
+                    self.begin_paint(doc_point, BrushKind::Paint, secondary_color);
+                } else if response.dragged_by(secondary) {
+                    if self.stroke.is_none() {
+                        self.begin_paint(doc_point, BrushKind::Paint, secondary_color);
+                    }
+                    self.continue_paint(doc_point);
+                }
+            }
+        }
+
+        match self.tool {
+            Tool::RectSelect | Tool::EllipseSelect => {
+                let ellipse = self.tool == Tool::EllipseSelect;
+                if response.drag_started_by(primary) {
+                    self.drag = Some(DragState::Select {
+                        start: doc_point,
+                        current: doc_point,
+                    });
+                } else if response.dragged_by(primary)
+                    && let Some(DragState::Select { current, .. }) = self.drag.as_mut()
+                {
+                    *current = doc_point;
+                }
+                if response.drag_stopped_by(primary) {
+                    self.commit_selection(ellipse, selection_mode);
+                } else if response.clicked_by(primary)
+                    && selection_mode == SelectionCombineMode::Replace
+                {
+                    // Klick ohne Ziehen hebt die Auswahl auf (nur im Replace-Modus).
+                    self.deselect();
+                }
+                if response.clicked_by(secondary) {
+                    self.deselect();
+                }
+            }
+            Tool::LassoSelect => {
+                if response.drag_started_by(primary) {
+                    self.drag = Some(DragState::Lasso {
+                        points: vec![doc_point],
+                        current: doc_point,
+                    });
+                } else if response.dragged_by(primary)
+                    && let Some(DragState::Lasso { points, current }) = self.drag.as_mut()
+                {
+                    *current = doc_point;
+                    if points.last().is_none_or(|last| *last != doc_point) {
+                        points.push(doc_point);
+                    }
+                }
+                if response.drag_stopped_by(primary) {
+                    self.commit_lasso(selection_mode);
+                } else if response.clicked_by(primary)
+                    && selection_mode == SelectionCombineMode::Replace
+                {
+                    self.deselect();
+                }
+                if response.clicked_by(secondary) {
+                    self.deselect();
+                }
+            }
+            Tool::MagicWand => {
+                if response.clicked_by(primary) {
+                    self.apply_magic_wand(doc_point, selection_mode);
+                }
+                if response.clicked_by(secondary) {
+                    self.deselect();
+                }
+            }
+            Tool::RectangleShape | Tool::EllipseShape | Tool::LineShape => {
+                if response.drag_started_by(primary) {
+                    self.drag = Some(DragState::Shape {
+                        start: doc_point,
+                        current: doc_point,
+                    });
+                } else if response.dragged_by(primary)
+                    && let Some(DragState::Shape { current, .. }) = self.drag.as_mut()
+                {
+                    *current = doc_point;
+                }
+                if response.drag_stopped_by(primary) {
+                    self.commit_shape();
+                } else if response.clicked_by(primary) {
+                    self.status = "Form: mit gedrückter Maustaste aufziehen.".to_owned();
+                }
+            }
+            Tool::Text => {
+                if response.clicked_by(primary) {
+                    let inside = doc_point.x >= 0
+                        && doc_point.y >= 0
+                        && doc_point.x < self.doc.width() as i32
+                        && doc_point.y < self.doc.height() as i32;
+                    if inside {
+                        self.open_text_dialog(doc_point);
+                    } else {
+                        self.status = "Text: Klick innerhalb des Canvas nötig.".to_owned();
+                    }
+                }
+            }
+            Tool::Move => {
+                if response.drag_started_by(primary) {
+                    self.begin_move(doc_point);
+                } else if response.dragged_by(primary) {
+                    self.update_move(doc_point);
+                }
+                if response.drag_stopped_by(primary) {
+                    self.end_move();
+                }
+            }
+            Tool::Fill => {
+                if response.clicked_by(primary) {
+                    self.flood_fill_at(doc_point);
+                }
+            }
+            Tool::Eyedropper => {
+                if response.clicked_by(primary) || response.drag_started_by(primary) {
+                    self.pick_color_at(doc_point);
+                }
+            }
+            Tool::Brush | Tool::Eraser => {}
+        }
+
+        // Rechtsklick pipettiert bei allen Werkzeugen außer Pinsel/Radierer.
+        if !self.tool.is_selection()
+            && !matches!(self.tool, Tool::Brush | Tool::Eraser | Tool::MagicWand)
+            && response.clicked_by(secondary)
+        {
+            self.pick_color_at(doc_point);
+        }
+
+        self.finish_released(ctx);
+    }
+
+    /// Beendet Strich/Drag, wenn die Maustaste außerhalb des Canvas losgelassen
+    /// wurde (dann feuert `drag_stopped` ggf. nicht).
+    fn finish_released(&mut self, ctx: &egui::Context) {
+        let primary_down = ctx.input(|i| i.pointer.primary_down());
+        let secondary_down = ctx.input(|i| i.pointer.secondary_down());
+        if primary_down || secondary_down {
+            return;
+        }
+        self.end_stroke();
+        let selection_mode = self.current_selection_mode(ctx);
+        if matches!(self.drag, Some(DragState::Select { .. })) {
+            let ellipse = self.tool == Tool::EllipseSelect;
+            self.commit_selection(ellipse, selection_mode);
+        } else if matches!(self.drag, Some(DragState::Lasso { .. })) {
+            self.commit_lasso(selection_mode);
+        } else if matches!(self.drag, Some(DragState::Move { .. })) {
+            self.end_move();
+        } else if matches!(self.drag, Some(DragState::Shape { .. })) {
+            self.commit_shape();
+        }
+    }
+
+    /// Effektiver Auswahl-Kombinationsmodus inkl. Shift/Alt-Modifikatoren.
+    fn current_selection_mode(&self, ctx: &egui::Context) -> SelectionCombineMode {
+        let modifiers = ctx.input(|i| i.modifiers);
+        crate::selection_ui::mode_with_modifiers(self.selection_mode, &modifiers)
+    }
+}

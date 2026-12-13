@@ -1,0 +1,187 @@
+//! Error type for image and project IO.
+//!
+//! The public API returns [`anyhow::Result`], but every failure produced by this
+//! crate is an [`IoError`], so callers (and tests) can downcast to get structured
+//! information instead of matching on message strings.
+
+use std::io;
+use std::path::PathBuf;
+
+use image::ImageError;
+use thiserror::Error;
+
+/// All failures that can occur while importing/exporting images or projects.
+#[derive(Debug, Error)]
+pub enum IoError {
+    /// A file could not be opened or read.
+    #[error("cannot read `{path:?}`: {source}")]
+    ReadFile {
+        /// Offending path.
+        path: PathBuf,
+        /// Underlying IO error.
+        #[source]
+        source: io::Error,
+    },
+
+    /// A file could not be written.
+    #[error("cannot write `{path:?}`: {source}")]
+    WriteFile {
+        /// Offending path.
+        path: PathBuf,
+        /// Underlying IO error.
+        #[source]
+        source: io::Error,
+    },
+
+    /// The image content is not one of the supported formats.
+    #[error("unsupported image format in `{path:?}` (supported: PNG, JPEG, WebP, BMP)")]
+    UnsupportedFormat {
+        /// Offending path.
+        path: PathBuf,
+    },
+
+    /// `save_image` could not derive a supported format from the file extension.
+    #[error(
+        "unsupported image extension in `{path:?}` (supported: .png, .jpg, .jpeg, .webp, .bmp)"
+    )]
+    UnsupportedExtension {
+        /// Offending path.
+        path: PathBuf,
+    },
+
+    /// Width or height is zero.
+    #[error("invalid dimensions {width}x{height}: width and height must be at least 1")]
+    InvalidDimensions {
+        /// Claimed width in pixels.
+        width: u32,
+        /// Claimed height in pixels.
+        height: u32,
+    },
+
+    /// A single dimension exceeds [`crate::MAX_IMAGE_DIMENSION`].
+    #[error("dimensions {width}x{height} exceed the limit of {max}x{max} pixels")]
+    DimensionTooLarge {
+        /// Claimed width in pixels.
+        width: u32,
+        /// Claimed height in pixels.
+        height: u32,
+        /// Configured maximum for both dimensions.
+        max: u32,
+    },
+
+    /// Decoded pixel data would exceed [`crate::MAX_DECODED_BYTES`].
+    #[error("decoded pixels need {bytes} bytes, the budget is {max} bytes")]
+    ByteBudgetExceeded {
+        /// Required (or projected) number of bytes.
+        bytes: u64,
+        /// Configured budget in bytes.
+        max: u64,
+    },
+
+    /// The image decoder rejected the file.
+    #[error("cannot decode image `{path:?}`: {source}")]
+    DecodeImage {
+        /// Offending path.
+        path: PathBuf,
+        /// Decoder error.
+        #[source]
+        source: ImageError,
+    },
+
+    /// The image encoder rejected the surface.
+    #[error("cannot encode image for `{path:?}`: {source}")]
+    EncodeImage {
+        /// Target path.
+        path: PathBuf,
+        /// Encoder error.
+        #[source]
+        source: ImageError,
+    },
+
+    /// A `.vpaint` file is larger than [`crate::MAX_PROJECT_FILE_BYTES`].
+    #[error("project file `{path:?}` is {bytes} bytes, the limit is {max} bytes")]
+    ProjectTooLarge {
+        /// Offending path.
+        path: PathBuf,
+        /// File size in bytes.
+        bytes: u64,
+        /// Configured limit in bytes.
+        max: u64,
+    },
+
+    /// The `.vpaint` file is not valid JSON for the expected schema.
+    #[error("project file `{path:?}` is not valid `.vpaint` JSON: {source}")]
+    ProjectJson {
+        /// Offending path.
+        path: PathBuf,
+        /// JSON parser error.
+        #[source]
+        source: serde_json::Error,
+    },
+
+    /// The project declares a schema version this build does not understand.
+    #[error("unsupported project version {found} (this build supports version {supported})")]
+    UnsupportedProjectVersion {
+        /// Version found in the file.
+        found: u32,
+        /// Version supported by this build.
+        supported: u32,
+    },
+
+    /// A project contains no layers.
+    #[error("project contains no layers")]
+    EmptyProject,
+
+    /// A layer's `png_base64` payload is not valid Base64.
+    #[error("layer {index} has invalid base64 data: {source}")]
+    InvalidBase64 {
+        /// Layer index in the project file.
+        index: usize,
+        /// Base64 decoder error.
+        #[source]
+        source: base64::DecodeError,
+    },
+
+    /// A layer's `png_base64` payload could not be decoded as PNG.
+    #[error("layer {index} is not a valid PNG: {source}")]
+    LayerDecode {
+        /// Layer index in the project file.
+        index: usize,
+        /// Decoder error.
+        #[source]
+        source: ImageError,
+    },
+
+    /// A layer's decoded PNG does not match the document dimensions.
+    #[error(
+        "layer {index} is {found_width}x{found_height}, expected {expected_width}x{expected_height}"
+    )]
+    LayerSizeMismatch {
+        /// Layer index in the project file.
+        index: usize,
+        /// Document width.
+        expected_width: u32,
+        /// Document height.
+        expected_height: u32,
+        /// Width of the decoded layer.
+        found_width: u32,
+        /// Height of the decoded layer.
+        found_height: u32,
+    },
+
+    /// A layer declares a non-finite opacity.
+    #[error("layer {index} has a non-finite opacity {value}")]
+    InvalidOpacity {
+        /// Layer index in the project file.
+        index: usize,
+        /// Offending value.
+        value: f32,
+    },
+
+    /// The decoded data does not form a valid document.
+    #[error("invalid document: {reason}")]
+    InvalidDocument {
+        /// Human readable explanation.
+        reason: &'static str,
+    },
+}

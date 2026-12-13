@@ -1,0 +1,662 @@
+//! Shape rasterisation helpers: filled/outlined rectangles and ellipses plus
+//! stroked lines.
+//!
+//! All helpers paint with straight-alpha [`Rgba8`] colors using
+//! `BlendMode::Normal`, multiply coverage by an optional [`Selection`] mask and
+//! clip to the surface. Anti-aliasing is analytic for axis-aligned rectangles
+//! (pixel/rectangle overlap) and 4x4 supersampling for ellipses; lines use an
+//! analytic distance-to-segment coverage.
+//!
+//! Coordinate conventions:
+//! * `Rect` geometry uses continuous coordinates: `(x, y)` is the top-left
+//!   pixel's top-left corner, so `Rect::new(1, 1, 2, 2)` covers pixels `(1,1)`
+//!   and `(2,2)` completely.
+//! * `Point` endpoints of [`paint_line_shape`] address pixel centers
+//!   (`pixel (x, y)` has its center at `(x + 0.5, y + 0.5)`), like the brush.
+//!
+//! Zero-sized surfaces/rects, huge or NaN stroke widths and out-of-bounds
+//! coordinates are handled without panicking.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    blend::BlendMode,
+    color::Rgba8,
+    geom::{Point, Rect},
+    selection::Selection,
+    surface::Surface,
+};
+
+/// Largest accepted stroke width; keeps pathological UI values finite.
+pub const MAX_STROKE_WIDTH: f32 = 16384.0;
+
+/// Whether a shape is solid or only its border is painted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeStyle {
+    /// Solid interior.
+    #[default]
+    Filled,
+    /// Border of `stroke_width` pixels.
+    Outline,
+}
+
+impl ShapeStyle {
+    pub const ALL: [Self; 2] = [Self::Filled, Self::Outline];
+
+    pub const COUNT: usize = Self::ALL.len();
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Filled => "Filled",
+            Self::Outline => "Outline",
+        }
+    }
+}
+
+impl std::fmt::Display for ShapeStyle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// Style + stroke width for [`paint_rect`] and [`paint_ellipse`].
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShapeOptions {
+    pub style: ShapeStyle,
+    /// Outline thickness in pixels; clamped to `[1, MAX_STROKE_WIDTH]`.
+    pub stroke_width: f32,
+}
+
+impl Default for ShapeOptions {
+    fn default() -> Self {
+        Self {
+            style: ShapeStyle::Filled,
+            stroke_width: 1.0,
+        }
+    }
+}
+
+impl ShapeOptions {
+    pub const fn filled() -> Self {
+        Self {
+            style: ShapeStyle::Filled,
+            stroke_width: 1.0,
+        }
+    }
+
+    pub const fn outline(stroke_width: f32) -> Self {
+        Self {
+            style: ShapeStyle::Outline,
+            stroke_width,
+        }
+    }
+
+    /// Clamp the stroke width into `[1, MAX_STROKE_WIDTH]`; NaN -> 1,
+    /// infinities saturate.
+    pub fn sanitized(&self) -> Self {
+        Self {
+            style: self.style,
+            stroke_width: sanitize_stroke_width(self.stroke_width),
+        }
+    }
+}
+
+/// Clamp a stroke width into `[1, MAX_STROKE_WIDTH]`; NaN -> 1, infinities
+/// saturate.
+pub fn sanitize_stroke_width(width: f32) -> f32 {
+    if width.is_nan() {
+        1.0
+    } else {
+        width.clamp(1.0, MAX_STROKE_WIDTH)
+    }
+}
+
+/// Blend `color` into one pixel with `coverage` (0..=1), multiplied by the
+/// selection coverage. Out-of-bounds pixels are ignored.
+fn paint_pixel(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    point: Point,
+    color: Rgba8,
+    coverage: f32,
+) {
+    let coverage = coverage.clamp(0.0, 1.0);
+    if coverage <= 0.0 || color.a == 0 {
+        return;
+    }
+    let selection_coverage = selection.map_or(1.0, |mask| f32::from(mask.coverage(point)) / 255.0);
+    let effective = coverage * selection_coverage;
+    if effective <= 0.0 {
+        return;
+    }
+    let _ = surface.blend_pixel(point, color, BlendMode::Normal, effective);
+}
+
+/// Coverage of pixel `(px, py)` by the axis-aligned rectangle
+/// `[x0, x1] x [y0, y1]` in continuous coordinates (exact area overlap).
+fn rect_pixel_coverage(px: i32, py: i32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
+    let left = (px as f32).max(x0);
+    let right = (px as f32 + 1.0).min(x1);
+    let top = (py as f32).max(y0);
+    let bottom = (py as f32 + 1.0).min(y1);
+    if right <= left || bottom <= top {
+        return 0.0;
+    }
+    (right - left).clamp(0.0, 1.0) * (bottom - top).clamp(0.0, 1.0)
+}
+
+/// Paint a filled or outlined rectangle.
+pub fn paint_rect(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    rect: Rect,
+    color: Rgba8,
+    options: ShapeOptions,
+) {
+    if rect.is_empty() || surface.is_empty() {
+        return;
+    }
+    let options = options.sanitized();
+    let x0 = rect.x as f32;
+    let y0 = rect.y as f32;
+    let x1 = x0 + rect.width as f32;
+    let y1 = y0 + rect.height as f32;
+    let Some(clip) = rect.intersect(surface.bounds()) else {
+        return;
+    };
+    let (inner_x0, inner_y0, inner_x1, inner_y1) = match options.style {
+        ShapeStyle::Filled => (0.0, 0.0, -1.0, -1.0),
+        ShapeStyle::Outline => {
+            let inset = options.stroke_width;
+            (x0 + inset, y0 + inset, x1 - inset, y1 - inset)
+        }
+    };
+    let has_inner = inner_x1 > inner_x0 && inner_y1 > inner_y0;
+    for py in clip.y..clip.bottom() {
+        for px in clip.x..clip.right() {
+            let outer = rect_pixel_coverage(px, py, x0, y0, x1, y1);
+            let coverage = match options.style {
+                ShapeStyle::Filled => outer,
+                ShapeStyle::Outline => {
+                    let inner = if has_inner {
+                        rect_pixel_coverage(px, py, inner_x0, inner_y0, inner_x1, inner_y1)
+                    } else {
+                        0.0
+                    };
+                    (outer - inner).clamp(0.0, 1.0)
+                }
+            };
+            paint_pixel(surface, selection, Point::new(px, py), color, coverage);
+        }
+    }
+}
+
+/// Paint a filled or outlined ellipse inscribed in `rect`.
+///
+/// Anti-aliasing uses 4x4 supersampling per pixel. For outlines the inner
+/// ellipse is the outer one shrunk by `stroke_width` on both axes; if the
+/// stroke exceeds the radii the result is a filled ellipse.
+pub fn paint_ellipse(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    rect: Rect,
+    color: Rgba8,
+    options: ShapeOptions,
+) {
+    if rect.is_empty() || surface.is_empty() {
+        return;
+    }
+    let options = options.sanitized();
+    let Some(clip) = rect.intersect(surface.bounds()) else {
+        return;
+    };
+    let center_x = rect.x as f32 + rect.width as f32 / 2.0;
+    let center_y = rect.y as f32 + rect.height as f32 / 2.0;
+    let radius_x = (rect.width as f32 / 2.0).max(1e-6);
+    let radius_y = (rect.height as f32 / 2.0).max(1e-6);
+    let inner = match options.style {
+        ShapeStyle::Filled => None,
+        ShapeStyle::Outline => {
+            let inset = options.stroke_width;
+            let inner_x = radius_x - inset;
+            let inner_y = radius_y - inset;
+            (inner_x > 0.0 && inner_y > 0.0).then_some((inner_x, inner_y))
+        }
+    };
+    const SAMPLES: u32 = 4;
+    for py in clip.y..clip.bottom() {
+        for px in clip.x..clip.right() {
+            let mut hits = 0u32;
+            for sample_y in 0..SAMPLES {
+                for sample_x in 0..SAMPLES {
+                    let fx = px as f32 + (sample_x as f32 + 0.5) / SAMPLES as f32;
+                    let fy = py as f32 + (sample_y as f32 + 0.5) / SAMPLES as f32;
+                    let dx = (fx - center_x) / radius_x;
+                    let dy = (fy - center_y) / radius_y;
+                    if dx * dx + dy * dy > 1.0 {
+                        continue;
+                    }
+                    let covered = match inner {
+                        None => true,
+                        Some((inner_x, inner_y)) => {
+                            let idx = (fx - center_x) / inner_x;
+                            let idy = (fy - center_y) / inner_y;
+                            idx * idx + idy * idy > 1.0
+                        }
+                    };
+                    if covered {
+                        hits += 1;
+                    }
+                }
+            }
+            let coverage = hits as f32 / (SAMPLES * SAMPLES) as f32;
+            paint_pixel(surface, selection, Point::new(px, py), color, coverage);
+        }
+    }
+}
+
+/// Squared distance from point `(px, py)` to the segment `(ax, ay)`-`(bx, by)`.
+fn distance_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = bx - ax;
+    let dy = by - ay;
+    let length_sq = dx * dx + dy * dy;
+    if length_sq <= f32::EPSILON {
+        return ((px - ax).powi(2) + (py - ay).powi(2)).sqrt();
+    }
+    let t = (((px - ax) * dx + (py - ay) * dy) / length_sq).clamp(0.0, 1.0);
+    let nearest_x = ax + t * dx;
+    let nearest_y = ay + t * dy;
+    ((px - nearest_x).powi(2) + (py - nearest_y).powi(2)).sqrt()
+}
+
+/// Paint a stroked line from `from` to `to` with `width` pixels.
+///
+/// Endpoints address pixel centers. Coverage is
+/// `clamp(width/2 + 0.5 - distance, 0, 1)`, giving one pixel of anti-aliased
+/// feathering; a zero-length line paints a dot.
+pub fn paint_line_shape(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    from: Point,
+    to: Point,
+    color: Rgba8,
+    width: f32,
+) {
+    if surface.is_empty() {
+        return;
+    }
+    let width = sanitize_stroke_width(width);
+    let half = width / 2.0;
+    let start_x = from.x as f32 + 0.5;
+    let start_y = from.y as f32 + 0.5;
+    let end_x = to.x as f32 + 0.5;
+    let end_y = to.y as f32 + 0.5;
+
+    // Clamped bounding box (inclusive) of the stroke, using i64 to avoid i32
+    // overflow for extreme coordinates.
+    let reach = f64::from(half) + 1.0;
+    let min_x = (f64::from(start_x.min(end_x)) - reach).floor() as i64;
+    let max_x = (f64::from(start_x.max(end_x)) + reach).ceil() as i64;
+    let min_y = (f64::from(start_y.min(end_y)) - reach).floor() as i64;
+    let max_y = (f64::from(start_y.max(end_y)) + reach).ceil() as i64;
+    let x0 = min_x.max(0);
+    let x1 = max_x.min(i64::from(surface.width()) - 1);
+    let y0 = min_y.max(0);
+    let y1 = max_y.min(i64::from(surface.height()) - 1);
+    if x1 < x0 || y1 < y0 {
+        return;
+    }
+    for py in y0..=y1 {
+        for px in x0..=x1 {
+            let center_x = px as f32 + 0.5;
+            let center_y = py as f32 + 0.5;
+            let distance = distance_to_segment(center_x, center_y, start_x, start_y, end_x, end_y);
+            let coverage = (half + 0.5 - distance).clamp(0.0, 1.0);
+            paint_pixel(
+                surface,
+                selection,
+                Point::new(px as i32, py as i32),
+                color,
+                coverage,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alpha_at(surface: &Surface, x: i32, y: i32) -> u8 {
+        surface.get(Point::new(x, y)).map_or(0, |p| p.a)
+    }
+
+    #[test]
+    fn shape_style_and_options_metadata() {
+        assert_eq!(ShapeStyle::ALL.len(), ShapeStyle::COUNT);
+        assert_eq!(ShapeStyle::COUNT, 2);
+        assert_eq!(ShapeStyle::default(), ShapeStyle::Filled);
+        assert_eq!(ShapeStyle::Filled.label(), "Filled");
+        assert_eq!(format!("{}", ShapeStyle::Outline), "Outline");
+        assert_eq!(ShapeOptions::default(), ShapeOptions::filled());
+        assert_eq!(ShapeOptions::default().stroke_width, 1.0);
+        for style in ShapeStyle::ALL {
+            let json = serde_json::to_string(&style).unwrap();
+            assert_eq!(serde_json::from_str::<ShapeStyle>(&json).unwrap(), style);
+        }
+        assert_eq!(
+            serde_json::to_string(&ShapeStyle::Outline).unwrap(),
+            "\"outline\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ShapeOptions::outline(3.0)).unwrap(),
+            "{\"style\":\"outline\",\"stroke_width\":3.0}"
+        );
+    }
+
+    #[test]
+    fn stroke_width_is_sanitized() {
+        assert_eq!(sanitize_stroke_width(f32::NAN), 1.0);
+        assert_eq!(sanitize_stroke_width(0.0), 1.0);
+        assert_eq!(sanitize_stroke_width(-5.0), 1.0);
+        assert_eq!(sanitize_stroke_width(0.5), 1.0);
+        assert_eq!(sanitize_stroke_width(3.5), 3.5);
+        assert_eq!(sanitize_stroke_width(f32::INFINITY), MAX_STROKE_WIDTH);
+        assert_eq!(
+            ShapeOptions::outline(f32::NAN).sanitized().stroke_width,
+            1.0
+        );
+    }
+
+    #[test]
+    fn filled_rect_paints_exact_pixels() {
+        let mut surface = Surface::transparent(8, 8);
+        paint_rect(
+            &mut surface,
+            None,
+            Rect::new(2, 2, 3, 2),
+            Rgba8::RED,
+            ShapeOptions::filled(),
+        );
+        for y in 0..8 {
+            for x in 0..8 {
+                let inside = (2..5).contains(&x) && (2..4).contains(&y);
+                let expected = if inside {
+                    Rgba8::RED
+                } else {
+                    Rgba8::TRANSPARENT
+                };
+                assert_eq!(
+                    surface.get(Point::new(x, y)),
+                    Some(expected),
+                    "pixel ({x},{y})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn filled_rect_respects_color_alpha_and_selection() {
+        let mut surface = Surface::transparent(8, 8);
+        let selection = Selection::rectangle(8, 8, Rect::new(0, 0, 4, 8));
+        paint_rect(
+            &mut surface,
+            Some(&selection),
+            Rect::new(0, 0, 8, 8),
+            Rgba8::new(10, 20, 30, 128),
+            ShapeOptions::filled(),
+        );
+        let inside = surface.get(Point::new(1, 1)).unwrap();
+        assert_eq!(inside.a, 128);
+        assert_eq!((inside.r, inside.g, inside.b), (10, 20, 30));
+        assert_eq!(alpha_at(&surface, 5, 1), 0, "outside selection");
+    }
+
+    #[test]
+    fn outlined_rect_paints_only_the_border() {
+        let mut surface = Surface::transparent(10, 10);
+        paint_rect(
+            &mut surface,
+            None,
+            Rect::new(1, 1, 6, 6),
+            Rgba8::WHITE,
+            ShapeOptions::outline(2.0),
+        );
+        // Pixel index 1..=6 is the rectangle; stroke 2 covers a 2px frame.
+        assert_eq!(alpha_at(&surface, 1, 1), 255, "corner");
+        assert_eq!(alpha_at(&surface, 2, 2), 255, "border interior");
+        assert_eq!(alpha_at(&surface, 3, 3), 0, "interior is hollow");
+        assert_eq!(alpha_at(&surface, 0, 0), 0, "outside");
+        assert_eq!(alpha_at(&surface, 4, 1), 255, "top edge");
+        assert_eq!(alpha_at(&surface, 1, 4), 255, "left edge");
+        assert_eq!(alpha_at(&surface, 6, 6), 255, "bottom-right corner");
+    }
+
+    #[test]
+    fn outlined_rect_with_fractional_stroke_is_anti_aliased() {
+        let mut surface = Surface::transparent(8, 8);
+        paint_rect(
+            &mut surface,
+            None,
+            Rect::new(1, 1, 6, 6),
+            Rgba8::WHITE,
+            ShapeOptions::outline(1.5),
+        );
+        // Inner rectangle starts at 2.5, so pixel 2 is half covered.
+        let edge = alpha_at(&surface, 2, 3);
+        assert!((100..=160).contains(&edge), "fractional stroke edge {edge}");
+        assert_eq!(alpha_at(&surface, 3, 3), 0, "interior hollow");
+        assert_eq!(alpha_at(&surface, 1, 3), 255, "outer stroke full");
+    }
+
+    #[test]
+    fn filled_ellipse_has_soft_edges() {
+        let mut surface = Surface::transparent(11, 11);
+        paint_ellipse(
+            &mut surface,
+            None,
+            Rect::new(0, 0, 11, 11),
+            Rgba8::WHITE,
+            ShapeOptions::filled(),
+        );
+        assert_eq!(alpha_at(&surface, 5, 5), 255, "centre");
+        assert_eq!(alpha_at(&surface, 0, 0), 0, "corner outside");
+        assert_eq!(alpha_at(&surface, 10, 10), 0, "corner outside");
+        let has_aa = surface.pixels().iter().any(|p| p.a > 0 && p.a < 255);
+        assert!(has_aa, "ellipse edge must be anti-aliased");
+        assert!(surface.pixels().iter().any(|p| p.a == 255));
+    }
+
+    #[test]
+    fn outlined_ellipse_is_hollow() {
+        let mut surface = Surface::transparent(15, 15);
+        paint_ellipse(
+            &mut surface,
+            None,
+            Rect::new(0, 0, 15, 15),
+            Rgba8::WHITE,
+            ShapeOptions::outline(2.0),
+        );
+        assert_eq!(alpha_at(&surface, 7, 7), 0, "centre is hollow");
+        assert_eq!(alpha_at(&surface, 7, 0), 255, "top edge of the ring");
+        assert_eq!(alpha_at(&surface, 0, 0), 0, "corner outside");
+        assert!(surface.pixels().iter().any(|p| p.a > 0));
+    }
+
+    #[test]
+    fn ellipse_handles_tiny_and_degenerate_rects() {
+        let mut surface = Surface::transparent(4, 4);
+        paint_ellipse(
+            &mut surface,
+            None,
+            Rect::new(0, 0, 0, 4),
+            Rgba8::WHITE,
+            ShapeOptions::filled(),
+        );
+        assert!(surface.pixels().iter().all(|p| p.a == 0), "empty rect");
+        paint_ellipse(
+            &mut surface,
+            None,
+            Rect::new(1, 1, 1, 1),
+            Rgba8::WHITE,
+            ShapeOptions::filled(),
+        );
+        assert!(alpha_at(&surface, 1, 1) > 0, "1x1 ellipse paints its pixel");
+    }
+
+    #[test]
+    fn line_paints_the_expected_width() {
+        let mut surface = Surface::transparent(12, 12);
+        paint_line_shape(
+            &mut surface,
+            None,
+            Point::new(1, 5),
+            Point::new(8, 5),
+            Rgba8::WHITE,
+            1.0,
+        );
+        for x in 0..12 {
+            let expected = if (1..=8).contains(&x) { 255 } else { 0 };
+            assert_eq!(alpha_at(&surface, x, 5), expected, "row 5, x={x}");
+        }
+        for y in [4, 6] {
+            assert!(
+                (0..12).all(|x| alpha_at(&surface, x, y) == 0),
+                "width 1 must not bleed into row {y}"
+            );
+        }
+
+        let mut wide = Surface::transparent(12, 12);
+        paint_line_shape(
+            &mut wide,
+            None,
+            Point::new(1, 5),
+            Point::new(8, 5),
+            Rgba8::WHITE,
+            3.0,
+        );
+        for y in 4..=6 {
+            assert_eq!(alpha_at(&wide, 4, y), 255, "width 3 covers row {y}");
+        }
+        for y in [3, 7] {
+            assert_eq!(alpha_at(&wide, 4, y), 0, "width 3 stops before row {y}");
+        }
+    }
+
+    #[test]
+    fn zero_length_line_paints_a_dot() {
+        let mut surface = Surface::transparent(5, 5);
+        paint_line_shape(
+            &mut surface,
+            None,
+            Point::new(2, 2),
+            Point::new(2, 2),
+            Rgba8::WHITE,
+            1.0,
+        );
+        assert_eq!(alpha_at(&surface, 2, 2), 255);
+        assert_eq!(alpha_at(&surface, 1, 2), 0);
+        assert_eq!(alpha_at(&surface, 2, 1), 0);
+    }
+
+    #[test]
+    fn line_is_anti_aliased_on_a_diagonal() {
+        let mut surface = Surface::transparent(10, 10);
+        paint_line_shape(
+            &mut surface,
+            None,
+            Point::new(0, 0),
+            Point::new(9, 9),
+            Rgba8::WHITE,
+            1.0,
+        );
+        assert_eq!(alpha_at(&surface, 4, 4), 255);
+        let partial = surface
+            .pixels()
+            .iter()
+            .filter(|p| p.a > 0 && p.a < 255)
+            .count();
+        assert!(partial > 0, "diagonal line must have AA pixels");
+    }
+
+    #[test]
+    fn line_respects_selection_and_color_alpha() {
+        let mut surface = Surface::transparent(10, 10);
+        let selection = Selection::rectangle(10, 10, Rect::new(0, 0, 5, 10));
+        paint_line_shape(
+            &mut surface,
+            Some(&selection),
+            Point::new(0, 5),
+            Point::new(9, 5),
+            Rgba8::new(200, 100, 50, 64),
+            2.0,
+        );
+        let inside = surface.get(Point::new(2, 5)).unwrap();
+        assert!(inside.a > 0);
+        assert_eq!((inside.r, inside.g, inside.b), (200, 100, 50));
+        assert_eq!(alpha_at(&surface, 7, 5), 0, "outside selection");
+    }
+
+    #[test]
+    fn shapes_handle_empty_surfaces_extreme_coordinates_and_bad_widths() {
+        let mut empty = Surface::transparent(0, 0);
+        paint_rect(
+            &mut empty,
+            None,
+            Rect::new(0, 0, 4, 4),
+            Rgba8::WHITE,
+            ShapeOptions::filled(),
+        );
+        paint_ellipse(
+            &mut empty,
+            None,
+            Rect::new(0, 0, 4, 4),
+            Rgba8::WHITE,
+            ShapeOptions::filled(),
+        );
+        paint_line_shape(
+            &mut empty,
+            None,
+            Point::ZERO,
+            Point::new(3, 3),
+            Rgba8::WHITE,
+            2.0,
+        );
+        assert!(empty.pixels().is_empty());
+
+        let mut surface = Surface::transparent(4, 4);
+        // Huge / off-surface geometry must clip without panicking.
+        paint_rect(
+            &mut surface,
+            None,
+            Rect::new(-1_000_000, -1_000_000, 2_000_000, 2_000_000),
+            Rgba8::WHITE,
+            ShapeOptions::outline(3.0),
+        );
+        paint_line_shape(
+            &mut surface,
+            None,
+            Point::new(i32::MIN, 2),
+            Point::new(i32::MAX, 2),
+            Rgba8::WHITE,
+            1.0,
+        );
+        // Extreme coordinates lose f32 precision in the distance math, but the
+        // stroke must still land inside the clipped bounds without panicking.
+        assert!((0..4).any(|x| alpha_at(&surface, x, 2) > 0));
+
+        let mut surface = Surface::transparent(6, 6);
+        for width in [f32::NAN, 0.0, -2.0, f32::INFINITY] {
+            paint_line_shape(
+                &mut surface,
+                None,
+                Point::new(0, 3),
+                Point::new(5, 3),
+                Rgba8::WHITE,
+                width,
+            );
+        }
+        assert!(alpha_at(&surface, 3, 3) > 0, "sanitized widths still paint");
+    }
+}

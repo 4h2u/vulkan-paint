@@ -1,0 +1,1425 @@
+//! Menü-, Toolbar-, Ebenen-/Farb-/Pinsel-Panels, Statusbar und Dialoge.
+
+use eframe::egui;
+use vpaint_core::{EffectSpec, ShapeStyle, Tool, blend::BlendMode, surface::ResampleFilter};
+
+use crate::app::{FileDialog, PendingAction, ResizeDialogState};
+
+impl super::app::EditorApp {
+    // ---------------------------------------------------------------- Menü
+
+    pub(crate) fn menu_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("vpaint_menubar").show(ctx, |ui| {
+            egui::menu::bar(ui, |ui| {
+                ui.menu_button("Datei", |ui| {
+                    if ui.button("Neu…    Ctrl+N").clicked() {
+                        self.request_new();
+                        ui.close_menu();
+                    }
+                    if ui.button("Öffnen…    Ctrl+O").clicked() {
+                        self.open_dialog(FileDialog::Open);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Speichern    Ctrl+S").clicked() {
+                        self.save_current();
+                        ui.close_menu();
+                    }
+                    if ui.button("Speichern unter…    Ctrl+Shift+S").clicked() {
+                        self.save_as_dialog();
+                        ui.close_menu();
+                    }
+                    if ui.button("Als Bild exportieren…").clicked() {
+                        self.export_dialog();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Beenden    Ctrl+Q").clicked() {
+                        self.request_quit(ctx);
+                        ui.close_menu();
+                    }
+                });
+
+                ui.menu_button("Bearbeiten", |ui| {
+                    if ui
+                        .add_enabled(
+                            self.history.can_undo(),
+                            egui::Button::new("Rückgängig    Ctrl+Z"),
+                        )
+                        .clicked()
+                    {
+                        self.undo();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(
+                            self.history.can_redo(),
+                            egui::Button::new("Wiederholen    Ctrl+Shift+Z"),
+                        )
+                        .clicked()
+                    {
+                        self.redo();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(
+                            self.doc.selection().is_some(),
+                            egui::Button::new("Auswahl aufheben    Esc"),
+                        )
+                        .clicked()
+                    {
+                        self.deselect();
+                        ui.close_menu();
+                    }
+                    if ui.button("Auswahl löschen    Entf").clicked() {
+                        self.delete_selection();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(
+                            self.doc.selection().is_some(),
+                            egui::Button::new("Auswahl weichzeichnen…"),
+                        )
+                        .clicked()
+                    {
+                        self.open_feather_dialog();
+                        ui.close_menu();
+                    }
+                });
+
+                ui.menu_button("Bild", |ui| {
+                    let has_selection = self.doc.selection().is_some();
+                    if ui
+                        .add_enabled(has_selection, egui::Button::new("Auf Auswahl zuschneiden"))
+                        .clicked()
+                    {
+                        self.crop_to_selection();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Bild skalieren…").clicked() {
+                        self.open_resize_dialog();
+                        ui.close_menu();
+                    }
+                    if ui.button("Canvas-Größe…").clicked() {
+                        self.open_canvas_size_dialog();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("90° im Uhrzeigersinn drehen").clicked() {
+                        self.rotate_quarter(true);
+                        ui.close_menu();
+                    }
+                    if ui.button("90° gegen den Uhrzeigersinn drehen").clicked() {
+                        self.rotate_quarter(false);
+                        ui.close_menu();
+                    }
+                    if ui.button("Drehen…").clicked() {
+                        self.open_rotate_dialog();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Horizontal spiegeln").clicked() {
+                        self.flip_image(true);
+                        ui.close_menu();
+                    }
+                    if ui.button("Vertikal spiegeln").clicked() {
+                        self.flip_image(false);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    ui.label(format!(
+                        "Dokument: {}×{}",
+                        self.doc.width(),
+                        self.doc.height()
+                    ));
+                });
+
+                ui.menu_button("Ebene", |ui| {
+                    if ui.button("Neue Ebene").clicked() {
+                        self.add_layer();
+                        ui.close_menu();
+                    }
+                    let active = self.doc.active_index();
+                    if ui.button("Ebene duplizieren").clicked() {
+                        self.duplicate_layer(active);
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(
+                            self.doc.layers().len() > 1,
+                            egui::Button::new("Ebene löschen"),
+                        )
+                        .clicked()
+                    {
+                        self.delete_layer(active);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let visibility: Vec<bool> = self
+                        .doc
+                        .layers()
+                        .iter()
+                        .map(|layer| layer.visible)
+                        .collect();
+                    let block = crate::app::merge_down_block_reason(active, &visibility);
+                    let merge = ui.add_enabled(
+                        block.is_none(),
+                        egui::Button::new("Mit darunterliegender zusammenführen"),
+                    );
+                    let merge = match block {
+                        Some(reason) => {
+                            merge.on_disabled_hover_text(format!("Nicht möglich: {reason}."))
+                        }
+                        None => merge,
+                    };
+                    if merge.clicked() {
+                        self.merge_down_active();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(active > 0, egui::Button::new("Ebene nach oben"))
+                        .clicked()
+                    {
+                        self.move_layer(active, 1);
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(
+                            active + 1 < self.doc.layers().len(),
+                            egui::Button::new("Ebene nach unten"),
+                        )
+                        .clicked()
+                    {
+                        self.move_layer(active, -1);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Ebenen zusammenführen").clicked() {
+                        self.flatten_document();
+                        ui.close_menu();
+                    }
+                });
+
+                ui.menu_button("Effekte", |ui| {
+                    let has_active = !self.doc.layers().is_empty();
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Invertieren"))
+                        .clicked()
+                    {
+                        self.apply_effect_to_active_layer(EffectSpec::Invert);
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Graustufen"))
+                        .clicked()
+                    {
+                        self.apply_effect_to_active_layer(EffectSpec::Grayscale);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Helligkeit / Kontrast…"))
+                        .clicked()
+                    {
+                        self.open_brightness_contrast_dialog();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Sepia"))
+                        .clicked()
+                    {
+                        self.apply_effect_to_active_layer(EffectSpec::Sepia);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Gaußscher Weichzeichner…"))
+                        .clicked()
+                    {
+                        self.open_blur_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Levels…"))
+                        .clicked()
+                    {
+                        self.open_levels_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Posterize…"))
+                        .clicked()
+                    {
+                        self.open_posterize_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Pixelieren…"))
+                        .clicked()
+                    {
+                        self.open_pixelate_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Kanten erkennen…"))
+                        .clicked()
+                    {
+                        self.open_edge_detect_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Schwellenwert…"))
+                        .clicked()
+                    {
+                        self.open_threshold_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Rauschen…"))
+                        .clicked()
+                    {
+                        self.open_noise_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Schärfen…"))
+                        .clicked()
+                    {
+                        self.open_sharpen_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Relief…"))
+                        .clicked()
+                    {
+                        self.open_emboss_dialog();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    ui.label("Wirkt auf die aktive Ebene; eine Auswahl maskiert.");
+                });
+
+                ui.menu_button("Ansicht", |ui| {
+                    if ui.button("Vergrößern    +").clicked() {
+                        self.zoom_by(1.25);
+                        ui.close_menu();
+                    }
+                    if ui.button("Verkleinern    −").clicked() {
+                        self.zoom_by(0.8);
+                        ui.close_menu();
+                    }
+                    if ui.button("100 %    Ctrl+0").clicked() {
+                        self.set_zoom(1.0);
+                        ui.close_menu();
+                    }
+                    if ui.button("Einpassen").clicked() {
+                        self.fit_pending = true;
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("GPU neu komponieren").clicked() {
+                        self.gpu_dirty = true;
+                        ui.close_menu();
+                    }
+                });
+
+                ui.menu_button("Hilfe", |ui| {
+                    if ui.button("Tastenkürzel").clicked() {
+                        self.show_shortcuts = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("Über Vulkan Paint").clicked() {
+                        self.show_about = true;
+                        ui.close_menu();
+                    }
+                });
+            });
+        });
+    }
+
+    // ------------------------------------------------------------- Toolbar
+
+    pub(crate) fn toolbar(&mut self, ctx: &egui::Context) {
+        egui::SidePanel::left("vpaint_toolbar")
+            .resizable(false)
+            .exact_width(148.0)
+            .show(ctx, |ui| {
+                ui.add_space(4.0);
+                ui.heading("Werkzeuge");
+                ui.add_space(2.0);
+                for tool in Tool::ALL {
+                    let hint = match tool.shortcut() {
+                        Some(key) => format!("{} — {}", key.to_ascii_uppercase(), tool.label()),
+                        None => format!("{} (ziehen)", tool.label()),
+                    };
+                    if ui
+                        .selectable_label(self.tool == tool, tool.label())
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        self.tool = tool;
+                    }
+                }
+
+                ui.separator();
+                ui.heading("Ansicht");
+                ui.horizontal(|ui| {
+                    if ui.small_button("−").clicked() {
+                        self.zoom_by(0.8);
+                    }
+                    if ui.small_button("+").clicked() {
+                        self.zoom_by(1.25);
+                    }
+                    if ui.small_button("1:1").clicked() {
+                        self.set_zoom(1.0);
+                    }
+                });
+                if ui.button("Einpassen").clicked() {
+                    self.fit_pending = true;
+                }
+                ui.label(format!("Zoom: {:.0} %", self.zoom * 100.0));
+            });
+    }
+
+    // ------------------------------------------------------- Rechtes Panel
+
+    pub(crate) fn side_panel(&mut self, ctx: &egui::Context) {
+        egui::SidePanel::right("vpaint_side")
+            .resizable(true)
+            .default_width(300.0)
+            .width_range(260.0..=520.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.layers_section(ui);
+                    ui.separator();
+                    self.layer_properties_section(ui);
+                    ui.separator();
+                    self.color_section(ui);
+                    ui.separator();
+                    self.brush_section(ui);
+                    ui.separator();
+                    self.shape_section(ui);
+                    ui.separator();
+                    self.selection_section(ui);
+                });
+            });
+    }
+
+    fn layers_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Ebenen");
+        ui.horizontal(|ui| {
+            if ui.small_button("+ Ebene").clicked() {
+                self.add_layer();
+            }
+            let active = self.doc.active_index();
+            let count = self.doc.layers().len();
+            if ui
+                .add_enabled(count > 1, egui::Button::new("Löschen").small())
+                .clicked()
+            {
+                self.delete_layer(active);
+            }
+            if ui.small_button("Duplizieren").clicked() {
+                self.duplicate_layer(active);
+            }
+            if ui
+                .add_enabled(active > 0, egui::Button::new("▲").small())
+                .on_hover_text("Nach oben")
+                .clicked()
+            {
+                self.move_layer(active, 1);
+            }
+            if ui
+                .add_enabled(active + 1 < count, egui::Button::new("▼").small())
+                .on_hover_text("Nach unten")
+                .clicked()
+            {
+                self.move_layer(active, -1);
+            }
+            if ui
+                .add_enabled(count > 1, egui::Button::new("Flatten").small())
+                .clicked()
+            {
+                self.flatten_document();
+            }
+        });
+
+        egui::ScrollArea::vertical()
+            .id_salt("vpaint_layer_list")
+            .max_height(230.0)
+            .show(ui, |ui| {
+                let count = self.doc.layers().len();
+                let active = self.doc.active_index();
+                // Oberste Ebene zuerst anzeigen (Index läuft von unten nach oben).
+                for index in (0..count).rev() {
+                    let (name, visible, opacity, blend) = {
+                        let layer = &self.doc.layers()[index];
+                        (
+                            layer.name.clone(),
+                            layer.visible,
+                            layer.opacity,
+                            layer.blend_mode,
+                        )
+                    };
+                    ui.horizontal(|ui| {
+                        let mut visible = visible;
+                        if ui
+                            .checkbox(&mut visible, "")
+                            .on_hover_text("Sichtbar")
+                            .changed()
+                        {
+                            self.record_before();
+                            self.set_layer_visible(index, visible);
+                        }
+                        let label =
+                            format!("{name}  ·  {:.0} %  ·  {}", opacity * 100.0, blend.label());
+                        if ui.selectable_label(index == active, label).clicked() {
+                            self.set_active_layer(index);
+                        }
+                    });
+                }
+            });
+    }
+
+    fn layer_properties_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Ebeneneigenschaften");
+        let index = self.doc.active_index();
+
+        let mut opacity = self.doc.active_layer().opacity;
+        let response = ui.add(
+            egui::Slider::new(&mut opacity, 0.0..=1.0)
+                .text("Deckkraft")
+                .fixed_decimals(2),
+        );
+        if response.changed() {
+            if !self.opacity_edit {
+                self.record_before();
+                self.opacity_edit = true;
+            }
+            self.set_layer_opacity(index, opacity);
+        }
+        if !response.dragged() {
+            self.opacity_edit = false;
+        }
+
+        let mut blend = self.doc.active_layer().blend_mode;
+        let before = blend;
+        egui::ComboBox::from_id_salt("vpaint_layer_blend")
+            .selected_text(blend.label())
+            .show_ui(ui, |ui| {
+                for mode in BlendMode::ALL {
+                    ui.selectable_value(&mut blend, mode, mode.label());
+                }
+            });
+        if blend != before {
+            self.record_before();
+            self.set_layer_blend(index, blend);
+        }
+    }
+
+    fn color_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Farbe");
+        ui.horizontal(|ui| {
+            ui.label("Primär:");
+            let mut rgb = [self.color.r, self.color.g, self.color.b];
+            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                self.color = vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], self.color.a);
+            }
+            let mut alpha = self.color.a as u32;
+            if ui
+                .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
+                .changed()
+            {
+                self.color = self.color.with_alpha(alpha as u8);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Sekundär:");
+            let mut rgb = [self.color2.r, self.color2.g, self.color2.b];
+            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                self.color2 = vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], 255);
+            }
+        });
+        ui.label(
+            egui::RichText::new(format!(
+                "RGBA {},{},{},{}",
+                self.color.r, self.color.g, self.color.b, self.color.a
+            ))
+            .monospace(),
+        );
+    }
+
+    fn brush_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Pinsel");
+        ui.add(
+            egui::Slider::new(&mut self.brush.radius, 1.0..=128.0)
+                .text("Radius")
+                .logarithmic(true)
+                .fixed_decimals(1),
+        );
+        ui.add(
+            egui::Slider::new(&mut self.brush.hardness, 0.0..=1.0)
+                .text("Härte")
+                .fixed_decimals(2),
+        );
+        ui.add(
+            egui::Slider::new(&mut self.brush.opacity, 0.01..=1.0)
+                .text("Fluss")
+                .fixed_decimals(2),
+        );
+        ui.add(
+            egui::Slider::new(&mut self.brush.spacing, 0.05..=2.0)
+                .text("Abstand")
+                .fixed_decimals(2),
+        );
+        if ui.small_button("Zurücksetzen").clicked() {
+            self.brush = vpaint_core::brush::BrushSettings::default();
+        }
+    }
+
+    fn shape_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Formen");
+        ui.label("U = Rechteck · O = Ellipse · L = Linie · T = Text");
+
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut self.shape_style, ShapeStyle::Filled, "Gefüllt");
+            ui.radio_value(&mut self.shape_style, ShapeStyle::Outline, "Kontur");
+        });
+        ui.add(
+            egui::Slider::new(&mut self.shape_stroke_width, 1.0..=64.0)
+                .text("Konturbreite")
+                .fixed_decimals(1),
+        );
+        ui.label("Gilt für Rechteck/Ellipse (Kontur) und Linien (Breite).");
+    }
+
+    fn selection_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Auswahl");
+
+        let mut mode = self.selection_mode;
+        egui::ComboBox::from_id_salt("vpaint_selection_combine")
+            .selected_text(crate::selection_ui::combine_label(mode))
+            .show_ui(ui, |ui| {
+                for candidate in vpaint_core::SelectionCombineMode::ALL {
+                    ui.selectable_value(
+                        &mut mode,
+                        candidate,
+                        crate::selection_ui::combine_label(candidate),
+                    );
+                }
+            });
+        if mode != self.selection_mode {
+            self.selection_mode = mode;
+            self.status = format!("Auswahlmodus: {}", crate::selection_ui::combine_label(mode));
+        }
+        ui.label("Shift = Hinzufügen · Alt = Subtrahieren · Shift+Alt = Schnittmenge · Strg = XOR");
+
+        match self.doc.selection().and_then(|sel| sel.bounds()) {
+            Some(bounds) => ui.label(format!(
+                "{}×{} bei ({}, {})",
+                bounds.width, bounds.height, bounds.x, bounds.y
+            )),
+            None => ui.label("Keine Auswahl"),
+        };
+        if ui
+            .add_enabled(
+                self.doc.selection().is_some(),
+                egui::Button::new("Auswahl aufheben (Esc)"),
+            )
+            .clicked()
+        {
+            self.deselect();
+        }
+        if ui
+            .add_enabled(
+                self.doc.selection().is_some(),
+                egui::Button::new("Weichzeichnen…"),
+            )
+            .clicked()
+        {
+            self.open_feather_dialog();
+        }
+
+        ui.separator();
+        ui.heading("Zauberstab");
+        ui.label("Wirkt auf die aktive Ebene (W-Taste).");
+        ui.add(
+            egui::Slider::new(&mut self.magic_wand_tolerance, 0..=255)
+                .text("Toleranz")
+                .integer(),
+        );
+        ui.checkbox(
+            &mut self.magic_wand_contiguous,
+            "Zusammenhängend (Contiguous)",
+        );
+    }
+
+    // ----------------------------------------------------------- Statusbar
+
+    pub(crate) fn status_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("vpaint_status").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(format!("{}×{}", self.doc.width(), self.doc.height()));
+                ui.separator();
+                ui.label(format!("Zoom {:.0} %", self.zoom * 100.0));
+                ui.separator();
+                match self.cursor_doc {
+                    Some(p) => ui.label(format!("({}, {})", p.x, p.y)),
+                    None => ui.label("(–, –)"),
+                };
+                ui.separator();
+                ui.label(self.tool.label());
+                ui.separator();
+                ui.label(format!("{} Ebenen", self.doc.layers().len()));
+                ui.separator();
+                ui.label(format!(
+                    "Undo {} · Redo {}",
+                    self.history.undo_len(),
+                    if self.history.can_redo() {
+                        "✓"
+                    } else {
+                        "–"
+                    }
+                ));
+                ui.separator();
+                if self.dirty {
+                    ui.colored_label(egui::Color32::from_rgb(255, 180, 60), "● ungespeichert");
+                }
+                match &self.path {
+                    Some(path) => {
+                        ui.label(path.display().to_string());
+                    }
+                    None => {
+                        ui.label("nicht gespeichert");
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(self.gpu.backend_info());
+                });
+            });
+            if let Some(error) = &self.error {
+                ui.colored_label(egui::Color32::from_rgb(255, 110, 110), format!("⚠ {error}"));
+            } else {
+                ui.label(&self.status);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------ Dialoge
+
+    pub(crate) fn show_windows(&mut self, ctx: &egui::Context) {
+        if let Some(kind) = self.dialog {
+            self.path_dialog(ctx, kind);
+        }
+        if self.show_new_dialog {
+            self.new_document_dialog(ctx);
+        }
+        self.show_effect_dialogs(ctx);
+        if self.show_resize_dialog {
+            self.resize_dialog(ctx);
+        }
+        if self.show_feather_dialog {
+            self.feather_dialog(ctx);
+        }
+        if self.show_canvas_size_dialog {
+            self.canvas_size_dialog(ctx);
+        }
+        if self.show_rotate_dialog {
+            self.rotate_dialog(ctx);
+        }
+        if self.show_text_dialog {
+            self.text_dialog(ctx);
+        }
+        if self.pending.is_some() {
+            self.confirm_dialog(ctx);
+        }
+        if self.show_about {
+            self.about_window(ctx);
+        }
+        if self.show_shortcuts {
+            self.shortcuts_window(ctx);
+        }
+    }
+
+    fn path_dialog(&mut self, ctx: &egui::Context, kind: FileDialog) {
+        let mut window_open = true;
+        let mut submit = false;
+        let mut cancel = false;
+        egui::Window::new(kind.title())
+            .id(egui::Id::new("vpaint_path_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(520.0);
+                ui.label(kind.hint());
+                let response = ui.add_sized(
+                    [500.0, 22.0],
+                    egui::TextEdit::singleline(&mut self.path_input)
+                        .hint_text("/pfad/zur/datei.png"),
+                );
+                if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    submit = true;
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("OK").clicked() {
+                        submit = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if submit {
+            self.perform_dialog(kind);
+        } else if cancel || !window_open {
+            self.dialog = None;
+        }
+    }
+
+    fn new_document_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut create = false;
+        let mut cancel = false;
+        egui::Window::new("Neues Dokument")
+            .id(egui::Id::new("vpaint_new_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(320.0);
+                ui.horizontal(|ui| {
+                    ui.label("Breite:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.new_width)
+                            .range(1..=16384)
+                            .speed(1.0),
+                    );
+                    ui.label("Höhe:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.new_height)
+                            .range(1..=16384)
+                            .speed(1.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("1280×800").clicked() {
+                        self.new_width = 1280;
+                        self.new_height = 800;
+                    }
+                    if ui.button("1920×1080").clicked() {
+                        self.new_width = 1920;
+                        self.new_height = 1080;
+                    }
+                    if ui.button("800×600").clicked() {
+                        self.new_width = 800;
+                        self.new_height = 600;
+                    }
+                });
+                ui.label("Hintergrund: weiß");
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Erstellen").clicked() {
+                        create = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if create {
+            self.show_new_dialog = false;
+            self.new_document(self.new_width, self.new_height);
+        } else if cancel || !window_open {
+            self.show_new_dialog = false;
+        }
+    }
+
+    /// Dialog „Bild skalieren…“: Breite/Höhe, Seitenverhältnis-Lock, Filter.
+    fn resize_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Bild skalieren")
+            .id(egui::Id::new("vpaint_resize_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(380.0);
+                ui.label(format!(
+                    "Aktuell: {}×{}",
+                    self.doc.width(),
+                    self.doc.height()
+                ));
+
+                let max = vpaint_io::MAX_IMAGE_DIMENSION;
+                let mut width = self.resize_state.width;
+                let mut height = self.resize_state.height;
+                ui.horizontal(|ui| {
+                    ui.label("Breite:");
+                    let width_response =
+                        ui.add(egui::DragValue::new(&mut width).range(1..=max).speed(1.0));
+                    ui.label("Höhe:");
+                    let height_response =
+                        ui.add(egui::DragValue::new(&mut height).range(1..=max).speed(1.0));
+                    if width_response.changed() && !height_response.changed() {
+                        self.resize_state.width_changed(width);
+                    } else if height_response.changed() && !width_response.changed() {
+                        self.resize_state.height_changed(height);
+                    } else {
+                        self.resize_state.width = width;
+                        self.resize_state.height = height;
+                    }
+                });
+
+                let mut keep_aspect = self.resize_state.keep_aspect;
+                if ui
+                    .checkbox(&mut keep_aspect, "Seitenverhältnis beibehalten")
+                    .changed()
+                {
+                    self.resize_state.set_keep_aspect(keep_aspect);
+                }
+
+                ui.horizontal(|ui| {
+                    ui.label("Filter:");
+                    ui.radio_value(
+                        &mut self.resize_state.filter,
+                        ResampleFilter::Nearest,
+                        ResampleFilter::Nearest.label(),
+                    );
+                    ui.radio_value(
+                        &mut self.resize_state.filter,
+                        ResampleFilter::Bilinear,
+                        ResampleFilter::Bilinear.label(),
+                    );
+                });
+
+                ui.label(format!(
+                    "Ziel: {}×{}{}",
+                    self.resize_state.width,
+                    self.resize_state.height,
+                    if self.resize_state.keep_aspect {
+                        " · Seitenverhältnis gesperrt"
+                    } else {
+                        ""
+                    }
+                ));
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Originalgröße").clicked() {
+                        self.resize_state =
+                            ResizeDialogState::new(self.doc.width(), self.doc.height());
+                    }
+                    if ui.button("Skalieren").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_resize_dialog = false;
+            match self.resize_state.request() {
+                Some((width, height, filter)) => self.resize_image_to(width, height, filter),
+                None => self.error = Some("Bild skalieren: ungültige Größe.".to_owned()),
+            }
+        } else if cancel || !window_open {
+            self.show_resize_dialog = false;
+        }
+    }
+
+    /// Dialog „Auswahl weichzeichnen“ (Feather, Radius 0..=64).
+    fn feather_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Auswahl weichzeichnen")
+            .id(egui::Id::new("vpaint_feather_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(380.0);
+                ui.label("Weichzeichnet die Kante der aktuellen Auswahl (Gauß).");
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.feather_radius,
+                        0.0..=crate::selection_ui::MAX_FEATHER_RADIUS,
+                    )
+                    .text("Radius")
+                    .fixed_decimals(1),
+                );
+                ui.label("Radius 0 = unverändert (kein Undo-Schritt).");
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.feather_radius = crate::selection_ui::DEFAULT_FEATHER_RADIUS;
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_feather_dialog = false;
+            self.feather_selection();
+        } else if cancel || !window_open {
+            self.show_feather_dialog = false;
+        }
+    }
+
+    /// Dialog „Canvas-Größe“: Breite/Höhe, 3×3-Anker, Info, Anwenden.
+    fn canvas_size_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Canvas-Größe")
+            .id(egui::Id::new("vpaint_canvas_size_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(400.0);
+                ui.label(format!(
+                    "Aktuelles Bild: {}×{}",
+                    self.doc.width(),
+                    self.doc.height()
+                ));
+
+                let max = vpaint_io::MAX_IMAGE_DIMENSION;
+                ui.horizontal(|ui| {
+                    ui.label("Breite:");
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut self.canvas_size_state.width)
+                                .range(1..=max)
+                                .speed(1.0),
+                        )
+                        .changed()
+                    {
+                        self.canvas_size_state.width =
+                            crate::app::CanvasSizeDialogState::clamp_dimension(
+                                self.canvas_size_state.width,
+                            );
+                    }
+                    ui.label("Höhe:");
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut self.canvas_size_state.height)
+                                .range(1..=max)
+                                .speed(1.0),
+                        )
+                        .changed()
+                    {
+                        self.canvas_size_state.height =
+                            crate::app::CanvasSizeDialogState::clamp_dimension(
+                                self.canvas_size_state.height,
+                            );
+                    }
+                });
+
+                ui.add_space(4.0);
+                ui.label("Ankerpunkt (bestehende Pixel bleiben hier):");
+                for row in crate::app::CANVAS_ANCHOR_GRID {
+                    ui.horizontal(|ui| {
+                        for anchor in row {
+                            let selected = self.canvas_size_state.anchor == anchor;
+                            let response = ui.add_sized(
+                                [36.0, 28.0],
+                                egui::SelectableLabel::new(selected, canvas_anchor_symbol(anchor)),
+                            );
+                            if response
+                                .on_hover_text(crate::app::canvas_anchor_label(anchor))
+                                .clicked()
+                            {
+                                self.canvas_size_state.anchor = anchor;
+                            }
+                        }
+                    });
+                }
+
+                let (new_width, new_height) =
+                    (self.canvas_size_state.width, self.canvas_size_state.height);
+                let (old_width, old_height) = (self.doc.width(), self.doc.height());
+                ui.label(format!(
+                    "Neue Canvas-Fläche: {new_width}×{new_height} (Anker: {})",
+                    crate::app::canvas_anchor_label(self.canvas_size_state.anchor)
+                ));
+                let grows = new_width > old_width || new_height > old_height;
+                let shrinks = new_width < old_width || new_height < old_height;
+                if grows && shrinks {
+                    ui.label("Gemischt: teils transparent aufgefüllt, teils abgeschnitten.");
+                } else if grows {
+                    ui.label("Neue Fläche wird transparent aufgefüllt.");
+                } else if shrinks {
+                    ui.label("Außerhalb liegende Pixel werden abgeschnitten.");
+                } else {
+                    ui.label("Größe unverändert.");
+                }
+
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Originalgröße").clicked() {
+                        self.canvas_size_state = crate::app::CanvasSizeDialogState::new(
+                            self.doc.width(),
+                            self.doc.height(),
+                        );
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_canvas_size_dialog = false;
+            match self.canvas_size_state.request() {
+                Some((width, height, anchor)) => {
+                    self.resize_canvas_anchored(width, height, anchor);
+                }
+                None => {
+                    self.error = Some("Canvas-Größe: ungültige Maße.".to_owned());
+                }
+            }
+        } else if cancel || !window_open {
+            self.show_canvas_size_dialog = false;
+        }
+    }
+
+    /// Dialog „Drehen“ (freie Rotation, -180..=180 in 0,1°-Schritten).
+    fn rotate_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Drehen")
+            .id(egui::Id::new("vpaint_rotate_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(440.0);
+                ui.label(format!(
+                    "Aktuelles Bild: {}×{}",
+                    self.doc.width(),
+                    self.doc.height()
+                ));
+                ui.label(
+                    "Dreht alle Ebenen im Uhrzeigersinn. Der Canvas wächst auf die \
+                     gedrehten Bounds, die Ecken werden transparent. Vielfache von 90° \
+                     sind pixelgenau.",
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.rotate_degrees, -180.0..=180.0)
+                        .text("Winkel")
+                        .suffix("°")
+                        .step_by(0.1)
+                        .fixed_decimals(1),
+                );
+                ui.horizontal(|ui| {
+                    for (label, angle) in [
+                        ("−90°", -90.0_f32),
+                        ("0°", 0.0),
+                        ("+90°", 90.0),
+                        ("180°", 180.0),
+                    ] {
+                        if ui.small_button(label).clicked() {
+                            self.rotate_degrees = angle;
+                        }
+                    }
+                });
+
+                let degrees = crate::app::sanitize_rotation_degrees(self.rotate_degrees);
+                let (new_width, new_height) =
+                    vpaint_core::rotated_canvas_size(self.doc.width(), self.doc.height(), degrees);
+                ui.label(format!(
+                    "Voraussichtliche Canvas-Größe: {new_width}×{new_height}"
+                ));
+                if crate::app::rotation_is_noop(degrees) {
+                    ui.label("0° = keine Änderung (kein Undo-Schritt).");
+                }
+
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.rotate_degrees = 0.0;
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_rotate_dialog = false;
+            self.rotate_image_degrees(self.rotate_degrees);
+        } else if cancel || !window_open {
+            self.show_rotate_dialog = false;
+        }
+    }
+
+    /// Dialog des Text-Werkzeugs (mehrzeilig, Größe, Farbe).
+    fn text_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Text")
+            .id(egui::Id::new("vpaint_text_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(460.0);
+                ui.label(format!(
+                    "Position: ({}, {}) · Ebene {}",
+                    self.text_position.x,
+                    self.text_position.y,
+                    self.doc.active_index() + 1
+                ));
+                ui.label("Text (Enter = neue Zeile, Umbruch an der Canvas-Breite):");
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.text_params.text)
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Text eingeben…"),
+                );
+
+                ui.horizontal(|ui| {
+                    ui.label("Größe:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.text_params.size)
+                            .range(crate::text::MIN_TEXT_SIZE..=crate::text::MAX_TEXT_SIZE)
+                            .speed(1.0),
+                    );
+                    ui.label("Farbe:");
+                    let mut rgb = [
+                        self.text_params.color.r,
+                        self.text_params.color.g,
+                        self.text_params.color.b,
+                    ];
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        let alpha = self.text_params.color.a;
+                        self.text_params.color =
+                            vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], alpha);
+                    }
+                    let mut alpha = u32::from(self.text_params.color.a);
+                    if ui
+                        .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
+                        .changed()
+                    {
+                        self.text_params.color = self.text_params.color.with_alpha(alpha as u8);
+                    }
+                });
+
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Text wird maskiert gestempelt.");
+                } else {
+                    ui.label("Ohne Auswahl wird direkt auf die aktive Ebene gestempelt.");
+                }
+                if self.text_params.text.trim().is_empty() {
+                    ui.label("Leerer Text = keine Änderung.");
+                }
+
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.text_params = crate::app::TextParams {
+                            color: self.color,
+                            ..crate::app::TextParams::default()
+                        };
+                    }
+                    let can_apply = !self.text_params.text.trim().is_empty();
+                    if ui
+                        .add_enabled(can_apply, egui::Button::new("Stempeln"))
+                        .clicked()
+                    {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_text_dialog = false;
+            self.stamp_text();
+        } else if cancel || !window_open {
+            self.show_text_dialog = false;
+        }
+    }
+
+    fn confirm_dialog(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.pending.clone() else {
+            return;
+        };
+        let (title, detail) = match &pending {
+            PendingAction::New => (
+                "Ungespeicherte Änderungen",
+                "Neues Dokument erstellen und Änderungen verwerfen?".to_owned(),
+            ),
+            PendingAction::Open(path) => (
+                "Ungespeicherte Änderungen",
+                format!("Änderungen verwerfen und „{}“ öffnen?", path.display()),
+            ),
+            PendingAction::Quit => (
+                "Ungespeicherte Änderungen",
+                "Beenden und Änderungen verwerfen?".to_owned(),
+            ),
+        };
+
+        let mut save = false;
+        let mut discard = false;
+        let mut cancel = false;
+        egui::Window::new(title)
+            .id(egui::Id::new("vpaint_confirm_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(detail);
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Speichern und fortfahren").clicked() {
+                        save = true;
+                    }
+                    if ui.button("Verwerfen").clicked() {
+                        discard = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if save {
+            self.save_then_continue(ctx);
+        } else if discard {
+            self.perform_pending(ctx);
+        } else if cancel {
+            self.pending = None;
+        }
+    }
+
+    fn about_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        egui::Window::new("Über Vulkan Paint")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.heading("Vulkan Paint");
+                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                ui.label("Native Paint.NET-Alternative auf Rust + egui/eframe + Vulkan/wgpu.");
+                ui.label("Dokumentmodell: vpaint-core · Komposition: vpaint-gpu · I/O: vpaint-io");
+                ui.separator();
+                ui.label(format!("GPU: {}", self.gpu.backend_info()));
+                if !self.gpu.is_gpu() {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 160, 80),
+                        "Keine GPU-Komposition aktiv (CPU-Fallback).",
+                    );
+                }
+                if let Some(error) = self.gpu.error_message() {
+                    ui.colored_label(egui::Color32::from_rgb(255, 110, 110), error);
+                }
+            });
+        if !window_open {
+            self.show_about = false;
+        }
+    }
+
+    fn shortcuts_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        egui::Window::new("Tastenkürzel")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                for (keys, action) in [
+                    ("B", "Pinsel"),
+                    ("E", "Radierer"),
+                    ("M", "Verschieben"),
+                    ("F", "Füllen"),
+                    ("I", "Pipette"),
+                    ("Ctrl+Z", "Rückgängig"),
+                    ("Ctrl+Shift+Z / Ctrl+Y", "Wiederholen"),
+                    ("Ctrl+S", "Speichern"),
+                    ("Ctrl+Shift+S", "Speichern unter"),
+                    ("Ctrl+O", "Öffnen"),
+                    ("Ctrl+N", "Neu"),
+                    ("Entf", "Auswahl löschen"),
+                    ("Esc", "Auswahl aufheben / Dialog schließen"),
+                    ("+ / −", "Zoom"),
+                    ("Ctrl+0", "Zoom 100 %"),
+                    ("Mittlere Maustaste ziehen", "Verschieben (Pan)"),
+                    ("Mausrad", "Scrollen/Pan, Ctrl+Mausrad = Zoom"),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(keys).monospace().strong());
+                        ui.label(action);
+                    });
+                }
+            });
+        if !window_open {
+            self.show_shortcuts = false;
+        }
+    }
+}
+
+/// Kompaktes Symbol für die 3×3-Anker-Auswahl im Canvas-Größe-Dialog.
+fn canvas_anchor_symbol(anchor: vpaint_core::CanvasAnchor) -> &'static str {
+    use vpaint_core::CanvasAnchor;
+    match anchor {
+        CanvasAnchor::TopLeft => "↖",
+        CanvasAnchor::Top => "↑",
+        CanvasAnchor::TopRight => "↗",
+        CanvasAnchor::Left => "←",
+        CanvasAnchor::Center => "·",
+        CanvasAnchor::Right => "→",
+        CanvasAnchor::BottomLeft => "↙",
+        CanvasAnchor::Bottom => "↓",
+        CanvasAnchor::BottomRight => "↘",
+    }
+}

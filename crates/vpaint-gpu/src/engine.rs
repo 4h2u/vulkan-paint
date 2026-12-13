@@ -1,0 +1,1609 @@
+//! `wgpu`-based compositor for Vulkan Paint.
+//!
+//! The engine keeps one `Rgba8Unorm` texture per visible layer, two ping-pong
+//! `Rgba8Unorm` accumulator textures and one `Rgba8UnormSrgb` display texture.
+//! [`GpuEngine::composite`] re-uploads the visible layers, runs one compute
+//! dispatch per layer (see `shaders/blend.wgsl`) and copies the final
+//! accumulator into the display texture, which egui/eframe samples directly.
+//! All textures are re-created when the document size changes.
+
+use std::future::Future;
+use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll, Waker};
+
+use vpaint_core::{
+    Document, EffectSpec, Layer, MAX_GAUSSIAN_RADIUS, Rgba8, Surface, gaussian_kernel, levels_lut,
+    posterize_lut,
+};
+
+use crate::error::GpuError;
+
+/// Size of the `LayerParams` uniform struct (`u32`, `u32`, `u32`, `f32`).
+const PARAMS_SIZE: u64 = 16;
+/// Size of the `EffectParams` uniform struct (`u32`, 4x `f32`, 3x pad).
+const EFFECT_PARAMS_SIZE: u64 = 32;
+/// Number of entries in the per-channel u8 effect LUT (Levels/Posterize).
+const EFFECT_LUT_ENTRIES: usize = 256;
+/// The LUT is uploaded as `u32` so the shader can bind `array<u32>`.
+const EFFECT_LUT_SIZE: u64 = (EFFECT_LUT_ENTRIES as u64) * 4;
+/// Size of the `BlurParams` uniform struct (`vec2<i32>`, `i32`, `i32`).
+const BLUR_PARAMS_SIZE: u64 = 16;
+/// Size of the `NeighborhoodParams` uniform struct (`u32`, `u32`, `f32`, `u32`).
+const NEIGHBORHOOD_PARAMS_SIZE: u64 = 16;
+/// Must match `@workgroup_size(8, 8)` in `shaders/blend.wgsl`/`effect.wgsl`.
+const WORKGROUP_SIZE: u32 = 8;
+/// Hard upper bound from `docs/API-CONTRACT.md` (vpaint-io max. image size).
+const MAX_CANVAS_DIMENSION: u32 = 16_384;
+
+const SHADER_SRC: &str = include_str!("../shaders/blend.wgsl");
+const EFFECT_SHADER_SRC: &str = include_str!("../shaders/effect.wgsl");
+const BLUR_SHADER_SRC: &str = include_str!("../shaders/blur.wgsl");
+const NEIGHBORHOOD_SHADER_SRC: &str = include_str!("../shaders/neighborhood.wgsl");
+
+const ACCUMULATOR_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::STORAGE_BINDING
+    .union(wgpu::TextureUsages::TEXTURE_BINDING)
+    .union(wgpu::TextureUsages::COPY_SRC);
+const LAYER_USAGE: wgpu::TextureUsages =
+    wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST);
+const EFFECT_SOURCE_USAGE: wgpu::TextureUsages =
+    wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST);
+const EFFECT_OUTPUT_USAGE: wgpu::TextureUsages =
+    wgpu::TextureUsages::STORAGE_BINDING.union(wgpu::TextureUsages::COPY_SRC);
+// Blur ping-pong textures serve as both storage target and sampled source.
+const EFFECT_PING_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::STORAGE_BINDING
+    .union(wgpu::TextureUsages::TEXTURE_BINDING)
+    .union(wgpu::TextureUsages::COPY_DST)
+    .union(wgpu::TextureUsages::COPY_SRC);
+// `Rgba8UnormSrgb` is an egui requirement (see docs/API-CONTRACT.md).
+// `COPY_SRC` is only used by the headless read-back tests.
+const DISPLAY_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::TEXTURE_BINDING
+    .union(wgpu::TextureUsages::COPY_DST)
+    .union(wgpu::TextureUsages::COPY_SRC);
+
+/// `std140`-compatible uniform block; must match `LayerParams` in blend.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct LayerParams {
+    mode: u32,
+    first: u32,
+    has_layer: u32,
+    opacity: f32,
+}
+
+/// `std140`-compatible uniform block; must match `EffectParams` in effect.wgsl.
+///
+/// `p0..p3` are interpreted per mode (already sanitized by the CPU side):
+/// * mode 2 `BrightnessContrast`: `p0 = brightness`, `p1 = contrast`
+/// * mode 5 `Levels`: `p0 = black`, `p1 = white`, `p2 = gamma`
+/// * mode 6 `Posterize`: `p0 = levels`
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct EffectParams {
+    mode: u32,
+    p0: f32,
+    p1: f32,
+    p2: f32,
+    p3: f32,
+    // WGSL rounds the struct up to 32 bytes (uniform struct alignment 16).
+    _padding: [u32; 3],
+}
+
+impl EffectParams {
+    /// Maps an [`EffectSpec`] to shader uniforms.
+    ///
+    /// The spec is sanitized with `vpaint_core::EffectSpec::sanitized()` before
+    /// it reaches the shader, so the GPU computes the same values as
+    /// `apply_effect_pixel`. The mode id comes from `EffectSpec::mode_id()`,
+    /// which is the stable numeric contract shared with `effect.wgsl`.
+    fn from_spec(spec: &EffectSpec) -> Self {
+        let sanitized = spec.sanitized();
+        let mut params = Self {
+            mode: sanitized.mode_id(),
+            p0: 0.0,
+            p1: 0.0,
+            p2: 0.0,
+            p3: 0.0,
+            _padding: [0; 3],
+        };
+        match sanitized {
+            EffectSpec::BrightnessContrast {
+                brightness,
+                contrast,
+            } => {
+                params.p0 = brightness;
+                params.p1 = contrast;
+            }
+            EffectSpec::Levels {
+                black,
+                white,
+                gamma,
+            } => {
+                params.p0 = black;
+                params.p1 = white;
+                params.p2 = gamma;
+            }
+            EffectSpec::Posterize { levels } => {
+                params.p0 = levels as f32;
+            }
+            EffectSpec::Pixelate { size } => {
+                params.p0 = size as f32;
+            }
+            EffectSpec::EdgeDetect { strength } => {
+                params.p0 = strength;
+            }
+            EffectSpec::Threshold { level } => {
+                params.p0 = level;
+            }
+            EffectSpec::Noise { amount, monochrome } => {
+                params.p0 = amount;
+                params.p1 = if monochrome { 1.0 } else { 0.0 };
+            }
+            EffectSpec::Sharpen { amount } => {
+                params.p0 = amount;
+            }
+            EffectSpec::Emboss { amount } => {
+                params.p0 = amount;
+            }
+            _ => {}
+        };
+        params
+    }
+}
+
+/// Returns the CPU-computed 256-entry LUT for the quantizing effects
+/// (`Levels`, `Posterize`). The GPU indexes this LUT, which makes those effects
+/// bit-exact with the CPU reference.
+fn effect_lut(spec: &EffectSpec) -> Option<[u8; EFFECT_LUT_ENTRIES]> {
+    match *spec {
+        EffectSpec::Levels {
+            black,
+            white,
+            gamma,
+        } => Some(levels_lut(black, white, gamma)),
+        EffectSpec::Posterize { levels } => Some(posterize_lut(levels)),
+        _ => None,
+    }
+}
+
+/// `std140`-compatible uniform block; must match `BlurParams` in blur.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct BlurParams {
+    /// (1, 0) for the horizontal pass, (0, 1) for the vertical pass.
+    direction: [i32; 2],
+    /// Integer kernel radius; the taps buffer holds `radius + 1` weights.
+    radius: i32,
+    _padding: i32,
+}
+
+/// `std140`-compatible uniform block; must match `NeighborhoodParams` in
+/// neighborhood.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct NeighborhoodParams {
+    /// 7 = Pixelate, 8 = EdgeDetect.
+    mode: u32,
+    /// Pixelate block size (sanitized to `2..=64`).
+    block_size: u32,
+    /// Scalar parameter: EdgeDetect strength (0..=4) or Sharpen/Emboss amount
+    /// (0..=2), already sanitized by the CPU side.
+    strength: f32,
+    _padding: u32,
+}
+
+/// Geometry and readback layout shared by the GPU effect compute paths.
+#[derive(Clone, Copy, Debug)]
+struct EffectTarget {
+    width: u32,
+    height: u32,
+    padded_row: u64,
+    readback_size: u64,
+}
+
+/// A texture together with its default (full-resource) view.
+struct GpuTexture {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+impl GpuTexture {
+    fn new(
+        device: &wgpu::Device,
+        label: &str,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        usage: wgpu::TextureUsages,
+    ) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Self { texture, view }
+    }
+
+    fn size(&self) -> (u32, u32) {
+        let extent = self.texture.size();
+        (extent.width, extent.height)
+    }
+}
+
+/// GPU compositor for one eframe/egui `wgpu` device.
+///
+/// Created from the `Arc<wgpu::Device>`/`Arc<wgpu::Queue>` that eframe's
+/// `RenderState` provides. Every [`Self::composite`] call synchronously uploads
+/// the visible layers and submits one compute command buffer; there is no
+/// separate render thread (see `docs/ARCHITECTURE.md`).
+pub struct GpuEngine {
+    device: Arc<wgpu::Device>,
+    queue: Arc<wgpu::Queue>,
+    pipeline: wgpu::ComputePipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
+    effect_pipeline: wgpu::ComputePipeline,
+    effect_bind_group_layout: wgpu::BindGroupLayout,
+    effect_uniform_buffer: wgpu::Buffer,
+    /// 256-entry per-channel LUT for the quantizing effects (Levels/Posterize).
+    effect_lut_buffer: wgpu::Buffer,
+    blur_pipeline: wgpu::ComputePipeline,
+    blur_bind_group_layout: wgpu::BindGroupLayout,
+    // Two uniform blocks (horizontal/vertical) addressed via dynamic offset.
+    blur_uniform_buffer: wgpu::Buffer,
+    // Normalized 1-D Gaussian taps uploaded by the CPU reference.
+    blur_weights_buffer: wgpu::Buffer,
+    neighborhood_pipeline: wgpu::ComputePipeline,
+    neighborhood_bind_group_layout: wgpu::BindGroupLayout,
+    neighborhood_uniform_buffer: wgpu::Buffer,
+    uniform_stride: u64,
+    uniform_buffer: wgpu::Buffer,
+    uniform_capacity: usize,
+    ping: Option<[GpuTexture; 2]>,
+    layer_textures: Vec<GpuTexture>,
+    display: GpuTexture,
+    size: (u32, u32),
+    max_dimension: u32,
+    backend_info: OnceLock<String>,
+}
+
+impl GpuEngine {
+    /// Creates the compute pipeline and the initial 1x1 display texture.
+    ///
+    /// `device`/`queue` come from eframe's `RenderState` (`Arc`). Shader
+    /// compilation and pipeline creation failures are reported as
+    /// [`GpuError`] instead of panicking.
+    pub fn new(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> Result<Self, GpuError> {
+        // Shader module: catch naga/WGSL compile errors instead of treating
+        // them as an uncaptured device error.
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vpaint blend compositor"),
+            source: wgpu::ShaderSource::Wgsl(SHADER_SRC.into()),
+        });
+        pop_error_scope(&device, GpuError::Shader)?;
+
+        // Pipeline + layouts.
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("vpaint compositor bind group layout"),
+            entries: &[
+                // Per-layer parameters, bound with a dynamic offset.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(PARAMS_SIZE),
+                    },
+                    count: None,
+                },
+                // Accumulator read (previous ping-pong texture).
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                // Accumulator write (next ping-pong texture).
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+                // Source layer texture.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("vpaint compositor pipeline layout"),
+            bind_group_layouts: &[&bind_group_layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("vpaint compositor pipeline"),
+            layout: Some(&pipeline_layout),
+            module: &shader,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        pop_error_scope(&device, GpuError::Pipeline)?;
+
+        // Pointwise effect pipeline (Invert/Grayscale/BrightnessContrast/Sepia).
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let effect_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vpaint pointwise effect"),
+            source: wgpu::ShaderSource::Wgsl(EFFECT_SHADER_SRC.into()),
+        });
+        pop_error_scope(&device, GpuError::Shader)?;
+
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let effect_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("vpaint effect bind group layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(EFFECT_PARAMS_SIZE),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                        },
+                        count: None,
+                    },
+                    // Per-channel u8 LUT (256 u32 entries) for Levels/Posterize.
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let effect_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("vpaint effect pipeline layout"),
+                bind_group_layouts: &[&effect_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+        let effect_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("vpaint effect pipeline"),
+            layout: Some(&effect_pipeline_layout),
+            module: &effect_shader,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        pop_error_scope(&device, GpuError::Pipeline)?;
+
+        let effect_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vpaint effect params"),
+            size: EFFECT_PARAMS_SIZE,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let effect_lut_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vpaint effect lut"),
+            size: EFFECT_LUT_SIZE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // Separable Gaussian blur pipeline (two passes, one shader).
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let blur_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vpaint gaussian blur"),
+            source: wgpu::ShaderSource::Wgsl(BLUR_SHADER_SRC.into()),
+        });
+        pop_error_scope(&device, GpuError::Shader)?;
+
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let blur_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("vpaint blur bind group layout"),
+                entries: &[
+                    // Horizontal/vertical parameters, bound with a dynamic offset.
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: true,
+                            min_binding_size: wgpu::BufferSize::new(BLUR_PARAMS_SIZE),
+                        },
+                        count: None,
+                    },
+                    // CPU-computed normalized Gaussian taps.
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let blur_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("vpaint blur pipeline layout"),
+            bind_group_layouts: &[&blur_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+        let blur_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("vpaint blur pipeline"),
+            layout: Some(&blur_pipeline_layout),
+            module: &blur_shader,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        pop_error_scope(&device, GpuError::Pipeline)?;
+
+        // Neighborhood effect pipeline (Pixelate / EdgeDetect).
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let neighborhood_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vpaint neighborhood effects"),
+            source: wgpu::ShaderSource::Wgsl(NEIGHBORHOOD_SHADER_SRC.into()),
+        });
+        pop_error_scope(&device, GpuError::Shader)?;
+
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let neighborhood_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("vpaint neighborhood bind group layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(NEIGHBORHOOD_PARAMS_SIZE),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let neighborhood_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("vpaint neighborhood pipeline layout"),
+                bind_group_layouts: &[&neighborhood_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+        let neighborhood_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("vpaint neighborhood pipeline"),
+                layout: Some(&neighborhood_pipeline_layout),
+                module: &neighborhood_shader,
+                entry_point: Some("main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            });
+        pop_error_scope(&device, GpuError::Pipeline)?;
+
+        let uniform_stride = uniform_stride(&device);
+        let uniform_buffer = create_uniform_buffer(&device, uniform_stride, 1);
+        // Two uniformly aligned blocks: horizontal pass and vertical pass.
+        let blur_uniform_buffer = create_uniform_buffer(&device, uniform_stride, 2);
+        // One f32 tap per integer radius k in 0..=MAX_GAUSSIAN_RADIUS.
+        let max_blur_taps = MAX_GAUSSIAN_RADIUS as usize + 1;
+        let blur_weights_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vpaint blur taps"),
+            size: (max_blur_taps * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let neighborhood_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vpaint neighborhood params"),
+            size: NEIGHBORHOOD_PARAMS_SIZE,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let display = GpuTexture::new(
+            &device,
+            "vpaint display (Rgba8UnormSrgb)",
+            1,
+            1,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            DISPLAY_USAGE,
+        );
+        // Start from a defined fully transparent 1x1 texture.
+        queue.write_texture(
+            display.texture.as_image_copy(),
+            &[0, 0, 0, 0],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        let max_dimension = device
+            .limits()
+            .max_texture_dimension_2d
+            .min(MAX_CANVAS_DIMENSION);
+
+        Ok(Self {
+            device,
+            queue,
+            pipeline,
+            bind_group_layout,
+            effect_pipeline,
+            effect_bind_group_layout,
+            effect_uniform_buffer,
+            effect_lut_buffer,
+            blur_pipeline,
+            blur_bind_group_layout,
+            blur_uniform_buffer,
+            blur_weights_buffer,
+            neighborhood_pipeline,
+            neighborhood_bind_group_layout,
+            neighborhood_uniform_buffer,
+            uniform_stride,
+            uniform_buffer,
+            uniform_capacity: 1,
+            ping: None,
+            layer_textures: Vec::new(),
+            display,
+            size: (1, 1),
+            max_dimension,
+            backend_info: OnceLock::new(),
+        })
+    }
+
+    /// Uploads all visible layers, composites them on the GPU (Vulkan compute)
+    /// and returns the `Rgba8UnormSrgb` display texture view for egui.
+    ///
+    /// If the document size changed, the internal textures are re-created.
+    /// Documents with a size of 0 or larger than the device limit are rejected
+    /// without panicking; the previous display texture stays valid and is
+    /// returned instead.
+    pub fn composite(&mut self, doc: &Document) -> &wgpu::TextureView {
+        // Errors are represented by leaving the previous (valid) display
+        // frame in place; the API contract has no error channel here.
+        let _ = self.composite_inner(doc);
+        &self.display.view
+    }
+
+    /// The display texture view that egui samples.
+    pub fn display_view(&self) -> &wgpu::TextureView {
+        &self.display.view
+    }
+
+    /// Size of the last successfully composited document (initially `1x1`).
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// Human-readable backend/adapter description, e.g. for the status bar.
+    ///
+    /// `GpuEngine::new` only receives the eframe `Arc<Device>`/`Arc<Queue>`, so
+    /// the adapter description is queried lazily from a throwaway Vulkan
+    /// instance the first time this is called.
+    pub fn backend_info(&self) -> String {
+        self.backend_info.get_or_init(probe_backend_info).clone()
+    }
+
+    /// Applies a pointwise effect (`Invert`, `Grayscale`,
+    /// `BrightnessContrast`, `Sepia`) on the GPU and reads the result back into
+    /// a new CPU [`Surface`].
+    ///
+    /// The call is synchronous (upload -> compute dispatch -> copy into a
+    /// padded readback buffer -> map) because the CPU document stays the source
+    /// of truth and the UI applies the result as one action. There is no CPU
+    /// fallback in this path: shader, readback and size failures are reported as
+    /// [`GpuError`].
+    ///
+    /// The output has the same dimensions as `input`; the effect never changes
+    /// alpha (matching `vpaint_core::effects::apply_effect`).
+    pub fn apply_effect(
+        &mut self,
+        input: &Surface,
+        spec: &EffectSpec,
+    ) -> Result<Surface, GpuError> {
+        let (width, height) = (input.width(), input.height());
+        if width == 0 || height == 0 {
+            return Err(GpuError::InvalidSize {
+                width,
+                height,
+                reason: "Breite und Hoehe muessen groesser als 0 sein".into(),
+            });
+        }
+        if width > self.max_dimension || height > self.max_dimension {
+            return Err(GpuError::InvalidSize {
+                width,
+                height,
+                reason: format!(
+                    "ueberschreitet die maximale Texturgroesse von {} px",
+                    self.max_dimension
+                ),
+            });
+        }
+
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        // Texture -> buffer copies need rows padded to 256 bytes.
+        let row_bytes = u64::from(width) * 4;
+        let alignment = u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let padded_row = row_bytes.div_ceil(alignment) * alignment;
+        let readback_size = padded_row * u64::from(height);
+        let max_buffer_size = self.device.limits().max_buffer_size;
+        if readback_size > max_buffer_size {
+            return Err(GpuError::InvalidSize {
+                width,
+                height,
+                reason: format!(
+                    "Effekt-Readback braucht {readback_size} Bytes, \
+                     max_buffer_size ist {max_buffer_size}"
+                ),
+            });
+        }
+
+        // Dispatch the separable Gaussian blur to its own two-pass path; every
+        // other spec is a pointwise pass.
+        let sanitized = spec.sanitized();
+        if let EffectSpec::GaussianBlur { radius } = sanitized {
+            return self.apply_gaussian_blur(
+                input,
+                width,
+                height,
+                padded_row,
+                readback_size,
+                radius,
+            );
+        }
+
+        // Neighborhood effects need neighbour sampling, so they run through
+        // their own compute pass; Threshold stays in the pointwise pass.
+        let mode = sanitized.mode_id();
+        let target = EffectTarget {
+            width,
+            height,
+            padded_row,
+            readback_size,
+        };
+        match sanitized {
+            EffectSpec::Pixelate { size } => {
+                return self.apply_neighborhood_effect(input, target, mode, size, 0.0);
+            }
+            EffectSpec::EdgeDetect { strength } => {
+                return self.apply_neighborhood_effect(input, target, mode, 0, strength);
+            }
+            EffectSpec::Sharpen { amount } => {
+                return self.apply_neighborhood_effect(input, target, mode, 0, amount);
+            }
+            EffectSpec::Emboss { amount } => {
+                return self.apply_neighborhood_effect(input, target, mode, 0, amount);
+            }
+            _ => {}
+        }
+
+        // Pointwise pass: raw RGBA8 in -> raw RGBA8 out (no sRGB conversion,
+        // exactly like the CPU reference which works on encoded channels).
+        let source = GpuTexture::new(
+            &self.device,
+            "vpaint effect source",
+            width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            EFFECT_SOURCE_USAGE,
+        );
+        self.queue.write_texture(
+            source.texture.as_image_copy(),
+            input.as_bytes(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: None,
+            },
+            extent,
+        );
+        let output = GpuTexture::new(
+            &self.device,
+            "vpaint effect output",
+            width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            EFFECT_OUTPUT_USAGE,
+        );
+
+        // Levels/Posterize upload the exact CPU LUT so the GPU result is
+        // bit-exact with `vpaint_core::apply_effect`.
+        if let Some(lut) = effect_lut(&sanitized) {
+            let mut lut_words = [0u32; EFFECT_LUT_ENTRIES];
+            for (slot, value) in lut.iter().enumerate() {
+                lut_words[slot] = u32::from(*value);
+            }
+            self.queue
+                .write_buffer(&self.effect_lut_buffer, 0, bytemuck::bytes_of(&lut_words));
+        }
+
+        let params = EffectParams::from_spec(&sanitized);
+        self.queue
+            .write_buffer(&self.effect_uniform_buffer, 0, bytemuck::bytes_of(&params));
+
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vpaint effect bind group"),
+            layout: &self.effect_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.effect_uniform_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(EFFECT_PARAMS_SIZE),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&source.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&output.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.effect_lut_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(EFFECT_LUT_SIZE),
+                    }),
+                },
+            ],
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vpaint effect"),
+            });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("vpaint effect pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.effect_pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(
+                width.div_ceil(WORKGROUP_SIZE),
+                height.div_ceil(WORKGROUP_SIZE),
+                1,
+            );
+        }
+        self.queue.submit(Some(encoder.finish()));
+
+        self.read_texture_into_surface(&output.texture, width, height, padded_row, readback_size)
+    }
+
+    /// Two-pass separable Gaussian blur: horizontal into ping-pong texture 1,
+    /// vertical back into texture 0, then the shared readback.
+    ///
+    /// The taps are taken unchanged from
+    /// `vpaint_core::effects::gaussian_kernel` (the CPU reference), so the GPU
+    /// convolution is numerically identical to
+    /// `vpaint_core::effects::gaussian_blur` apart from the unorm intermediate
+    /// rounding. Sampling is edge-repeat and alpha is copied, never filtered.
+    fn apply_gaussian_blur(
+        &mut self,
+        input: &Surface,
+        width: u32,
+        height: u32,
+        padded_row: u64,
+        readback_size: u64,
+        radius: f32,
+    ) -> Result<Surface, GpuError> {
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        // `radius` is already sanitized to [0, 64]; the helper clamps again and
+        // produces exactly the CPU reference taps.
+        let kernel = gaussian_kernel(radius);
+        let integer_radius = kernel.len().saturating_sub(1);
+        debug_assert!(integer_radius <= MAX_GAUSSIAN_RADIUS as usize);
+
+        // Ping-pong textures: upload into texture 0, H writes 1, V writes 0.
+        let ping = [
+            GpuTexture::new(
+                &self.device,
+                "vpaint blur ping 0",
+                width,
+                height,
+                wgpu::TextureFormat::Rgba8Unorm,
+                EFFECT_PING_USAGE,
+            ),
+            GpuTexture::new(
+                &self.device,
+                "vpaint blur ping 1",
+                width,
+                height,
+                wgpu::TextureFormat::Rgba8Unorm,
+                EFFECT_PING_USAGE,
+            ),
+        ];
+        self.queue.write_texture(
+            ping[0].texture.as_image_copy(),
+            input.as_bytes(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: None,
+            },
+            extent,
+        );
+
+        // Upload the normalized CPU kernel taps as f32 little-endian.
+        let mut tap_bytes = vec![0u8; (MAX_GAUSSIAN_RADIUS as usize + 1) * 4];
+        for (slot, weight) in kernel.iter().enumerate() {
+            tap_bytes[slot * 4..slot * 4 + 4].copy_from_slice(&weight.to_le_bytes());
+        }
+        self.queue
+            .write_buffer(&self.blur_weights_buffer, 0, &tap_bytes[..kernel.len() * 4]);
+
+        // Horizontal/vertical parameters in one uniform buffer, addressed by
+        // dynamic offset so both passes can live in one command buffer.
+        let stride = self.uniform_stride as usize;
+        let horizontal = BlurParams {
+            direction: [1, 0],
+            radius: integer_radius as i32,
+            _padding: 0,
+        };
+        let vertical = BlurParams {
+            direction: [0, 1],
+            radius: integer_radius as i32,
+            _padding: 0,
+        };
+        let mut uniform_bytes = vec![0u8; stride * 2];
+        uniform_bytes[..BLUR_PARAMS_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&horizontal));
+        uniform_bytes[stride..stride + BLUR_PARAMS_SIZE as usize]
+            .copy_from_slice(bytemuck::bytes_of(&vertical));
+        self.queue
+            .write_buffer(&self.blur_uniform_buffer, 0, &uniform_bytes);
+
+        let weights_size = (kernel.len() * 4) as u64;
+        let bind_group_horizontal =
+            self.create_blur_bind_group(&ping[0].view, &ping[1].view, weights_size);
+        let bind_group_vertical =
+            self.create_blur_bind_group(&ping[1].view, &ping[0].view, weights_size);
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vpaint gaussian blur"),
+            });
+        for (bind_group, offset) in [
+            (&bind_group_horizontal, 0u32),
+            (&bind_group_vertical, self.uniform_stride as u32),
+        ] {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("vpaint gaussian blur pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.blur_pipeline);
+            pass.set_bind_group(0, bind_group, &[offset]);
+            pass.dispatch_workgroups(
+                width.div_ceil(WORKGROUP_SIZE),
+                height.div_ceil(WORKGROUP_SIZE),
+                1,
+            );
+        }
+        self.queue.submit(Some(encoder.finish()));
+
+        self.read_texture_into_surface(&ping[0].texture, width, height, padded_row, readback_size)
+    }
+
+    /// One-shot neighborhood pass for `Pixelate` (mode 7) and `EdgeDetect`
+    /// (mode 8): upload -> block/Sobel compute -> shared readback. Alpha is
+    /// copied byte-identically from the source pixel.
+    fn apply_neighborhood_effect(
+        &mut self,
+        input: &Surface,
+        target: EffectTarget,
+        mode: u32,
+        block_size: u32,
+        strength: f32,
+    ) -> Result<Surface, GpuError> {
+        let EffectTarget {
+            width,
+            height,
+            padded_row,
+            readback_size,
+        } = target;
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let source = GpuTexture::new(
+            &self.device,
+            "vpaint neighborhood source",
+            width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            EFFECT_SOURCE_USAGE,
+        );
+        self.queue.write_texture(
+            source.texture.as_image_copy(),
+            input.as_bytes(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: None,
+            },
+            extent,
+        );
+        let output = GpuTexture::new(
+            &self.device,
+            "vpaint neighborhood output",
+            width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            EFFECT_OUTPUT_USAGE,
+        );
+
+        let params = NeighborhoodParams {
+            mode,
+            block_size,
+            strength,
+            _padding: 0,
+        };
+        self.queue.write_buffer(
+            &self.neighborhood_uniform_buffer,
+            0,
+            bytemuck::bytes_of(&params),
+        );
+
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vpaint neighborhood bind group"),
+            layout: &self.neighborhood_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.neighborhood_uniform_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(NEIGHBORHOOD_PARAMS_SIZE),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&source.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&output.view),
+                },
+            ],
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vpaint neighborhood effect"),
+            });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("vpaint neighborhood effect pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.neighborhood_pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(
+                width.div_ceil(WORKGROUP_SIZE),
+                height.div_ceil(WORKGROUP_SIZE),
+                1,
+            );
+        }
+        self.queue.submit(Some(encoder.finish()));
+
+        self.read_texture_into_surface(&output.texture, width, height, padded_row, readback_size)
+    }
+
+    /// Builds the per-pass blur bind group (uniform + taps + source + target).
+    fn create_blur_bind_group(
+        &self,
+        source: &wgpu::TextureView,
+        target: &wgpu::TextureView,
+        weights_size: u64,
+    ) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vpaint blur bind group"),
+            layout: &self.blur_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.blur_uniform_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(BLUR_PARAMS_SIZE),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.blur_weights_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(weights_size),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(source),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(target),
+                },
+            ],
+        })
+    }
+
+    /// Copies `texture` into a 256-byte-row-padded readback buffer, maps it and
+    /// builds the resulting CPU [`Surface`] (shared by both effect paths).
+    fn read_texture_into_surface(
+        &self,
+        texture: &wgpu::Texture,
+        width: u32,
+        height: u32,
+        padded_row: u64,
+        readback_size: u64,
+    ) -> Result<Surface, GpuError> {
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vpaint effect readback"),
+            size: readback_size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vpaint effect readback"),
+            });
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row as u32),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+
+        let pixels = self.readback_pixels(&readback, width, height, padded_row)?;
+        Surface::from_pixels(width, height, pixels).ok_or_else(|| {
+            GpuError::Resource("Effekt-Readback lieferte eine falsche Pixelanzahl".into())
+        })
+    }
+
+    /// Maps a texture readback buffer, waits for completion and strips the
+    /// 256-byte row padding into a tightly packed RGBA8 pixel vector.
+    fn readback_pixels(
+        &self,
+        buffer: &wgpu::Buffer,
+        width: u32,
+        height: u32,
+        padded_row: u64,
+    ) -> Result<Vec<Rgba8>, GpuError> {
+        let slice = buffer.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        let _ = self.device.poll(wgpu::Maintain::Wait);
+        let map_result = receiver
+            .recv()
+            .map_err(|_| GpuError::Readback("Map-Callback wurde nicht ausgeloest".into()))?;
+        map_result.map_err(|error| GpuError::Readback(error.to_string()))?;
+
+        let row_bytes = width as usize * 4;
+        let data = slice.get_mapped_range();
+        let mut pixels = Vec::with_capacity(width as usize * height as usize);
+        for row in 0..height as usize {
+            let start = row * padded_row as usize;
+            let row_data = &data[start..start + row_bytes];
+            pixels.extend(
+                row_data
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(Rgba8::from_array),
+            );
+        }
+        drop(data);
+        buffer.unmap();
+        Ok(pixels)
+    }
+
+    fn composite_inner(&mut self, doc: &Document) -> Result<(), GpuError> {
+        let (width, height) = (doc.width(), doc.height());
+        if width == 0 || height == 0 {
+            return Err(GpuError::InvalidSize {
+                width,
+                height,
+                reason: "Breite und Hoehe muessen groesser als 0 sein".into(),
+            });
+        }
+        if width > self.max_dimension || height > self.max_dimension {
+            return Err(GpuError::InvalidSize {
+                width,
+                height,
+                reason: format!(
+                    "ueberschreitet die maximale Texturgroesse von {} px",
+                    self.max_dimension
+                ),
+            });
+        }
+
+        // Layers that are not visible, are fully transparent or do not match
+        // the document size are skipped (the CPU reference skips invisible and
+        // zero-opacity layers as well).
+        let visible: Vec<&Layer> = doc
+            .layers()
+            .iter()
+            .filter(|layer| {
+                layer.visible
+                    && layer.opacity.is_finite()
+                    && layer.opacity > 0.0
+                    && layer.surface.width() == width
+                    && layer.surface.height() == height
+            })
+            .collect();
+
+        self.ensure_resources(width, height, visible.len());
+
+        // Upload the layer surfaces as raw RGBA8 bytes: the layer textures use
+        // `Rgba8Unorm` (not `*Srgb`) so the shader receives the stored encoded
+        // values exactly like the CPU reference does.
+        for (slot, layer) in visible.iter().enumerate() {
+            self.queue.write_texture(
+                self.layer_textures[slot].texture.as_image_copy(),
+                layer.surface.as_bytes(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+
+        let ping = self
+            .ping
+            .as_ref()
+            .ok_or_else(|| GpuError::Resource("Ping-Pong-Texturen fehlen".into()))?;
+        let uniform_buffer = &self.uniform_buffer;
+
+        let pass_count = visible.len().max(1);
+        let stride = self.uniform_stride as usize;
+        let mut uniform_bytes = vec![0u8; pass_count * stride];
+        for (slot, layer) in visible.iter().enumerate() {
+            let params = LayerParams {
+                mode: layer.blend_mode.shader_id(),
+                first: u32::from(slot == 0),
+                has_layer: 1,
+                opacity: layer.opacity.clamp(0.0, 1.0),
+            };
+            let start = slot * stride;
+            uniform_bytes[start..start + PARAMS_SIZE as usize]
+                .copy_from_slice(bytemuck::bytes_of(&params));
+        }
+        if visible.is_empty() {
+            let params = LayerParams {
+                mode: 0,
+                first: 1,
+                has_layer: 0,
+                opacity: 0.0,
+            };
+            uniform_bytes[..PARAMS_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&params));
+        }
+        self.queue.write_buffer(uniform_buffer, 0, &uniform_bytes);
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vpaint composite"),
+            });
+
+        let mut src = 0usize;
+        let mut dst = 1usize;
+        for slot in 0..pass_count {
+            let layer_view = if slot < visible.len() {
+                &self.layer_textures[slot].view
+            } else {
+                // Only used by the clear pass; the shader returns early there.
+                &ping[0].view
+            };
+            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("vpaint composite bind group"),
+                layout: &self.bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: uniform_buffer,
+                            offset: 0,
+                            size: wgpu::BufferSize::new(PARAMS_SIZE),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&ping[src].view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&ping[dst].view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(layer_view),
+                    },
+                ],
+            });
+            let uniform_offset = (slot as u64 * self.uniform_stride) as u32;
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("vpaint composite pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &bind_group, &[uniform_offset]);
+            pass.dispatch_workgroups(
+                width.div_ceil(WORKGROUP_SIZE),
+                height.div_ceil(WORKGROUP_SIZE),
+                1,
+            );
+            drop(pass);
+            std::mem::swap(&mut src, &mut dst);
+        }
+
+        // The compositor writes `Rgba8Unorm` (storage texture formats cannot be
+        // sRGB); copy the raw bytes into the sRGB display texture. Both formats
+        // are copy-compatible in WebGPU because they only differ in srgb-ness.
+        encoder.copy_texture_to_texture(
+            ping[src].texture.as_image_copy(),
+            self.display.texture.as_image_copy(),
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+
+        self.size = (width, height);
+        Ok(())
+    }
+
+    /// Re-creates textures when the document size, the visible layer count or
+    /// the uniform buffer capacity changed.
+    fn ensure_resources(&mut self, width: u32, height: u32, layer_count: usize) {
+        if self.size != (width, height) || self.display.size() != (width, height) {
+            self.ping = Some([
+                GpuTexture::new(
+                    &self.device,
+                    "vpaint accumulator 0",
+                    width,
+                    height,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    ACCUMULATOR_USAGE,
+                ),
+                GpuTexture::new(
+                    &self.device,
+                    "vpaint accumulator 1",
+                    width,
+                    height,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    ACCUMULATOR_USAGE,
+                ),
+            ]);
+            self.layer_textures.clear();
+            self.display = GpuTexture::new(
+                &self.device,
+                "vpaint display (Rgba8UnormSrgb)",
+                width,
+                height,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                DISPLAY_USAGE,
+            );
+        } else if self.ping.is_none() {
+            // First composite for the initial 1x1 display texture.
+            self.ping = Some([
+                GpuTexture::new(
+                    &self.device,
+                    "vpaint accumulator 0",
+                    width,
+                    height,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    ACCUMULATOR_USAGE,
+                ),
+                GpuTexture::new(
+                    &self.device,
+                    "vpaint accumulator 1",
+                    width,
+                    height,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    ACCUMULATOR_USAGE,
+                ),
+            ]);
+            self.layer_textures.clear();
+        }
+
+        if self.layer_textures.len() != layer_count {
+            self.layer_textures.clear();
+            self.layer_textures.reserve(layer_count);
+            for slot in 0..layer_count {
+                let label = format!("vpaint layer {slot}");
+                self.layer_textures.push(GpuTexture::new(
+                    &self.device,
+                    &label,
+                    width,
+                    height,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    LAYER_USAGE,
+                ));
+            }
+        }
+
+        let needed_capacity = layer_count.max(1);
+        if self.uniform_capacity < needed_capacity {
+            self.uniform_buffer =
+                create_uniform_buffer(&self.device, self.uniform_stride, needed_capacity);
+            self.uniform_capacity = needed_capacity;
+        }
+    }
+
+    /// Reads back the current display texture. Test-only helper for the
+    /// headless Vulkan tests.
+    #[cfg(test)]
+    pub(crate) fn read_display_rgba(&self) -> Vec<u8> {
+        let (width, height) = self.size;
+        let unpadded_row = width as usize * 4;
+        let row_alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
+        let padded_row = unpadded_row.div_ceil(row_alignment) * row_alignment;
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vpaint display readback"),
+            size: (padded_row * height as usize) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vpaint display readback"),
+            });
+        encoder.copy_texture_to_buffer(
+            self.display.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row as u32),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+
+        let slice = buffer.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        let _ = self.device.poll(wgpu::Maintain::Wait);
+        let map_result = receiver.recv().expect("readback map callback");
+        map_result.expect("readback buffer mapping failed");
+
+        let data = slice.get_mapped_range();
+        let mut pixels = Vec::with_capacity(unpadded_row * height as usize);
+        for row in 0..height as usize {
+            let start = row * padded_row;
+            pixels.extend_from_slice(&data[start..start + unpadded_row]);
+        }
+        drop(data);
+        buffer.unmap();
+        pixels
+    }
+
+    /// Format of the display texture; must be `Rgba8UnormSrgb` for egui.
+    #[cfg(test)]
+    pub(crate) fn display_format(&self) -> wgpu::TextureFormat {
+        self.display.texture.format()
+    }
+}
+
+/// Rounds `PARAMS_SIZE` up to the device's uniform dynamic-offset alignment and
+/// returns the per-layer stride inside the uniform buffer.
+fn uniform_stride(device: &wgpu::Device) -> u64 {
+    let alignment = u64::from(device.limits().min_uniform_buffer_offset_alignment).max(1);
+    PARAMS_SIZE.div_ceil(alignment) * alignment
+}
+
+fn create_uniform_buffer(device: &wgpu::Device, stride: u64, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("vpaint layer params"),
+        size: stride * capacity as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// Pops an error scope and converts a captured error into [`GpuError`].
+fn pop_error_scope(
+    device: &wgpu::Device,
+    make_error: fn(String) -> GpuError,
+) -> Result<(), GpuError> {
+    match block_on_ready(device.pop_error_scope()) {
+        Some(Some(error)) => Err(make_error(error.to_string())),
+        Some(None) => Ok(()),
+        None => Err(make_error(
+            "wgpu-Error-Scope-Future wurde nicht aufgeloest".into(),
+        )),
+    }
+}
+
+/// Minimal executor for `wgpu`'s error-scope futures (the native backend
+/// resolves them immediately) without adding an async runtime dependency.
+fn block_on_ready<F: Future>(future: F) -> Option<F::Output> {
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut future = std::pin::pin!(future);
+    for _ in 0..1024 {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            return Some(output);
+        }
+        std::thread::yield_now();
+    }
+    None
+}
+
+/// Queries the Vulkan adapter description out-of-band. `GpuEngine::new` only
+/// receives eframe's device/queue, and `wgpu` 24 does not expose the adapter
+/// info on `Device`, so this creates a short-lived instance for the status text.
+fn probe_backend_info() -> String {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        ..Default::default()
+    });
+    let options = wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        force_fallback_adapter: false,
+        compatible_surface: None,
+    };
+    match block_on_ready(instance.request_adapter(&options)) {
+        Some(Some(adapter)) => {
+            let info = adapter.get_info();
+            format!(
+                "{} | {} ({:?}) | Treiber: {} {}",
+                info.backend.to_str(),
+                info.name,
+                info.device_type,
+                info.driver,
+                info.driver_info
+            )
+        }
+        Some(None) => "vulkan | kein Vulkan-Adapter enumerierbar".to_string(),
+        None => "vulkan | Adapter-Abfrage nicht abgeschlossen".to_string(),
+    }
+}

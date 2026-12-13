@@ -1,0 +1,8 @@
+/target
+*.vpaint
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.bmp
+!docs/**/*.png

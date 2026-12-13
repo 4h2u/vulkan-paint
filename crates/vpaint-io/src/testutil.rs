@@ -1,0 +1,175 @@
+//! Shared helpers for the crate's unit tests.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use vpaint_core::{BlendMode, Document, Layer, Rgba8, Surface};
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// A unique temporary directory that is removed on drop.
+pub(crate) struct TestDir {
+    path: PathBuf,
+}
+
+impl TestDir {
+    pub(crate) fn new(label: &str) -> Self {
+        let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("vpaint-io-{}-{unique}-{label}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("create test directory");
+        Self { path }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
+        self.path.join(name)
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Twelve distinct RGBA colors (including transparent and translucent ones).
+pub(crate) const SAMPLE_COLORS: [[u8; 4]; 12] = [
+    [255, 0, 0, 255],
+    [0, 255, 0, 255],
+    [0, 0, 255, 255],
+    [255, 255, 0, 255],
+    [0, 255, 255, 255],
+    [255, 0, 255, 255],
+    [12, 34, 56, 78],
+    [90, 80, 70, 60],
+    [1, 2, 3, 4],
+    [250, 249, 248, 247],
+    [0, 0, 0, 0],
+    [255, 255, 255, 255],
+];
+
+fn surface_from_colors(width: u32, height: u32, colors: &[[u8; 4]]) -> Surface {
+    assert_eq!(colors.len(), (width * height) as usize);
+    Surface::from_pixels(
+        width,
+        height,
+        colors.iter().map(|c| Rgba8::from_array(*c)).collect(),
+    )
+    .expect("surface matches dimensions")
+}
+
+/// A 4x3 document whose pixels exercise alpha and every channel.
+pub(crate) fn pixel_document(name: &str) -> Document {
+    Document::from_surface(surface_from_colors(4, 3, &SAMPLE_COLORS), name)
+}
+
+/// A 3x2, three-layer document with distinct metadata on every layer.
+pub(crate) fn layered_document() -> Document {
+    let base_colors = [
+        [10, 20, 30, 255],
+        [40, 50, 60, 255],
+        [70, 80, 90, 128],
+        [100, 110, 120, 255],
+        [0, 0, 0, 0],
+        [255, 255, 255, 255],
+    ];
+    let sketch_colors = [
+        [200, 10, 10, 255],
+        [10, 200, 10, 255],
+        [10, 10, 200, 255],
+        [0, 0, 0, 0],
+        [128, 128, 128, 128],
+        [255, 255, 255, 255],
+    ];
+    let light_colors = [
+        [1, 1, 1, 255],
+        [2, 2, 2, 255],
+        [3, 3, 3, 255],
+        [4, 4, 4, 255],
+        [5, 5, 5, 255],
+        [6, 6, 6, 255],
+    ];
+
+    let base = Layer::new(7, "Base", surface_from_colors(3, 2, &base_colors));
+    let mut sketch = Layer::new(9, "Schraffur", surface_from_colors(3, 2, &sketch_colors));
+    sketch.visible = false;
+    sketch.opacity = 0.37;
+    sketch.blend_mode = BlendMode::Multiply;
+    let mut light = Layer::new(21, "Licht", surface_from_colors(3, 2, &light_colors));
+    light.opacity = 0.5;
+    light.blend_mode = BlendMode::Add;
+
+    Document::from_layers(3, 2, "Projektdatei", vec![base, sketch, light])
+        .expect("layers match document size")
+}
+
+/// Encode a surface as PNG using the crate's own encoder.
+pub(crate) fn png_bytes(surface: &Surface) -> Vec<u8> {
+    crate::image_io::encode_png(surface).expect("encode png")
+}
+
+/// A structurally valid PNG header plus an empty IDAT and IEND chunk.
+///
+/// Header parsing (and therefore our pre-decode limits) only needs those
+/// chunks, which lets tests exercise the limits with tiny files.
+pub(crate) fn png_header(width: u32, height: u32) -> Vec<u8> {
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8 bit/channel, RGBA, no interlace
+
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend(png_chunk(b"IHDR", &ihdr));
+    // The png decoder needs the first IDAT chunk to report dimensions; its
+    // payload is not decompressed while reading the header.
+    png.extend(png_chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0x00]));
+    png.extend(png_chunk(b"IEND", &[]));
+    png
+}
+
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut chunk = Vec::with_capacity(12 + data.len());
+    chunk.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    chunk.extend_from_slice(kind);
+    chunk.extend_from_slice(data);
+
+    let mut crc_input = Vec::with_capacity(4 + data.len());
+    crc_input.extend_from_slice(kind);
+    crc_input.extend_from_slice(data);
+    chunk.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+    chunk
+}
+
+/// CRC-32/ISO-HDLC as required by the PNG specification.
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crafted_png_header_has_valid_crcs() {
+        let png = png_header(3, 2);
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        // signature + IHDR chunk + 4 byte IDAT chunk + IEND chunk
+        assert_eq!(png.len(), 8 + 25 + 16 + 12);
+        let ihdr_crc = u32::from_be_bytes([png[29], png[30], png[31], png[32]]);
+        assert_eq!(ihdr_crc, crc32(&png[12..29]));
+    }
+}

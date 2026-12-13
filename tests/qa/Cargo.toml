@@ -1,0 +1,26 @@
+[package]
+name = "vpaint-qa"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Cross-crate integration tests for the Vulkan Paint workspace (QA)"
+
+# The workspace root is a virtual manifest and intentionally has no `tests`
+# package. QA integration tests therefore form their own (standalone) workspace
+# so they can be run without touching the root manifest:
+#
+#   cargo test --manifest-path tests/qa/Cargo.toml --target-dir target
+#
+# If the root workspace ever lists `tests/qa` as a member, drop this `[workspace]`
+# table and switch the path dependencies to workspace inheritance.
+[workspace]
+
+[dev-dependencies]
+anyhow = "1.0.104"
+pollster = "1.0.1"
+serde_json = "1.0.157"
+vpaint-core = { path = "../../crates/vpaint-core" }
+vpaint-gpu = { path = "../../crates/vpaint-gpu" }
+vpaint-io = { path = "../../crates/vpaint-io" }
+wgpu = "24.0.5"

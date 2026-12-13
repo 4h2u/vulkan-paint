@@ -1,0 +1,104 @@
+# Effekte (v0.2)
+
+## Unterstützte Effekte
+
+| Effekt | Parameter | Semantik |
+|---|---|---|
+| Invert | — | `1 - c` je RGB-Kanal, Alpha unverändert |
+| Grayscale | — | Rec.601-Luma `0.299R + 0.587G + 0.114B`, Alpha unverändert |
+| Brightness/Contrast | `brightness`, `contrast` ∈ [−1, 1] | `(c−0.5)·(1+contrast)+0.5+brightness`, clamp 0..1 |
+| Sepia | — | klassische 3×3-Sepia-Matrix, Alpha unverändert |
+
+Rechnung auf sRGB-kodierten Werten (keine Linearisierung), Ergebnis clamp 0..1.
+NaN→0, ±Inf saturiert, Parameter werden vor CPU/GPU-Upload sanitisiert.
+
+## Pfade
+
+```
+UI-Menü „Effekte“
+   ├─ GPU vorhanden: GpuEngine::apply_effect (Vulkan-Compute, Readback)
+   │      └─ Fehler: CPU-Fallback + Statusmeldung
+   └─ keine GPU: vpaint_core::apply_effect
+        │
+        ▼
+   apply_masked(base, effected, selection)
+        │  außerhalb der Auswahl Original, innerhalb Coverage-Lerp
+        ▼
+   aktive Layer-Surface ersetzen + History-Snapshot
+```
+
+Der GPU-Pfad liest das Ergebnis synchron zurück, weil die CPU weiterhin die
+Source of Truth für Undo/Speichern ist. Pro Effekt-Aufruf werden Quelle/Ziel-
+Textur und Readback-Buffer neu angelegt; die Pipeline ist gecacht.
+
+## API
+
+```rust
+use vpaint_core::{EffectSpec, apply_effect, apply_masked};
+
+let effected = apply_effect(&layer_surface, &EffectSpec::Invert);
+let result = apply_masked(&layer_surface, &effected, doc.selection());
+```
+
+GPU:
+
+```rust
+let out = gpu_engine.apply_effect(&layer_surface, &EffectSpec::Sepia)?;
+```
+
+## Tests
+
+- CPU: `crates/vpaint-core/src/effects.rs` (Formeln, Alpha, Masken, NaN/Inf)
+- GPU: `crates/vpaint-gpu/src/headless.rs` (Vulkan vs. CPU, alle Specs, Padding-Größen)
+- QA: `tests/qa/tests/effects_cpu.rs`, `effects_gpu.rs`, `blur_combine_cpu.rs`, `blur_gpu.rs` (120 QA-Tests gesamt)
+- UI: `crates/vpaint-app/src/effects.rs` (Parameter, Maskenlogik, Identität)
+
+## Grenzen / nächste Effekte
+
+- Punktweise Effekte + Gauß-Blur; noch kein Noise/Stylize/Levels/Curves.
+- Keine Effekt-Vorschau vor Apply (nur Dialogparameter + Undo).
+- GPU-Readback blockiert den UI-Thread bei sehr großen Bildern (bewusst einfach
+  für v0.2; später asynchroner Job + Progress).
+- Keine Paint.NET-`Effect`-ABI-Kompatibilität (bewusst; eigene Rust-API).
+
+## Erweiterung (Blur + Combine)
+
+- **Gauß-Blur**: `EffectSpec::GaussianBlur { radius }`, Radius 0..64; separable
+  H/V-Faltung auf sRGB-Werten, Alpha byte-identisch, Edge-Repeat, CPU/GPU-Kernel
+  aus derselben normalisierten Gewichtstabelle (`vpaint_core::gaussian_kernel`).
+  GPU: zwei Compute-Pässe mit Ping-Pong, gemessene Abweichung CPU/GPU ≤2 LSB.
+- **Selection-Combine**: `SelectionCombineMode {Replace, Add, Subtract, Intersect, Xor}`
+  mit `Selection::combine/combined`; UI: ComboBox + Shift=Add, Alt=Subtract,
+  Shift+Alt=Intersect, Ctrl/Cmd=Xor. Jede echte Änderung ist ein Undo-Schritt.
+
+## Weiterer Effekt-Ausbau (v0.2)
+
+- **Levels**: Schwarzpunkt/Weißpunkt/Gamma (0.1–10); CPU und GPU verwenden
+  dieselbe 256er-LUT, daher **bit-exakt**; Alpha unverändert.
+- **Posterize**: Stufen 2–32; Quantisierung `floor(c·n)/(n−1)` über CPU-LUT,
+  GPU bit-exakt; immer eine Änderung (kein No-op).
+- GPU-Uniforms: `mode + p0..p3`; Levels belegt p0=black, p1=white, p2=gamma;
+  Posterize p0=levels. LUT als Storage-Buffer.
+
+## Pixelate / Edge Detect / Threshold (v0.3)
+
+- **Pixelate { size }** (2–64): Blockmittelwert RGB am Canvas-Ursprung,
+  Randblöcke mit tatsächlicher Pixelanzahl, Alpha byte-identisch; size<=1 Identität.
+- **Edge Detect { strength }** (0–4): Sobel auf Rec.601-Luma, edge-repeat,
+  Magnitude `sqrt(gx²+gy²)/4 * strength`, R=G=B, Alpha unverändert.
+  Stärke 0 ist **kein** No-op, sondern ein schwarzes Bild.
+- **Threshold { level }** (0–1): Luma >= level → weiß, sonst schwarz; Alpha
+  unverändert; Grenze ist inklusiv.
+- GPU: Pixelate/EdgeDetect laufen über `neighborhood.wgsl`, Threshold über den
+  pointwise-Pass. Parität: Pixelate ≤1 LSB, EdgeDetect 0 LSB, Threshold bit-exakt.
+
+## Noise / Sharpen / Emboss (v0.4)
+
+| Effekt | Parameter | Semantik |
+|---|---|---|
+| **Noise** | `amount` 0–1, monochrome bool | deterministischer wrapping-u32-Hash aus absoluten Pixelkoordinaten + Seeds; RGB additiv `clamp(c+(n−0.5)·amount)`; Alpha unverändert; amount 0 Identität |
+| **Sharpen** | `amount` 0–2 | 3×3-Kernel `[0,-1,0;-1,5,-1;0,-1,0]` pro RGB, edge-repeat, `sharp` vor Mischen clampen, `c'=clamp(c+(sharp−c)·amount)`; Alpha unverändert |
+| **Emboss** | `amount` 0–2 | 3×3-Kernel `[-2,-1,0;-1,1,1;0,1,2]` auf Rec.601-Luma, +0.5, grau; Alpha unverändert |
+
+GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
+(Sharpen ≤1 LSB, Emboss 0 LSB). `EffectSpec::COUNT = 13`.

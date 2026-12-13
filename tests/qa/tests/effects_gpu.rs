@@ -1,0 +1,520 @@
+//! GPU-vs-CPU parity for pointwise effects, on a real Vulkan adapter without
+//! any display (headless compute + readback).
+//!
+//! This is an independent cross-crate check of `vpaint_gpu::GpuEngine::apply_effect`
+//! against the CPU reference `vpaint_core::apply_effect` from the QA suite (the
+//! GPU crate has its own, narrower unit tests). If no usable Vulkan adapter is
+//! available the tests print the exact reason and return early instead of
+//! failing, so the QA suite stays runnable on machines without `/dev/dri`.
+
+mod common;
+
+use common::gpu::{assert_effect_parity, gradient_surface, headless_engine};
+use vpaint_core::{EffectSpec, Rect, Rgba8, Selection, Surface, apply_effect, apply_masked};
+use vpaint_gpu::GpuError;
+
+/// GPU tolerance in LSB per RGB channel. Levels/Posterize/Threshold are driven
+/// by CPU-side formulas/LUTs and must match bit-exactly (tolerance 0); Pixelate
+/// can differ by 1 LSB at `.5` rounding boundaries of the GPU f32 division, all
+/// other analytic effects may differ by normalized-unorm rounding (2).
+fn tolerance_for(spec: &EffectSpec) -> i16 {
+    match spec {
+        EffectSpec::Levels { .. } | EffectSpec::Posterize { .. } | EffectSpec::Threshold { .. } => {
+            0
+        }
+        EffectSpec::Pixelate { .. } | EffectSpec::EdgeDetect { .. } => 2,
+        _ => 2,
+    }
+}
+
+/// All effect variants including sanitizing edge cases.
+fn effect_specs() -> Vec<EffectSpec> {
+    let mut specs: Vec<EffectSpec> = EffectSpec::ALL.to_vec();
+    specs.extend([
+        EffectSpec::BrightnessContrast {
+            brightness: 0.25,
+            contrast: -0.5,
+        },
+        EffectSpec::BrightnessContrast {
+            brightness: -1.0,
+            contrast: 1.0,
+        },
+        // Non-finite / out-of-range parameters must be sanitized identically.
+        EffectSpec::BrightnessContrast {
+            brightness: f32::NAN,
+            contrast: f32::INFINITY,
+        },
+        EffectSpec::BrightnessContrast {
+            brightness: -2.5,
+            contrast: 3.0,
+        },
+        // Levels: normal, reversed, zero span and non-finite/out-of-range params.
+        EffectSpec::Levels {
+            black: 0.2,
+            white: 0.8,
+            gamma: 2.0,
+        },
+        EffectSpec::Levels {
+            black: 0.1,
+            white: 0.9,
+            gamma: 0.25,
+        },
+        EffectSpec::Levels {
+            black: 0.9,
+            white: 0.1,
+            gamma: 1.0,
+        },
+        EffectSpec::Levels {
+            black: 0.5,
+            white: 0.5,
+            gamma: 1.0,
+        },
+        EffectSpec::Levels {
+            black: f32::NAN,
+            white: f32::INFINITY,
+            gamma: f32::NAN,
+        },
+        EffectSpec::Levels {
+            black: -5.0,
+            white: 5.0,
+            gamma: 100.0,
+        },
+        // Posterize: clamped band counts including 0/1 -> 2 and 1000 -> 32.
+        EffectSpec::Posterize { levels: 0 },
+        EffectSpec::Posterize { levels: 1 },
+        EffectSpec::Posterize { levels: 2 },
+        EffectSpec::Posterize { levels: 3 },
+        EffectSpec::Posterize { levels: 7 },
+        EffectSpec::Posterize { levels: 16 },
+        EffectSpec::Posterize { levels: 32 },
+        EffectSpec::Posterize { levels: 33 },
+        EffectSpec::Posterize { levels: 1000 },
+        // Pixelate: identity sizes (0/1) and the 2..=64 clamp boundaries.
+        EffectSpec::Pixelate { size: 0 },
+        EffectSpec::Pixelate { size: 1 },
+        EffectSpec::Pixelate { size: 2 },
+        EffectSpec::Pixelate { size: 3 },
+        EffectSpec::Pixelate { size: 7 },
+        EffectSpec::Pixelate { size: 64 },
+        EffectSpec::Pixelate { size: 65 },
+        EffectSpec::Pixelate { size: 1000 },
+        // EdgeDetect: strength clamp/NaN/infinity edges.
+        EffectSpec::EdgeDetect { strength: -1.0 },
+        EffectSpec::EdgeDetect { strength: 0.0 },
+        EffectSpec::EdgeDetect { strength: 0.5 },
+        EffectSpec::EdgeDetect { strength: 2.0 },
+        EffectSpec::EdgeDetect { strength: 5.0 },
+        EffectSpec::EdgeDetect { strength: f32::NAN },
+        EffectSpec::EdgeDetect {
+            strength: f32::INFINITY,
+        },
+        // Threshold: level clamp/NaN/infinity + boundary values.
+        EffectSpec::Threshold { level: -1.0 },
+        EffectSpec::Threshold { level: 0.0 },
+        EffectSpec::Threshold { level: 0.25 },
+        EffectSpec::Threshold { level: 0.75 },
+        EffectSpec::Threshold { level: 1.0 },
+        EffectSpec::Threshold { level: 2.0 },
+        EffectSpec::Threshold { level: f32::NAN },
+        EffectSpec::Threshold {
+            level: f32::INFINITY,
+        },
+        // Noise: amount clamp/NaN/infinity, monochrome and coloured.
+        EffectSpec::Noise {
+            amount: 0.0,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: 0.001,
+            monochrome: true,
+        },
+        EffectSpec::Noise {
+            amount: 0.25,
+            monochrome: true,
+        },
+        EffectSpec::Noise {
+            amount: 1.0,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: f32::NAN,
+            monochrome: true,
+        },
+        EffectSpec::Noise {
+            amount: f32::INFINITY,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: -1.0,
+            monochrome: true,
+        },
+        EffectSpec::Noise {
+            amount: 2.0,
+            monochrome: false,
+        },
+        // Sharpen/Emboss: amount clamp/NaN/infinity extremes.
+        EffectSpec::Sharpen { amount: 0.0 },
+        EffectSpec::Sharpen { amount: 0.25 },
+        EffectSpec::Sharpen { amount: 1.0 },
+        EffectSpec::Sharpen { amount: 2.0 },
+        EffectSpec::Sharpen { amount: -1.0 },
+        EffectSpec::Sharpen { amount: 3.0 },
+        EffectSpec::Sharpen { amount: f32::NAN },
+        EffectSpec::Sharpen {
+            amount: f32::INFINITY,
+        },
+        EffectSpec::Emboss { amount: 0.0 },
+        EffectSpec::Emboss { amount: 0.25 },
+        EffectSpec::Emboss { amount: 1.0 },
+        EffectSpec::Emboss { amount: 2.0 },
+        EffectSpec::Emboss { amount: -1.0 },
+        EffectSpec::Emboss { amount: 3.0 },
+        EffectSpec::Emboss { amount: f32::NAN },
+        EffectSpec::Emboss {
+            amount: f32::INFINITY,
+        },
+    ]);
+    specs
+}
+
+#[test]
+fn gpu_effect_matches_cpu_for_every_spec() {
+    let Some(mut engine) = headless_engine("effects") else {
+        return;
+    };
+    let surface = gradient_surface(9, 7);
+
+    for spec in effect_specs() {
+        let gpu = engine
+            .apply_effect(&surface, &spec)
+            .unwrap_or_else(|error| panic!("GPU-Effekt {spec:?} fehlgeschlagen: {error}"));
+        let cpu = apply_effect(&surface, &spec);
+        assert_effect_parity(&gpu, &cpu, tolerance_for(&spec), &format!("{spec:?}"));
+    }
+}
+
+#[test]
+fn gpu_effect_handles_odd_tiny_and_padded_widths() {
+    let Some(mut engine) = headless_engine("effects") else {
+        return;
+    };
+    // Widths below/above the 256-byte row-padding boundary (64 RGBA8 pixels)
+    // exercise the readback padding logic.
+    for (width, height) in [
+        (1u32, 1u32),
+        (1, 9),
+        (9, 1),
+        (13, 7),
+        (17, 5),
+        (63, 3),
+        (65, 2),
+    ] {
+        let surface = gradient_surface(width, height);
+        for spec in [EffectSpec::Invert, EffectSpec::Sepia, EffectSpec::Grayscale] {
+            let gpu = engine
+                .apply_effect(&surface, &spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, &spec);
+            assert_effect_parity(&gpu, &cpu, 2, &format!("{width}x{height} {spec:?}"));
+        }
+    }
+}
+
+#[test]
+fn gpu_levels_and_posterize_are_bit_exact_on_padding_sizes() {
+    let Some(mut engine) = headless_engine("levels-posterize") else {
+        return;
+    };
+    let levels_specs = [
+        EffectSpec::Levels {
+            black: 0.2,
+            white: 0.8,
+            gamma: 2.0,
+        },
+        EffectSpec::Levels {
+            black: 0.0,
+            white: 0.5,
+            gamma: 0.5,
+        },
+        EffectSpec::Levels {
+            black: 0.9,
+            white: 0.1,
+            gamma: 1.0,
+        },
+        EffectSpec::Levels {
+            black: f32::NAN,
+            white: f32::INFINITY,
+            gamma: f32::NAN,
+        },
+        EffectSpec::Levels {
+            black: 0.5,
+            white: 0.5,
+            gamma: 1.0,
+        },
+    ];
+    let posterize_specs = [
+        EffectSpec::Posterize { levels: 0 },
+        EffectSpec::Posterize { levels: 1 },
+        EffectSpec::Posterize { levels: 2 },
+        EffectSpec::Posterize { levels: 3 },
+        EffectSpec::Posterize { levels: 7 },
+        EffectSpec::Posterize { levels: 8 },
+        EffectSpec::Posterize { levels: 32 },
+        EffectSpec::Posterize { levels: 33 },
+        EffectSpec::Posterize { levels: 1000 },
+    ];
+    // 70 px width exercises the padded readback row (280 bytes -> 512 aligned).
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in levels_specs.iter().chain(posterize_specs.iter()) {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_effect_parity(&gpu, &cpu, 0, &format!("{width}x{height} {spec:?}"));
+        }
+    }
+}
+
+#[test]
+fn gpu_pixelate_edge_threshold_match_cpu_on_padding_sizes() {
+    let Some(mut engine) = headless_engine("neighborhood") else {
+        return;
+    };
+    let specs = [
+        EffectSpec::Pixelate { size: 0 },
+        EffectSpec::Pixelate { size: 1 },
+        EffectSpec::Pixelate { size: 2 },
+        EffectSpec::Pixelate { size: 3 },
+        EffectSpec::Pixelate { size: 7 },
+        EffectSpec::Pixelate { size: 64 },
+        EffectSpec::Pixelate { size: 1000 },
+        EffectSpec::EdgeDetect { strength: 0.0 },
+        EffectSpec::EdgeDetect { strength: 0.5 },
+        EffectSpec::EdgeDetect { strength: 1.0 },
+        EffectSpec::EdgeDetect { strength: 4.0 },
+        EffectSpec::EdgeDetect { strength: f32::NAN },
+        EffectSpec::EdgeDetect {
+            strength: f32::INFINITY,
+        },
+        EffectSpec::Threshold { level: 0.0 },
+        EffectSpec::Threshold { level: 0.25 },
+        EffectSpec::Threshold { level: 0.5 },
+        EffectSpec::Threshold { level: 0.75 },
+        EffectSpec::Threshold { level: 1.0 },
+        EffectSpec::Threshold { level: f32::NAN },
+        EffectSpec::Threshold {
+            level: f32::INFINITY,
+        },
+    ];
+    // 70 px width exercises the padded readback row (280 bytes -> 512 aligned).
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in &specs {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_effect_parity(
+                &gpu,
+                &cpu,
+                tolerance_for(spec),
+                &format!("{width}x{height} {spec:?}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn gpu_noise_sharpen_emboss_match_cpu_on_padding_sizes() {
+    let Some(mut engine) = headless_engine("noise-sharpen-emboss") else {
+        return;
+    };
+    let specs = [
+        EffectSpec::Noise {
+            amount: 0.0,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: 0.001,
+            monochrome: true,
+        },
+        EffectSpec::Noise {
+            amount: 0.25,
+            monochrome: true,
+        },
+        EffectSpec::Noise {
+            amount: 1.0,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: f32::NAN,
+            monochrome: false,
+        },
+        EffectSpec::Noise {
+            amount: f32::INFINITY,
+            monochrome: true,
+        },
+        EffectSpec::Sharpen { amount: 0.0 },
+        EffectSpec::Sharpen { amount: 0.25 },
+        EffectSpec::Sharpen { amount: 1.0 },
+        EffectSpec::Sharpen { amount: 2.0 },
+        EffectSpec::Sharpen { amount: f32::NAN },
+        EffectSpec::Emboss { amount: 0.0 },
+        EffectSpec::Emboss { amount: 0.25 },
+        EffectSpec::Emboss { amount: 1.0 },
+        EffectSpec::Emboss { amount: 2.0 },
+        EffectSpec::Emboss { amount: f32::NAN },
+    ];
+    // 70 px width exercises the padded readback row (280 bytes -> 512 aligned).
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in &specs {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_effect_parity(
+                &gpu,
+                &cpu,
+                tolerance_for(spec),
+                &format!("{width}x{height} {spec:?}"),
+            );
+        }
+    }
+
+    // Noise must be deterministic across GPU calls as well (hash-based).
+    let surface = gradient_surface(13, 7);
+    let noise_spec = EffectSpec::Noise {
+        amount: 0.5,
+        monochrome: false,
+    };
+    let first = engine
+        .apply_effect(&surface, &noise_spec)
+        .expect("noise #1");
+    let second = engine
+        .apply_effect(&surface, &noise_spec)
+        .expect("noise #2");
+    assert_eq!(first, second, "GPU noise must be deterministic");
+}
+
+#[test]
+fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
+    let Some(mut engine) = headless_engine("effects") else {
+        return;
+    };
+    let mut surface = Surface::transparent(16, 4);
+    for (index, pixel) in surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 17) as u8,
+        );
+    }
+    let before = surface.clone();
+
+    for spec in effect_specs() {
+        let gpu = engine.apply_effect(&surface, &spec).expect("gpu effect");
+        for (source, result) in surface.pixels().iter().zip(gpu.pixels()) {
+            assert_eq!(source.a, result.a, "{spec:?}: alpha must be byte-identical");
+        }
+    }
+    assert_eq!(surface, before, "the immutable input must not change");
+}
+
+#[test]
+fn gpu_effect_rejects_invalid_sizes_and_the_engine_stays_usable() {
+    let Some(mut engine) = headless_engine("effects") else {
+        return;
+    };
+
+    let invalid = [
+        Surface::transparent(0, 0),
+        Surface::transparent(0, 5),
+        Surface::transparent(5, 0),
+        Surface::new(70_000, 1, Rgba8::WHITE),
+    ];
+    for surface in invalid {
+        let error = engine
+            .apply_effect(&surface, &EffectSpec::Invert)
+            .expect_err("invalid sizes must be rejected");
+        assert!(
+            matches!(error, GpuError::InvalidSize { .. }),
+            "{}x{}: unexpected error {error:?}",
+            surface.width(),
+            surface.height()
+        );
+    }
+
+    // The engine must remain usable after rejected calls.
+    let surface = gradient_surface(2, 2);
+    let gpu = engine
+        .apply_effect(&surface, &EffectSpec::Invert)
+        .expect("engine usable");
+    let cpu = apply_effect(&surface, &EffectSpec::Invert);
+    assert_effect_parity(&gpu, &cpu, 2, "after rejected sizes");
+}
+
+#[test]
+fn gpu_masked_effect_matches_the_cpu_pipeline() {
+    let Some(mut engine) = headless_engine("effects") else {
+        return;
+    };
+    let surface = gradient_surface(10, 8);
+    let selection = Selection::ellipse(10, 8, Rect::new(1, 1, 8, 6));
+
+    for spec in [
+        EffectSpec::Invert,
+        EffectSpec::Sepia,
+        EffectSpec::Grayscale,
+        EffectSpec::BrightnessContrast {
+            brightness: 0.3,
+            contrast: 0.4,
+        },
+        EffectSpec::Levels {
+            black: 0.25,
+            white: 0.75,
+            gamma: 1.8,
+        },
+        EffectSpec::Posterize { levels: 5 },
+        EffectSpec::Pixelate { size: 3 },
+        EffectSpec::Threshold { level: 0.5 },
+        EffectSpec::Noise {
+            amount: 0.5,
+            monochrome: true,
+        },
+        EffectSpec::Sharpen { amount: 1.0 },
+        EffectSpec::Emboss { amount: 1.0 },
+    ] {
+        let gpu_effected = engine.apply_effect(&surface, &spec).expect("gpu effect");
+        let cpu_effected = apply_effect(&surface, &spec);
+
+        // Editor path: effect result is masked with the current selection.
+        let gpu_masked = apply_masked(&surface, &gpu_effected, Some(&selection));
+        let cpu_masked = apply_masked(&surface, &cpu_effected, Some(&selection));
+        assert_effect_parity(&gpu_masked, &cpu_masked, 3, &format!("{spec:?} masked"));
+
+        // Without a selection the effect replaces every pixel.
+        let gpu_full = apply_masked(&surface, &gpu_effected, None);
+        assert_effect_parity(&gpu_full, &cpu_effected, 2, &format!("{spec:?} unmasked"));
+    }
+}
+
+#[test]
+fn gpu_identity_brightness_contrast_is_a_no_op() {
+    let Some(mut engine) = headless_engine("effects") else {
+        return;
+    };
+    let surface = gradient_surface(6, 5);
+    let gpu = engine
+        .apply_effect(
+            &surface,
+            &EffectSpec::BrightnessContrast {
+                brightness: 0.0,
+                contrast: 0.0,
+            },
+        )
+        .expect("identity effect");
+    assert_effect_parity(&gpu, &surface, 2, "identity BrightnessContrast");
+}

@@ -1,0 +1,335 @@
+//! Core document, pixel, layer, selection, history and brush model.
+//!
+//! The crate is deliberately GPU- and UI-independent so the editor can be
+//! tested headlessly and other frontends (CLI, tests, future mobile) can reuse
+//! the same model.
+//!
+//! The public API mirrors `docs/API-CONTRACT.md`; everything the contract names
+//! is exported here at the crate root. Extra helpers (dirty rectangles, surface
+//! blit/resize, polygon selections, history limits) are additive and never
+//! change the contract signatures.
+
+pub mod blend;
+pub mod brush;
+pub mod color;
+pub mod document;
+pub mod effects;
+pub mod geom;
+pub mod history;
+pub mod layer;
+pub mod selection;
+pub mod shapes;
+pub mod surface;
+pub mod tool;
+
+pub use blend::{BlendMode, blend_channel, blend_over, blend_over_f32};
+pub use brush::{
+    BrushKind, BrushSettings, MAX_BRUSH_RADIUS, paint_line, paint_line_dirty, stamp, stamp_dirty,
+};
+pub use color::Rgba8;
+pub use document::{
+    CanvasAnchor, Document, DocumentSnapshot, MAX_IMAGE_DIMENSION, rotated_canvas_size,
+};
+pub use effects::{
+    EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX, EMBOSS_AMOUNT_MAX, EMBOSS_DEFAULT_AMOUNT, EffectSpec,
+    LEVELS_GAMMA_MAX, LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN, LUMA_RED, MAX_GAUSSIAN_RADIUS,
+    NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, PIXELATE_DEFAULT_SIZE, PIXELATE_MAX_SIZE,
+    POSTERIZE_DEFAULT_LEVELS, POSTERIZE_MAX_LEVELS, POSTERIZE_MIN_LEVELS, SHARPEN_AMOUNT_MAX,
+    SHARPEN_DEFAULT_AMOUNT, THRESHOLD_LEVEL_DEFAULT, apply_effect, apply_effect_pixel,
+    apply_masked, clamp_unit_signed, edge_detect, emboss, gaussian_blur, gaussian_kernel,
+    gaussian_radius, gaussian_sigma, levels_channel, levels_lut, luma, noise, noise_hash,
+    noise_unit, pixelate, posterize_channel, posterize_lut, sanitize_edge_strength,
+    sanitize_emboss_amount, sanitize_gaussian_radius, sanitize_levels, sanitize_noise_amount,
+    sanitize_pixelate_size, sanitize_posterize_levels, sanitize_sharpen_amount,
+    sanitize_threshold_level, sharpen, threshold_luma,
+};
+pub use geom::{Point, Rect, Size};
+pub use history::History;
+pub use layer::{Layer, LayerId, LayerMeta};
+pub use selection::{MagicWandOptions, Selection, SelectionCombineMode, magic_wand};
+pub use shapes::{
+    MAX_STROKE_WIDTH, ShapeOptions, ShapeStyle, paint_ellipse, paint_line_shape, paint_rect,
+    sanitize_stroke_width,
+};
+pub use surface::{ResampleFilter, Surface};
+pub use tool::Tool;
+
+#[cfg(test)]
+mod api_contract {
+    use super::*;
+
+    /// Compile-time check that every signature promised by
+    /// `docs/API-CONTRACT.md` exists with the documented shape.
+    #[test]
+    fn contract_signatures_are_available() {
+        // Rgba8
+        let _: fn(u8, u8, u8, u8) -> Rgba8 = Rgba8::new;
+        let _: fn(u8, u8, u8) -> Rgba8 = Rgba8::opaque;
+
+        // Surface
+        let _: fn(u32, u32, Rgba8) -> Surface = Surface::new;
+        let _: fn(u32, u32) -> Surface = Surface::transparent;
+        let _: fn(u32, u32, Vec<Rgba8>) -> Option<Surface> = Surface::from_pixels;
+        let _: fn(&Surface) -> u32 = Surface::width;
+        let _: fn(&Surface) -> u32 = Surface::height;
+        let _: fn(&Surface) -> &[Rgba8] = Surface::pixels;
+        let _: fn(&mut Surface) -> &mut [Rgba8] = Surface::pixels_mut;
+        let _: fn(&Surface) -> &[u8] = Surface::as_bytes;
+        let _: fn(&Surface, Point) -> Option<Rgba8> = Surface::get;
+        let _: fn(&mut Surface, Point, Rgba8) -> bool = Surface::set;
+        let _: fn(&mut Surface, Rgba8) = Surface::fill;
+
+        // Layer
+        let _: fn(u64, String, Surface) -> Layer =
+            |id, name, surface| Layer::new(id, name, surface);
+
+        // Selection
+        let _: fn(u32, u32, Rect) -> Selection = Selection::rectangle;
+        let _: fn(u32, u32, Rect) -> Selection = Selection::ellipse;
+        let _: fn(&Selection, Point) -> u8 = Selection::coverage;
+
+        // Document
+        let _: fn(u32, u32) -> Document = Document::new;
+        let _: fn(Surface, String) -> Document =
+            |surface, name| Document::from_surface(surface, name);
+        let _: fn(u32, u32, String, Vec<Layer>) -> Option<Document> =
+            |w, h, name, layers| Document::from_layers(w, h, name, layers);
+        let _: fn(&Document) -> u32 = Document::width;
+        let _: fn(&Document) -> u32 = Document::height;
+        let _: fn(&Document) -> &[Layer] = Document::layers;
+        let _: fn(&Document) -> &Layer = Document::active_layer;
+        let _: fn(&mut Document) -> &mut Layer = Document::active_layer_mut;
+        let _: fn(&mut Document, String) -> usize = |doc, name| doc.add_layer(name);
+        let _: fn(&mut Document, usize) -> bool = Document::remove_layer;
+        let _: fn(&mut Document, usize) -> Option<usize> = Document::duplicate_layer;
+        let _: fn(&mut Document, usize, usize) -> bool = Document::move_layer;
+        let _: fn(&Document) -> Surface = Document::composite;
+        let _: fn(&mut Document) = Document::flatten;
+        let _: fn(&Document) -> Option<&Selection> = Document::selection;
+        let _: fn(&mut Document, Option<Selection>) = Document::set_selection;
+        let _: fn(&Document) -> DocumentSnapshot = Document::snapshot;
+        let _: fn(&mut Document, DocumentSnapshot) = Document::restore;
+
+        // History
+        let _: fn(usize) -> History = History::new;
+        let _: fn(&mut History, DocumentSnapshot) = History::record;
+        let _: fn(&mut History, &Document) -> Option<DocumentSnapshot> = History::undo;
+        let _: fn(&mut History, &Document) -> Option<DocumentSnapshot> = History::redo;
+        let _: fn(&History) -> bool = History::can_undo;
+        let _: fn(&History) -> bool = History::can_redo;
+
+        // Brush
+        let _: fn(
+            &mut Surface,
+            Option<&Selection>,
+            Rgba8,
+            &BrushSettings,
+            BrushKind,
+            Point,
+            Point,
+        ) = paint_line;
+
+        // Effects
+        let _: fn(&Surface, &EffectSpec) -> Surface = apply_effect;
+        let _: fn(&Surface, &Surface, Option<&Selection>) -> Surface = apply_masked;
+        let _: fn(Rgba8, &EffectSpec) -> Rgba8 = apply_effect_pixel;
+        let _: fn(&EffectSpec) -> &'static str = EffectSpec::label;
+        let _: fn(&Surface, f32) -> Surface = gaussian_blur;
+        let _: fn(f32) -> Vec<f32> = gaussian_kernel;
+        let _: fn(f32) -> usize = gaussian_radius;
+        let _: fn(f32) -> f32 = gaussian_sigma;
+        let _specs = [
+            EffectSpec::Invert,
+            EffectSpec::Grayscale,
+            EffectSpec::BrightnessContrast {
+                brightness: 0.0,
+                contrast: 0.0,
+            },
+            EffectSpec::Sepia,
+            EffectSpec::GaussianBlur { radius: 0.0 },
+            EffectSpec::Levels {
+                black: 0.0,
+                white: 1.0,
+                gamma: 1.0,
+            },
+            EffectSpec::Posterize { levels: 8 },
+            EffectSpec::Pixelate { size: 8 },
+            EffectSpec::EdgeDetect { strength: 1.0 },
+            EffectSpec::Threshold { level: 0.5 },
+            EffectSpec::Noise {
+                amount: 0.25,
+                monochrome: false,
+            },
+            EffectSpec::Sharpen { amount: 1.0 },
+            EffectSpec::Emboss { amount: 1.0 },
+        ];
+
+        // Selection combination
+        let _: fn(&mut Selection, &Selection, SelectionCombineMode) = Selection::combine;
+        let _: fn(&mut Selection, &Selection, SelectionCombineMode) -> bool =
+            Selection::try_combine;
+        let _: fn(&Selection, f32) -> Selection = Selection::feather;
+        let _: fn(&Surface, Point, u8, MagicWandOptions) -> Selection = magic_wand;
+        let _magic_options = [MagicWandOptions::Contiguous, MagicWandOptions::Global];
+        let _modes = [
+            SelectionCombineMode::Replace,
+            SelectionCombineMode::Add,
+            SelectionCombineMode::Subtract,
+            SelectionCombineMode::Intersect,
+            SelectionCombineMode::Xor,
+        ];
+
+        // Canvas / layer operations
+        let _: fn(&mut Document, usize) -> bool = Document::merge_down;
+        let _: fn(&mut Document, Rect) -> bool = Document::crop;
+        let _: fn(&mut Document) -> bool = Document::crop_to_selection;
+        let _: fn(&mut Document) -> bool = Document::rotate_90_cw;
+        let _: fn(&mut Document) -> bool = Document::rotate_90_ccw;
+        let _: fn(&mut Document) -> bool = Document::flip_horizontal;
+        let _: fn(&mut Document) -> bool = Document::flip_vertical;
+        let _: fn(&mut Document, u32, u32, ResampleFilter) -> bool = Document::resize_image;
+        let _: fn(&mut Document, u32, u32, CanvasAnchor) -> bool = Document::resize_canvas_anchored;
+        let _: fn(&mut Document, f32) -> bool = Document::rotate;
+        let _: fn(u32, u32, f32) -> (u32, u32) = rotated_canvas_size;
+        let _filters = [ResampleFilter::Nearest, ResampleFilter::Bilinear];
+
+        // Shapes
+        let _: fn(&mut Surface, Option<&Selection>, Rect, Rgba8, ShapeOptions) = paint_rect;
+        let _: fn(&mut Surface, Option<&Selection>, Rect, Rgba8, ShapeOptions) = paint_ellipse;
+        let _: fn(&mut Surface, Option<&Selection>, Point, Point, Rgba8, f32) = paint_line_shape;
+        let _: fn(f32) -> f32 = sanitize_stroke_width;
+        let _styles = [ShapeStyle::Filled, ShapeStyle::Outline];
+        let _shape_options = ShapeOptions::outline(2.0);
+        assert_eq!(ShapeStyle::ALL.len(), ShapeStyle::COUNT);
+        assert_eq!(ShapeOptions::default().style, ShapeStyle::Filled);
+        let _anchors = [
+            CanvasAnchor::TopLeft,
+            CanvasAnchor::Top,
+            CanvasAnchor::TopRight,
+            CanvasAnchor::Left,
+            CanvasAnchor::Center,
+            CanvasAnchor::Right,
+            CanvasAnchor::BottomLeft,
+            CanvasAnchor::Bottom,
+            CanvasAnchor::BottomRight,
+        ];
+
+        // Enum contract
+        assert_eq!(BlendMode::ALL.len(), 8);
+        assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
+        assert_eq!(EffectSpec::COUNT, 13);
+        assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
+        assert_eq!(
+            EffectSpec::Levels {
+                black: 0.0,
+                white: 1.0,
+                gamma: 1.0
+            }
+            .mode_id(),
+            5
+        );
+        assert_eq!(EffectSpec::Posterize { levels: 8 }.mode_id(), 6);
+        assert_eq!(EffectSpec::Pixelate { size: 8 }.mode_id(), 7);
+        assert_eq!(EffectSpec::EdgeDetect { strength: 1.0 }.mode_id(), 8);
+        assert_eq!(EffectSpec::Threshold { level: 0.5 }.mode_id(), 9);
+        assert_eq!(
+            EffectSpec::Noise {
+                amount: 0.25,
+                monochrome: true
+            }
+            .mode_id(),
+            10
+        );
+        assert_eq!(EffectSpec::Sharpen { amount: 1.0 }.mode_id(), 11);
+        assert_eq!(EffectSpec::Emboss { amount: 1.0 }.mode_id(), 12);
+        assert_eq!(levels_lut(0.0, 1.0, 1.0)[0], 0);
+        assert_eq!(levels_lut(0.0, 1.0, 1.0)[255], 255);
+        assert_eq!(posterize_lut(2)[255], 255);
+        let _: fn(&Surface, u32) -> Surface = pixelate;
+        let _: fn(&Surface, f32) -> Surface = edge_detect;
+        let _: fn(f32, f32) -> f32 = threshold_luma;
+        let _: fn(u32) -> u32 = sanitize_pixelate_size;
+        let _: fn(f32) -> f32 = sanitize_edge_strength;
+        let _: fn(f32) -> f32 = sanitize_threshold_level;
+        let _: fn(&Surface, f32, bool) -> Surface = noise;
+        let _: fn(&Surface, f32) -> Surface = sharpen;
+        let _: fn(&Surface, f32) -> Surface = emboss;
+        let _: fn(u32, u32, u32) -> u32 = noise_hash;
+        let _: fn(u32, u32, u32) -> f32 = noise_unit;
+        let _: fn(f32) -> f32 = sanitize_noise_amount;
+        let _: fn(f32) -> f32 = sanitize_sharpen_amount;
+        let _: fn(f32) -> f32 = sanitize_emboss_amount;
+        assert_eq!(SelectionCombineMode::ALL.len(), SelectionCombineMode::COUNT);
+        assert_eq!(MagicWandOptions::ALL.len(), MagicWandOptions::COUNT);
+        assert_eq!(ResampleFilter::ALL.len(), ResampleFilter::COUNT);
+        assert_eq!(CanvasAnchor::ALL.len(), CanvasAnchor::COUNT);
+        assert_eq!(CanvasAnchor::COUNT, 9);
+        assert_eq!(MAX_IMAGE_DIMENSION, 16384);
+        assert!(Tool::ALL.contains(&Tool::Brush));
+        assert!(Tool::ALL.contains(&Tool::Eraser));
+        assert!(Tool::ALL.contains(&Tool::RectSelect));
+        assert!(Tool::ALL.contains(&Tool::EllipseSelect));
+        assert!(Tool::ALL.contains(&Tool::Move));
+        assert!(Tool::ALL.contains(&Tool::Fill));
+        assert!(Tool::ALL.contains(&Tool::Eyedropper));
+        assert!(Tool::ALL.contains(&Tool::RectangleShape));
+        assert!(Tool::ALL.contains(&Tool::EllipseShape));
+        assert!(Tool::ALL.contains(&Tool::LineShape));
+        assert!(Tool::ALL.contains(&Tool::Text));
+        assert_eq!(Tool::COUNT, 13);
+    }
+
+    /// End-to-end flow through the public API only, the way the UI uses it:
+    /// select, paint, undo, redo, flatten, save-ish snapshot.
+    #[test]
+    fn paint_undo_redo_flow_through_public_api() {
+        let mut doc = Document::new(16, 16);
+        doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+        let mut history = History::new(8);
+
+        history.record(doc.snapshot());
+        doc.select_rect(Rect::new(0, 0, 8, 16));
+        let settings = BrushSettings {
+            radius: 2.0,
+            hardness: 1.0,
+            opacity: 1.0,
+            spacing: 0.5,
+        };
+        doc.paint_stroke(
+            Rgba8::BLACK,
+            &settings,
+            BrushKind::Paint,
+            Point::new(2, 8),
+            Point::new(13, 8),
+        );
+        assert_eq!(
+            doc.active_layer().surface.get(Point::new(4, 8)),
+            Some(Rgba8::BLACK)
+        );
+        // Selection clipped the stroke.
+        assert_eq!(
+            doc.active_layer().surface.get(Point::new(12, 8)),
+            Some(Rgba8::WHITE)
+        );
+
+        let previous = history.undo(&doc).expect("one undo step");
+        doc.restore(previous);
+        assert_eq!(
+            doc.active_layer().surface.get(Point::new(4, 8)),
+            Some(Rgba8::WHITE)
+        );
+
+        let next = history.redo(&doc).expect("one redo step");
+        doc.restore(next);
+        assert_eq!(
+            doc.active_layer().surface.get(Point::new(4, 8)),
+            Some(Rgba8::BLACK)
+        );
+
+        // Composite and flatten agree.
+        let composite = doc.composite();
+        doc.flatten();
+        assert_eq!(doc.layer_count(), 1);
+        assert_eq!(doc.active_layer().surface, composite);
+    }
+}
