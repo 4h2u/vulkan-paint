@@ -184,9 +184,21 @@ impl PluginHost {
         }
     }
 
+    /// Plugin-Verzeichnis: Portable-Modus (`<exe>/plugins`), sonst XDG/HOME.
+    pub(crate) fn default_dir_in(portable_root: Option<&Path>) -> PathBuf {
+        portable_root
+            .map(|root| root.join("plugins"))
+            .unwrap_or_else(Self::default_dir)
+    }
+
     /// Lädt alle `.so`-Dateien aus dem Standardverzeichnis.
     pub(crate) fn load_default() -> Self {
-        Self::load_from_dir(&Self::default_dir())
+        Self::load_default_in(None)
+    }
+
+    /// Lädt alle `.so`-Dateien aus dem Portable- bzw. Standardverzeichnis.
+    pub(crate) fn load_default_in(portable_root: Option<&Path>) -> Self {
+        Self::load_from_dir(&Self::default_dir_in(portable_root))
     }
 
     /// Lädt alle `.so`-Dateien aus `dir` (fehlendes Verzeichnis = keine Plugins).
@@ -721,5 +733,17 @@ mod tests {
         // Standardverzeichnis endet mit dem erwarteten Pfadsegment.
         let dir = PluginHost::default_dir();
         assert!(dir.ends_with(Path::new("vpaint").join("plugins")));
+    }
+    #[test]
+    fn portable_plugin_dir_is_next_to_executable() {
+        let root = Path::new("/opt/vpaint");
+        assert_eq!(
+            PluginHost::default_dir_in(Some(root)),
+            std::path::PathBuf::from("/opt/vpaint/plugins")
+        );
+        let fallback = PluginHost::default_dir_in(None);
+        assert!(fallback.ends_with(Path::new("vpaint").join("plugins")));
+        let host = PluginHost::load_default_in(Some(Path::new("/nonexistent/vpaint-portable")));
+        assert!(host.is_empty());
     }
 }

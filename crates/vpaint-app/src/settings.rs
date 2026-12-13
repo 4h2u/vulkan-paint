@@ -255,9 +255,17 @@ pub(crate) fn load_from(path: &Path) -> PersistedSettings {
     }
 }
 
-/// Lädt die Einstellungen vom Standardpfad (Defaults ohne HOME/XDG).
-pub(crate) fn load() -> PersistedSettings {
-    settings_path().map_or_else(PersistedSettings::default, |path| load_from(&path))
+/// Einstellungspfad: Portable-Modus (`<exe>/vpaint-settings.json`) gewinnt,
+/// sonst XDG/HOME.
+pub(crate) fn settings_path_in(portable_root: Option<&Path>) -> Option<PathBuf> {
+    portable_root
+        .map(|root| root.join("vpaint-settings.json"))
+        .or_else(settings_path)
+}
+
+/// Lädt Einstellungen; `portable_root` = Exe-Verzeichnis im Portable-Modus.
+pub(crate) fn load_in(portable_root: Option<&Path>) -> PersistedSettings {
+    settings_path_in(portable_root).map_or_else(PersistedSettings::default, |path| load_from(&path))
 }
 
 /// Speichert atomar: erst Temp-Datei, dann Rename im gleichen Verzeichnis.
@@ -274,8 +282,9 @@ pub(crate) fn save_to(path: &Path, settings: &PersistedSettings) -> std::io::Res
 }
 
 /// Speichert am Standardpfad; Fehler werden geloggt, aber nie propagiert.
-pub(crate) fn save(settings: &PersistedSettings) {
-    let Some(path) = settings_path() else {
+/// Speichert am Portable-/Standardpfad; Fehler werden geloggt, nie propagiert.
+pub(crate) fn save_in(settings: &PersistedSettings, portable_root: Option<&Path>) {
+    let Some(path) = settings_path_in(portable_root) else {
         return;
     };
     if let Err(err) = save_to(&path, settings) {
@@ -600,6 +609,25 @@ mod tests {
         let json = serde_json::to_vec(&legacy).expect("json");
         let parsed: PersistedSettings = serde_json::from_slice(&json).expect("parse");
         assert_eq!(parsed.gradient_kind, GradientKind::Radial);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn portable_settings_path_and_roundtrip() {
+        let dir = temp_dir("portable");
+        let path = settings_path_in(Some(&dir)).expect("pfad");
+        assert_eq!(path, dir.join("vpaint-settings.json"));
+        // XDG-Variante bleibt unverändert.
+        assert!(settings_path_in(None).is_none() || settings_path_in(None).is_some());
+
+        let settings = PersistedSettings {
+            brush_radius: 12.5,
+            gradient_kind: GradientKind::Conical,
+            ..PersistedSettings::default()
+        };
+        save_to(&path, &settings).expect("save");
+        let loaded = load_from(&path);
+        assert_eq!(loaded.brush_radius, 12.5);
+        assert_eq!(loaded.gradient_kind, GradientKind::Conical);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

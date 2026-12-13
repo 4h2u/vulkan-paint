@@ -1638,6 +1638,8 @@ pub(crate) struct EditorApp {
     pub(crate) active_session: usize,
     /// Pfad-Batches weiterer Instanzen (Single-Instance-Socket).
     pub(crate) instance_rx: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
+    /// Portable-Modus: Pfade neben der ausführbaren Datei.
+    pub(crate) portable: Option<crate::portable::PortablePaths>,
 }
 
 impl EditorApp {
@@ -1645,10 +1647,12 @@ impl EditorApp {
         cc: &eframe::CreationContext<'_>,
         initial: Vec<PathBuf>,
         instance_rx: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
+        portable: Option<crate::portable::PortablePaths>,
     ) -> Self {
         let mut initial_paths = initial.into_iter();
         let initial = initial_paths.next();
-        let settings = crate::settings::load();
+        let portable_root = portable.as_ref().map(|paths| paths.root.as_path());
+        let settings = crate::settings::load_in(portable_root);
         let mut doc = Document::new(1280, 800);
         doc.name = "Unbenannt".to_owned();
         let mut path = None;
@@ -1685,6 +1689,10 @@ impl EditorApp {
             app.remember_recent(&path);
         }
         app.instance_rx = instance_rx;
+        app.portable = portable;
+        app.plugin_host = crate::plugins::PluginHost::load_default_in(
+            app.portable.as_ref().map(|paths| paths.root.as_path()),
+        );
         for path in initial_paths {
             app.load_path(path);
         }
@@ -1908,6 +1916,7 @@ impl EditorApp {
             sessions: Vec::new(),
             active_session: 0,
             instance_rx: None,
+            portable: None,
         };
         app.sessions.push(app.snapshot_active_session());
         app
@@ -1983,7 +1992,7 @@ impl EditorApp {
             self.settings_dirty = true;
         }
         if self.settings_dirty && self.last_settings_save.elapsed() >= Duration::from_secs(1) {
-            crate::settings::save(&current);
+            crate::settings::save_in(&current, self.portable_root());
             self.saved_settings = current;
             self.settings_dirty = false;
             self.last_settings_save = Instant::now();
@@ -2828,6 +2837,16 @@ impl EditorApp {
 
     // ------------------------------------------------------------- Tabs
 
+    /// Wurzelverzeichnis im Portable-Modus (None = XDG-Standard).
+    pub(crate) fn portable_root(&self) -> Option<&std::path::Path> {
+        self.portable.as_ref().map(|paths| paths.root.as_path())
+    }
+
+    /// Plugin-Verzeichnis je nach Modus (Portable oder XDG).
+    pub(crate) fn plugin_dir(&self) -> PathBuf {
+        crate::plugins::PluginHost::default_dir_in(self.portable_root())
+    }
+
     /// Frische History mit Count- und Speicherlimit.
     pub(crate) fn fresh_history(&self) -> History {
         let mut history = History::new(self.undo_limit.max(1));
@@ -3230,7 +3249,7 @@ impl eframe::App for EditorApp {
     }
 
     fn on_exit(&mut self) {
-        crate::settings::save(&self.current_settings());
+        crate::settings::save_in(&self.current_settings(), self.portable_root());
     }
 }
 

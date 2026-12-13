@@ -21,9 +21,16 @@ pub(crate) fn state_dir() -> PathBuf {
     }
 }
 
-/// Pfad eines Crash-Logs für den gegebenen Unix-Zeitstempel.
-pub(crate) fn crash_log_path(timestamp: u64) -> PathBuf {
-    state_dir().join(format!("crash-{timestamp}.log"))
+/// Zustandsverzeichnis: Portable-Modus (`<exe>/crashes`), sonst XDG/HOME.
+pub(crate) fn state_dir_in(portable_root: Option<&Path>) -> PathBuf {
+    portable_root
+        .map(|root| root.join("crashes"))
+        .unwrap_or_else(state_dir)
+}
+
+/// Crash-Log-Pfad mit optionalem Portable-Verzeichnis.
+pub(crate) fn crash_log_path_in(portable_root: Option<&Path>, timestamp: u64) -> PathBuf {
+    state_dir_in(portable_root).join(format!("crash-{timestamp}.log"))
 }
 
 /// Aktueller Unix-Zeitstempel (Sekunden).
@@ -60,8 +67,8 @@ pub(crate) fn write_crash_log(path: &Path, content: &str) -> io::Result<()> {
     std::fs::write(path, content)
 }
 
-/// Installiert den Panic-Hook (verkettet den vorherigen Hook).
-pub(crate) fn install_hook() {
+/// Panic-Hook mit optionalem Portable-Verzeichnis.
+pub(crate) fn install_hook_in(portable_root: Option<PathBuf>) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let message = info
@@ -74,7 +81,10 @@ pub(crate) fn install_hook() {
         let backtrace = Backtrace::force_capture();
         let content = format_crash_log(&message, location.as_deref(), &backtrace);
         // Schreibfehler nie fatal: Crash-Log ist Diagnose, kein Muss.
-        let _ = write_crash_log(&crash_log_path(unix_timestamp()), &content);
+        let _ = write_crash_log(
+            &crash_log_path_in(portable_root.as_deref(), unix_timestamp()),
+            &content,
+        );
         previous(info);
     }));
 }
@@ -85,7 +95,7 @@ mod tests {
 
     #[test]
     fn crash_log_path_uses_state_dir_and_timestamp() {
-        let path = crash_log_path(1_700_000_000);
+        let path = crash_log_path_in(None, 1_700_000_000);
         assert!(path.starts_with(state_dir()));
         let name = path
             .file_name()
@@ -121,5 +131,15 @@ mod tests {
     #[test]
     fn unix_timestamp_is_plausible() {
         assert!(unix_timestamp() > 1_600_000_000);
+    }
+    #[test]
+    fn portable_crash_dir_is_next_to_executable() {
+        let root = Path::new("/opt/vpaint");
+        let path = crash_log_path_in(Some(root), 123);
+        assert_eq!(
+            state_dir_in(Some(root)),
+            std::path::PathBuf::from("/opt/vpaint/crashes")
+        );
+        assert_eq!(path, root.join("crashes").join("crash-123.log"));
     }
 }

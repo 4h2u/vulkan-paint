@@ -1116,3 +1116,15 @@ Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
   `$PREFIX/share/thumbnailers/vpaint.thumbnailer`.
 - Tests: Thumbnail-Größe/Seitenverhältnis/Alpha, Projekt/PDN, Fehlerpfade,
   CLI-Arg-Parsing, Thumbnailer-Datei/Mime-Einträge.
+
+## Portable-Modus (v1.63)
+
+- CLI-Flag `--portable` (auch `VPAINT_PORTABLE=1`):
+  - Einstellungen: `<exe_dir>/vpaint-settings.json`
+  - Plugins: `<exe_dir>/plugins/`
+  - Crash-Logs: `<exe_dir>/crashes/`
+  - keine XDG-Pfade für diese drei Bereiche
+- Default (ohne Flag) unverändert XDG.
+- `--portable` mit Dateipfaden kombinierbar; `--thumbnail` bleibt GUI-los.
+- Help-Text und Doku; Tests: Pfadauflösung mit synthetischem exe-Pfad,
+  Settings-Roundtrip, Plugin-Dir, Fallback bei fehlendem exe-Dir.

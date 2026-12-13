@@ -794,7 +794,7 @@ impl super::app::EditorApp {
                         ui.add_enabled(false, egui::Button::new("Keine Plugins geladen"));
                         ui.label(format!(
                             "Ordner: {}",
-                            crate::plugins::PluginHost::default_dir().display()
+                            self.plugin_dir().display()
                         ));
                     } else {
                         for (index, label) in entries {

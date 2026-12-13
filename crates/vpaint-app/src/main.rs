@@ -18,6 +18,7 @@ mod instance;
 mod ops;
 mod panels;
 mod plugins;
+mod portable;
 mod preview;
 mod selection_ui;
 mod settings;
@@ -36,6 +37,12 @@ use wgpu::Backends;
 const APP_NAME: &str = "Vulkan Paint";
 
 #[derive(Debug, PartialEq, Eq)]
+struct Cli {
+    action: Option<CliAction>,
+    portable: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 enum CliAction {
     Help,
     Version,
@@ -48,25 +55,35 @@ enum CliAction {
 }
 
 fn main() -> ExitCode {
-    crash::install_hook();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,vpaint=info"))
         .init();
 
-    let initial = match parse_args(std::env::args().skip(1)) {
-        Ok(Some(CliAction::Help)) => {
+    let cli = match parse_args(std::env::args().skip(1)) {
+        Ok(cli) => cli,
+        Err(message) => {
+            eprintln!("vpaint: {message}");
+            eprintln!("Nutze `vpaint --help` für Hilfe.");
+            return ExitCode::from(2);
+        }
+    };
+    let portable = portable::current(cli.portable);
+    crash::install_hook_in(portable.as_ref().map(|paths| paths.crashes.clone()));
+
+    let initial: Vec<PathBuf> = match cli.action {
+        Some(CliAction::Help) => {
             print_help();
             return ExitCode::SUCCESS;
         }
-        Ok(Some(CliAction::Version)) => {
+        Some(CliAction::Version) => {
             println!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
-        Ok(Some(CliAction::Open(paths))) => paths,
-        Ok(Some(CliAction::Thumbnail {
+        Some(CliAction::Open(paths)) => paths,
+        Some(CliAction::Thumbnail {
             input,
             output,
             size,
-        })) => {
+        }) => {
             // Thumbnailer-Modus: kein GUI, kein Single-Instance-Socket.
             return match thumbnail::render_thumbnail(&input, &output, size) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -76,12 +93,7 @@ fn main() -> ExitCode {
                 }
             };
         }
-        Ok(None) => Vec::new(),
-        Err(message) => {
-            eprintln!("vpaint: {message}");
-            eprintln!("Nutze `vpaint --help` für Hilfe.");
-            return ExitCode::from(2);
-        }
+        None => Vec::new(),
     };
 
     let instance_rx = match instance::acquire(&initial) {
@@ -100,7 +112,7 @@ fn main() -> ExitCode {
         instance::InstanceAcquire::Unavailable => None,
     };
 
-    if let Err(err) = run(initial, instance_rx) {
+    if let Err(err) = run(initial, instance_rx, portable) {
         eprintln!("vpaint: {err}");
         eprintln!(
             "Hinweis: Vulkan Paint fordert explizit den Vulkan-Backend von wgpu an. \
@@ -115,6 +127,7 @@ fn main() -> ExitCode {
 fn run(
     initial: Vec<PathBuf>,
     instance_rx: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
+    portable: Option<portable::PortablePaths>,
 ) -> eframe::Result {
     let viewport = egui::ViewportBuilder::default()
         .with_title(APP_NAME)
@@ -129,7 +142,10 @@ fn run(
     };
 
     let creator: eframe::AppCreator<'_> = Box::new(move |cc| {
-        Ok(Box::new(app::EditorApp::new(cc, initial, instance_rx)) as Box<dyn eframe::App>)
+        Ok(
+            Box::new(app::EditorApp::new(cc, initial, instance_rx, portable))
+                as Box<dyn eframe::App>,
+        )
     });
 
     eframe::run_native(APP_NAME, native_options, creator)
@@ -164,17 +180,29 @@ fn vulkan_wgpu_config() -> WgpuConfiguration {
     }
 }
 
-fn parse_args<I>(args: I) -> Result<Option<CliAction>, String>
+fn parse_args<I>(args: I) -> Result<Cli, String>
 where
     I: IntoIterator<Item = String>,
 {
     let args: Vec<String> = args.into_iter().collect();
     let mut open: Vec<PathBuf> = Vec::new();
+    let mut portable = false;
     let mut index = 0usize;
     while index < args.len() {
         match args[index].as_str() {
-            "-h" | "--help" => return Ok(Some(CliAction::Help)),
-            "-V" | "--version" => return Ok(Some(CliAction::Version)),
+            "-h" | "--help" => {
+                return Ok(Cli {
+                    action: Some(CliAction::Help),
+                    portable,
+                });
+            }
+            "-V" | "--version" => {
+                return Ok(Cli {
+                    action: Some(CliAction::Version),
+                    portable,
+                });
+            }
+            "--portable" => portable = true,
             "--thumbnail" => {
                 if index + 3 >= args.len() {
                     return Err(
@@ -201,11 +229,14 @@ where
                             .to_owned(),
                     );
                 }
-                return Ok(Some(CliAction::Thumbnail {
-                    input,
-                    output,
-                    size,
-                }));
+                return Ok(Cli {
+                    action: Some(CliAction::Thumbnail {
+                        input,
+                        output,
+                        size,
+                    }),
+                    portable,
+                });
             }
             flag if flag.starts_with('-') && flag != "-" => {
                 return Err(format!("Unbekannte Option `{flag}`"));
@@ -214,7 +245,10 @@ where
         }
         index += 1;
     }
-    Ok((!open.is_empty()).then_some(CliAction::Open(open)))
+    Ok(Cli {
+        action: (!open.is_empty()).then_some(CliAction::Open(open)),
+        portable,
+    })
 }
 
 fn print_help() {
@@ -226,6 +260,7 @@ fn print_help() {
     println!("                        oder Projekt (.vpaint) öffnen");
     println!("  -h, --help            Diese Hilfe anzeigen");
     println!("  -V, --version         Version anzeigen");
+    println!("  --portable            Einstellungen/Plugins/Crashes neben dem Binary");
     println!("  --thumbnail <in> <out.png> <size>");
     println!("                        Vorschau rendern (max. Kantenlänge 16..=1024, PNG)");
     println!();
@@ -244,35 +279,55 @@ mod tests {
     #[test]
     fn parses_single_path() {
         assert_eq!(
-            parse_args(args(&["bild.png"])).unwrap(),
+            parse_args(args(&["bild.png"])).unwrap().action,
             Some(CliAction::Open(vec![PathBuf::from("bild.png")]))
         );
         // Mehrere Pfade werden als Tabs geöffnet.
         assert_eq!(
-            parse_args(args(&["a.png", "b.png"])).unwrap(),
+            parse_args(args(&["a.png", "b.png"])).unwrap().action,
             Some(CliAction::Open(vec![
                 PathBuf::from("a.png"),
                 PathBuf::from("b.png")
             ]))
         );
-        assert_eq!(parse_args(args(&[])).unwrap(), None);
+        assert_eq!(parse_args(args(&[])).unwrap().action, None);
+        assert!(!parse_args(args(&[])).unwrap().portable);
     }
 
     #[test]
     fn help_and_version_win() {
         assert_eq!(
-            parse_args(args(&["--help"])).unwrap(),
+            parse_args(args(&["--help"])).unwrap().action,
             Some(CliAction::Help)
         );
         assert_eq!(
-            parse_args(args(&["bild.png", "-V"])).unwrap(),
+            parse_args(args(&["bild.png", "-V"])).unwrap().action,
             Some(CliAction::Version)
         );
     }
 
     #[test]
+    fn portable_flag_combines_with_paths_and_help() {
+        let cli = parse_args(args(&["--portable", "bild.png"])).unwrap();
+        assert!(cli.portable);
+        assert_eq!(
+            cli.action,
+            Some(CliAction::Open(vec![PathBuf::from("bild.png")]))
+        );
+        assert!(parse_args(args(&["--portable"])).unwrap().portable);
+        assert!(
+            parse_args(args(&["--portable", "--help"]))
+                .unwrap()
+                .portable
+        );
+        assert!(!parse_args(args(&["bild.png"])).unwrap().portable);
+    }
+
+    #[test]
     fn parses_thumbnail_mode_and_errors() {
-        let parsed = parse_args(args(&["--thumbnail", "in.png", "out.png", "256"])).expect("parse");
+        let parsed = parse_args(args(&["--thumbnail", "in.png", "out.png", "256"]))
+            .expect("parse")
+            .action;
         match parsed {
             Some(CliAction::Thumbnail {
                 input,
