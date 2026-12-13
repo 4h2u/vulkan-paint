@@ -20,8 +20,9 @@ use crate::{
         CurvesParams, DesaturateParams, DropShadowParams, EdgeDetectParams, EmbossParams,
         ExposureParams, GlowParams, HueSaturationParams, InkSketchParams, LevelsParams,
         MedianBlurParams, MotionBlurParams, NoiseParams, OilPaintParams, OutlineParams,
-        PencilSketchParams, PixelateParams, PosterizeParams, RadialBlurParams, SharpenParams,
-        TemperatureTintParams, ThresholdParams, TwistParams, VignetteParams, ZoomBlurParams,
+        PencilSketchParams, PixelateParams, PosterizeParams, RadialBlurParams, RedEyeParams,
+        SharpenParams, SurfaceBlurParams, TemperatureTintParams, ThresholdParams, TwistParams,
+        VignetteParams, ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -1189,6 +1190,11 @@ pub(crate) struct EditorApp {
     pub(crate) black_and_white_params: BlackAndWhiteParams,
     pub(crate) show_median_dialog: bool,
     pub(crate) median_params: MedianBlurParams,
+    /// Oberflächen-Weichzeichner/Rote Augen (Effekte-Menü).
+    pub(crate) show_surface_blur_dialog: bool,
+    pub(crate) surface_blur_params: SurfaceBlurParams,
+    pub(crate) show_red_eye_dialog: bool,
+    pub(crate) red_eye_params: RedEyeParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1414,6 +1420,10 @@ impl EditorApp {
             black_and_white_params: BlackAndWhiteParams::default(),
             show_median_dialog: false,
             median_params: MedianBlurParams::default(),
+            show_surface_blur_dialog: false,
+            surface_blur_params: SurfaceBlurParams::default(),
+            show_red_eye_dialog: false,
+            red_eye_params: RedEyeParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -1702,6 +1712,8 @@ impl EditorApp {
             || self.show_twist_dialog
             || self.show_black_and_white_dialog
             || self.show_median_dialog
+            || self.show_surface_blur_dialog
+            || self.show_red_eye_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -1744,6 +1756,8 @@ impl EditorApp {
             self.show_twist_dialog = false;
             self.show_black_and_white_dialog = false;
             self.show_median_dialog = false;
+            self.show_surface_blur_dialog = false;
+            self.show_red_eye_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;

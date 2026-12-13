@@ -2,7 +2,7 @@
 // Sharpen (11), Emboss (12), OilPaint (15), MotionBlur (16),
 // PencilSketch (17), InkSketch (25), Outline mask dilation (28),
 // SharpenLaplacian (29), DirectionalEmboss (30), RadialBlur (31),
-// ZoomBlur (32), Bulge (33) and Twist (34).
+// ZoomBlur (32), Bulge (33), Twist (34), SurfaceBlur (37).
 //
 // Unlike the pointwise effects (effect.wgsl) these need to read neighbouring
 // pixels, so they run as their own compute pass with an input texture. Both
@@ -504,6 +504,30 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             medians[channel] = median;
         }
         out = vec3<f32>(f32(medians[0]), f32(medians[1]), f32(medians[2])) / 255.0;
+    } else if (params.mode == 37u) {
+        // Surface blur: average the square (2r+1)^2 window (edge-repeat) over
+        // the neighbours whose 0..255 luma differs from the centre by at most
+        // `threshold` (block_size = radius, strength = threshold). RGB only;
+        // alpha comes from the source pixel.
+        let radius = i32(params.block_size);
+        let threshold = params.strength;
+        let luma_dims = textureDimensions(src_tex);
+        let centre_luma = rotation[u32(center.y) * luma_dims.x + u32(center.x)];
+        var sum = vec3<f32>(0.0);
+        var count = 0.0;
+        for (var dy = -radius; dy <= radius; dy = dy + 1) {
+            for (var dx = -radius; dx <= radius; dx = dx + 1) {
+                let p = clamp(center + vec2<i32>(dx, dy), vec2<i32>(0), max_coord);
+                // The CPU-precomputed luma plane is indexed row-major.
+                let luma_index = u32(p.y) * luma_dims.x + u32(p.x);
+                if (abs(rotation[luma_index] - centre_luma) > threshold) {
+                    continue;
+                }
+                sum = sum + load_rgb(p);
+                count = count + 1.0;
+            }
+        }
+        out = sum / max(count, 1.0);
     } else {
         // Unknown mode: leave the source pixels unchanged.
         out = load_rgb(center);

@@ -803,3 +803,18 @@ Zwei Effekte (Mode-IDs 35/36, `COUNT = 37`):
   testbar: Dimensionen, Layer-Baum inkl. Gruppen, Surface-Bytes, Selection,
   Pfad, IDs, Name, DPI; fehlerhafte Daten → `None`, kein Panic.
 - UI: Verlauf-Panel zeigt zusätzlich „n komprimiert“.
+
+## Surface Blur / Red Eye Removal (v1.43)
+
+Zwei Effekte (Mode-IDs 37/38, `COUNT = 39`):
+
+- `SurfaceBlur { radius: u32, threshold: u8 }` — radius 1..=5 (0→1),
+  threshold 0..=255; quadratisches Fenster edge-repeat; nur Nachbarn mit
+  `|luma255 − luma255(center)| <= threshold` werden gemittelt (Center zählt);
+  RGB-Mittel, Alpha exakt; nie Identity.
+- `RedEyeRemoval { amount: f32 }` — amount 0..=1 (NaN→1), Identity 0;
+  `redness = (R − max(G,B))/255`; falls `redness > 0.15`:
+  `t = clamp((redness−0.15)/0.85)·amount`; `R' = R·(1−t) + ((G+B)/2)·t`;
+  Alpha exakt.
+- GPU/CPU ≤2 LSB; UI „Oberflächen-Weichzeichner…“ (Radius/Schwelle),
+  „Rote Augen entfernen…“ (Stärke) mit Preview.

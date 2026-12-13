@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 37);
+    assert_eq!(EffectSpec::COUNT, 39);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -81,7 +81,9 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Bulge",
             "Twist",
             "Black & White",
-            "Median Blur"
+            "Median Blur",
+            "Surface Blur",
+            "Red Eye Removal"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -514,6 +516,26 @@ fn effect_spec_identity_and_metadata_are_stable() {
         }
         .is_identity()
     );
+    // SurfaceBlur is never an identity; RedEyeRemoval is one for amount <= 0
+    // (NaN sanitizes to 1, which is not an identity).
+    assert!(
+        !EffectSpec::SurfaceBlur {
+            radius: 1,
+            threshold: 0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::SurfaceBlur {
+            radius: 5,
+            threshold: 255
+        }
+        .is_identity()
+    );
+    assert!(EffectSpec::RedEyeRemoval { amount: 0.0 }.is_identity());
+    assert!(EffectSpec::RedEyeRemoval { amount: -1.0 }.is_identity());
+    assert!(!EffectSpec::RedEyeRemoval { amount: 0.01 }.is_identity());
+    assert!(!EffectSpec::RedEyeRemoval { amount: f32::NAN }.is_identity());
     // BlackAndWhite and MedianBlur are never parameter-level identities (both
     // are data-dependent; even a grey image is rewritten by B&W). Both preserve
     // alpha byte-identically.
@@ -826,6 +848,17 @@ fn effect_spec_serialisation_schema_is_stable() {
         (
             EffectSpec::MedianBlur { radius: 2 },
             "{\"median_blur\":{\"radius\":2}}",
+        ),
+        (
+            EffectSpec::SurfaceBlur {
+                radius: 2,
+                threshold: 32,
+            },
+            "{\"surface_blur\":{\"radius\":2,\"threshold\":32}}",
+        ),
+        (
+            EffectSpec::RedEyeRemoval { amount: 1.0 },
+            "{\"red_eye_removal\":{\"amount\":1.0}}",
         ),
     ];
     for (spec, expected) in cases {

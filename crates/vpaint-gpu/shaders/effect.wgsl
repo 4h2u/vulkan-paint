@@ -84,6 +84,23 @@ fn cpu_round(value: f32) -> f32 {
     return floor(scaled + 0.5) / 255.0;
 }
 
+// Rust's `f32::round()` (half away from zero), comparison-based so `x + 0.5`
+// cannot round up in f32.
+fn round_half_away(value: f32) -> f32 {
+    if (value >= 0.0) {
+        let base = floor(value);
+        if (value - base >= 0.5) {
+            return base + 1.0;
+        }
+        return base;
+    }
+    let base = ceil(value);
+    if (base - value >= 0.5) {
+        return base - 1.0;
+    }
+    return base;
+}
+
 const CLOUDS_OCTAVES: u32 = 4u;
 
 // Wrapping u32 lattice hash of `vpaint_core::effects::clouds_hash`; WGSL u32
@@ -415,6 +432,33 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             1.0,
         );
         out = vec3<f32>(value, value, value);
+    } else if (params.mode == 38u) {
+        // Red-eye removal: reduce the red channel where it dominates G/B.
+        // p0 = sanitized amount; G, B and alpha are untouched.
+        let red = round(clamp(c.r, 0.0, 1.0) * 255.0);
+        let green = round(clamp(c.g, 0.0, 1.0) * 255.0);
+        let blue = round(clamp(c.b, 0.0, 1.0) * 255.0);
+        let redness = (red - max(green, blue)) / 255.0;
+        if (redness <= 0.15) {
+            out = vec3<f32>(
+                exact_channel(c.r),
+                exact_channel(c.g),
+                exact_channel(c.b),
+            );
+        } else {
+            let t = clamp((redness - 0.15) / 0.85, 0.0, 1.0) * params.p0;
+            let replacement = (green + blue) / 2.0;
+            let new_red = clamp(
+                round_half_away(red * (1.0 - t) + replacement * t),
+                0.0,
+                255.0,
+            );
+            out = vec3<f32>(
+                new_red / 255.0,
+                exact_channel(c.g),
+                exact_channel(c.b),
+            );
+        }
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
         // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so

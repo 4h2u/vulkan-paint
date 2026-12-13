@@ -276,3 +276,14 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   `(2r+1)²`, Per-Kanal-u8-Median, edge-repeat; Alpha byte-identisch;
   nie Identity; GPU **0 LSB** (Histogramm pro Kanal neu genullt)
 - UI: „Schwarzweiß…“, „Median…“ mit EffectPreview
+
+## Surface Blur / Red Eye Removal (v1.43)
+
+- **SurfaceBlur** `{ radius, threshold }`, mode 37: quadratisches Fenster
+  `(2r+1)²`, edge-repeat; nur Nachbarn mit `|Δluma255| <= threshold` zählen
+  (Zentrum inkl.), RGB-Mittel, Alpha byte-identisch; radius 1–5,
+  threshold 0–255; nie Identity; GPU ≤1 LSB (CPU-vorbereitete Luma-Plane)
+- **RedEyeRemoval** `{ amount }`, mode 38: `redness=(R−max(G,B))/255`,
+  `t=clamp((redness−0.15)/0.85)·amount`, `R'=R(1−t)+((G+B)/2)t`;
+  G/B/Alpha byte-identisch; amount 0 Identity; GPU **0 LSB**
+- UI: „Oberflächen-Weichzeichner…“, „Rote Augen entfernen…“ mit Preview

@@ -213,6 +213,15 @@
 //! * `MedianBlur { radius }`: per-channel median over a `(2r+1)^2` square window
 //!   with edge-repeat (u8 sorting; odd window size); alpha byte-identical.
 //!   `radius` clamps to `[1, 5]` (0 -> 1); never an identity.
+//! * `SurfaceBlur { radius, threshold }`: per pixel the `(2r+1)^2` square window
+//!   (edge-repeat) is averaged only over neighbours whose
+//!   `|luma255 - luma255(centre)| <= threshold` (the centre always counts);
+//!   RGB is averaged (f32, rounded once), alpha byte-identical. `radius` clamps
+//!   to `[1, 5]` (0 -> 1); never a parameter identity.
+//! * `RedEyeRemoval { amount }`: `redness = (R - max(G, B)) / 255`; if
+//!   `redness > 0.15` then `t = clamp((redness-0.15)/0.85, 0, 1) * amount` and
+//!   `R' = R*(1-t) + ((G+B)/2)*t` (G, B and alpha are untouched). `amount` in
+//!   `[0, 1]` (NaN -> 1); `amount == 0` is a byte-exact identity.
 
 use serde::{Deserialize, Serialize};
 
@@ -303,6 +312,17 @@ pub const TEMPERATURE_TINT_MAX: f32 = 1.0;
 /// Minimum channel span for [`EffectSpec::AutoLevel`] to stretch a channel
 /// (`1/255`): a channel with a smaller range is copied unchanged.
 pub const AUTO_LEVEL_MIN_SPAN: f32 = 1.0 / 255.0;
+
+/// Smallest accepted [`EffectSpec::SurfaceBlur`] radius.
+pub const SURFACE_BLUR_MIN_RADIUS: u32 = 1;
+/// Largest accepted [`EffectSpec::SurfaceBlur`] radius.
+pub const SURFACE_BLUR_MAX_RADIUS: u32 = 5;
+/// Default [`EffectSpec::SurfaceBlur`] radius.
+pub const SURFACE_BLUR_DEFAULT_RADIUS: u32 = 2;
+/// Default [`EffectSpec::SurfaceBlur`] luma threshold.
+pub const SURFACE_BLUR_DEFAULT_THRESHOLD: u8 = 32;
+/// Default [`EffectSpec::RedEyeRemoval`] strength.
+pub const RED_EYE_DEFAULT_AMOUNT: f32 = 1.0;
 
 /// Largest accepted [`EffectSpec::BlackAndWhite`] weight.
 pub const BLACK_AND_WHITE_WEIGHT_MAX: f32 = 2.0;
@@ -1441,6 +1461,112 @@ pub fn median_blur(input: &Surface, radius: u32) -> Surface {
     out
 }
 
+/// Clamp a [`EffectSpec::SurfaceBlur`] radius into `[1, 5]` (0 -> 1).
+pub fn sanitize_surface_blur_radius(radius: u32) -> u32 {
+    radius.clamp(SURFACE_BLUR_MIN_RADIUS, SURFACE_BLUR_MAX_RADIUS)
+}
+
+/// Clamp a [`EffectSpec::RedEyeRemoval`] amount into `[0, 1]`; NaN -> `1`.
+pub fn sanitize_red_eye_amount(amount: f32) -> f32 {
+    clamp_range_or(amount, 0.0, 1.0, RED_EYE_DEFAULT_AMOUNT)
+}
+
+/// Luma of one pixel on the 0..=255 scale (f32, not rounded).
+#[inline]
+fn luma255(pixel: Rgba8) -> f32 {
+    luma(pixel) * 255.0
+}
+
+/// Luma-threshold surface blur; alpha is copied byte-identically.
+///
+/// `radius` clamps to `[1, 5]` (0 -> 1). For every pixel the `(2r+1)^2` square
+/// window (edge-repeat) is averaged over the neighbours whose luma differs from
+/// the centre's `luma255` by at most `threshold` (the centre always counts);
+/// only R, G and B are averaged (f32 sum/count, rounded once).
+pub fn surface_blur(input: &Surface, radius: u32, threshold: u8) -> Surface {
+    let radius = sanitize_surface_blur_radius(radius);
+    let mut out = input.clone();
+    if input.is_empty() {
+        return out;
+    }
+    let width = input.width() as i64;
+    let height = input.height() as i64;
+    let reach = i64::from(radius);
+    let threshold = f32::from(threshold);
+    let luma_plane: Vec<f32> = input.pixels().iter().map(|pixel| luma255(*pixel)).collect();
+    let luma_at = |x: i64, y: i64| -> f32 {
+        let x = x.clamp(0, width - 1) as usize;
+        let y = y.clamp(0, height - 1) as usize;
+        luma_plane[y * width as usize + x]
+    };
+    for y in 0..height {
+        for x in 0..width {
+            let centre_luma = luma_at(x, y);
+            let mut sum = [0.0f32; 3];
+            let mut count = 0.0f32;
+            for dy in -reach..=reach {
+                let sample_y = (y + dy).clamp(0, height - 1) as usize;
+                for dx in -reach..=reach {
+                    let sample_x = (x + dx).clamp(0, width - 1) as usize;
+                    if (luma_at(x + dx, y + dy) - centre_luma).abs() > threshold {
+                        continue;
+                    }
+                    let [r, g, b, _] =
+                        input.pixels()[sample_y * width as usize + sample_x].to_f32();
+                    sum[0] += r;
+                    sum[1] += g;
+                    sum[2] += b;
+                    count += 1.0;
+                }
+            }
+            let index = y as usize * width as usize + x as usize;
+            let alpha = input.pixels()[index].a;
+            out.pixels_mut()[index] = if count > 0.0 {
+                Rgba8::from_f32([
+                    sum[0] / count,
+                    sum[1] / count,
+                    sum[2] / count,
+                    f32::from(alpha) / 255.0,
+                ])
+                .with_alpha(alpha)
+            } else {
+                input.pixels()[index]
+            };
+        }
+    }
+    out
+}
+
+/// Red-eye removal on the red channel; G, B and alpha are untouched.
+///
+/// `redness = (R - max(G, B)) / 255`; for `redness > 0.15` the reduction factor
+/// is `t = clamp((redness - 0.15) / 0.85, 0, 1) * amount` and
+/// `R' = R*(1 - t) + ((G + B) / 2) * t`. `amount` clamps to `[0, 1]`
+/// (NaN -> 1); `amount == 0` returns a byte-exact clone.
+pub fn red_eye_removal(input: &Surface, amount: f32) -> Surface {
+    let amount = sanitize_red_eye_amount(amount);
+    let mut out = input.clone();
+    if amount <= 0.0 || input.is_empty() {
+        return out;
+    }
+    for (index, pixel) in input.pixels().iter().enumerate() {
+        let red = f32::from(pixel.r);
+        let green = f32::from(pixel.g);
+        let blue = f32::from(pixel.b);
+        let redness = (red - green.max(blue)) / 255.0;
+        if redness <= 0.15 {
+            continue;
+        }
+        let t = ((redness - 0.15) / 0.85).clamp(0.0, 1.0) * amount;
+        let replacement = (green + blue) / 2.0;
+        let new_red = (red * (1.0 - t) + replacement * t)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        out.pixels_mut()[index] = Rgba8::new(new_red, pixel.g, pixel.b, pixel.a);
+    }
+    out
+}
+
 /// Clamp a [`EffectSpec::DropShadow`] offset into `[-4096, 4096]`.
 pub fn sanitize_drop_shadow_offset(offset: i32) -> i32 {
     offset.clamp(-DROP_SHADOW_MAX_OFFSET, DROP_SHADOW_MAX_OFFSET)
@@ -2326,6 +2452,15 @@ pub enum EffectSpec {
     MedianBlur {
         radius: u32,
     },
+    /// Luma-threshold surface blur; `radius` in `[1, 5]`, `threshold` in bytes.
+    SurfaceBlur {
+        radius: u32,
+        threshold: u8,
+    },
+    /// Red-eye removal for the red channel; `amount` in `[0, 1]`.
+    RedEyeRemoval {
+        amount: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -2342,7 +2477,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 39] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -2457,6 +2592,13 @@ impl EffectSpec {
         Self::MedianBlur {
             radius: MEDIAN_BLUR_DEFAULT_RADIUS,
         },
+        Self::SurfaceBlur {
+            radius: SURFACE_BLUR_DEFAULT_RADIUS,
+            threshold: SURFACE_BLUR_DEFAULT_THRESHOLD,
+        },
+        Self::RedEyeRemoval {
+            amount: RED_EYE_DEFAULT_AMOUNT,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -2469,7 +2611,8 @@ impl EffectSpec {
     /// 20 TemperatureTint, 21 Desaturate, 22 InvertAlpha, 23 AutoLevel,
     /// 24 Vignette, 25 InkSketch, 26 Clouds, 27 DropShadow, 28 Outline,
     /// 29 SharpenLaplacian, 30 DirectionalEmboss, 31 RadialBlur, 32 ZoomBlur,
-    /// 33 Bulge, 34 Twist, 35 BlackAndWhite, 36 MedianBlur.
+    /// 33 Bulge, 34 Twist, 35 BlackAndWhite, 36 MedianBlur, 37 SurfaceBlur,
+    /// 38 RedEyeRemoval.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -2509,6 +2652,8 @@ impl EffectSpec {
             Self::Twist { .. } => 34,
             Self::BlackAndWhite { .. } => 35,
             Self::MedianBlur { .. } => 36,
+            Self::SurfaceBlur { .. } => 37,
+            Self::RedEyeRemoval { .. } => 38,
         }
     }
 
@@ -2629,6 +2774,13 @@ impl EffectSpec {
             36 => Some(Self::MedianBlur {
                 radius: MEDIAN_BLUR_DEFAULT_RADIUS,
             }),
+            37 => Some(Self::SurfaceBlur {
+                radius: SURFACE_BLUR_DEFAULT_RADIUS,
+                threshold: SURFACE_BLUR_DEFAULT_THRESHOLD,
+            }),
+            38 => Some(Self::RedEyeRemoval {
+                amount: RED_EYE_DEFAULT_AMOUNT,
+            }),
             _ => None,
         }
     }
@@ -2672,6 +2824,8 @@ impl EffectSpec {
             Self::Twist { .. } => "Twist",
             Self::BlackAndWhite { .. } => "Black & White",
             Self::MedianBlur { .. } => "Median Blur",
+            Self::SurfaceBlur { .. } => "Surface Blur",
+            Self::RedEyeRemoval { .. } => "Red Eye Removal",
         }
     }
 
@@ -2778,6 +2932,13 @@ impl EffectSpec {
             },
             Self::MedianBlur { radius } => Self::MedianBlur {
                 radius: sanitize_median_blur_radius(radius),
+            },
+            Self::SurfaceBlur { radius, threshold } => Self::SurfaceBlur {
+                radius: sanitize_surface_blur_radius(radius),
+                threshold,
+            },
+            Self::RedEyeRemoval { amount } => Self::RedEyeRemoval {
+                amount: sanitize_red_eye_amount(amount),
             },
             Self::Levels {
                 black,
@@ -2887,6 +3048,8 @@ impl EffectSpec {
             // Both always rewrite the image (data-dependent no-ops aside).
             Self::BlackAndWhite { .. } => false,
             Self::MedianBlur { .. } => false,
+            Self::SurfaceBlur { .. } => false,
+            Self::RedEyeRemoval { amount } => amount <= 0.0,
             _ => false,
         }
     }
@@ -3143,6 +3306,24 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
             (value, value, value)
         }
         EffectSpec::MedianBlur { .. } => (r, g, b),
+        EffectSpec::SurfaceBlur { .. } => (r, g, b),
+        EffectSpec::RedEyeRemoval { amount } => {
+            let amount = sanitize_red_eye_amount(amount);
+            let red = f32::from(pixel.r);
+            let green = f32::from(pixel.g);
+            let blue = f32::from(pixel.b);
+            let redness = (red - green.max(blue)) / 255.0;
+            if redness <= 0.15 || amount <= 0.0 {
+                (r, g, b)
+            } else {
+                let t = ((redness - 0.15) / 0.85).clamp(0.0, 1.0) * amount;
+                let replacement = (green + blue) / 2.0;
+                let new_red = (red * (1.0 - t) + replacement * t)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                (f32::from(new_red) / 255.0, g, b)
+            }
+        }
         EffectSpec::HueSaturation {
             hue,
             saturation,
@@ -3236,6 +3417,10 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
             return black_and_white(input, red, green, blue);
         }
         EffectSpec::MedianBlur { radius } => return median_blur(input, radius),
+        EffectSpec::SurfaceBlur { radius, threshold } => {
+            return surface_blur(input, radius, threshold);
+        }
+        EffectSpec::RedEyeRemoval { amount } => return red_eye_removal(input, amount),
         _ => {}
     }
     let mut out = input.clone();
@@ -3367,7 +3552,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -3565,6 +3750,11 @@ mod tests {
                 blue: 2.0,
             },
             EffectSpec::MedianBlur { radius: 3 },
+            EffectSpec::SurfaceBlur {
+                radius: 2,
+                threshold: 40,
+            },
+            EffectSpec::RedEyeRemoval { amount: 0.75 },
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -5382,12 +5572,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -5554,7 +5744,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -5578,7 +5768,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -6033,12 +6223,12 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -6288,7 +6478,7 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -6302,7 +6492,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -6708,12 +6898,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -7026,7 +7216,7 @@ mod tests {
             "Radial Blur"
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -7045,7 +7235,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -7443,9 +7633,9 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -7627,7 +7817,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -7635,7 +7825,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -7822,12 +8012,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -7919,7 +8109,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -8039,7 +8229,7 @@ mod tests {
             "Drop Shadow"
         );
         assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         let defaults = EffectSpec::DropShadow {
             offset_x: DROP_SHADOW_DEFAULT_OFFSET,
             offset_y: DROP_SHADOW_DEFAULT_OFFSET,
@@ -8048,7 +8238,7 @@ mod tests {
             color: Rgba8::BLACK,
         };
         assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
 
         // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
@@ -8275,12 +8465,12 @@ mod tests {
     fn outline_metadata_mode_and_serde() {
         assert_eq!(outline_spec(3, Rgba8::BLACK).label(), "Outline");
         assert_eq!(outline_spec(3, Rgba8::BLACK).mode_id(), 28);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(28),
             Some(outline_spec(OUTLINE_DEFAULT_WIDTH, Rgba8::BLACK))
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert_eq!(OUTLINE_MIN_WIDTH, 1);
         assert_eq!(OUTLINE_MAX_WIDTH, 64);
         assert_eq!(OUTLINE_DEFAULT_WIDTH, 3);
@@ -8458,12 +8648,12 @@ mod tests {
     fn laplacian_sharpen_metadata_mode_and_serde() {
         assert_eq!(laplacian_spec(1.0).label(), "Sharpen (Laplacian)");
         assert_eq!(laplacian_spec(1.0).mode_id(), 29);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(29),
             Some(laplacian_spec(LAPLACIAN_SHARPEN_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert_eq!(LAPLACIAN_SHARPEN_AMOUNT_MAX, 10.0);
         // Sanitizing: [0,10], NaN -> 0.
         assert_eq!(sanitize_laplacian_sharpen_amount(f32::NAN), 0.0);
@@ -8567,7 +8757,7 @@ mod tests {
     fn directional_emboss_metadata_mode_and_serde() {
         assert_eq!(directional_spec(45.0, 1.0).label(), "Emboss (Directional)");
         assert_eq!(directional_spec(45.0, 1.0).mode_id(), 30);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(30),
             Some(directional_spec(
@@ -8575,7 +8765,7 @@ mod tests {
                 DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert_eq!(DIRECTIONAL_EMBOSS_ANGLE_MAX, 360.0);
         assert_eq!(DIRECTIONAL_EMBOSS_STRENGTH_MAX, 10.0);
         // Sanitizing: angle [0,360] NaN->45; strength [0,10] NaN->1.
@@ -8759,7 +8949,7 @@ mod tests {
         assert_eq!(radial_spec(15.0).mode_id(), 31);
         assert_eq!(zoom_spec(0.1).label(), "Zoom Blur");
         assert_eq!(zoom_spec(0.1).mode_id(), 32);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(31),
             Some(radial_spec(RADIAL_BLUR_DEFAULT_ANGLE))
@@ -8768,7 +8958,7 @@ mod tests {
             EffectSpec::from_mode_id(32),
             Some(zoom_spec(ZOOM_BLUR_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert_eq!(BLUR_SAMPLE_COUNT, 16);
         assert_eq!(RADIAL_BLUR_ANGLE_MAX, 360.0);
         assert_eq!(ZOOM_BLUR_AMOUNT_MAX, 1.0);
@@ -9014,7 +9204,7 @@ mod tests {
         assert_eq!(bulge_spec(0.5).mode_id(), 33);
         assert_eq!(twist_spec(30.0).label(), "Twist");
         assert_eq!(twist_spec(30.0).mode_id(), 34);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(33),
             Some(bulge_spec(BULGE_DEFAULT_AMOUNT))
@@ -9023,7 +9213,7 @@ mod tests {
             EffectSpec::from_mode_id(34),
             Some(twist_spec(TWIST_DEFAULT_ANGLE))
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert_eq!(BULGE_AMOUNT_MAX, 1.0);
         assert_eq!(TWIST_ANGLE_MAX, 360.0);
         // Sanitizing.
@@ -9282,7 +9472,7 @@ mod tests {
         assert_eq!(median_spec(2).label(), "Median Blur");
         assert_eq!(bw_spec(1.0, 1.0, 1.0).mode_id(), 35);
         assert_eq!(median_spec(1).mode_id(), 36);
-        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(EffectSpec::COUNT, 39);
         assert_eq!(
             EffectSpec::from_mode_id(35),
             Some(bw_spec(
@@ -9295,7 +9485,7 @@ mod tests {
             EffectSpec::from_mode_id(36),
             Some(median_spec(MEDIAN_BLUR_DEFAULT_RADIUS))
         );
-        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(EffectSpec::from_mode_id(39), None);
         assert_eq!(BLACK_AND_WHITE_WEIGHT_MAX, 2.0);
         assert_eq!(MEDIAN_BLUR_MIN_RADIUS, 1);
         assert_eq!(MEDIAN_BLUR_MAX_RADIUS, 5);
@@ -9519,5 +9709,322 @@ mod tests {
         let noisy = oil_surface(6, 5, 47);
         assert_eq!(median_blur(&noisy, 1), median_blur(&noisy, 1));
         assert_ne!(median_blur(&noisy, 1), median_blur(&noisy, 2));
+    }
+    // -----------------------------------------------------------------------
+    // Surface Blur and Red Eye Removal
+    // -----------------------------------------------------------------------
+
+    fn surface_spec(radius: u32, threshold: u8) -> EffectSpec {
+        EffectSpec::SurfaceBlur { radius, threshold }
+    }
+
+    fn red_eye_spec(amount: f32) -> EffectSpec {
+        EffectSpec::RedEyeRemoval { amount }
+    }
+
+    /// f32 mirror of the surface blur (same window order and luma comparison).
+    fn reference_surface_blur(input: &Surface, radius: u32, threshold: u8) -> Surface {
+        let radius = sanitize_surface_blur_radius(radius);
+        let width = input.width() as i64;
+        let height = input.height() as i64;
+        let reach = i64::from(radius);
+        let threshold = f32::from(threshold);
+        let luma_plane: Vec<f32> = input.pixels().iter().map(|p| luma255(*p)).collect();
+        let luma_at = |x: i64, y: i64| {
+            let x = x.clamp(0, width - 1) as usize;
+            let y = y.clamp(0, height - 1) as usize;
+            luma_plane[y * width as usize + x]
+        };
+        let mut out = input.clone();
+        for y in 0..height {
+            for x in 0..width {
+                let centre = luma_at(x, y);
+                let mut sum = [0.0f32; 3];
+                let mut count = 0.0f32;
+                for dy in -reach..=reach {
+                    for dx in -reach..=reach {
+                        if (luma_at(x + dx, y + dy) - centre).abs() > threshold {
+                            continue;
+                        }
+                        let sample_x = (x + dx).clamp(0, width - 1) as usize;
+                        let sample_y = (y + dy).clamp(0, height - 1) as usize;
+                        let [r, g, b, _] =
+                            input.pixels()[sample_y * width as usize + sample_x].to_f32();
+                        sum[0] += r;
+                        sum[1] += g;
+                        sum[2] += b;
+                        count += 1.0;
+                    }
+                }
+                let index = y as usize * width as usize + x as usize;
+                let alpha = input.pixels()[index].a;
+                out.set(
+                    Point::new(x as i32, y as i32),
+                    Rgba8::from_f32([
+                        sum[0] / count,
+                        sum[1] / count,
+                        sum[2] / count,
+                        f32::from(alpha) / 255.0,
+                    ]),
+                );
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn surface_red_eye_metadata_modes_and_serde() {
+        assert_eq!(surface_spec(2, 32).label(), "Surface Blur");
+        assert_eq!(surface_spec(2, 32).mode_id(), 37);
+        assert_eq!(red_eye_spec(1.0).label(), "Red Eye Removal");
+        assert_eq!(red_eye_spec(1.0).mode_id(), 38);
+        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(
+            EffectSpec::from_mode_id(37),
+            Some(surface_spec(
+                SURFACE_BLUR_DEFAULT_RADIUS,
+                SURFACE_BLUR_DEFAULT_THRESHOLD
+            ))
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(38),
+            Some(red_eye_spec(RED_EYE_DEFAULT_AMOUNT))
+        );
+        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(SURFACE_BLUR_MIN_RADIUS, 1);
+        assert_eq!(SURFACE_BLUR_MAX_RADIUS, 5);
+        assert_eq!(SURFACE_BLUR_DEFAULT_RADIUS, 2);
+        assert_eq!(SURFACE_BLUR_DEFAULT_THRESHOLD, 32);
+        // Sanitizing.
+        assert_eq!(sanitize_surface_blur_radius(0), 1);
+        assert_eq!(sanitize_surface_blur_radius(3), 3);
+        assert_eq!(sanitize_surface_blur_radius(100), 5);
+        assert_eq!(sanitize_red_eye_amount(f32::NAN), 1.0);
+        assert_eq!(sanitize_red_eye_amount(-2.0), 0.0);
+        assert_eq!(sanitize_red_eye_amount(9.0), 1.0);
+        assert_eq!(surface_spec(0, 0).sanitized(), surface_spec(1, 0));
+        assert_eq!(red_eye_spec(-1.0).sanitized(), red_eye_spec(0.0));
+        // Identity rules.
+        assert!(!surface_spec(1, 0).is_identity());
+        assert!(!surface_spec(5, 255).is_identity());
+        assert!(red_eye_spec(0.0).is_identity());
+        assert!(!red_eye_spec(0.1).is_identity());
+        assert!(!red_eye_spec(f32::NAN).is_identity(), "NaN -> 1");
+        // Serde.
+        assert_eq!(
+            serde_json::to_string(&surface_spec(2, 40)).unwrap(),
+            "{\"surface_blur\":{\"radius\":2,\"threshold\":40}}"
+        );
+        assert_eq!(
+            serde_json::to_string(&red_eye_spec(0.75)).unwrap(),
+            "{\"red_eye_removal\":{\"amount\":0.75}}"
+        );
+        let json = serde_json::to_string(&surface_spec(2, 40)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>(&json).unwrap(),
+            surface_spec(2, 40)
+        );
+        // Not pointwise / pointwise helper consistency.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &surface_spec(2, 32)),
+            pixel(1, 2, 3, 4)
+        );
+        let red = Rgba8::new(200, 50, 50, 77);
+        let one = Surface::from_pixels(1, 1, vec![red]).unwrap();
+        assert_eq!(
+            apply_effect_pixel(red, &red_eye_spec(1.0)),
+            red_eye_removal(&one, 1.0).get(Point::new(0, 0)).unwrap()
+        );
+    }
+
+    #[test]
+    fn surface_blur_flat_images_and_threshold_zero() {
+        // Flat images average identical luma neighbours -> unchanged.
+        for color in [
+            Rgba8::WHITE,
+            Rgba8::opaque(64, 128, 192),
+            Rgba8::TRANSPARENT,
+        ] {
+            let flat = Surface::new(5, 4, color);
+            for (radius, threshold) in [(1u32, 0u8), (2, 32), (5, 255)] {
+                assert_eq!(
+                    surface_blur(&flat, radius, threshold),
+                    flat,
+                    "flat {color:?} r{radius} t{threshold}"
+                );
+            }
+        }
+        // Threshold 0 only averages identical-luma neighbours, so an image made
+        // of distinct luminance regions is reproduced exactly.
+        let mut edge = Surface::new(6, 2, Rgba8::BLACK);
+        for y in 0..2 {
+            for x in 3..6 {
+                edge.set(Point::new(x, y), Rgba8::WHITE);
+            }
+        }
+        assert_eq!(surface_blur(&edge, 1, 0), edge);
+        // ... while a huge threshold blurs across the edge.
+        let blurred = surface_blur(&edge, 2, 255);
+        assert_ne!(blurred, edge);
+        let boundary = blurred.get(Point::new(2, 0)).unwrap();
+        assert!(boundary.r > 0 && boundary.r < 255, "boundary {boundary:?}");
+    }
+
+    #[test]
+    fn surface_blur_radius_and_threshold_scale_the_average() {
+        // White impulse on black: threshold 0 keeps it (different luma), a large
+        // threshold averages the window.
+        let mut impulse = Surface::new(5, 5, Rgba8::BLACK);
+        impulse
+            .set(Point::new(2, 2), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        assert_eq!(
+            surface_blur(&impulse, 1, 0),
+            impulse,
+            "threshold 0 keeps the impulse"
+        );
+        let radius1 = surface_blur(&impulse, 1, 255)
+            .get(Point::new(2, 2))
+            .unwrap()
+            .r;
+        let radius2 = surface_blur(&impulse, 2, 255)
+            .get(Point::new(2, 2))
+            .unwrap()
+            .r;
+        // 255/9 = 28.3 -> 28; 255/25 = 10.2 -> 10.
+        assert!((27..=29).contains(&radius1), "radius1 {radius1}");
+        assert!((9..=11).contains(&radius2), "radius2 {radius2}");
+        assert!(radius2 < radius1);
+        // Threshold in between filters partially: a neighbour exactly at
+        // threshold distance is included, one byte above is not.
+        let mut pair = Surface::new(3, 3, Rgba8::BLACK);
+        pair.set(Point::new(2, 1), Rgba8::opaque(10, 10, 10))
+            .then_some(())
+            .unwrap();
+        let included = surface_blur(&pair, 1, 10);
+        assert!(
+            included.get(Point::new(1, 1)).unwrap().r > 0,
+            "threshold == diff includes"
+        );
+        let excluded = surface_blur(&pair, 1, 9);
+        assert_eq!(excluded.get(Point::new(1, 1)).unwrap(), Rgba8::BLACK);
+        // Clamps and determinism.
+        let pattern = oil_surface(7, 5, 33);
+        assert_eq!(surface_blur(&pattern, 0, 32), surface_blur(&pattern, 1, 32));
+        assert_eq!(
+            surface_blur(&pattern, 100, 32),
+            surface_blur(&pattern, 5, 32)
+        );
+        assert_eq!(surface_blur(&pattern, 2, 64), surface_blur(&pattern, 2, 64));
+        // Alpha byte-identical.
+        let out = apply_effect(&pattern, &surface_spec(2, 32));
+        for (src, dst) in pattern.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+        }
+        // 1x1 and empty surfaces.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        assert_eq!(surface_blur(&single, 3, 255), single);
+        for (w, h) in [(0, 0), (0, 2), (2, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = surface_blur(&empty, 2, 32);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+    }
+
+    #[test]
+    fn surface_blur_matches_an_independent_mirror() {
+        let input = oil_surface(6, 5, 61);
+        for (radius, threshold) in [(1u32, 0u8), (1, 16), (2, 40), (3, 255), (5, 8)] {
+            let actual = surface_blur(&input, radius, threshold);
+            let reference = reference_surface_blur(&input, radius, threshold);
+            for (index, (left, right)) in actual.pixels().iter().zip(reference.pixels()).enumerate()
+            {
+                assert_eq!(
+                    left, right,
+                    "surface blur r{radius} t{threshold} pixel {index}"
+                );
+            }
+        }
+        assert_eq!(
+            apply_effect(&input, &surface_spec(2, 24)),
+            surface_blur(&input, 2, 24)
+        );
+    }
+
+    #[test]
+    fn red_eye_removal_reduces_redness_only() {
+        // Strong red pixel: redness = 150/255, t = 0.5153, R' ~ 123.
+        let surface = Surface::from_pixels(1, 1, vec![Rgba8::new(200, 50, 50, 77)]).unwrap();
+        let out = red_eye_removal(&surface, 1.0);
+        let pixel = out.get(Point::new(0, 0)).unwrap();
+        assert!((122..=124).contains(&pixel.r), "reduced red {pixel:?}");
+        assert_eq!(
+            (pixel.g, pixel.b, pixel.a),
+            (50, 50, 77),
+            "G/B/alpha untouched"
+        );
+        // Half amount halves t: R' ~ 161.
+        let half = red_eye_removal(&surface, 0.5)
+            .get(Point::new(0, 0))
+            .unwrap()
+            .r;
+        assert!((160..=162).contains(&half), "half amount {half}");
+        // Clamps and NaN -> 1.
+        assert_eq!(
+            red_eye_removal(&surface, 9.0),
+            red_eye_removal(&surface, 1.0)
+        );
+        assert_eq!(
+            red_eye_removal(&surface, f32::NAN),
+            red_eye_removal(&surface, 1.0)
+        );
+        // amount 0 is byte-exact identity.
+        let pattern = oil_surface(5, 4, 71);
+        assert_eq!(apply_effect(&pattern, &red_eye_spec(0.0)), pattern);
+        assert_eq!(red_eye_removal(&pattern, -2.0), pattern);
+
+        // Non-red pixels stay untouched: grey, blue-dominant, and just below the
+        // 0.15 redness threshold (38/255 = 0.149) vs just above (39/255).
+        for pixel in [
+            Rgba8::opaque(100, 100, 100),
+            Rgba8::opaque(20, 20, 200),
+            Rgba8::opaque(138, 100, 100),
+        ] {
+            let one = Surface::from_pixels(1, 1, vec![pixel]).unwrap();
+            assert_eq!(
+                red_eye_removal(&one, 1.0),
+                one,
+                "pixel below threshold {pixel:?}"
+            );
+        }
+        let above = Surface::from_pixels(1, 1, vec![Rgba8::opaque(145, 100, 100)]).unwrap();
+        let out = red_eye_removal(&above, 1.0);
+        assert!(
+            out.get(Point::new(0, 0)).unwrap().r < 145,
+            "pixel above threshold changes"
+        );
+        // Different G/B: replacement is their average.
+        let mixed = Surface::from_pixels(1, 1, vec![Rgba8::new(200, 100, 50, 200)]).unwrap();
+        let out = red_eye_removal(&mixed, 1.0).get(Point::new(0, 0)).unwrap();
+        assert_eq!((out.g, out.b, out.a), (100, 50, 200));
+        assert!((163..=165).contains(&out.r), "mixed red {out:?}");
+        // Alpha preserved on a pattern, deterministic.
+        let out = apply_effect(&pattern, &red_eye_spec(0.8));
+        for (src, dst) in pattern.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+        }
+        assert_eq!(
+            red_eye_removal(&pattern, 0.8),
+            red_eye_removal(&pattern, 0.8)
+        );
+        // Empty and 1x1 surfaces.
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = red_eye_removal(&empty, 1.0);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
     }
 }

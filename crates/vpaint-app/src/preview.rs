@@ -779,4 +779,50 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn surface_blur_and_red_eye_previews_match_cpu_reference() {
+        let base = gradient_surface(300, 120);
+        let small = {
+            let (w, h) = preview_dimensions(base.width(), base.height());
+            base.resampled(w, h, ResampleFilter::Bilinear)
+        };
+
+        for spec in [
+            EffectSpec::SurfaceBlur {
+                radius: 2,
+                threshold: 32,
+            },
+            EffectSpec::RedEyeRemoval { amount: 1.0 },
+        ] {
+            let preview = build_preview(&base, None, &spec).expect("preview");
+            assert_eq!(
+                preview,
+                apply_effect(&small, &spec),
+                "preview mismatch for {spec:?}"
+            );
+            for (before, after) in small.pixels().iter().zip(preview.pixels().iter()) {
+                assert_eq!(before.a, after.a, "alpha must stay exact");
+            }
+        }
+
+        // Rote Augen mit Stärke 0 = reine Downscale-Basis.
+        assert_eq!(
+            build_preview(&base, None, &EffectSpec::RedEyeRemoval { amount: 0.0 })
+                .expect("preview"),
+            small
+        );
+        // Oberflächen-Weichzeichner ist nie Identity.
+        assert_ne!(
+            build_preview(
+                &base,
+                None,
+                &EffectSpec::SurfaceBlur {
+                    radius: 1,
+                    threshold: 255
+                }
+            )
+            .expect("preview"),
+            small
+        );
+    }
 }

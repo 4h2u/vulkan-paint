@@ -2662,6 +2662,181 @@ fn gpu_black_and_white_and_median_blur_match_cpu() {
 }
 
 #[test]
+fn gpu_surface_blur_and_red_eye_match_cpu() {
+    let Some(mut engine) = headless_engine("surface-red-eye") else {
+        return;
+    };
+    let surface_blur_specs = [
+        EffectSpec::SurfaceBlur {
+            radius: 0,
+            threshold: 0,
+        },
+        EffectSpec::SurfaceBlur {
+            radius: 1,
+            threshold: 255,
+        },
+        EffectSpec::SurfaceBlur {
+            radius: 2,
+            threshold: 32,
+        },
+        EffectSpec::SurfaceBlur {
+            radius: 3,
+            threshold: 10,
+        },
+        EffectSpec::SurfaceBlur {
+            radius: 5,
+            threshold: 64,
+        },
+        EffectSpec::SurfaceBlur {
+            radius: 100,
+            threshold: 128,
+        },
+    ];
+    let red_eye_specs = [
+        EffectSpec::RedEyeRemoval { amount: 0.0 },
+        EffectSpec::RedEyeRemoval { amount: 0.1 },
+        EffectSpec::RedEyeRemoval { amount: 0.5 },
+        EffectSpec::RedEyeRemoval { amount: 1.0 },
+        EffectSpec::RedEyeRemoval { amount: f32::NAN },
+        EffectSpec::RedEyeRemoval {
+            amount: f32::INFINITY,
+        },
+        EffectSpec::RedEyeRemoval {
+            amount: f32::NEG_INFINITY,
+        },
+        EffectSpec::RedEyeRemoval { amount: -1.0 },
+        EffectSpec::RedEyeRemoval { amount: 2.0 },
+    ];
+    for (width, height) in [(1u32, 1u32), (3, 2), (5, 5), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in surface_blur_specs.iter().chain(red_eye_specs.iter()) {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            // Measured: SurfaceBlur <=1 LSB (luma plane), RedEye 0 LSB.
+            let tolerance = if matches!(spec, EffectSpec::RedEyeRemoval { .. }) {
+                0
+            } else {
+                1
+            };
+            assert_effect_parity(&gpu, &cpu, tolerance, &format!("{width}x{height} {spec:?}"));
+            for (index, (source, result)) in surface.pixels().iter().zip(gpu.pixels()).enumerate() {
+                assert_eq!(
+                    source.a, result.a,
+                    "{spec:?}: alpha at pixel {index} must be byte-identical"
+                );
+            }
+        }
+    }
+
+    // SurfaceBlur reference: 5x5 impulse radius1/threshold255 -> 28; radius2 -> 10.
+    let mut impulse = Surface::new(5, 5, Rgba8::BLACK);
+    impulse.set(vpaint_core::Point::new(2, 2), Rgba8::WHITE);
+    for (radius, expected) in [(1u32, 28u8), (2, 10)] {
+        let gpu = engine
+            .apply_effect(
+                &impulse,
+                &EffectSpec::SurfaceBlur {
+                    radius,
+                    threshold: 255,
+                },
+            )
+            .expect("gpu surface blur impulse");
+        let pixel = gpu.get(vpaint_core::Point::new(2, 2)).unwrap();
+        assert_eq!(pixel, Rgba8::new(expected, expected, expected, 255));
+    }
+    // threshold 0 leaves the impulse untouched.
+    assert_eq!(
+        engine
+            .apply_effect(
+                &impulse,
+                &EffectSpec::SurfaceBlur {
+                    radius: 2,
+                    threshold: 0
+                }
+            )
+            .expect("gpu surface blur threshold 0"),
+        impulse
+    );
+    // 3x1 grey row: threshold 10 averages to 103, threshold 9 keeps 110.
+    let row = Surface::from_pixels(
+        3,
+        1,
+        vec![
+            Rgba8::opaque(100, 100, 100),
+            Rgba8::opaque(110, 110, 110),
+            Rgba8::opaque(100, 100, 100),
+        ],
+    )
+    .expect("row");
+    let gpu = engine
+        .apply_effect(
+            &row,
+            &EffectSpec::SurfaceBlur {
+                radius: 1,
+                threshold: 10,
+            },
+        )
+        .expect("gpu surface blur row 10");
+    assert_eq!(gpu.get(vpaint_core::Point::new(1, 0)).unwrap().r, 103);
+    let gpu = engine
+        .apply_effect(
+            &row,
+            &EffectSpec::SurfaceBlur {
+                radius: 1,
+                threshold: 9,
+            },
+        )
+        .expect("gpu surface blur row 9");
+    assert_eq!(gpu.get(vpaint_core::Point::new(1, 0)).unwrap().r, 110);
+    // RedEye reference values.
+    let red = Surface::new(2, 2, Rgba8::new(200, 50, 50, 77));
+    for (amount, expected) in [(1.0f32, 123u8), (0.5, 161)] {
+        let gpu = engine
+            .apply_effect(&red, &EffectSpec::RedEyeRemoval { amount })
+            .expect("gpu red eye");
+        assert_eq!(gpu.pixels()[0], Rgba8::new(expected, 50, 50, 77));
+    }
+    let softer = Surface::new(1, 1, Rgba8::new(200, 100, 50, 255));
+    assert_eq!(
+        engine
+            .apply_effect(&softer, &EffectSpec::RedEyeRemoval { amount: 1.0 })
+            .expect("gpu red eye softer")
+            .pixels()[0],
+        Rgba8::new(164, 100, 50, 255)
+    );
+    let unchanged = Surface::new(1, 1, Rgba8::new(138, 100, 100, 255));
+    assert_eq!(
+        engine
+            .apply_effect(&unchanged, &EffectSpec::RedEyeRemoval { amount: 1.0 })
+            .expect("gpu red eye unchanged"),
+        unchanged
+    );
+    // Flat images: SurfaceBlur byte-exact; RedEye keeps grey (no redness).
+    let flat = Surface::new(7, 5, Rgba8::new(64, 100, 200, 77));
+    assert_eq!(
+        engine
+            .apply_effect(
+                &flat,
+                &EffectSpec::SurfaceBlur {
+                    radius: 2,
+                    threshold: 32
+                }
+            )
+            .expect("gpu surface blur flat"),
+        flat
+    );
+    let grey = Surface::new(4, 4, Rgba8::new(128, 128, 128, 200));
+    assert_eq!(
+        engine
+            .apply_effect(&grey, &EffectSpec::RedEyeRemoval { amount: 1.0 })
+            .expect("gpu red eye grey"),
+        grey
+    );
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;

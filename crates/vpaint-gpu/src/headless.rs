@@ -793,7 +793,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_thirty_seven_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_thirty_nine_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -4565,4 +4565,305 @@ fn median_blur_gpu_matches_cpu() {
     );
     assert_eq!(left.a, 11);
     assert_eq!(centre.a, 22);
+}
+
+#[test]
+fn surface_blur_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push((
+            format!("{width}x{height}"),
+            effect_surface_of(width, height),
+        ));
+    }
+    surfaces.push(("edge".to_string(), vertical_edge_surface(17, 9)));
+    let mut impulse = Surface::new(17, 9, Rgba8::BLACK);
+    impulse.set(Point::new(8, 4), Rgba8::WHITE);
+    surfaces.push(("impulse".to_string(), impulse));
+    let mut alpha_surface = Surface::new(13, 5, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(("alpha".to_string(), alpha_surface));
+
+    for (_name, surface) in &surfaces {
+        for radius in [0u32, 1, 2, 3, 5, 9] {
+            for threshold in [0u8, 1, 16, 128, 255] {
+                let spec = EffectSpec::SurfaceBlur { radius, threshold };
+                assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+            }
+        }
+        // Radius clamp 0 == 1.
+        let zero = engine
+            .apply_effect(
+                surface,
+                &EffectSpec::SurfaceBlur {
+                    radius: 0,
+                    threshold: 16,
+                },
+            )
+            .expect("GPU surface blur radius 0");
+        let one = engine
+            .apply_effect(
+                surface,
+                &EffectSpec::SurfaceBlur {
+                    radius: 1,
+                    threshold: 16,
+                },
+            )
+            .expect("GPU surface blur radius 1");
+        assert_eq!(zero.pixels(), one.pixels(), "Radius 0 == Radius 1");
+    }
+
+    // threshold 0 leaves a black image with a single white pixel untouched
+    // (every neighbour's luma differs by more than 0 from the centre's).
+    let mut flat_impulse = Surface::new(5, 5, Rgba8::BLACK);
+    flat_impulse.set(Point::new(2, 2), Rgba8::WHITE);
+    let out = engine
+        .apply_effect(
+            &flat_impulse,
+            &EffectSpec::SurfaceBlur {
+                radius: 1,
+                threshold: 0,
+            },
+        )
+        .expect("GPU surface blur threshold 0");
+    assert_eq!(
+        out.pixels(),
+        flat_impulse.pixels(),
+        "threshold 0 -> unveraendert"
+    );
+
+    // threshold 255 averages the whole window, so the impulse is smoothed.
+    let out = engine
+        .apply_effect(
+            &flat_impulse,
+            &EffectSpec::SurfaceBlur {
+                radius: 1,
+                threshold: 255,
+            },
+        )
+        .expect("GPU surface blur threshold 255");
+    let centre = out.get(Point::new(2, 2)).unwrap();
+    assert!(
+        centre.r > 0 && centre.r < 255,
+        "Impuls muss geglaettet werden, war {}",
+        centre.r
+    );
+    assert_eq!(centre.a, 255);
+}
+
+#[test]
+fn red_eye_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push(effect_surface_of(width, height));
+    }
+    let mut reds = Surface::new(9, 5, Rgba8::TRANSPARENT);
+    for (index, pixel) in reds.pixels_mut().iter_mut().enumerate() {
+        let green = (index * 11) as u8;
+        let blue = (index * 7) as u8;
+        let red = green
+            .saturating_add(blue)
+            .saturating_add((index * 23) as u8);
+        let alpha = (index * 17) as u8;
+        // Ensure some pixels are strongly red, some not.
+        *pixel = Rgba8::new(red, green, blue, alpha);
+    }
+    surfaces.push(reds);
+
+    for surface in &surfaces {
+        for amount in [
+            0.0f32,
+            0.25,
+            0.5,
+            0.75,
+            1.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -1.0,
+            2.0,
+        ] {
+            let spec = EffectSpec::RedEyeRemoval { amount };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+            let out = engine.apply_effect(surface, &spec).expect("GPU red eye");
+            for (index, (out_pixel, input_pixel)) in
+                out.pixels().iter().zip(surface.pixels()).enumerate()
+            {
+                assert_eq!(out_pixel.g, input_pixel.g, "G Pixel {index} veraendert");
+                assert_eq!(out_pixel.b, input_pixel.b, "B Pixel {index} veraendert");
+                assert_eq!(out_pixel.a, input_pixel.a, "Alpha Pixel {index} veraendert");
+            }
+        }
+    }
+
+    // amount 0 is the byte-exact identity.
+    let source = effect_surface_of(13, 7);
+    let out = engine
+        .apply_effect(&source, &EffectSpec::RedEyeRemoval { amount: 0.0 })
+        .expect("GPU red eye identity");
+    assert_eq!(out.pixels(), source.pixels(), "amount 0 -> Identity");
+
+    // Reference values (core).
+    let pure_red = Surface::new(1, 1, Rgba8::opaque(255, 0, 0));
+    for (amount, expected) in [(1.0f32, 0u8), (0.5, 128)] {
+        let out = engine
+            .apply_effect(&pure_red, &EffectSpec::RedEyeRemoval { amount })
+            .expect("GPU red eye pure red");
+        let pixel = out.pixels()[0];
+        assert!(
+            (i16::from(pixel.r) - i16::from(expected)).abs() <= 1,
+            "reines Rot amount {amount}: {} erwartet {expected}",
+            pixel.r
+        );
+        assert_eq!((pixel.g, pixel.b, pixel.a), (0, 0, 255));
+    }
+    // (200,100,50) amount 1 -> ~164; non-red pixel stays untouched.
+    let mixed = Surface::new(1, 1, Rgba8::opaque(200, 100, 50));
+    let out = engine
+        .apply_effect(&mixed, &EffectSpec::RedEyeRemoval { amount: 1.0 })
+        .expect("GPU red eye mixed");
+    assert!(
+        (160..=168).contains(&out.pixels()[0].r),
+        "(200,100,50): R {} erwartet ~164",
+        out.pixels()[0].r
+    );
+    let not_red = Surface::new(1, 1, Rgba8::new(100, 200, 50, 77));
+    let out = engine
+        .apply_effect(&not_red, &EffectSpec::RedEyeRemoval { amount: 1.0 })
+        .expect("GPU red eye not red");
+    assert_eq!(out.pixels()[0].to_array(), [100, 200, 50, 77]);
+}
+
+#[test]
+fn surface_blur_reference_values() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    // 5x5 black with a white impulse at the centre.
+    let mut impulse = Surface::new(5, 5, Rgba8::BLACK);
+    impulse.set(Point::new(2, 2), Rgba8::WHITE);
+    for (radius, expected) in [(1u32, 28u8), (2, 10)] {
+        let out = engine
+            .apply_effect(
+                &impulse,
+                &EffectSpec::SurfaceBlur {
+                    radius,
+                    threshold: 255,
+                },
+            )
+            .expect("GPU surface blur impulse");
+        let centre = out.get(Point::new(2, 2)).unwrap();
+        assert!(
+            (i16::from(centre.r) - i16::from(expected)).abs() <= 1,
+            "radius {radius}: Zentrum {} erwartet {expected}",
+            centre.r
+        );
+        assert_eq!(centre.r, centre.g);
+        assert_eq!(centre.r, centre.b);
+    }
+    // threshold 0 leaves the hard impulse unchanged.
+    let out = engine
+        .apply_effect(
+            &impulse,
+            &EffectSpec::SurfaceBlur {
+                radius: 2,
+                threshold: 0,
+            },
+        )
+        .expect("GPU surface blur threshold 0");
+    assert_eq!(
+        out.pixels(),
+        impulse.pixels(),
+        "threshold 0 -> unveraendert"
+    );
+
+    // Flat image is byte-exact.
+    let flat = Surface::new(9, 4, Rgba8::new(200, 100, 50, 128));
+    let out = engine
+        .apply_effect(
+            &flat,
+            &EffectSpec::SurfaceBlur {
+                radius: 2,
+                threshold: 32,
+            },
+        )
+        .expect("GPU surface blur flat");
+    assert_eq!(out.pixels(), flat.pixels(), "Flatbild byte-exakt");
+
+    // 2x1 [grey100, grey110]: a luma difference of exactly 10 is included with
+    // threshold 10 and excluded with threshold 9.
+    let mut two = Surface::new(2, 1, Rgba8::TRANSPARENT);
+    two.set(Point::new(0, 0), Rgba8::new(100, 100, 100, 200));
+    two.set(Point::new(1, 0), Rgba8::new(110, 110, 110, 200));
+    let include = engine
+        .apply_effect(
+            &two,
+            &EffectSpec::SurfaceBlur {
+                radius: 1,
+                threshold: 10,
+            },
+        )
+        .expect("GPU surface blur threshold 10");
+    let exclude = engine
+        .apply_effect(
+            &two,
+            &EffectSpec::SurfaceBlur {
+                radius: 1,
+                threshold: 9,
+            },
+        )
+        .expect("GPU surface blur threshold 9");
+    // Pixel 0 window: grey100 appears 6x, grey110 3x.
+    assert!(
+        (include.pixels()[0].r as i16 - 103).abs() <= 1,
+        "threshold 10: {} erwartet 103",
+        include.pixels()[0].r
+    );
+    assert_eq!(exclude.pixels()[0].r, 100, "threshold 9: nur gleiche Luma");
+    assert_eq!(include.pixels()[0].a, 200);
+    assert_eq!(exclude.pixels()[0].a, 200);
+}
+
+#[test]
+fn red_eye_reference_values() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    for (rgb, amount, expected_red) in [
+        ([200u8, 50, 50], 1.0f32, 123u8),
+        ([200, 50, 50], 0.5, 161),
+        ([200, 100, 50], 1.0, 164),
+        ([145, 100, 100], 1.0, 144),
+    ] {
+        let surface = Surface::new(1, 1, Rgba8::new(rgb[0], rgb[1], rgb[2], 42));
+        let out = engine
+            .apply_effect(&surface, &EffectSpec::RedEyeRemoval { amount })
+            .expect("GPU red eye reference");
+        let pixel = out.pixels()[0];
+        assert!(
+            (i16::from(pixel.r) - i16::from(expected_red)).abs() <= 1,
+            "{rgb:?} amount {amount}: R {} erwartet {expected_red}",
+            pixel.r
+        );
+        assert_eq!((pixel.g, pixel.b, pixel.a), (rgb[1], rgb[2], 42));
+    }
+    // redness 0.149 (38/255) is not touched.
+    let not_red = Surface::new(1, 1, Rgba8::new(138, 100, 100, 77));
+    let out = engine
+        .apply_effect(&not_red, &EffectSpec::RedEyeRemoval { amount: 1.0 })
+        .expect("GPU red eye threshold");
+    assert_eq!(out.pixels()[0].to_array(), [138, 100, 100, 77]);
 }

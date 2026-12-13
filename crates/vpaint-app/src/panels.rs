@@ -622,6 +622,26 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .add_enabled(
+                            has_active,
+                            egui::Button::new("Oberflächen-Weichzeichner…"),
+                        )
+                        .clicked()
+                    {
+                        self.open_surface_blur_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(
+                            has_active,
+                            egui::Button::new("Rote Augen entfernen…"),
+                        )
+                        .clicked()
+                    {
+                        self.open_red_eye_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
                         .add_enabled(has_active, egui::Button::new("Pixelieren…"))
                         .clicked()
                     {

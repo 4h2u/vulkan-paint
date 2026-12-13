@@ -26,15 +26,20 @@ use vpaint_core::effects::{
     OIL_PAINT_MIN_BRUSH_SIZE, OUTLINE_DEFAULT_WIDTH as CORE_OUTLINE_DEFAULT_WIDTH,
     OUTLINE_MAX_WIDTH, OUTLINE_MIN_WIDTH, PENCIL_SKETCH_DEFAULT_STRENGTH,
     PENCIL_SKETCH_STRENGTH_MAX, RADIAL_BLUR_ANGLE_MAX,
-    RADIAL_BLUR_DEFAULT_ANGLE as CORE_RADIAL_BLUR_DEFAULT_ANGLE, TEMPERATURE_TINT_MAX,
-    TWIST_ANGLE_MAX, TWIST_DEFAULT_ANGLE as CORE_TWIST_DEFAULT_ANGLE, VIGNETTE_DEFAULT_AMOUNT,
+    RADIAL_BLUR_DEFAULT_ANGLE as CORE_RADIAL_BLUR_DEFAULT_ANGLE,
+    RED_EYE_DEFAULT_AMOUNT as CORE_RED_EYE_DEFAULT_AMOUNT,
+    SURFACE_BLUR_DEFAULT_RADIUS as CORE_SURFACE_BLUR_DEFAULT_RADIUS,
+    SURFACE_BLUR_DEFAULT_THRESHOLD as CORE_SURFACE_BLUR_DEFAULT_THRESHOLD, SURFACE_BLUR_MAX_RADIUS,
+    SURFACE_BLUR_MIN_RADIUS, TEMPERATURE_TINT_MAX, TWIST_ANGLE_MAX,
+    TWIST_DEFAULT_ANGLE as CORE_TWIST_DEFAULT_ANGLE, VIGNETTE_DEFAULT_AMOUNT,
     VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX,
     ZOOM_BLUR_DEFAULT_AMOUNT as CORE_ZOOM_BLUR_DEFAULT_AMOUNT, sanitize_black_and_white_weight,
     sanitize_bulge_amount, sanitize_clouds_scale, sanitize_directional_emboss_angle,
     sanitize_directional_emboss_strength, sanitize_gaussian_radius, sanitize_ink_sketch_strength,
     sanitize_laplacian_sharpen_amount, sanitize_median_blur_radius, sanitize_noise_amount,
-    sanitize_outline_width, sanitize_radial_blur_angle, sanitize_twist_angle,
-    sanitize_vignette_amount, sanitize_vignette_radius, sanitize_zoom_blur_amount,
+    sanitize_outline_width, sanitize_radial_blur_angle, sanitize_red_eye_amount,
+    sanitize_surface_blur_radius, sanitize_twist_angle, sanitize_vignette_amount,
+    sanitize_vignette_radius, sanitize_zoom_blur_amount,
 };
 use vpaint_core::{
     EffectSpec, Rgba8, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -1225,6 +1230,84 @@ impl MedianBlurParams {
     }
 }
 
+/// Oberflächen-Weichzeichner: Radiusbereich (1..=5).
+pub(crate) const SURFACE_BLUR_RADIUS_RANGE: std::ops::RangeInclusive<u32> =
+    SURFACE_BLUR_MIN_RADIUS..=SURFACE_BLUR_MAX_RADIUS;
+/// Default-Radius des Oberflächen-Weichzeichners.
+pub(crate) const SURFACE_BLUR_DEFAULT_RADIUS: u32 = CORE_SURFACE_BLUR_DEFAULT_RADIUS;
+/// Default-Schwelle (0..=255).
+pub(crate) const SURFACE_BLUR_DEFAULT_THRESHOLD: u8 = CORE_SURFACE_BLUR_DEFAULT_THRESHOLD;
+
+/// Parameter des Oberflächen-Weichzeichner-Dialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SurfaceBlurParams {
+    pub(crate) radius: u32,
+    pub(crate) threshold: u8,
+}
+
+impl Default for SurfaceBlurParams {
+    fn default() -> Self {
+        Self {
+            radius: SURFACE_BLUR_DEFAULT_RADIUS,
+            threshold: SURFACE_BLUR_DEFAULT_THRESHOLD,
+        }
+    }
+}
+
+impl SurfaceBlurParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            radius: sanitize_surface_blur_radius(self.radius),
+            threshold: self.threshold,
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::SurfaceBlur {
+            radius: params.radius,
+            threshold: params.threshold,
+        }
+    }
+}
+
+/// Stärkebereich der Rote-Augen-Entfernung (0..=1).
+pub(crate) const RED_EYE_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+/// Default-Stärke der Rote-Augen-Entfernung.
+pub(crate) const RED_EYE_DEFAULT_AMOUNT: f32 = CORE_RED_EYE_DEFAULT_AMOUNT;
+
+/// Parameter „Rote Augen entfernen“ (0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RedEyeParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for RedEyeParams {
+    fn default() -> Self {
+        Self {
+            amount: RED_EYE_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl RedEyeParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_red_eye_amount(self.amount),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::RedEyeRemoval {
+            amount: self.sanitized().amount,
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -1314,6 +1397,7 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         EffectSpec::ZoomBlur { amount } => *amount < 1e-6,
         EffectSpec::Bulge { amount } => amount.abs() < 1e-6,
         EffectSpec::Twist { angle_degrees } => angle_degrees.abs() < 1e-6,
+        EffectSpec::RedEyeRemoval { amount } => *amount < 1e-6,
         other => other.is_identity(),
     }
 }
@@ -1536,6 +1620,16 @@ impl EditorApp {
         self.show_median_dialog = true;
     }
 
+    pub(crate) fn open_surface_blur_dialog(&mut self) {
+        self.surface_blur_params = SurfaceBlurParams::default();
+        self.show_surface_blur_dialog = true;
+    }
+
+    pub(crate) fn open_red_eye_dialog(&mut self) {
+        self.red_eye_params = RedEyeParams::default();
+        self.show_red_eye_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -1629,6 +1723,12 @@ impl EditorApp {
         }
         if self.show_median_dialog {
             self.show_median_window(ctx);
+        }
+        if self.show_surface_blur_dialog {
+            self.show_surface_blur_window(ctx);
+        }
+        if self.show_red_eye_dialog {
+            self.show_red_eye_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -3828,6 +3928,129 @@ impl EditorApp {
             self.show_median_dialog = false;
         }
     }
+
+    /// Oberflächen-Weichzeichner (Radius 1..=5, Schwelle 0..=255).
+    fn show_surface_blur_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Oberflächen-Weichzeichner")
+            .id(egui::Id::new("vpaint_effect_surface_blur_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.surface_blur_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.surface_blur_params.radius,
+                        SURFACE_BLUR_RADIUS_RANGE,
+                    )
+                    .text("Radius"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.surface_blur_params.threshold, 0..=255)
+                        .text("Schwelle"),
+                );
+                ui.label(
+                    "Nur Nachbarn mit ähnlicher Luma (Differenz ≤ Schwelle) werden gemittelt; Alpha bleibt byte-identisch. Nie ein No-Op.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.surface_blur_params = SurfaceBlurParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_surface_blur_dialog = false;
+            self.apply_effect_to_active_layer(self.surface_blur_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_surface_blur_dialog = false;
+        }
+    }
+
+    /// Rote Augen entfernen (Stärke 0..=1).
+    fn show_red_eye_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Rote Augen entfernen")
+            .id(egui::Id::new("vpaint_effect_red_eye_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.red_eye_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.red_eye_params.amount, RED_EYE_AMOUNT_RANGE)
+                        .text("Stärke")
+                        .step_by(0.01)
+                        .fixed_decimals(2),
+                );
+                if self.red_eye_params.is_noop() {
+                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Nur rötliche Pixel (Redness > 0,15) werden Richtung G/B-Mittel entsättigt; Alpha bleibt byte-identisch.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.red_eye_params = RedEyeParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_red_eye_dialog = false;
+            self.apply_effect_to_active_layer(self.red_eye_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_red_eye_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -4974,6 +5197,66 @@ mod tests {
         match spec {
             EffectSpec::MedianBlur { radius } => assert_eq!(radius, 4),
             other => panic!("expected MedianBlur, got {other:?}"),
+        }
+    }
+    #[test]
+    fn surface_blur_and_red_eye_params() {
+        // Oberflächen-Weichzeichner: Default 2/32, Clamp 1..=5, nie NoOp.
+        let defaults = SurfaceBlurParams::default();
+        assert_eq!(defaults.radius, SURFACE_BLUR_DEFAULT_RADIUS);
+        assert_eq!(defaults.threshold, SURFACE_BLUR_DEFAULT_THRESHOLD);
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        assert_eq!(
+            SurfaceBlurParams {
+                radius: 0,
+                threshold: 10
+            }
+            .sanitized()
+            .radius,
+            *SURFACE_BLUR_RADIUS_RANGE.start()
+        );
+        assert_eq!(
+            SurfaceBlurParams {
+                radius: 99,
+                threshold: 10
+            }
+            .sanitized()
+            .radius,
+            *SURFACE_BLUR_RADIUS_RANGE.end()
+        );
+        let spec = SurfaceBlurParams {
+            radius: 3,
+            threshold: 77,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::SurfaceBlur { radius, threshold } => {
+                assert_eq!(radius, 3);
+                assert_eq!(threshold, 77);
+            }
+            other => panic!("expected SurfaceBlur, got {other:?}"),
+        }
+
+        // Rote Augen: Default/NaN 1.0, Clamp 0..=1, 0 = NoOp.
+        let defaults = RedEyeParams::default();
+        assert_eq!(defaults.amount, RED_EYE_DEFAULT_AMOUNT);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        assert_eq!(
+            RedEyeParams { amount: f32::NAN }.sanitized().amount,
+            RED_EYE_DEFAULT_AMOUNT
+        );
+        assert_eq!(
+            RedEyeParams { amount: 99.0 }.sanitized().amount,
+            *RED_EYE_AMOUNT_RANGE.end()
+        );
+        assert_eq!(RedEyeParams { amount: -1.0 }.sanitized().amount, 0.0);
+        assert!(RedEyeParams { amount: 0.0 }.is_noop());
+        assert!(effect_is_noop(&RedEyeParams { amount: 0.0 }.into_spec()));
+        let spec = RedEyeParams { amount: 0.5 }.into_spec();
+        match spec {
+            EffectSpec::RedEyeRemoval { amount } => assert_eq!(amount, 0.5),
+            other => panic!("expected RedEyeRemoval, got {other:?}"),
         }
     }
 }

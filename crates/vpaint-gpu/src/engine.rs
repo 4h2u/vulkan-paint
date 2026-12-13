@@ -15,7 +15,7 @@ use std::task::{Context, Poll, Waker};
 use vpaint_core::{
     BLACK_AND_WHITE_DEFAULT_BLUE, BLACK_AND_WHITE_DEFAULT_GREEN, BLACK_AND_WHITE_DEFAULT_RED,
     Document, EffectSpec, Layer, LayerId, MAX_GAUSSIAN_RADIUS, Rect, Rgba8, Surface,
-    auto_level_channel_stats, curves_lut, gaussian_kernel, levels_lut, posterize_lut,
+    auto_level_channel_stats, curves_lut, gaussian_kernel, levels_lut, luma, posterize_lut,
 };
 
 use crate::error::GpuError;
@@ -218,6 +218,9 @@ impl EffectParams {
                 params.p1 = weights[1];
                 params.p2 = weights[2];
                 params.p3 = sum;
+            }
+            EffectSpec::RedEyeRemoval { amount } => {
+                params.p0 = amount;
             }
             _ => {}
         };
@@ -430,6 +433,7 @@ pub struct GpuEngine {
     neighborhood_bind_group_layout: wgpu::BindGroupLayout,
     neighborhood_uniform_buffer: wgpu::Buffer,
     neighborhood_rotation_buffer: wgpu::Buffer,
+    neighborhood_rotation_capacity: u64,
     glow_pipeline: wgpu::ComputePipeline,
     glow_bind_group_layout: wgpu::BindGroupLayout,
     glow_uniform_buffer: wgpu::Buffer,
@@ -1064,6 +1068,7 @@ impl GpuEngine {
             neighborhood_bind_group_layout,
             neighborhood_uniform_buffer,
             neighborhood_rotation_buffer,
+            neighborhood_rotation_capacity: NEIGHBORHOOD_ROTATION_SIZE,
             glow_pipeline,
             glow_bind_group_layout,
             glow_uniform_buffer,
@@ -1370,7 +1375,7 @@ impl GpuEngine {
                         direction: [0.0, 0.0],
                         _padding2: [0.0, 0.0],
                     },
-                    rotation,
+                    &rotation,
                 );
             }
             EffectSpec::ZoomBlur { amount } => {
@@ -1394,7 +1399,7 @@ impl GpuEngine {
                         direction: [0.0, 0.0],
                         _padding2: [0.0, 0.0],
                     },
-                    rotation,
+                    &rotation,
                 );
             }
             EffectSpec::Bulge { amount } => {
@@ -1420,7 +1425,7 @@ impl GpuEngine {
                         direction: [amount, 0.0],
                         _padding2: [0.0, 0.0],
                     },
-                    [0.0; 32],
+                    &[0.0f32; 32],
                 );
             }
             EffectSpec::Twist { angle_degrees } => {
@@ -1439,7 +1444,7 @@ impl GpuEngine {
                         direction: [0.0, 0.0],
                         _padding2: [0.0, 0.0],
                     },
-                    [0.0; 32],
+                    &[0.0f32; 32],
                 );
             }
             EffectSpec::MedianBlur { radius } => {
@@ -1450,6 +1455,31 @@ impl GpuEngine {
                     radius,
                     0.0,
                     [0.0, 0.0],
+                );
+            }
+            EffectSpec::SurfaceBlur { radius, threshold } => {
+                // The CPU compares exact f32 `luma255` values; the GPU luma
+                // expression can round one ULP differently, which would flip
+                // the `<= threshold` test. Precompute the luma plane with the
+                // core helper and pass it through the auxiliary storage buffer.
+                let width = target.width;
+                let height = target.height;
+                let mut luma_plane = vec![0.0f32; width as usize * height as usize];
+                for (slot, pixel) in input.pixels().iter().enumerate() {
+                    luma_plane[slot] = luma(*pixel) * 255.0;
+                }
+                return self.run_neighborhood(
+                    input,
+                    target,
+                    NeighborhoodParams {
+                        mode,
+                        block_size: radius,
+                        strength: f32::from(threshold),
+                        _padding: 0,
+                        direction: [0.0, 0.0],
+                        _padding2: [0.0, 0.0],
+                    },
+                    &luma_plane,
                 );
             }
             _ => {}
@@ -1718,7 +1748,7 @@ impl GpuEngine {
                 direction,
                 _padding2: [0.0; 2],
             },
-            [0.0; 32],
+            &[0.0f32; 32],
         )
     }
 
@@ -1728,7 +1758,7 @@ impl GpuEngine {
         input: &Surface,
         target: EffectTarget,
         params: NeighborhoodParams,
-        rotation: [f32; 32],
+        aux: &[f32],
     ) -> Result<Surface, GpuError> {
         let EffectTarget {
             width,
@@ -1773,10 +1803,23 @@ impl GpuEngine {
             0,
             bytemuck::bytes_of(&params),
         );
+        // Auxiliary f32 data: RadialBlur/ZoomBlur tables or the SurfaceBlur
+        // luma plane. The storage buffer grows on demand.
+        let aux_bytes = (aux.len() as u64) * 4;
+        if aux_bytes > self.neighborhood_rotation_capacity {
+            self.neighborhood_rotation_buffer =
+                self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("vpaint neighborhood rotation"),
+                    size: aux_bytes,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+            self.neighborhood_rotation_capacity = aux_bytes;
+        }
         self.queue.write_buffer(
             &self.neighborhood_rotation_buffer,
             0,
-            bytemuck::cast_slice(&rotation),
+            bytemuck::cast_slice(aux),
         );
 
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1804,7 +1847,7 @@ impl GpuEngine {
                     resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                         buffer: &self.neighborhood_rotation_buffer,
                         offset: 0,
-                        size: wgpu::BufferSize::new(NEIGHBORHOOD_ROTATION_SIZE),
+                        size: None,
                     }),
                 },
             ],
