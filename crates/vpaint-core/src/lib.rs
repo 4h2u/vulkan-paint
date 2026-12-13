@@ -37,9 +37,10 @@ pub use document::{
     sanitize_dpi, snapshot_bytes,
 };
 pub use effects::{
-    AUTO_LEVEL_MIN_SPAN, CURVE_KNOTS, CURVES_IDENTITY, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX,
-    EMBOSS_AMOUNT_MAX, EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, EffectSpec,
-    GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
+    AUTO_LEVEL_MIN_SPAN, CLOUDS_DEFAULT_SCALE, CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE, CLOUDS_OCTAVES,
+    CURVE_KNOTS, CURVES_IDENTITY, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX, EMBOSS_AMOUNT_MAX,
+    EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, EffectSpec, GLOW_INTENSITY_DEFAULT,
+    GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT, INK_SKETCH_DEFAULT_STRENGTH,
     LEVELS_GAMMA_MAX, LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN, LUMA_RED, MAX_GAUSSIAN_RADIUS,
     MOTION_BLUR_DEFAULT_ANGLE, MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
     NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
@@ -48,13 +49,14 @@ pub use effects::{
     POSTERIZE_MAX_LEVELS, POSTERIZE_MIN_LEVELS, SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT,
     TEMPERATURE_TINT_MAX, THRESHOLD_LEVEL_DEFAULT, VIGNETTE_DEFAULT_AMOUNT,
     VIGNETTE_DEFAULT_RADIUS, apply_effect, apply_effect_pixel, apply_masked, auto_level,
-    auto_level_channel_stats, clamp_unit_signed, curve_channel, curves_lut, desaturate,
-    edge_detect, emboss, exposure, gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma,
-    glow, hsl_to_rgb, hue_saturation, invert_alpha, levels_channel, levels_lut, luma, motion_blur,
-    noise, noise_hash, noise_unit, oil_paint, pencil_sketch, pixelate, posterize_channel,
-    posterize_lut, rgb_to_hsl, sanitize_desaturate_amount, sanitize_edge_strength,
-    sanitize_emboss_amount, sanitize_exposure_amount, sanitize_gaussian_radius,
-    sanitize_glow_intensity, sanitize_hue, sanitize_levels, sanitize_motion_blur_angle,
+    auto_level_channel_stats, clamp_unit_signed, clouds, clouds_hash, clouds_value, curve_channel,
+    curves_lut, desaturate, edge_detect, emboss, exposure, gaussian_blur, gaussian_kernel,
+    gaussian_radius, gaussian_sigma, glow, hsl_to_rgb, hue_saturation, ink_sketch, invert_alpha,
+    levels_channel, levels_lut, luma, motion_blur, noise, noise_hash, noise_unit, oil_paint,
+    pencil_sketch, pixelate, posterize_channel, posterize_lut, rgb_to_hsl, sanitize_clouds_scale,
+    sanitize_desaturate_amount, sanitize_edge_strength, sanitize_emboss_amount,
+    sanitize_exposure_amount, sanitize_gaussian_radius, sanitize_glow_intensity, sanitize_hue,
+    sanitize_ink_sketch_strength, sanitize_levels, sanitize_motion_blur_angle,
     sanitize_motion_blur_distance, sanitize_noise_amount, sanitize_oil_brush_size,
     sanitize_pencil_sketch_strength, sanitize_pixelate_size, sanitize_posterize_levels,
     sanitize_sharpen_amount, sanitize_temperature_tint, sanitize_threshold_level,
@@ -117,13 +119,36 @@ mod api_contract {
                 radius: VIGNETTE_DEFAULT_RADIUS
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(25), None);
+        assert_eq!(EffectSpec::from_mode_id(27), None);
         let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
         let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_radius;
         assert_eq!(crate::VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(crate::VIGNETTE_DEFAULT_RADIUS, 0.5);
+        let _: fn(&Surface, f32) -> Surface = crate::ink_sketch;
+        let _: fn(&Surface, f32, u32) -> Surface = crate::clouds;
+        let _: fn(u32, u32, f32, u32) -> f32 = crate::clouds_value;
+        let _: fn(i32, i32, u32) -> u32 = crate::clouds_hash;
+        let _: fn(f32) -> f32 = crate::sanitize_ink_sketch_strength;
+        let _: fn(f32) -> f32 = crate::sanitize_clouds_scale;
+        assert_eq!(crate::CLOUDS_MIN_SCALE, 4.0);
+        assert_eq!(crate::CLOUDS_MAX_SCALE, 256.0);
+        assert_eq!(crate::CLOUDS_DEFAULT_SCALE, 64.0);
+        assert_eq!(crate::CLOUDS_OCTAVES, 4);
+        assert_eq!(crate::INK_SKETCH_DEFAULT_STRENGTH, 1.0);
+        assert_eq!(
+            EffectSpec::from_mode_id(25),
+            Some(EffectSpec::InkSketch { strength: 1.0 })
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(26),
+            Some(EffectSpec::Clouds {
+                scale: 64.0,
+                seed: 0
+            })
+        );
+        assert_eq!(EffectSpec::from_mode_id(27), None);
     }
 
     /// Compile-time check that every signature promised by
@@ -388,7 +413,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 14);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 25);
+        assert_eq!(EffectSpec::COUNT, 27);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

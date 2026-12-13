@@ -148,6 +148,18 @@
 //!   and `factor = 1 - amount * falloff`; RGB is multiplied by the factor and
 //!   clamped, alpha is byte-identical. `amount` in `[0, 1]` (NaN -> 0), `radius`
 //!   in `[0, 1]` (NaN -> 0.5); `amount == 0` is the identity.
+//! * `InkSketch { strength }`: Sobel magnitude on the Rec.601 luma (same kernel as
+//!   `PencilSketch`, edge-repeat), `edge = clamp(mag/4 * strength, 0, 1)` and
+//!   `c' = c * (1 - edge)` per RGB channel; alpha is byte-identical. Strength is
+//!   clamped to `[0, 4]` (NaN -> 1); `strength <= 0` is the identity.
+//! * `Clouds { scale, seed }`: deterministic 4-octave value-noise fBm. `scale`
+//!   (pixels per feature) is clamped to `[4, 256]` (NaN -> 64). For octave
+//!   `o in 0..4` the lattice frequency is `2^o / scale`; lattice values come from
+//!   the wrapping `u32` hash [`clouds_hash`] mapped to `[0, 1]`, interpolated
+//!   with smoothstep in x and y and summed with amplitude `0.5^o`, then divided
+//!   by `1.875` (sum of amplitudes). The value is written as grey to R, G and B;
+//!   alpha is copied byte-identically. Fully deterministic for a given
+//!   `scale`/`seed`.
 
 use serde::{Deserialize, Serialize};
 
@@ -232,6 +244,17 @@ pub const TEMPERATURE_TINT_MAX: f32 = 1.0;
 /// Minimum channel span for [`EffectSpec::AutoLevel`] to stretch a channel
 /// (`1/255`): a channel with a smaller range is copied unchanged.
 pub const AUTO_LEVEL_MIN_SPAN: f32 = 1.0 / 255.0;
+
+/// Default [`EffectSpec::InkSketch`] strength.
+pub const INK_SKETCH_DEFAULT_STRENGTH: f32 = 1.0;
+/// Smallest accepted [`EffectSpec::Clouds`] scale (pixels per feature).
+pub const CLOUDS_MIN_SCALE: f32 = 4.0;
+/// Largest accepted [`EffectSpec::Clouds`] scale.
+pub const CLOUDS_MAX_SCALE: f32 = 256.0;
+/// Default [`EffectSpec::Clouds`] scale.
+pub const CLOUDS_DEFAULT_SCALE: f32 = 64.0;
+/// Number of value-noise octaves used by [`EffectSpec::Clouds`].
+pub const CLOUDS_OCTAVES: u32 = 4;
 
 /// Default [`EffectSpec::Vignette`] strength.
 pub const VIGNETTE_DEFAULT_AMOUNT: f32 = 0.5;
@@ -614,6 +637,160 @@ pub fn hue_saturation(input: &Surface, hue: f32, saturation: f32, lightness: f32
         let [r, g, b] = hsl_to_rgb(shifted_hue, shifted_saturation, shifted_lightness);
         out.pixels_mut()[index] =
             Rgba8::from_f32([r, g, b, f32::from(pixel.a) / 255.0]).with_alpha(pixel.a);
+    }
+    out
+}
+
+/// Clamp an [`EffectSpec::InkSketch`] strength into `[0, 4]`; NaN -> `1`.
+pub fn sanitize_ink_sketch_strength(strength: f32) -> f32 {
+    clamp_range_or(
+        strength,
+        0.0,
+        PENCIL_SKETCH_STRENGTH_MAX,
+        INK_SKETCH_DEFAULT_STRENGTH,
+    )
+}
+
+/// Clamp a [`EffectSpec::Clouds`] scale into `[4, 256]`; NaN -> `64`.
+pub fn sanitize_clouds_scale(scale: f32) -> f32 {
+    clamp_range_or(
+        scale,
+        CLOUDS_MIN_SCALE,
+        CLOUDS_MAX_SCALE,
+        CLOUDS_DEFAULT_SCALE,
+    )
+}
+
+/// Wrapping `u32` lattice hash used by [`EffectSpec::Clouds`] (documented as
+/// part of the effect's deterministic definition):
+///
+/// ```text
+/// h = seed ^ 0x9E3779B9;
+/// h = (h + (ix as u32)) * 0x85EBCA6B;  h ^= h >> 13;
+/// h = (h + (iy as u32)) * 0xC2B2AE35;  h ^= h >> 16;
+/// h = h * 0x27D4EB2F;                  h ^= h >> 15;
+/// ```
+///
+/// All arithmetic wraps modulo `2^32`; `ix`/`iy` are converted with an
+/// `as u32` cast (two's complement for negative lattice coordinates).
+pub fn clouds_hash(ix: i32, iy: i32, seed: u32) -> u32 {
+    let mut h = seed ^ 0x9E37_79B9;
+    h = h.wrapping_add(ix as u32).wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 13;
+    h = h.wrapping_add(iy as u32).wrapping_mul(0xC2B2_AE35);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x27D4_EB2F);
+    h ^ (h >> 15)
+}
+
+/// Lattice value of [`clouds_hash`] normalized to `[0, 1]`.
+#[inline]
+fn clouds_unit(ix: i32, iy: i32, seed: u32) -> f32 {
+    clouds_hash(ix, iy, seed) as f32 / u32::MAX as f32
+}
+
+/// Deterministic value-noise fBm value in `[0, 1]` for one pixel.
+///
+/// Four octaves; octave `o` samples the lattice at `(x, y) * 2^o / scale`,
+/// interpolates bilinearly with smoothstep `t^2 (3-2t)` and contributes with
+/// amplitude `0.5^o`; the sum is divided by `1.875`.
+pub fn clouds_value(x: u32, y: u32, scale: f32, seed: u32) -> f32 {
+    let scale = sanitize_clouds_scale(scale);
+    let mut total = 0.0f32;
+    let mut amplitude = 1.0f32;
+    let mut amplitude_sum = 0.0f32;
+    for octave in 0..CLOUDS_OCTAVES {
+        let frequency = (1u32 << octave) as f32 / scale;
+        let sample_x = x as f32 * frequency;
+        let sample_y = y as f32 * frequency;
+        let lattice_x = sample_x.floor();
+        let lattice_y = sample_y.floor();
+        let tx = sample_x - lattice_x;
+        let ty = sample_y - lattice_y;
+        let u = tx * tx * (3.0 - 2.0 * tx);
+        let v = ty * ty * (3.0 - 2.0 * ty);
+        let ix = lattice_x as i32;
+        let iy = lattice_y as i32;
+        let n00 = clouds_unit(ix, iy, seed);
+        let n10 = clouds_unit(ix + 1, iy, seed);
+        let n01 = clouds_unit(ix, iy + 1, seed);
+        let n11 = clouds_unit(ix + 1, iy + 1, seed);
+        let top = n00 + (n10 - n00) * u;
+        let bottom = n01 + (n11 - n01) * u;
+        let value = top + (bottom - top) * v;
+        total += value * amplitude;
+        amplitude_sum += amplitude;
+        amplitude *= 0.5;
+    }
+    (total / amplitude_sum).clamp(0.0, 1.0)
+}
+
+/// Ink sketch: darken the RGB channels by the Sobel edge amount; alpha is copied
+/// byte-identically.
+///
+/// `edge = clamp(mag/4 * strength, 0, 1)` with the same Sobel kernel and `/4`
+/// normalisation as [`EffectSpec::PencilSketch`] on the Rec.601 luma plane
+/// (edge-repeat); `c' = c * (1 - edge)`. `strength` is clamped to `[0, 4]`
+/// (NaN -> 1); `strength <= 0` returns a byte-exact clone.
+pub fn ink_sketch(input: &Surface, strength: f32) -> Surface {
+    let strength = sanitize_ink_sketch_strength(strength);
+    let mut out = input.clone();
+    if strength <= 0.0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width() as usize;
+    let height = input.height() as usize;
+    let luma_plane: Vec<f32> = input.pixels().iter().map(|pixel| luma(*pixel)).collect();
+    let sample = |x: i64, y: i64| -> f32 {
+        let x = x.clamp(0, width as i64 - 1) as usize;
+        let y = y.clamp(0, height as i64 - 1) as usize;
+        luma_plane[y * width + x]
+    };
+    for y in 0..height as i64 {
+        for x in 0..width as i64 {
+            let gx = -sample(x - 1, y - 1) + sample(x + 1, y - 1) - 2.0 * sample(x - 1, y)
+                + 2.0 * sample(x + 1, y)
+                - sample(x - 1, y + 1)
+                + sample(x + 1, y + 1);
+            let gy = -sample(x - 1, y - 1) - 2.0 * sample(x, y - 1) - sample(x + 1, y - 1)
+                + sample(x - 1, y + 1)
+                + 2.0 * sample(x, y + 1)
+                + sample(x + 1, y + 1);
+            let magnitude = ((gx * gx + gy * gy).sqrt() / 4.0).clamp(0.0, 1.0);
+            let edge = (magnitude * strength).clamp(0.0, 1.0);
+            let index = y as usize * width + x as usize;
+            let pixel = input.pixels()[index];
+            let [r, g, b, _] = pixel.to_f32();
+            let factor = 1.0 - edge;
+            out.pixels_mut()[index] = Rgba8::from_f32([
+                color_channel(r * factor),
+                color_channel(g * factor),
+                color_channel(b * factor),
+                f32::from(pixel.a) / 255.0,
+            ])
+            .with_alpha(pixel.a);
+        }
+    }
+    out
+}
+
+/// Deterministic value-noise clouds as grey RGB; alpha is copied byte-identically.
+///
+/// `scale` (pixels per feature) is clamped to `[4, 256]` (NaN -> 64); output is
+/// `round(clouds_value * 255)` for R, G and B.
+pub fn clouds(input: &Surface, scale: f32, seed: u32) -> Surface {
+    let scale = sanitize_clouds_scale(scale);
+    let mut out = input.clone();
+    let width = input.width();
+    let height = input.height();
+    for y in 0..height {
+        for x in 0..width {
+            let value = clouds_value(x, y, scale, seed);
+            let grey = (value * 255.0).round().clamp(0.0, 255.0) as u8;
+            let index = y as usize * width as usize + x as usize;
+            let alpha = input.pixels()[index].a;
+            out.pixels_mut()[index] = Rgba8::new(grey, grey, grey, alpha);
+        }
     }
     out
 }
@@ -1361,6 +1538,16 @@ pub enum EffectSpec {
         amount: f32,
         radius: f32,
     },
+    /// Ink sketch: darken edges of the Sobel luma, `strength` in `[0, 4]`.
+    InkSketch {
+        strength: f32,
+    },
+    /// Deterministic value-noise clouds: `scale` in `[4, 256]` pixels per
+    /// feature, plus a `seed`.
+    Clouds {
+        scale: f32,
+        seed: u32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -1377,7 +1564,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 27] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -1447,6 +1634,13 @@ impl EffectSpec {
             amount: VIGNETTE_DEFAULT_AMOUNT,
             radius: VIGNETTE_DEFAULT_RADIUS,
         },
+        Self::InkSketch {
+            strength: INK_SKETCH_DEFAULT_STRENGTH,
+        },
+        Self::Clouds {
+            scale: CLOUDS_DEFAULT_SCALE,
+            seed: 0,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -1457,7 +1651,7 @@ impl EffectSpec {
     /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow, 15 OilPaint,
     /// 16 MotionBlur, 17 PencilSketch, 18 HueSaturation, 19 Exposure,
     /// 20 TemperatureTint, 21 Desaturate, 22 InvertAlpha, 23 AutoLevel,
-    /// 24 Vignette.
+    /// 24 Vignette, 25 InkSketch, 26 Clouds.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -1485,6 +1679,8 @@ impl EffectSpec {
             Self::InvertAlpha => 22,
             Self::AutoLevel => 23,
             Self::Vignette { .. } => 24,
+            Self::InkSketch { .. } => 25,
+            Self::Clouds { .. } => 26,
         }
     }
 
@@ -1560,6 +1756,13 @@ impl EffectSpec {
                 amount: VIGNETTE_DEFAULT_AMOUNT,
                 radius: VIGNETTE_DEFAULT_RADIUS,
             }),
+            25 => Some(Self::InkSketch {
+                strength: INK_SKETCH_DEFAULT_STRENGTH,
+            }),
+            26 => Some(Self::Clouds {
+                scale: CLOUDS_DEFAULT_SCALE,
+                seed: 0,
+            }),
             _ => None,
         }
     }
@@ -1591,6 +1794,8 @@ impl EffectSpec {
             Self::InvertAlpha => "Invert Alpha",
             Self::AutoLevel => "Auto Level",
             Self::Vignette { .. } => "Vignette",
+            Self::InkSketch { .. } => "Ink Sketch",
+            Self::Clouds { .. } => "Clouds",
         }
     }
 
@@ -1646,6 +1851,13 @@ impl EffectSpec {
             Self::Vignette { amount, radius } => Self::Vignette {
                 amount: sanitize_vignette_amount(amount),
                 radius: sanitize_vignette_radius(radius),
+            },
+            Self::InkSketch { strength } => Self::InkSketch {
+                strength: sanitize_ink_sketch_strength(strength),
+            },
+            Self::Clouds { scale, seed } => Self::Clouds {
+                scale: sanitize_clouds_scale(scale),
+                seed,
             },
             Self::Levels {
                 black,
@@ -1737,6 +1949,9 @@ impl EffectSpec {
             // has no parameters, so it is never a parameter-level identity.
             Self::AutoLevel => false,
             Self::Vignette { amount, .. } => amount == 0.0,
+            Self::InkSketch { strength } => strength <= 0.0,
+            // Clouds always replaces the RGB content deterministically.
+            Self::Clouds { .. } => false,
             _ => false,
         }
     }
@@ -1959,6 +2174,9 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         EffectSpec::AutoLevel => (r, g, b),
         // Vignette needs the pixel coordinates: not pointwise.
         EffectSpec::Vignette { .. } => (r, g, b),
+        // Ink sketch and clouds need neighbours/surface coordinates: not pointwise.
+        EffectSpec::InkSketch { .. } => (r, g, b),
+        EffectSpec::Clouds { .. } => (r, g, b),
         EffectSpec::HueSaturation {
             hue,
             saturation,
@@ -2026,6 +2244,8 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         EffectSpec::InvertAlpha => return invert_alpha(input),
         EffectSpec::AutoLevel => return auto_level(input),
         EffectSpec::Vignette { amount, radius } => return vignette(input, amount, radius),
+        EffectSpec::InkSketch { strength } => return ink_sketch(input, strength),
+        EffectSpec::Clouds { scale, seed } => return clouds(input, scale, seed),
         _ => {}
     }
     let mut out = input.clone();
@@ -2157,7 +2377,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(25), None);
+        assert_eq!(EffectSpec::from_mode_id(27), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -2319,6 +2539,11 @@ mod tests {
             EffectSpec::Vignette {
                 amount: 0.3,
                 radius: 0.7,
+            },
+            EffectSpec::InkSketch { strength: 1.5 },
+            EffectSpec::Clouds {
+                scale: 32.0,
+                seed: 7,
             },
         ];
         for spec in specs {
@@ -2651,6 +2876,11 @@ mod tests {
             EffectSpec::Vignette {
                 amount: 0.6,
                 radius: 0.25,
+            },
+            EffectSpec::InkSketch { strength: 2.0 },
+            EffectSpec::Clouds {
+                scale: 48.0,
+                seed: 3,
             },
         ] {
             let out = apply_effect(&input, &spec);
@@ -3779,6 +4009,11 @@ mod tests {
                 amount: 0.6,
                 radius: 0.25,
             },
+            EffectSpec::InkSketch { strength: 2.0 },
+            EffectSpec::Clouds {
+                scale: 48.0,
+                seed: 3,
+            },
         ] {
             let json = serde_json::to_string(&spec).unwrap();
             assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
@@ -4117,12 +4352,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 25);
+        assert_eq!(EffectSpec::COUNT, 27);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(25), None);
+        assert_eq!(EffectSpec::from_mode_id(27), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -4289,7 +4524,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 25);
+        assert_eq!(EffectSpec::COUNT, 27);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -4313,7 +4548,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(25), None);
+        assert_eq!(EffectSpec::from_mode_id(27), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -4716,13 +4951,25 @@ mod tests {
             .label(),
             "Vignette"
         );
+        assert_eq!(
+            EffectSpec::InkSketch { strength: 1.0 }.label(),
+            "Ink Sketch"
+        );
+        assert_eq!(
+            EffectSpec::Clouds {
+                scale: 64.0,
+                seed: 1
+            }
+            .label(),
+            "Clouds"
+        );
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 25);
+        assert_eq!(EffectSpec::COUNT, 27);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(25), None);
+        assert_eq!(EffectSpec::from_mode_id(27), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -4920,8 +5167,20 @@ mod tests {
             .label(),
             "Vignette"
         );
+        assert_eq!(
+            EffectSpec::InkSketch { strength: 1.0 }.label(),
+            "Ink Sketch"
+        );
+        assert_eq!(
+            EffectSpec::Clouds {
+                scale: 64.0,
+                seed: 1
+            }
+            .label(),
+            "Clouds"
+        );
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 25);
+        assert_eq!(EffectSpec::COUNT, 27);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -4935,7 +5194,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(25), None);
+        assert_eq!(EffectSpec::from_mode_id(27), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -5183,6 +5442,18 @@ mod tests {
             .label(),
             "Vignette"
         );
+        assert_eq!(
+            EffectSpec::InkSketch { strength: 1.0 }.label(),
+            "Ink Sketch"
+        );
+        assert_eq!(
+            EffectSpec::Clouds {
+                scale: 64.0,
+                seed: 1
+            }
+            .label(),
+            "Clouds"
+        );
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
         assert!(!EffectSpec::PencilSketch { strength: 0.0 }.is_identity());
         assert!(!EffectSpec::PencilSketch { strength: 4.0 }.is_identity());
@@ -5290,12 +5561,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 25);
+        assert_eq!(EffectSpec::COUNT, 27);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(25), None);
+        assert_eq!(EffectSpec::from_mode_id(27), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -5557,7 +5828,19 @@ mod tests {
             .label(),
             "Vignette"
         );
-        assert_eq!(EffectSpec::COUNT, 25);
+        assert_eq!(
+            EffectSpec::InkSketch { strength: 1.0 }.label(),
+            "Ink Sketch"
+        );
+        assert_eq!(
+            EffectSpec::Clouds {
+                scale: 64.0,
+                seed: 1
+            }
+            .label(),
+            "Clouds"
+        );
+        assert_eq!(EffectSpec::COUNT, 27);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -5576,7 +5859,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(25), None);
+        assert_eq!(EffectSpec::from_mode_id(27), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -5922,10 +6205,22 @@ mod tests {
             .label(),
             "Vignette"
         );
+        assert_eq!(
+            EffectSpec::InkSketch { strength: 1.0 }.label(),
+            "Ink Sketch"
+        );
+        assert_eq!(
+            EffectSpec::Clouds {
+                scale: 64.0,
+                seed: 1
+            }
+            .label(),
+            "Clouds"
+        );
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 25);
+        assert_eq!(EffectSpec::COUNT, 27);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(25), None);
+        assert_eq!(EffectSpec::from_mode_id(27), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -6107,7 +6402,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 25);
+        assert_eq!(EffectSpec::COUNT, 27);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -6115,7 +6410,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(25), None);
+        assert_eq!(EffectSpec::from_mode_id(27), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -6285,5 +6580,211 @@ mod tests {
             apply_effect_pixel(pixel(1, 2, 3, 4), &vignette_spec(1.0, 0.0)),
             pixel(1, 2, 3, 4)
         );
+    }
+    // -----------------------------------------------------------------------
+    // Ink Sketch and Clouds
+    // -----------------------------------------------------------------------
+
+    fn ink_sketch_spec(strength: f32) -> EffectSpec {
+        EffectSpec::InkSketch { strength }
+    }
+
+    fn clouds_spec(scale: f32, seed: u32) -> EffectSpec {
+        EffectSpec::Clouds { scale, seed }
+    }
+
+    #[test]
+    fn ink_sketch_metadata_mode_and_serde() {
+        assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
+        assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
+        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(
+            EffectSpec::from_mode_id(25),
+            Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
+        );
+        assert_eq!(EffectSpec::from_mode_id(27), None);
+        assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
+        // Sanitizing: [0,4], NaN -> 1.
+        assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
+        assert_eq!(sanitize_ink_sketch_strength(-3.0), 0.0);
+        assert_eq!(sanitize_ink_sketch_strength(9.0), 4.0);
+        assert_eq!(sanitize_ink_sketch_strength(2.5), 2.5);
+        // Identity only for strength <= 0.
+        assert!(ink_sketch_spec(0.0).is_identity());
+        assert!(ink_sketch_spec(-1.0).is_identity());
+        assert!(!ink_sketch_spec(0.01).is_identity());
+        assert!(!ink_sketch_spec(f32::NAN).is_identity());
+        let json = serde_json::to_string(&ink_sketch_spec(1.5)).unwrap();
+        assert_eq!(json, "{\"ink_sketch\":{\"strength\":1.5}}");
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>(&json).unwrap(),
+            ink_sketch_spec(1.5)
+        );
+        // Not pointwise: the single-pixel helper is the identity.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &ink_sketch_spec(2.0)),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn ink_sketch_flat_and_edge_behaviour() {
+        // Flat images have no gradient -> byte-exact identity, unlike PencilSketch.
+        for color in [Rgba8::BLACK, Rgba8::opaque(200, 100, 50), Rgba8::WHITE] {
+            let flat = Surface::new(5, 4, color);
+            for strength in [0.5f32, 1.0, 4.0] {
+                assert_eq!(
+                    ink_sketch(&flat, strength),
+                    flat,
+                    "flat {color:?} strength {strength}"
+                );
+            }
+        }
+
+        // 4x2: columns 0-1 red, columns 2-3 white. The edge darkens to black,
+        // the flat sides keep their colour.
+        let mut surface = Surface::new(4, 2, Rgba8::opaque(255, 0, 0));
+        for y in 0..2 {
+            surface.set(Point::new(2, y), Rgba8::WHITE);
+            surface.set(Point::new(3, y), Rgba8::WHITE);
+        }
+        let out = apply_effect(&surface, &ink_sketch_spec(1.0));
+        assert_eq!(out, ink_sketch(&surface, 1.0));
+        assert_eq!(out.get(Point::new(0, 1)).unwrap(), Rgba8::opaque(255, 0, 0));
+        assert_eq!(out.get(Point::new(3, 1)).unwrap(), Rgba8::WHITE);
+        // The red/white step has luma 0.299 -> 1.0, so the Sobel magnitude is
+        // 2.804/4 = 0.701 and both edge pixels become `c * (1 - 0.701)`.
+        let left_edge = out.get(Point::new(1, 1)).unwrap();
+        let right_edge = out.get(Point::new(2, 1)).unwrap();
+        assert_eq!(left_edge.a, 255);
+        assert!(
+            (75..=77).contains(&left_edge.r),
+            "edge column 1: {left_edge:?}"
+        );
+        assert!(
+            (75..=77).contains(&right_edge.r),
+            "edge column 2: {right_edge:?}"
+        );
+        assert_eq!(left_edge.g, 0);
+        assert_eq!(right_edge.g, right_edge.r);
+        // Half strength: edge 0.3505 -> factor 0.6495.
+        let half = ink_sketch(&surface, 0.5);
+        let left_half = half.get(Point::new(1, 1)).unwrap().r;
+        let right_half = half.get(Point::new(2, 1)).unwrap().r;
+        assert!((164..=168).contains(&left_half), "half edge {left_half}");
+        assert!((164..=168).contains(&right_half), "half edge {right_half}");
+        // strength 0 is byte-exact identity; NaN -> 1; clamps saturate.
+        let pattern = oil_surface(6, 5, 41);
+        assert_eq!(ink_sketch(&pattern, 0.0), pattern);
+        assert_eq!(
+            apply_effect(&pattern, &ink_sketch_spec(f32::NAN)),
+            apply_effect(&pattern, &ink_sketch_spec(1.0))
+        );
+        assert_eq!(ink_sketch(&pattern, 100.0), ink_sketch(&pattern, 4.0));
+        assert_eq!(ink_sketch(&pattern, -100.0), pattern);
+        // Alpha byte-identical on a mixed-alpha surface.
+        let mixed = oil_surface(6, 4, 17);
+        let out = apply_effect(&mixed, &ink_sketch_spec(2.0));
+        for (src, dst) in mixed.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+        }
+    }
+
+    #[test]
+    fn clouds_metadata_scale_clamping_and_serde() {
+        assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
+        assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
+        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(
+            EffectSpec::from_mode_id(26),
+            Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
+        );
+        assert_eq!(CLOUDS_DEFAULT_SCALE, 64.0);
+        assert_eq!(CLOUDS_MIN_SCALE, 4.0);
+        assert_eq!(CLOUDS_MAX_SCALE, 256.0);
+        assert_eq!(CLOUDS_OCTAVES, 4);
+        // Sanitizing: [4,256], NaN -> 64.
+        assert_eq!(sanitize_clouds_scale(f32::NAN), 64.0);
+        assert_eq!(sanitize_clouds_scale(0.0), 4.0);
+        assert_eq!(sanitize_clouds_scale(3.9), 4.0);
+        assert_eq!(sanitize_clouds_scale(1000.0), 256.0);
+        assert_eq!(sanitize_clouds_scale(32.0), 32.0);
+        assert_eq!(clouds_spec(f32::NAN, 9).sanitized(), clouds_spec(64.0, 9));
+        assert!(!clouds_spec(64.0, 0).is_identity());
+        let json = serde_json::to_string(&clouds_spec(32.0, 7)).unwrap();
+        assert_eq!(json, "{\"clouds\":{\"scale\":32.0,\"seed\":7}}");
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>(&json).unwrap(),
+            clouds_spec(32.0, 7)
+        );
+        // Not pointwise: the single-pixel helper is the identity.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &clouds_spec(64.0, 0)),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn clouds_hash_matches_the_documented_reference_values() {
+        // Fixed reference values for the documented wrapping hash; a change here
+        // breaks every saved/reproducible clouds rendering.
+        assert_eq!(clouds_hash(0, 0, 0), 2_746_606_380);
+        assert_eq!(clouds_hash(1, 0, 0), 2_210_810_838);
+        assert_eq!(clouds_hash(0, 1, 0), 2_331_552_950);
+        assert_eq!(clouds_hash(1, 1, 0), 729_280_060);
+        assert_eq!(clouds_hash(0, 0, 7), 50_413_781);
+        // Negative lattice coordinates go through the documented `as u32` cast.
+        assert_eq!(clouds_hash(-1, 0, 0), 1_758_743_162);
+        // Determinism and range of the fBm value and the scale sanitizer.
+        for (x, y) in [(0u32, 0u32), (1, 0), (0, 1), (1, 1), (37, 91), (256, 128)] {
+            let first = clouds_value(x, y, 64.0, 0);
+            assert_eq!(first, clouds_value(x, y, 64.0, 0));
+            assert!((0.0..=1.0).contains(&first), "value {first}");
+            assert_eq!(clouds_value(x, y, f32::NAN, 0), clouds_value(x, y, 64.0, 0));
+            assert_eq!(clouds_value(x, y, 0.0, 0), clouds_value(x, y, 4.0, 0));
+        }
+    }
+
+    #[test]
+    fn clouds_are_deterministic_grayscale_and_alpha_preserving() {
+        let input = oil_surface(9, 7, 5);
+        let a = apply_effect(&input, &clouds_spec(64.0, 42));
+        assert_eq!(a, clouds(&input, 64.0, 42));
+        // Deterministic per seed/scale, different keys give different images.
+        assert_eq!(a, apply_effect(&input, &clouds_spec(64.0, 42)));
+        assert_ne!(a, apply_effect(&input, &clouds_spec(64.0, 43)));
+        assert_ne!(a, apply_effect(&input, &clouds_spec(32.0, 42)));
+        // Greyscale output, alpha byte-identical to the input.
+        for (src, dst) in input.pixels().iter().zip(a.pixels()) {
+            assert_eq!((dst.r, dst.g, dst.b).0, (dst.r, dst.g, dst.b).1);
+            assert_eq!(dst.g, dst.b);
+            assert_eq!(src.a, dst.a, "alpha must be byte-identical");
+        }
+        // Output RGB does not depend on the input RGB (only the alpha survives).
+        let mut other = Surface::new(9, 7, Rgba8::BLACK);
+        for y in 0..7 {
+            for x in 0..9 {
+                let alpha = input.get(Point::new(x, y)).unwrap().a;
+                other.set(Point::new(x, y), Rgba8::new(0, 0, 0, alpha));
+            }
+        }
+        let b = clouds(&other, 64.0, 42);
+        for (left, right) in a.pixels().iter().zip(b.pixels()) {
+            assert_eq!((left.r, left.g, left.b), (right.r, right.g, right.b));
+            assert_eq!(left.a, right.a);
+        }
+        // Clamps: 1000 behaves like 256, 0 like 4.
+        assert_eq!(clouds(&input, 1000.0, 3), clouds(&input, 256.0, 3));
+        assert_eq!(clouds(&input, 0.0, 3), clouds(&input, 4.0, 3));
+        // 1x1 and empty surfaces are safe.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(1, 2, 3, 77)]).unwrap();
+        let out = clouds(&single, 64.0, 1);
+        assert_eq!(out.get(Point::new(0, 0)).unwrap().a, 77);
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = clouds(&empty, 64.0, 0);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
     }
 }

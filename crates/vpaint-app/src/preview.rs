@@ -532,4 +532,48 @@ mod tests {
         let neutral_preview = build_preview(&base, None, &neutral).expect("preview");
         assert_eq!(neutral_preview, small);
     }
+    #[test]
+    fn ink_sketch_and_clouds_previews_match_cpu_reference() {
+        let base = gradient_surface(300, 120);
+        let small = {
+            let (w, h) = preview_dimensions(base.width(), base.height());
+            base.resampled(w, h, ResampleFilter::Bilinear)
+        };
+
+        let ink = EffectSpec::InkSketch { strength: 1.5 };
+        let ink_preview = build_preview(&base, None, &ink).expect("preview");
+        assert_eq!(ink_preview, apply_effect(&small, &ink));
+        // Stärke 0 = Identität -> reine Downscale-Basis.
+        let neutral = EffectSpec::InkSketch { strength: 0.0 };
+        assert_eq!(
+            build_preview(&base, None, &neutral).expect("preview"),
+            small
+        );
+
+        let clouds = EffectSpec::Clouds {
+            scale: 32.0,
+            seed: 42,
+        };
+        let clouds_preview = build_preview(&base, None, &clouds).expect("preview");
+        assert_eq!(clouds_preview, apply_effect(&small, &clouds));
+        // Deterministisch pro Seed/Scale; anderer Seed -> anderes Bild.
+        assert_eq!(
+            build_preview(&base, None, &clouds).expect("preview"),
+            clouds_preview
+        );
+        let other_seed = EffectSpec::Clouds {
+            scale: 32.0,
+            seed: 43,
+        };
+        assert_ne!(
+            build_preview(&base, None, &other_seed).expect("preview"),
+            clouds_preview
+        );
+        // Alpha bleibt bei beiden Effekten unverändert.
+        for preview in [&ink_preview, &clouds_preview] {
+            for (before, after) in small.pixels().iter().zip(preview.pixels().iter()) {
+                assert_eq!(before.a, after.a);
+            }
+        }
+    }
 }

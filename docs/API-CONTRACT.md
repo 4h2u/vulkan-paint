@@ -692,3 +692,17 @@ impl History {
 - Settings: `undo_memory_mb` (Default 1024, 64..=8192), History-Panel zeigt
   aktuellen Speicherverbrauch.
 - Tests: Bytes-Schätzung, Eviction, Limit 0, min. 1, Settings-Roundtrip.
+
+## Ink Sketch / Clouds (v1.35)
+
+Zwei neue Effekte (Mode-IDs 25/26, `COUNT = 27`):
+
+- `InkSketch { strength: f32 }` — strength 0..=4 (NaN→1):
+  Sobel auf Rec.601-Luma (edge-repeat), `edge = clamp(mag/4·strength,0,1)`;
+  RGB wird Richtung Schwarz abgedunkelt (`c' = c·(1−edge)`), Alpha exakt;
+  nie parameter-identity (strength 0 = Original? definiere: strength 0 Identity,
+  is_identity = strength<=0).
+- `Clouds { scale: f32, seed: u32 }` — scale 4..=256 Pixel pro Feature
+  (NaN→64), deterministisches value-noise-fBm (4 Oktaven, wrapping u32 hash);
+  Ausgabe Graustufen in RGB, Alpha exakt; deterministisch pro seed/scale.
+- GPU pointwise/neighborhood; CPU/GPU ≤2 LSB; UI-Dialoge mit Preview.

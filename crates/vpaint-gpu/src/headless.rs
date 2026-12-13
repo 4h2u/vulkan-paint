@@ -765,7 +765,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_twenty_five_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_twenty_seven_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -3085,4 +3085,228 @@ fn vignette_gpu_matches_cpu() {
     }
     assert_eq!(corner.a, 255);
     assert_eq!(centre.a, 255);
+}
+
+#[test]
+fn ink_sketch_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push(effect_surface_of(width, height));
+    }
+    surfaces.push(vertical_edge_surface(17, 9));
+    let mut impulse = Surface::new(17, 9, Rgba8::opaque(10, 20, 30));
+    impulse.set(Point::new(8, 4), Rgba8::new(255, 240, 200, 128));
+    surfaces.push(impulse);
+
+    for surface in &surfaces {
+        for strength in [
+            0.0f32,
+            0.25,
+            0.5,
+            1.0,
+            2.0,
+            4.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -1.0,
+            5.0,
+        ] {
+            let spec = EffectSpec::InkSketch { strength };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+    }
+
+    // strength 0 is the byte-exact identity and flat images have no edges.
+    let source = effect_surface_of(13, 7);
+    let out = engine
+        .apply_effect(&source, &EffectSpec::InkSketch { strength: 0.0 })
+        .expect("GPU ink sketch identity");
+    assert_eq!(
+        out.pixels(),
+        source.pixels(),
+        "strength 0 muss Identitaet sein"
+    );
+
+    let flat = Surface::new(9, 4, Rgba8::opaque(120, 80, 40));
+    for strength in [0.5f32, 1.0, 4.0] {
+        let out = engine
+            .apply_effect(&flat, &EffectSpec::InkSketch { strength })
+            .expect("GPU ink sketch flat");
+        assert_eq!(
+            out.pixels(),
+            flat.pixels(),
+            "Flatbild (keine Kanten) muss unveraendert bleiben"
+        );
+    }
+
+    // Reference values (core): 4x2 red/white step. The edge pixels become
+    // `c * (1 - edge)` (red channel 75..=77 at strength 1, 164..=168 at 0.5),
+    // while the flat sides keep their colour.
+    let mut step = Surface::new(4, 2, Rgba8::opaque(255, 0, 0));
+    for y in 0..2 {
+        step.set(Point::new(2, y), Rgba8::WHITE);
+        step.set(Point::new(3, y), Rgba8::WHITE);
+    }
+    for (strength, expected_range) in [(1.0f32, 75u8..=77u8), (0.5, 164..=168)] {
+        let out = engine
+            .apply_effect(&step, &EffectSpec::InkSketch { strength })
+            .expect("GPU ink sketch step");
+        assert_eq!(out.get(Point::new(0, 1)).unwrap(), Rgba8::opaque(255, 0, 0));
+        assert_eq!(out.get(Point::new(3, 1)).unwrap(), Rgba8::WHITE);
+        for x in [1, 2] {
+            let pixel = out.get(Point::new(x, 1)).unwrap();
+            assert!(
+                expected_range.contains(&pixel.r),
+                "Kante strength {strength} x={x}: {:?}",
+                pixel.to_array()
+            );
+            if x == 1 {
+                // Left edge pixel is red -> only its red channel survives.
+                assert_eq!(pixel.g, 0);
+            } else {
+                // Right edge pixel is white -> stays grey.
+                assert_eq!(pixel.g, pixel.r);
+            }
+            assert_eq!(pixel.a, 255);
+        }
+    }
+
+    // Strong edges darken the RGB channels but never brighten them.
+    let edge = vertical_edge_surface(8, 4);
+    let out = engine
+        .apply_effect(&edge, &EffectSpec::InkSketch { strength: 4.0 })
+        .expect("GPU ink sketch edge");
+    for (index, (out_pixel, input_pixel)) in out.pixels().iter().zip(edge.pixels()).enumerate() {
+        for (out_channel, input_channel) in [
+            (out_pixel.r, input_pixel.r),
+            (out_pixel.g, input_pixel.g),
+            (out_pixel.b, input_pixel.b),
+        ] {
+            assert!(
+                out_channel <= input_channel,
+                "InkSketch darf Pixel {index} nicht aufhellen: {out_channel} > {input_channel}"
+            );
+        }
+        assert_eq!(out_pixel.a, input_pixel.a, "Alpha Pixel {index}");
+    }
+}
+
+#[test]
+fn clouds_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5), (64, 64)] {
+        surfaces.push((
+            format!("{width}x{height}"),
+            effect_surface_of(width, height),
+        ));
+    }
+    // Alpha palette: Clouds must ignore the RGB input but preserve alpha.
+    let mut alpha_surface = Surface::new(13, 5, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(("alpha".to_string(), alpha_surface));
+
+    let scales = [
+        4.0f32,
+        8.0,
+        16.0,
+        32.0,
+        64.0,
+        100.0,
+        256.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -1.0,
+        300.0,
+    ];
+    let seeds = [0u32, 1, 42, 123_456_789, u32::MAX];
+    for (name, surface) in &surfaces {
+        for scale in scales {
+            for seed in seeds {
+                let spec = EffectSpec::Clouds { scale, seed };
+                assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+                let out = engine.apply_effect(surface, &spec).expect("GPU clouds");
+                for (index, pixel) in out.pixels().iter().enumerate() {
+                    assert_eq!(
+                        (pixel.r, pixel.g, pixel.b),
+                        (pixel.r, pixel.r, pixel.r),
+                        "{name} scale {scale} seed {seed}: Pixel {index} nicht grau"
+                    );
+                    assert_eq!(
+                        pixel.a,
+                        surface.pixels()[index].a,
+                        "{name} scale {scale} seed {seed}: Alpha Pixel {index}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Deterministic: identical inputs give identical bytes; the RGB input does
+    // not matter, only alpha does.
+    let doc_surface = effect_surface_of(33, 21);
+    let spec = EffectSpec::Clouds {
+        scale: 32.0,
+        seed: 7,
+    };
+    let first = engine
+        .apply_effect(&doc_surface, &spec)
+        .expect("GPU clouds");
+    let second = engine
+        .apply_effect(&doc_surface, &spec)
+        .expect("GPU clouds");
+    assert_eq!(
+        first.pixels(),
+        second.pixels(),
+        "Clouds muss deterministisch sein"
+    );
+    let mut recoloured = doc_surface.clone();
+    for pixel in recoloured.pixels_mut() {
+        *pixel = Rgba8::new(255, 0, 255, pixel.a);
+    }
+    let third = engine.apply_effect(&recoloured, &spec).expect("GPU clouds");
+    assert_eq!(
+        first.pixels(),
+        third.pixels(),
+        "Clouds ignoriert die RGB-Eingabe"
+    );
+
+    // Different seeds produce different noise.
+    let a = engine
+        .apply_effect(
+            &doc_surface,
+            &EffectSpec::Clouds {
+                scale: 32.0,
+                seed: 1,
+            },
+        )
+        .expect("GPU clouds");
+    let b = engine
+        .apply_effect(
+            &doc_surface,
+            &EffectSpec::Clouds {
+                scale: 32.0,
+                seed: 2,
+            },
+        )
+        .expect("GPU clouds");
+    assert_ne!(
+        a.pixels(),
+        b.pixels(),
+        "verschiedene Seeds muessen variieren"
+    );
 }

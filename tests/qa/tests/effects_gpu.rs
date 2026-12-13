@@ -1376,6 +1376,189 @@ fn gpu_vignette_matches_cpu_on_padding_sizes() {
 }
 
 #[test]
+fn gpu_ink_sketch_and_clouds_match_cpu() {
+    let Some(mut engine) = headless_engine("ink-clouds") else {
+        return;
+    };
+
+    // Ink Sketch: Sobel-based, GPU is bit-exact (measured 0 LSB).
+    let ink_specs = [
+        EffectSpec::InkSketch { strength: 0.0 },
+        EffectSpec::InkSketch { strength: 0.25 },
+        EffectSpec::InkSketch { strength: 0.5 },
+        EffectSpec::InkSketch { strength: 1.0 },
+        EffectSpec::InkSketch { strength: 2.0 },
+        EffectSpec::InkSketch { strength: 4.0 },
+        EffectSpec::InkSketch { strength: f32::NAN },
+        EffectSpec::InkSketch {
+            strength: f32::INFINITY,
+        },
+        EffectSpec::InkSketch {
+            strength: f32::NEG_INFINITY,
+        },
+        EffectSpec::InkSketch { strength: -1.0 },
+        EffectSpec::InkSketch { strength: 5.0 },
+    ];
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in &ink_specs {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_effect_parity(&gpu, &cpu, 0, &format!("{width}x{height} {spec:?}"));
+            for (index, (source, result)) in surface.pixels().iter().zip(gpu.pixels()).enumerate() {
+                assert_eq!(source.a, result.a, "ink alpha at pixel {index}");
+            }
+            // Ink Sketch never brightens RGB.
+            for (index, (source, result)) in surface.pixels().iter().zip(gpu.pixels()).enumerate() {
+                for channel in 0..3 {
+                    assert!(
+                        result.to_array()[channel] <= source.to_array()[channel],
+                        "ink brightened pixel {index} channel {channel}"
+                    );
+                }
+            }
+        }
+    }
+    // strength 0 is a byte-exact identity; flat images stay unchanged.
+    let gradient = gradient_surface(9, 7);
+    let zero = engine
+        .apply_effect(&gradient, &EffectSpec::InkSketch { strength: 0.0 })
+        .expect("gpu ink strength 0");
+    assert_eq!(zero, gradient, "strength 0 must be byte-identical");
+    let flat = Surface::new(9, 5, Rgba8::new(120, 130, 140, 200));
+    assert_eq!(
+        engine
+            .apply_effect(&flat, &EffectSpec::InkSketch { strength: 2.0 })
+            .expect("gpu ink flat"),
+        flat
+    );
+
+    // Core reference 4x2 red/white edge: strength 1 -> edge red 75..77,
+    // strength 0.5 -> 164..168, sides unchanged.
+    let mut edge = Surface::transparent(4, 2);
+    for y in 0..2 {
+        for x in 0..4 {
+            edge.set(
+                vpaint_core::Point::new(x, y),
+                if x < 2 {
+                    Rgba8::WHITE
+                } else {
+                    Rgba8::opaque(255, 0, 0)
+                },
+            );
+        }
+    }
+    for (strength, low, high) in [(1.0f32, 75u8, 77u8), (0.5, 164, 168)] {
+        let gpu = engine
+            .apply_effect(&edge, &EffectSpec::InkSketch { strength })
+            .expect("gpu edge");
+        let pixel = gpu.get(vpaint_core::Point::new(2, 0)).unwrap();
+        assert!(
+            (low..=high).contains(&pixel.r),
+            "edge red at strength {strength}: {pixel:?} (expected {low}..={high})"
+        );
+        assert_eq!(pixel.g, 0, "left white edge green must be 0");
+        assert_eq!(pixel.a, 255);
+        // Away from the edge the colours are unchanged.
+        assert_eq!(
+            gpu.get(vpaint_core::Point::new(3, 0)),
+            Some(Rgba8::opaque(255, 0, 0))
+        );
+        assert_eq!(gpu.get(vpaint_core::Point::new(0, 0)), Some(Rgba8::WHITE));
+    }
+
+    // Clouds: deterministic value noise, GPU within 1 LSB (measured 1).
+    let cloud_scales = [
+        4.0f32,
+        8.0,
+        16.0,
+        32.0,
+        64.0,
+        100.0,
+        256.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -1.0,
+        300.0,
+    ];
+    let cloud_seeds = [0u32, 1, 42, 123_456_789, u32::MAX];
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for scale in [64.0f32] {
+            for seed in [0u32, 42] {
+                let spec = EffectSpec::Clouds { scale, seed };
+                let gpu = engine
+                    .apply_effect(&surface, &spec)
+                    .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+                let cpu = apply_effect(&surface, &spec);
+                assert_effect_parity(&gpu, &cpu, 1, &format!("{width}x{height} {spec:?}"));
+                for (index, (source, result)) in
+                    surface.pixels().iter().zip(gpu.pixels()).enumerate()
+                {
+                    assert_eq!(source.a, result.a, "clouds alpha at pixel {index}");
+                    assert_eq!(
+                        (result.r, result.g, result.b),
+                        (result.r, result.r, result.r),
+                        "clouds pixel {index} must be grey"
+                    );
+                }
+                // Deterministic and independent of the source RGB.
+                let again = engine
+                    .apply_effect(&surface, &spec)
+                    .expect("gpu clouds repeat");
+                assert_eq!(again, gpu, "clouds must be deterministic");
+            }
+        }
+    }
+    // Parameter sweep on a small surface (all seeds/scales).
+    let small = gradient_surface(13, 7);
+    for scale in cloud_scales {
+        for seed in cloud_seeds {
+            let spec = EffectSpec::Clouds { scale, seed };
+            let gpu = engine
+                .apply_effect(&small, &spec)
+                .expect("gpu clouds sweep");
+            let cpu = apply_effect(&small, &spec);
+            assert_effect_parity(&gpu, &cpu, 1, &format!("sweep {spec:?}"));
+        }
+    }
+    // Source RGB is irrelevant: two different surfaces with the same alpha give
+    // identical cloud output.
+    let mut red = Surface::transparent(13, 7);
+    let mut blue = Surface::transparent(13, 7);
+    for (index, (a, b)) in red
+        .pixels_mut()
+        .iter_mut()
+        .zip(blue.pixels_mut())
+        .enumerate()
+    {
+        let alpha = ((index * 17) % 256) as u8;
+        *a = Rgba8::new(200, 30, 10, alpha);
+        *b = Rgba8::new(10, 30, 200, alpha);
+    }
+    let spec = EffectSpec::Clouds {
+        scale: 32.0,
+        seed: 7,
+    };
+    let out_a = engine.apply_effect(&red, &spec).expect("gpu clouds red");
+    let out_b = engine.apply_effect(&blue, &spec).expect("gpu clouds blue");
+    assert_eq!(out_a, out_b, "clouds must ignore the source RGB");
+    // A 64x64 cloud surface still matches within 1 LSB.
+    let large = gradient_surface(64, 64);
+    let spec = EffectSpec::Clouds {
+        scale: 64.0,
+        seed: 42,
+    };
+    let gpu = engine
+        .apply_effect(&large, &spec)
+        .expect("gpu clouds 64x64");
+    assert_effect_parity(&gpu, &apply_effect(&large, &spec), 1, "clouds 64x64");
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;

@@ -202,3 +202,13 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - Radius 1 → Identity (Pixelzentren erreichen d≥1 nie); 1×1 unverändert
 - GPU pointwise mit `textureDimensions` → **0 LSB**
 - UI: „Vignette…“ mit Stärke/Radius, EffectPreview
+
+## Ink Sketch / Clouds (v1.35)
+
+- **Ink Sketch** `{ strength }`, mode 25: Sobel auf Rec.601-Luma (edge-repeat),
+  `edge = clamp(mag/4·strength)`, `RGB *= 1−edge`; Alpha exakt;
+  strength 0 = Identity, 0–4; nie aufhellend; GPU **bit-exakt**
+- **Clouds** `{ scale, seed }`, mode 26: deterministisches 4-Oktaven-value-noise-fBm
+  mit wrapping-u32-Hash, smoothstep-Bilinear, `0.5^o`-Amplituden; Graustufen,
+  Alpha exakt; scale 4–256, seed u32; GPU ≤1 LSB
+- UI: „Tuscheskizze…“, „Wolken…“ (Skala/Seed + Neu würfeln) mit EffectPreview

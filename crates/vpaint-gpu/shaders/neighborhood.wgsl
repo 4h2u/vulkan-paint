@@ -93,6 +93,26 @@ fn sample_luma(center: vec2<i32>, kx: i32, ky: i32, max_coord: vec2<i32>) -> f32
     return luma(load_rgb(p));
 }
 
+// Sobel edge magnitude on the luma plane with edge-repeat, `/4` normalisation
+// and the `strength` multiplier; shared by PencilSketch and InkSketch (the CPU
+// reference uses the identical kernel for both).
+fn sobel_edge(center: vec2<i32>, max_coord: vec2<i32>, strength: f32) -> f32 {
+    let gx = -sample_luma(center, -1, -1, max_coord)
+        + sample_luma(center, 1, -1, max_coord)
+        - 2.0 * sample_luma(center, -1, 0, max_coord)
+        + 2.0 * sample_luma(center, 1, 0, max_coord)
+        - sample_luma(center, -1, 1, max_coord)
+        + sample_luma(center, 1, 1, max_coord);
+    let gy = -sample_luma(center, -1, -1, max_coord)
+        - 2.0 * sample_luma(center, 0, -1, max_coord)
+        - sample_luma(center, 1, -1, max_coord)
+        + sample_luma(center, -1, 1, max_coord)
+        + 2.0 * sample_luma(center, 0, 1, max_coord)
+        + sample_luma(center, 1, 1, max_coord);
+    let magnitude = clamp(sqrt(gx * gx + gy * gy) / 4.0, 0.0, 1.0);
+    return clamp(magnitude * strength, 0.0, 1.0);
+}
+
 struct QuadrantStats {
     mean_rgb: vec3<f32>,
     variance: f32,
@@ -257,22 +277,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else if (params.mode == 17u) {
         // Pencil sketch: Sobel edge magnitude on the Rec.601 luma plane, then
         // invert to white paper with dark edges.
-        let gx = -sample_luma(center, -1, -1, max_coord)
-            + sample_luma(center, 1, -1, max_coord)
-            - 2.0 * sample_luma(center, -1, 0, max_coord)
-            + 2.0 * sample_luma(center, 1, 0, max_coord)
-            - sample_luma(center, -1, 1, max_coord)
-            + sample_luma(center, 1, 1, max_coord);
-        let gy = -sample_luma(center, -1, -1, max_coord)
-            - 2.0 * sample_luma(center, 0, -1, max_coord)
-            - sample_luma(center, 1, -1, max_coord)
-            + sample_luma(center, -1, 1, max_coord)
-            + 2.0 * sample_luma(center, 0, 1, max_coord)
-            + sample_luma(center, 1, 1, max_coord);
-        let magnitude = clamp(sqrt(gx * gx + gy * gy) / 4.0, 0.0, 1.0);
-        let edge = clamp(magnitude * params.strength, 0.0, 1.0);
+        let edge = sobel_edge(center, max_coord, params.strength);
         let value = 1.0 - edge;
         out = vec3<f32>(value, value, value);
+    } else if (params.mode == 25u) {
+        // Ink sketch: darken the source RGB channels by the Sobel edge amount.
+        let edge = sobel_edge(center, max_coord, params.strength);
+        let factor = 1.0 - edge;
+        out = load_rgb(center) * factor;
     } else {
         // Unknown mode: leave the source pixels unchanged.
         out = load_rgb(center);

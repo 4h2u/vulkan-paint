@@ -8,16 +8,19 @@
 
 use eframe::egui;
 use vpaint_core::effects::{
+    CLOUDS_DEFAULT_SCALE as CORE_CLOUDS_DEFAULT_SCALE, CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE,
     EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX,
-    GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT, MAX_GAUSSIAN_RADIUS,
+    GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
+    INK_SKETCH_DEFAULT_STRENGTH as CORE_INK_SKETCH_DEFAULT_STRENGTH, MAX_GAUSSIAN_RADIUS,
     MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
     MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
     NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
     OIL_PAINT_MIN_BRUSH_SIZE, PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX,
     SHARPEN_DEFAULT_AMOUNT, TEMPERATURE_TINT_MAX, VIGNETTE_DEFAULT_AMOUNT,
-    VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, sanitize_emboss_amount,
-    sanitize_gaussian_radius, sanitize_noise_amount, sanitize_sharpen_amount,
-    sanitize_vignette_amount, sanitize_vignette_radius,
+    VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, sanitize_clouds_scale,
+    sanitize_emboss_amount, sanitize_gaussian_radius, sanitize_ink_sketch_strength,
+    sanitize_noise_amount, sanitize_sharpen_amount, sanitize_vignette_amount,
+    sanitize_vignette_radius,
 };
 use vpaint_core::{
     EffectSpec, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -804,6 +807,84 @@ impl VignetteParams {
     }
 }
 
+/// Tuscheskizze-Stärkebereich (0..=4).
+pub(crate) const INK_SKETCH_STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=4.0;
+/// Default-Stärke der Tuscheskizze.
+pub(crate) const INK_SKETCH_DEFAULT_STRENGTH: f32 = CORE_INK_SKETCH_DEFAULT_STRENGTH;
+
+/// Parameter „Tuscheskizze“ (0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct InkSketchParams {
+    pub(crate) strength: f32,
+}
+
+impl Default for InkSketchParams {
+    fn default() -> Self {
+        Self {
+            strength: INK_SKETCH_DEFAULT_STRENGTH,
+        }
+    }
+}
+
+impl InkSketchParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            strength: sanitize_ink_sketch_strength(self.strength),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().strength < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::InkSketch {
+            strength: self.sanitized().strength,
+        }
+    }
+}
+
+/// Wolken-Skalenbereich in Pixeln pro Feature (4..=256).
+pub(crate) const CLOUDS_SCALE_RANGE: std::ops::RangeInclusive<f32> =
+    CLOUDS_MIN_SCALE..=CLOUDS_MAX_SCALE;
+/// Default-Featuregröße der Wolken.
+pub(crate) const CLOUDS_DEFAULT_SCALE: f32 = CORE_CLOUDS_DEFAULT_SCALE;
+/// Default-Seed der Wolken.
+pub(crate) const CLOUDS_DEFAULT_SEED: u32 = 0;
+
+/// Parameter „Wolken“ (deterministisch pro scale/seed).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CloudsParams {
+    pub(crate) scale: f32,
+    pub(crate) seed: u32,
+}
+
+impl Default for CloudsParams {
+    fn default() -> Self {
+        Self {
+            scale: CLOUDS_DEFAULT_SCALE,
+            seed: CLOUDS_DEFAULT_SEED,
+        }
+    }
+}
+
+impl CloudsParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            scale: sanitize_clouds_scale(self.scale),
+            seed: self.seed,
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Clouds {
+            scale: params.scale,
+            seed: params.seed,
+        }
+    }
+}
+
 /// Maskierte Anwendung: außerhalb der Auswahl bleibt `base` erhalten, innerhalb
 /// wird per Coverage zwischen `base` und `effected` gemischt.
 ///
@@ -842,6 +923,7 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         }
         EffectSpec::Desaturate { amount } => *amount < 1e-6,
         EffectSpec::Vignette { amount, .. } => *amount < 1e-6,
+        EffectSpec::InkSketch { strength } => *strength <= 0.0,
         other => other.is_identity(),
     }
 }
@@ -1014,6 +1096,16 @@ impl EditorApp {
         self.show_vignette_dialog = true;
     }
 
+    pub(crate) fn open_ink_sketch_dialog(&mut self) {
+        self.ink_sketch_params = InkSketchParams::default();
+        self.show_ink_sketch_dialog = true;
+    }
+
+    pub(crate) fn open_clouds_dialog(&mut self) {
+        self.clouds_params = CloudsParams::default();
+        self.show_clouds_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -1077,6 +1169,12 @@ impl EditorApp {
         }
         if self.show_vignette_dialog {
             self.show_vignette_window(ctx);
+        }
+        if self.show_ink_sketch_dialog {
+            self.show_ink_sketch_window(ctx);
+        }
+        if self.show_clouds_dialog {
+            self.show_clouds_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -2545,6 +2643,141 @@ impl EditorApp {
             self.show_vignette_dialog = false;
         }
     }
+
+    /// Tuscheskizze-Dialog (Stärke 0..=4).
+    fn show_ink_sketch_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Tuscheskizze")
+            .id(egui::Id::new("vpaint_effect_ink_sketch_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.ink_sketch_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.ink_sketch_params.strength,
+                        INK_SKETCH_STRENGTH_RANGE,
+                    )
+                    .text("Stärke")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+                );
+                if self.ink_sketch_params.is_noop() {
+                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Sobel-Kanten auf der Luma dunkeln die RGB-Kanäle Richtung Schwarz ab; Alpha bleibt byte-identisch.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.ink_sketch_params = InkSketchParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_ink_sketch_dialog = false;
+            self.apply_effect_to_active_layer(self.ink_sketch_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_ink_sketch_dialog = false;
+        }
+    }
+
+    /// Wolken-Dialog (Skala 4..=256, Seed).
+    fn show_clouds_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Wolken")
+            .id(egui::Id::new("vpaint_effect_clouds_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.clouds_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.clouds_params.scale, CLOUDS_SCALE_RANGE)
+                        .text("Skala (px)")
+                        .logarithmic(true)
+                        .fixed_decimals(0),
+                );
+                ui.horizontal(|ui| {
+                    ui.label("Seed:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.clouds_params.seed)
+                            .speed(1.0),
+                    );
+                    if ui.button("Neu würfeln").clicked() {
+                        let nanos = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|duration| duration.subsec_nanos())
+                            .unwrap_or(0);
+                        self.clouds_params.seed = nanos;
+                    }
+                });
+                ui.label(
+                    "Deterministisches Value-Noise-fBm (4 Oktaven); Ausgabe als Graustufen in RGB, Alpha bleibt byte-identisch.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.clouds_params = CloudsParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_clouds_dialog = false;
+            self.apply_effect_to_active_layer(self.clouds_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_clouds_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3272,6 +3505,79 @@ mod tests {
                 assert_eq!(radius, 0.25);
             }
             other => panic!("expected Vignette, got {other:?}"),
+        }
+        assert!(!effect_is_noop(&spec));
+    }
+    #[test]
+    fn ink_sketch_and_clouds_params() {
+        // Tuscheskizze: Default 1.0, NaN -> 1.0, Clamp 0..=4, 0 = NoOp.
+        let defaults = InkSketchParams::default();
+        assert_eq!(defaults.strength, INK_SKETCH_DEFAULT_STRENGTH);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        assert_eq!(
+            InkSketchParams { strength: f32::NAN }.sanitized().strength,
+            INK_SKETCH_DEFAULT_STRENGTH
+        );
+        assert_eq!(
+            InkSketchParams { strength: -3.0 }.sanitized().strength,
+            *INK_SKETCH_STRENGTH_RANGE.start()
+        );
+        assert_eq!(
+            InkSketchParams { strength: 99.0 }.sanitized().strength,
+            *INK_SKETCH_STRENGTH_RANGE.end()
+        );
+        assert!(InkSketchParams { strength: 0.0 }.is_noop());
+        assert!(effect_is_noop(
+            &InkSketchParams { strength: 0.0 }.into_spec()
+        ));
+        let spec = InkSketchParams { strength: 2.5 }.into_spec();
+        match spec {
+            EffectSpec::InkSketch { strength } => assert_eq!(strength, 2.5),
+            other => panic!("expected InkSketch, got {other:?}"),
+        }
+
+        // Wolken: Default 64/0, NaN-Skala -> 64, Clamp 4..=256, Seed bleibt.
+        assert_eq!(CloudsParams::default().scale, CLOUDS_DEFAULT_SCALE);
+        assert_eq!(CloudsParams::default().seed, CLOUDS_DEFAULT_SEED);
+        assert_eq!(
+            CloudsParams {
+                scale: f32::NAN,
+                seed: 7
+            }
+            .sanitized()
+            .scale,
+            CLOUDS_DEFAULT_SCALE
+        );
+        assert_eq!(
+            CloudsParams {
+                scale: 1.0,
+                seed: 7
+            }
+            .sanitized()
+            .scale,
+            *CLOUDS_SCALE_RANGE.start()
+        );
+        assert_eq!(
+            CloudsParams {
+                scale: 9999.0,
+                seed: 7
+            }
+            .sanitized()
+            .scale,
+            *CLOUDS_SCALE_RANGE.end()
+        );
+        let spec = CloudsParams {
+            scale: 32.0,
+            seed: 123_456,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::Clouds { scale, seed } => {
+                assert_eq!(scale, 32.0);
+                assert_eq!(seed, 123_456);
+            }
+            other => panic!("expected Clouds, got {other:?}"),
         }
         assert!(!effect_is_noop(&spec));
     }

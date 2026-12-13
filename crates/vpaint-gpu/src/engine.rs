@@ -95,8 +95,8 @@ struct EffectParams {
     // AutoLevel: per-channel (min, span) for B in m0/m1 (R/G use p0..p3).
     m0: f32,
     m1: f32,
-    // WGSL rounds the struct up to 32 bytes (uniform struct alignment 16).
-    _padding: [u32; 1],
+    // Clouds: the wrapping hash seed.
+    seed: u32,
 }
 
 impl EffectParams {
@@ -116,7 +116,7 @@ impl EffectParams {
             p3: 0.0,
             m0: 0.0,
             m1: 0.0,
-            _padding: [0; 1],
+            seed: 0,
         };
         match sanitized {
             EffectSpec::BrightnessContrast {
@@ -184,6 +184,10 @@ impl EffectParams {
             EffectSpec::Vignette { amount, radius } => {
                 params.p0 = amount;
                 params.p1 = radius;
+            }
+            EffectSpec::Clouds { scale, seed } => {
+                params.p0 = scale;
+                params.seed = seed;
             }
             _ => {}
         };
@@ -1124,6 +1128,16 @@ impl GpuEngine {
                 );
             }
             EffectSpec::PencilSketch { strength } => {
+                return self.apply_neighborhood_effect(
+                    input,
+                    target,
+                    mode,
+                    0,
+                    strength,
+                    [0.0, 0.0],
+                );
+            }
+            EffectSpec::InkSketch { strength } => {
                 return self.apply_neighborhood_effect(
                     input,
                     target,

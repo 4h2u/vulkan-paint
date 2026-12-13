@@ -35,6 +35,8 @@ struct EffectParams {
     // m0/m1 = B (min, span). A span of 0 leaves the channel unchanged.
     m0: f32,
     m1: f32,
+    // Clouds (mode 26): the wrapping u32 lattice hash seed.
+    seed: u32,
 };
 
 @group(0) @binding(0) var<uniform> params: EffectParams;
@@ -80,6 +82,56 @@ fn noise_unit(x: u32, y: u32, seed: u32) -> f32 {
 fn cpu_round(value: f32) -> f32 {
     let scaled = clamp(value, 0.0, 1.0) * 255.0;
     return floor(scaled + 0.5) / 255.0;
+}
+
+const CLOUDS_OCTAVES: u32 = 4u;
+
+// Wrapping u32 lattice hash of `vpaint_core::effects::clouds_hash`; WGSL u32
+// arithmetic wraps modulo 2^32 exactly like Rust's `wrapping_*` calls.
+fn clouds_hash(ix: i32, iy: i32, seed: u32) -> u32 {
+    var h = seed ^ 0x9E3779B9u;
+    h = (h + u32(ix)) * 0x85EBCA6Bu;
+    h = h ^ (h >> 13u);
+    h = (h + u32(iy)) * 0xC2B2AE35u;
+    h = h ^ (h >> 16u);
+    h = h * 0x27D4EB2Fu;
+    return h ^ (h >> 15u);
+}
+
+fn clouds_unit(ix: i32, iy: i32, seed: u32) -> f32 {
+    return f32(clouds_hash(ix, iy, seed)) / f32(0xFFFFFFFFu);
+}
+
+// Deterministic 4-octave value-noise fBm, mirroring
+// `vpaint_core::effects::clouds_value` operation by operation.
+fn clouds_value(x: u32, y: u32, scale: f32, seed: u32) -> f32 {
+    var total = 0.0;
+    var amplitude = 1.0;
+    var amplitude_sum = 0.0;
+    for (var octave: u32 = 0u; octave < CLOUDS_OCTAVES; octave = octave + 1u) {
+        let frequency = f32(1u << octave) / scale;
+        let sample_x = f32(x) * frequency;
+        let sample_y = f32(y) * frequency;
+        let lattice_x = floor(sample_x);
+        let lattice_y = floor(sample_y);
+        let tx = sample_x - lattice_x;
+        let ty = sample_y - lattice_y;
+        let u = tx * tx * (3.0 - 2.0 * tx);
+        let v = ty * ty * (3.0 - 2.0 * ty);
+        let ix = i32(lattice_x);
+        let iy = i32(lattice_y);
+        let n00 = clouds_unit(ix, iy, seed);
+        let n10 = clouds_unit(ix + 1, iy, seed);
+        let n01 = clouds_unit(ix, iy + 1, seed);
+        let n11 = clouds_unit(ix + 1, iy + 1, seed);
+        let top = n00 + (n10 - n00) * u;
+        let bottom = n01 + (n11 - n01) * u;
+        let value = top + (bottom - top) * v;
+        total = total + value * amplitude;
+        amplitude_sum = amplitude_sum + amplitude;
+        amplitude = amplitude * 0.5;
+    }
+    return clamp(total / amplitude_sum, 0.0, 1.0);
 }
 
 // `f32::EPSILON` as used by the CPU reference.
@@ -344,6 +396,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             exact_channel(c.g),
             exact_channel(c.b),
         ) * factor;
+    } else if (params.mode == 26u) {
+        // Clouds: deterministic greyscale value-noise fBm from the pixel index.
+        let value = clouds_value(u32(coord.x), u32(coord.y), params.p0, params.seed);
+        out = vec3<f32>(value, value, value);
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
         // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so
