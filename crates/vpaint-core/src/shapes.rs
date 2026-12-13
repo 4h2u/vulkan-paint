@@ -30,6 +30,13 @@ use crate::{
 /// Largest accepted stroke width; keeps pathological UI values finite.
 pub const MAX_STROKE_WIDTH: f32 = 16384.0;
 
+/// Largest accepted curve bend factor.
+pub const CURVE_BEND_MAX: f32 = 2.0;
+/// Minimum number of Bézier polyline segments painted by [`paint_curve_shape`].
+pub const CURVE_MIN_SEGMENTS: u32 = 16;
+/// Maximum number of Bézier polyline segments painted by [`paint_curve_shape`].
+pub const CURVE_MAX_SEGMENTS: u32 = 256;
+
 /// Whether a shape is solid or only its border is painted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,6 +106,15 @@ impl ShapeOptions {
             style: self.style,
             stroke_width: sanitize_stroke_width(self.stroke_width),
         }
+    }
+}
+
+/// Clamp a curve bend into `[-2, 2]`; NaN -> 0.
+pub fn sanitize_curve_bend(bend: f32) -> f32 {
+    if bend.is_nan() {
+        0.0
+    } else {
+        bend.clamp(-CURVE_BEND_MAX, CURVE_BEND_MAX)
     }
 }
 
@@ -408,6 +424,110 @@ pub fn paint_polygon_shape(
         }
         dirty
     }
+}
+
+/// Control point of the quadratic Bézier for a curve from `from` to `to`.
+///
+/// `control = midpoint + normal * bend * |to - from| / 2` with the left normal
+/// `(-dy, dx) / |d|` (positive `bend` bulges towards the positive-normal side).
+fn curve_control(from: Point, to: Point, bend: f32) -> (f32, f32) {
+    let dx = to.x as f32 - from.x as f32;
+    let dy = to.y as f32 - from.y as f32;
+    let length = (dx * dx + dy * dy).sqrt();
+    let mid_x = (from.x as f32 + to.x as f32) / 2.0;
+    let mid_y = (from.y as f32 + to.y as f32) / 2.0;
+    if length <= 0.0 {
+        return (mid_x, mid_y);
+    }
+    let normal_x = -dy / length;
+    let normal_y = dx / length;
+    let reach = bend * length / 2.0;
+    (mid_x + normal_x * reach, mid_y + normal_y * reach)
+}
+
+/// Number of polyline segments for a curve: the control-polygon length, rounded
+/// up and clamped to `[CURVE_MIN_SEGMENTS, CURVE_MAX_SEGMENTS]`.
+fn curve_segments(from: Point, to: Point, bend: f32) -> u32 {
+    let (control_x, control_y) = curve_control(from, to, bend);
+    let from_x = from.x as f32;
+    let from_y = from.y as f32;
+    let to_x = to.x as f32;
+    let to_y = to.y as f32;
+    let first = ((control_x - from_x).powi(2) + (control_y - from_y).powi(2)).sqrt();
+    let second = ((to_x - control_x).powi(2) + (to_y - control_y).powi(2)).sqrt();
+    let estimate = (first + second).ceil();
+    if estimate.is_finite() {
+        (estimate as u32).clamp(CURVE_MIN_SEGMENTS, CURVE_MAX_SEGMENTS)
+    } else {
+        CURVE_MAX_SEGMENTS
+    }
+}
+
+/// Integer sample points of the quadratic Bézier curve (inclusive endpoints).
+///
+/// Samples `CURVE_MIN_SEGMENTS..=CURVE_MAX_SEGMENTS` points at uniform `t` and
+/// rounds them to the nearest pixel center.
+fn curve_sample_points(from: Point, to: Point, bend: f32) -> Vec<Point> {
+    let (control_x, control_y) = curve_control(from, to, bend);
+    let segments = curve_segments(from, to, bend) as usize;
+    let mut points = Vec::with_capacity(segments + 1);
+    let from_x = from.x as f32;
+    let from_y = from.y as f32;
+    let to_x = to.x as f32;
+    let to_y = to.y as f32;
+    for index in 0..=segments {
+        let t = index as f32 / segments as f32;
+        let one_minus_t = 1.0 - t;
+        let a = one_minus_t * one_minus_t;
+        let b = 2.0 * one_minus_t * t;
+        let c = t * t;
+        let x = a * from_x + b * control_x + c * to_x;
+        let y = a * from_y + b * control_y + c * to_y;
+        points.push(Point::new(x.round() as i32, y.round() as i32));
+    }
+    points
+}
+
+/// Paint a quadratic Bézier curve from `from` to `to`.
+///
+/// `bend` (clamped to `[-2, 2]`, NaN -> 0) controls the control point
+/// `midpoint + normal * bend * |to - from| / 2`; the curve is sampled as a
+/// polyline with `CURVE_MIN_SEGMENTS..=CURVE_MAX_SEGMENTS` segments and each
+/// segment is painted with [`paint_line_shape_dirty`] (same selection/alpha rule
+/// as the line shape). `bend == 0` delegates to the straight line shape
+/// byte-exactly; coincident endpoints paint a line-shape dot. Returns the union
+/// of painted pixels as a dirty rectangle, or `None` for empty surfaces,
+/// transparent colours or curves that are fully clipped away.
+pub fn paint_curve_shape(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    from: Point,
+    to: Point,
+    bend: f32,
+    color: Rgba8,
+    stroke_width: f32,
+) -> Option<Rect> {
+    let bend = sanitize_curve_bend(bend);
+    if surface.is_empty() || color.a == 0 {
+        return None;
+    }
+    // `bend == 0` (and the degenerate single point) is exactly the line shape.
+    if bend == 0.0 || from == to {
+        return paint_line_shape_dirty(surface, selection, from, to, color, stroke_width);
+    }
+    let points = curve_sample_points(from, to, bend);
+    let mut dirty: Option<Rect> = None;
+    for pair in points.windows(2) {
+        if let Some(rect) =
+            paint_line_shape_dirty(surface, selection, pair[0], pair[1], color, stroke_width)
+        {
+            dirty = Some(match dirty {
+                Some(acc) => acc.union(rect).unwrap_or(acc),
+                None => rect,
+            });
+        }
+    }
+    dirty
 }
 
 #[cfg(test)]
@@ -992,6 +1112,281 @@ mod tests {
                 1.0
             ),
             None
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Curve shape
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn curve_control_and_sampling_are_symmetric() {
+        // from -> to along +x, bend 1: normal (0, 1) -> control below the chord.
+        let control = curve_control(Point::new(0, 0), Point::new(10, 0), 1.0);
+        assert!((control.0 - 5.0).abs() < 1e-6, "control x {control:?}");
+        assert!((control.1 - 5.0).abs() < 1e-6, "control y {control:?}");
+        // Negative bend mirrors the control point.
+        let mirrored = curve_control(Point::new(0, 0), Point::new(10, 0), -1.0);
+        assert!((mirrored.0 - 5.0).abs() < 1e-6);
+        assert!((mirrored.1 + 5.0).abs() < 1e-6);
+        // Reversing the endpoints flips the normal, so the same positive bend
+        // bulges to the other side (the control point mirrors vertically).
+        let reversed = curve_control(Point::new(10, 0), Point::new(0, 0), 1.0);
+        assert!((reversed.0 - 5.0).abs() < 1e-6);
+        assert!(
+            (reversed.1 + 5.0).abs() < 1e-6,
+            "reversed control {reversed:?}"
+        );
+        // Segment counts stay within the contract bounds.
+        for (from, to, bend) in [
+            (Point::new(0, 0), Point::new(1, 0), 0.0f32),
+            (Point::new(0, 0), Point::new(4, 3), 2.0),
+            (Point::new(-100, -100), Point::new(100, 100), -1.5),
+            (Point::new(i32::MIN, 0), Point::new(i32::MAX, 0), 1.0),
+        ] {
+            let segments = curve_segments(from, to, bend);
+            assert!(
+                (CURVE_MIN_SEGMENTS..=CURVE_MAX_SEGMENTS).contains(&segments),
+                "segments {segments}"
+            );
+        }
+        // Endpoints are hit exactly and the midpoint of the quadratic is
+        // B(0.5) = (from + 2*control + to) / 4.
+        let points = curve_sample_points(Point::new(0, 0), Point::new(10, 0), 1.0);
+        assert_eq!(points.first(), Some(&Point::new(0, 0)));
+        assert_eq!(points.last(), Some(&Point::new(10, 0)));
+        assert!(
+            points.contains(&Point::new(5, 3)),
+            "round(2.5) = 3: {points:?}"
+        );
+    }
+
+    #[test]
+    fn curve_bend_zero_is_the_line_shape() {
+        let from = Point::new(1, 2);
+        let to = Point::new(6, 5);
+        let mut line_surface = Surface::transparent(8, 8);
+        paint_line_shape(&mut line_surface, None, from, to, Rgba8::WHITE, 2.0);
+        let mut curve_surface = Surface::transparent(8, 8);
+        let curve_dirty =
+            paint_curve_shape(&mut curve_surface, None, from, to, 0.0, Rgba8::WHITE, 2.0);
+        assert_eq!(curve_surface, line_surface, "bend 0 == line shape");
+        let mut reference = Surface::transparent(8, 8);
+        let reference_dirty =
+            paint_line_shape_dirty(&mut reference, None, from, to, Rgba8::WHITE, 2.0);
+        assert_eq!(curve_dirty, reference_dirty);
+        // NaN bend sanitizes to 0.
+        let mut nan = Surface::transparent(8, 8);
+        paint_curve_shape(&mut nan, None, from, to, f32::NAN, Rgba8::WHITE, 2.0);
+        assert_eq!(nan, line_surface);
+        // Coincident endpoints paint the line-shape dot.
+        let mut dot = Surface::transparent(8, 8);
+        let mut reference_dot = Surface::transparent(8, 8);
+        assert_eq!(
+            paint_curve_shape(
+                &mut dot,
+                None,
+                Point::new(3, 4),
+                Point::new(3, 4),
+                1.5,
+                Rgba8::WHITE,
+                1.0
+            ),
+            paint_line_shape_dirty(
+                &mut reference_dot,
+                None,
+                Point::new(3, 4),
+                Point::new(3, 4),
+                Rgba8::WHITE,
+                1.0
+            )
+        );
+        assert_eq!(dot, reference_dot);
+        // Clamps.
+        let mut clamped = Surface::transparent(20, 20);
+        let mut strong = Surface::transparent(20, 20);
+        paint_curve_shape(
+            &mut clamped,
+            None,
+            Point::new(2, 5),
+            Point::new(18, 5),
+            100.0,
+            Rgba8::WHITE,
+            1.0,
+        );
+        paint_curve_shape(
+            &mut strong,
+            None,
+            Point::new(2, 5),
+            Point::new(18, 5),
+            2.0,
+            Rgba8::WHITE,
+            1.0,
+        );
+        assert_eq!(clamped, strong);
+        let mut negative = Surface::transparent(20, 20);
+        let mut negative_strong = Surface::transparent(20, 20);
+        paint_curve_shape(
+            &mut negative,
+            None,
+            Point::new(2, 5),
+            Point::new(18, 5),
+            -100.0,
+            Rgba8::WHITE,
+            1.0,
+        );
+        paint_curve_shape(
+            &mut negative_strong,
+            None,
+            Point::new(2, 5),
+            Point::new(18, 5),
+            -2.0,
+            Rgba8::WHITE,
+            1.0,
+        );
+        assert_eq!(negative, negative_strong);
+    }
+
+    #[test]
+    fn curve_bulges_and_is_vertically_symmetric() {
+        // from (2,8) to (18,8), bend 1: control (10,16), midpoint B(0.5)=(10,12).
+        let mut downward = Surface::transparent(21, 17);
+        paint_curve_shape(
+            &mut downward,
+            None,
+            Point::new(2, 8),
+            Point::new(18, 8),
+            1.0,
+            Rgba8::WHITE,
+            1.0,
+        );
+        assert!(alpha_at(&downward, 2, 8) > 0, "start painted");
+        assert!(alpha_at(&downward, 18, 8) > 0, "end painted");
+        assert!(alpha_at(&downward, 10, 12) > 0, "midpoint of the Bézier");
+        assert_eq!(alpha_at(&downward, 10, 8), 0, "chord is not painted");
+        // The mirrored curve around the chord y=8 matches exactly.
+        let mut upward = Surface::transparent(21, 17);
+        paint_curve_shape(
+            &mut upward,
+            None,
+            Point::new(2, 8),
+            Point::new(18, 8),
+            -1.0,
+            Rgba8::WHITE,
+            1.0,
+        );
+        for y in 0..17 {
+            for x in 0..21 {
+                assert_eq!(
+                    alpha_at(&downward, x, y),
+                    alpha_at(&upward, x, 16 - y),
+                    "mirror ({x},{y})"
+                );
+            }
+        }
+        // Painted pixels stay inside the dirty rectangle; deterministic.
+        let mut again = Surface::transparent(21, 17);
+        let dirty = paint_curve_shape(
+            &mut again,
+            None,
+            Point::new(2, 8),
+            Point::new(18, 8),
+            1.0,
+            Rgba8::WHITE,
+            1.0,
+        )
+        .expect("curve paints");
+        assert_eq!(again, downward);
+        for y in 0..17 {
+            for x in 0..21 {
+                if alpha_at(&downward, x, y) > 0 {
+                    assert!(dirty.contains(Point::new(x, y)), "dirty misses ({x},{y})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn curve_respects_selection_width_and_empty_inputs() {
+        let from = Point::new(2, 6);
+        let to = Point::new(18, 6);
+        // Selection covering the left half: nothing is painted on the right.
+        let mut surface = Surface::transparent(21, 13);
+        let selection = Selection::rectangle(21, 13, Rect::new(0, 0, 10, 13));
+        paint_curve_shape(
+            &mut surface,
+            Some(&selection),
+            from,
+            to,
+            1.0,
+            Rgba8::WHITE,
+            1.0,
+        );
+        for y in 0..13 {
+            for x in 10..21 {
+                assert_eq!(alpha_at(&surface, x, y), 0, "masked ({x},{y})");
+            }
+        }
+        assert!(alpha_at(&surface, 5, 8) > 0, "left side painted");
+        // Fully masked / empty surface / transparent colour -> None.
+        let empty_selection = Selection::empty(21, 13);
+        assert_eq!(
+            paint_curve_shape(
+                &mut surface,
+                Some(&empty_selection),
+                from,
+                to,
+                1.0,
+                Rgba8::WHITE,
+                1.0
+            ),
+            None
+        );
+        let mut empty_surface = Surface::transparent(0, 0);
+        assert_eq!(
+            paint_curve_shape(&mut empty_surface, None, from, to, 1.0, Rgba8::WHITE, 1.0),
+            None
+        );
+        assert_eq!(
+            paint_curve_shape(&mut surface, None, from, to, 1.0, Rgba8::TRANSPARENT, 1.0),
+            None
+        );
+        // Wider strokes paint more pixels.
+        let mut thin = Surface::transparent(21, 13);
+        paint_curve_shape(&mut thin, None, from, to, 1.0, Rgba8::WHITE, 1.0);
+        let mut wide = Surface::transparent(21, 13);
+        paint_curve_shape(&mut wide, None, from, to, 1.0, Rgba8::WHITE, 4.0);
+        let count = |surface: &Surface| surface.pixels().iter().filter(|p| p.a > 0).count();
+        assert!(
+            count(&wide) > count(&thin),
+            "wide {} > thin {}",
+            count(&wide),
+            count(&thin)
+        );
+        // Stroke widths 0/NaN sanitize to 1 and still paint.
+        let mut zero = Surface::transparent(21, 13);
+        assert!(paint_curve_shape(&mut zero, None, from, to, 1.0, Rgba8::WHITE, 0.0).is_some());
+        let mut nan = Surface::transparent(21, 13);
+        assert!(paint_curve_shape(&mut nan, None, from, to, 1.0, Rgba8::WHITE, f32::NAN).is_some());
+        // Extreme coordinates never panic.
+        let mut extreme = Surface::transparent(16, 16);
+        let _ = paint_curve_shape(
+            &mut extreme,
+            None,
+            Point::new(i32::MIN, i32::MIN),
+            Point::new(i32::MAX, i32::MAX),
+            1.0,
+            Rgba8::WHITE,
+            1.0,
+        );
+        let _ = paint_curve_shape(
+            &mut extreme,
+            None,
+            Point::new(i32::MIN, 5),
+            Point::new(i32::MAX, 5),
+            -2.0,
+            Rgba8::WHITE,
+            1024.0,
         );
     }
 }

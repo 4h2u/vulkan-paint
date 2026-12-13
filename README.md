@@ -29,7 +29,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 - **Formen:** Rechteck (U), Ellipse (O), Linie (L), Filled/Outline + Konturbreite
 - **Farbverlauf (G):** Linear/Radial, Primär→Sekundärfarbe, Live-Vorschau, Selection
 - **Kopierstempel (S):** Alt+Klick Quelle, Snapshot ohne Feedback, Selection/Undo
-- **Bleistift (P)** und **Freiform-Form (K)**
+- **Bleistift (P)**, **Freiform-Form (K)** und **Kurve (O-Gruppe)**
 - **Farbe ersetzen (R):** Klick sampelt Ziel-Farbe, Ziehen ersetzt per Toleranz,
   Alpha bleibt
 - **Move (M):** ganze Ebene oder – bei aktiver Auswahl – nur die ausgewählten
@@ -80,7 +80,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Parameter-Dialoge, Sample-Plugin Sepia
 - **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
   (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
-- 1604 automatisierte Tests (875 Workspace + 729 QA), Clippy/Fmt clean
+- 1615 automatisierte Tests (881 Workspace + 734 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -201,7 +201,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **875 Workspace-Tests + 729 QA-Tests grün**, 72 Headless-Vulkan-Tests,
+Aktuell: **881 Workspace-Tests + 734 QA-Tests grün**, 72 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

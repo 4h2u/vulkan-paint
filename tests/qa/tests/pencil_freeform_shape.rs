@@ -222,7 +222,7 @@ fn pencil_selection_coverage_clipping_and_none_cases() {
 #[test]
 fn pencil_and_freeform_tool_metadata_is_stable() {
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 21);
+    assert_eq!(Tool::COUNT, 22);
     // Additive: the two new tools are at the end of ALL and keep old indices.
     assert_eq!(Tool::ALL[16], Tool::Pencil);
     assert_eq!(Tool::ALL[17], Tool::FreeformShape);

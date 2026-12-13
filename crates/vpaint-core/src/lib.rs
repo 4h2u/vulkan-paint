@@ -103,8 +103,9 @@ pub use layer::{Layer, LayerId, LayerMeta};
 pub use recolor::{recolor_line, recolor_matches, recolor_stamp};
 pub use selection::{MagicWandOptions, Selection, SelectionCombineMode, magic_wand};
 pub use shapes::{
-    MAX_STROKE_WIDTH, ShapeOptions, ShapeStyle, paint_ellipse, paint_line_shape,
-    paint_line_shape_dirty, paint_polygon_shape, paint_rect, sanitize_stroke_width,
+    CURVE_BEND_MAX, CURVE_MAX_SEGMENTS, CURVE_MIN_SEGMENTS, MAX_STROKE_WIDTH, ShapeOptions,
+    ShapeStyle, paint_curve_shape, paint_ellipse, paint_line_shape, paint_line_shape_dirty,
+    paint_polygon_shape, paint_rect, sanitize_curve_bend, sanitize_stroke_width,
 };
 pub use surface::{ResampleFilter, Surface};
 pub use tool::Tool;
@@ -1054,7 +1055,7 @@ mod api_contract {
         assert!(Tool::ALL.contains(&Tool::EllipseShape));
         assert!(Tool::ALL.contains(&Tool::LineShape));
         assert!(Tool::ALL.contains(&Tool::Text));
-        assert_eq!(Tool::COUNT, 21);
+        assert_eq!(Tool::COUNT, 22);
         assert!(Tool::ALL.contains(&Tool::Gradient));
         assert!(Tool::ALL.contains(&Tool::CloneStamp));
         assert_eq!(Tool::CloneStamp.shortcut(), Some('l'));
@@ -1066,6 +1067,10 @@ mod api_contract {
         assert!(Tool::ALL.contains(&Tool::Zoom));
         assert!(Tool::ALL.contains(&Tool::Pan));
         assert!(Tool::ALL.contains(&Tool::MoveSelection));
+        assert!(Tool::ALL.contains(&Tool::CurveShape));
+        assert_eq!(Tool::CurveShape.label(), "Curve");
+        assert_eq!(Tool::CurveShape.shortcut(), Some('o'));
+        assert!(Tool::CurveShape.is_shape());
         assert_eq!(Tool::Zoom.shortcut(), Some('z'));
         assert_eq!(Tool::Pan.shortcut(), Some('h'));
         assert_eq!(Tool::MoveSelection.shortcut(), Some('m'));
@@ -1076,6 +1081,10 @@ mod api_contract {
         assert_eq!(
             Tool::from_shortcut('o'),
             Some(Tool::SHAPE_SHORTCUT_GROUP[0])
+        );
+        assert_eq!(
+            Tool::LineShape.shortcut_cycle(false),
+            Some(Tool::CurveShape)
         );
         assert_eq!(Tool::from_shortcut('m'), Some(Tool::Move));
         let _: fn(Tool, bool) -> Option<Tool> = Tool::shortcut_cycle;

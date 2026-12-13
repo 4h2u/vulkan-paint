@@ -68,3 +68,12 @@ paint_line_shape(surface, selection, from, to, color, width)
   schließt, Esc verwirft; Füllung über Polygonmaske oder Kontur mit
   Strichbreite; Selection/Undo/GPU-Dirty.
 - `Tool::COUNT = 18`.
+
+## Curve-Werkzeug (v1.57)
+
+- `Tool::CurveShape`, O-Gruppe: Line → Curve → Rectangle → Ellipse → Freeform
+  (Shift rückwärts), `Tool::COUNT = 22`
+- Quadratische Bézierkurve: Kontrollpunkt = Mitte + Normale·`bend·|d|/2`
+- Krümmung −2…2 im Formen-Panel, 0 = gerade Linie (byte-exakt LineShape)
+- Sample-Polyline 16…256 Segmente, Strichbreite/Farbe/Selection wie Shapes
+- Drag-Vorschau, Release malt, ein Undo-Schritt; Esc verwirft

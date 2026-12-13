@@ -1623,7 +1623,18 @@ impl super::app::EditorApp {
                 .text("Konturbreite")
                 .fixed_decimals(1),
         );
-        ui.label("Gilt für Rechteck/Ellipse/Freiform (Kontur) und Linien (Breite).");
+        ui.label("Gilt für Rechteck/Ellipse/Freiform/Kurve (Kontur) und Linien (Breite).");
+
+        if self.tool == Tool::CurveShape {
+            ui.separator();
+            ui.add(
+                egui::Slider::new(&mut self.curve_bend, -2.0..=2.0)
+                    .text("Krümmung")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+            );
+            ui.label("0 = Gerade; positive/negative Werte krümmen zur jeweiligen Normalenseite.");
+        }
 
         if self.tool == Tool::FreeformShape {
             ui.separator();

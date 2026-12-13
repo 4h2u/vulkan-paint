@@ -839,6 +839,52 @@ pub(crate) fn freeform_stroke_width(width: f32) -> f32 {
     }
 }
 
+/// Krümmung des Kurven-Werkzeugs: NaN -> 0, geklemmt auf −2..=2.
+pub(crate) fn sanitize_curve_bend(bend: f32) -> f32 {
+    if bend.is_finite() {
+        bend.clamp(-2.0, 2.0)
+    } else {
+        0.0
+    }
+}
+
+/// Kontrollpunkt der quadratischen Bézierkurve (gleiche Formel wie Core).
+pub(crate) fn curve_control_point(from: Point, to: Point, bend: f32) -> (f32, f32) {
+    let mid_x = (from.x as f32 + to.x as f32) * 0.5;
+    let mid_y = (from.y as f32 + to.y as f32) * 0.5;
+    let dx = to.x as f32 - from.x as f32;
+    let dy = to.y as f32 - from.y as f32;
+    let length = (dx * dx + dy * dy).sqrt();
+    if length < 1e-6 {
+        return (mid_x, mid_y);
+    }
+    let normal_x = -dy / length;
+    let normal_y = dx / length;
+    let reach = sanitize_curve_bend(bend) * length / 2.0;
+    (mid_x + normal_x * reach, mid_y + normal_y * reach)
+}
+
+/// Vorschau-Polyline der Bézierkurve (inkl. Endpunkte, mind. 16 Segmente).
+pub(crate) fn curve_preview_points(from: Point, to: Point, bend: f32) -> Vec<Point> {
+    let (control_x, control_y) = curve_control_point(from, to, bend);
+    let from_x = from.x as f32;
+    let from_y = from.y as f32;
+    let to_x = to.x as f32;
+    let to_y = to.y as f32;
+    let first = ((control_x - from_x).powi(2) + (control_y - from_y).powi(2)).sqrt();
+    let second = ((to_x - control_x).powi(2) + (to_y - control_y).powi(2)).sqrt();
+    let segments = (first + second).ceil().clamp(16.0, 256.0) as u32;
+    (0..=segments)
+        .map(|index| {
+            let t = index as f32 / segments as f32;
+            let one = 1.0 - t;
+            let x = one * one * from_x + 2.0 * one * t * control_x + t * t * to_x;
+            let y = one * one * from_y + 2.0 * one * t * control_y + t * t * to_y;
+            Point::new(x.round() as i32, y.round() as i32)
+        })
+        .collect()
+}
+
 /// Schwellwert der Auswahl-Kontur (mindestens halbe Coverage).
 pub(crate) const SELECTION_OUTLINE_THRESHOLD: u8 = 128;
 
@@ -1325,6 +1371,8 @@ pub(crate) struct EditorApp {
     /// Form-Optionen für Rechteck/Ellipse/Linie.
     pub(crate) shape_style: ShapeStyle,
     pub(crate) shape_stroke_width: f32,
+    /// Krümmung des Kurven-Werkzeugs (−2..=2, 0 = Gerade).
+    pub(crate) curve_bend: f32,
     /// Farbverlaufs-Typ für das Gradient-Tool (G).
     pub(crate) gradient_kind: GradientKind,
     /// Text-Werkzeug: Dialog, Parameter und Klickposition.
@@ -1657,6 +1705,7 @@ impl EditorApp {
             color_hex_invalid: false,
             shape_style: settings.shape_style,
             shape_stroke_width: settings.shape_stroke_width,
+            curve_bend: 0.0,
             gradient_kind: settings.gradient_kind,
             show_text_dialog: false,
             text_params: TextParams::default(),
@@ -3392,14 +3441,30 @@ mod tests {
         );
         assert_eq!(Tool::RectSelect.shortcut_cycle(true), Some(Tool::MagicWand));
 
-        // Gruppe O: Line → Rectangle → Ellipse → Freeform Shape.
+        // Gruppe O: Line → Curve → Rectangle → Ellipse → Freeform Shape.
         assert_eq!(
             Tool::LineShape.shortcut_cycle(false),
+            Some(Tool::CurveShape)
+        );
+        assert_eq!(
+            Tool::CurveShape.shortcut_cycle(false),
             Some(Tool::RectangleShape)
+        );
+        assert_eq!(
+            Tool::RectangleShape.shortcut_cycle(false),
+            Some(Tool::EllipseShape)
+        );
+        assert_eq!(
+            Tool::EllipseShape.shortcut_cycle(false),
+            Some(Tool::FreeformShape)
         );
         assert_eq!(
             Tool::FreeformShape.shortcut_cycle(false),
             Some(Tool::LineShape)
+        );
+        assert_eq!(
+            Tool::LineShape.shortcut_cycle(true),
+            Some(Tool::FreeformShape)
         );
 
         // Gruppe M: Move → Move Selection.
@@ -4650,5 +4715,40 @@ mod tests {
         app.open_print_dialog();
         assert!(app.show_print_dialog);
         assert_eq!(app.print_state, PrintDialogState::default());
+    }
+    #[test]
+    fn curve_tool_mapping_bend_sanitizing_and_preview() {
+        // O-Gruppe enthält CurveShape; Tabelleneintrag unverändert LineShape.
+        assert_eq!(tool_key_char(egui::Key::O), Some('o'));
+        assert_eq!(Tool::from_shortcut('o'), Some(Tool::LineShape));
+        assert!(Tool::CurveShape.is_shape());
+        assert!(!Tool::CurveShape.is_paint());
+        assert_eq!(Tool::CurveShape.shortcut(), Some('o'));
+        assert_eq!(Tool::CurveShape.label(), "Curve");
+        assert_eq!(Tool::COUNT, 22);
+
+        // Krümmung: NaN -> 0, Clamp ±2.
+        assert_eq!(sanitize_curve_bend(f32::NAN), 0.0);
+        assert_eq!(sanitize_curve_bend(99.0), 2.0);
+        assert_eq!(sanitize_curve_bend(-99.0), -2.0);
+        assert_eq!(sanitize_curve_bend(0.75), 0.75);
+
+        // Kontrollpunkt: Mitte + Normale; bend 0 = Gerade.
+        let (cx, cy) = curve_control_point(Point::new(0, 0), Point::new(10, 0), 0.0);
+        assert!((cx - 5.0).abs() < 1e-5 && cy.abs() < 1e-5);
+        let (cx, cy) = curve_control_point(Point::new(0, 0), Point::new(10, 0), 1.0);
+        assert!((cx - 5.0).abs() < 1e-5);
+        assert!(cy > 0.0, "positive Krümmung zur positiven Normalenseite");
+        let (cx0, cy0) = curve_control_point(Point::new(7, 7), Point::new(7, 7), 1.5);
+        assert_eq!((cx0, cy0), (7.0, 7.0));
+
+        // Vorschau-Polyline: Endpunkte enthalten, mind. 16 Segmente, bend 0 gerade.
+        let points = curve_preview_points(Point::new(0, 0), Point::new(20, 0), 0.0);
+        assert!(points.len() >= 17);
+        assert_eq!(points.first(), Some(&Point::new(0, 0)));
+        assert_eq!(points.last(), Some(&Point::new(20, 0)));
+        assert!(points.iter().all(|point| point.y == 0));
+        let bent = curve_preview_points(Point::new(0, 0), Point::new(20, 0), 1.0);
+        assert!(bent.iter().any(|point| point.y > 0));
     }
 }

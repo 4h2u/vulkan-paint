@@ -236,7 +236,7 @@ mod tests {
         assert!(Tool::Recolor.is_paint());
         assert!(!Tool::Recolor.is_selection());
         assert!(!Tool::Recolor.is_shape());
-        assert_eq!(Tool::COUNT, 21);
+        assert_eq!(Tool::COUNT, 22);
         assert!(Tool::ALL.contains(&Tool::Recolor));
         assert_eq!(
             serde_json::to_string(&Tool::Recolor).unwrap(),

@@ -41,10 +41,13 @@ pub enum Tool {
     /// Move the current selection mask (app-level, uses
     /// [`crate::selection::Selection::translate`]).
     MoveSelection,
+    /// Quadratic Bézier curve shape (see
+    /// [`crate::shapes::paint_curve_shape`]).
+    CurveShape,
 }
 
 impl Tool {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Brush,
         Self::Eraser,
         Self::RectSelect,
@@ -66,6 +69,7 @@ impl Tool {
         Self::Zoom,
         Self::Pan,
         Self::MoveSelection,
+        Self::CurveShape,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -93,6 +97,7 @@ impl Tool {
             Self::Zoom => "Zoom",
             Self::Pan => "Pan",
             Self::MoveSelection => "Move Selection",
+            Self::CurveShape => "Curve",
         }
     }
 
@@ -120,7 +125,11 @@ impl Tool {
     pub const fn is_shape(self) -> bool {
         matches!(
             self,
-            Self::RectangleShape | Self::EllipseShape | Self::LineShape | Self::FreeformShape
+            Self::RectangleShape
+                | Self::EllipseShape
+                | Self::LineShape
+                | Self::CurveShape
+                | Self::FreeformShape
         )
     }
 
@@ -137,8 +146,9 @@ impl Tool {
     ];
 
     /// Paint.NET shape group (`O` cycles through it).
-    pub const SHAPE_SHORTCUT_GROUP: [Self; 4] = [
+    pub const SHAPE_SHORTCUT_GROUP: [Self; 5] = [
         Self::LineShape,
+        Self::CurveShape,
         Self::RectangleShape,
         Self::EllipseShape,
         Self::FreeformShape,
@@ -171,9 +181,11 @@ impl Tool {
             Self::RectSelect | Self::LassoSelect | Self::EllipseSelect | Self::MagicWand => {
                 Some('s')
             }
-            Self::LineShape | Self::RectangleShape | Self::EllipseShape | Self::FreeformShape => {
-                Some('o')
-            }
+            Self::LineShape
+            | Self::CurveShape
+            | Self::RectangleShape
+            | Self::EllipseShape
+            | Self::FreeformShape => Some('o'),
             Self::Move | Self::MoveSelection => Some('m'),
         }
     }
@@ -185,9 +197,11 @@ impl Tool {
             Self::RectSelect | Self::LassoSelect | Self::EllipseSelect | Self::MagicWand => {
                 Some(&Self::SELECT_SHORTCUT_GROUP)
             }
-            Self::LineShape | Self::RectangleShape | Self::EllipseShape | Self::FreeformShape => {
-                Some(&Self::SHAPE_SHORTCUT_GROUP)
-            }
+            Self::LineShape
+            | Self::CurveShape
+            | Self::RectangleShape
+            | Self::EllipseShape
+            | Self::FreeformShape => Some(&Self::SHAPE_SHORTCUT_GROUP),
             Self::Move | Self::MoveSelection => Some(&Self::MOVE_SHORTCUT_GROUP),
             _ => None,
         }
@@ -292,6 +306,10 @@ mod tests {
         assert!(Tool::FreeformShape.is_shape());
         assert!(!Tool::FreeformShape.is_paint());
         assert_eq!(Tool::FreeformShape.shortcut(), Some('o'));
+        assert!(Tool::CurveShape.is_shape());
+        assert!(!Tool::CurveShape.is_paint());
+        assert_eq!(Tool::CurveShape.shortcut(), Some('o'));
+        assert_eq!(Tool::CurveShape.label(), "Curve");
         assert!(!Tool::Brush.is_shape());
         // Paint.NET hotkey additions.
         assert_eq!(Tool::CloneStamp.shortcut(), Some('l'));
@@ -343,6 +361,7 @@ mod tests {
             Tool::SHAPE_SHORTCUT_GROUP,
             [
                 Tool::LineShape,
+                Tool::CurveShape,
                 Tool::RectangleShape,
                 Tool::EllipseShape,
                 Tool::FreeformShape
@@ -391,11 +410,20 @@ mod tests {
         );
         assert_eq!(
             Tool::LineShape.shortcut_cycle(false),
+            Some(Tool::CurveShape)
+        );
+        assert_eq!(
+            Tool::CurveShape.shortcut_cycle(false),
             Some(Tool::RectangleShape)
         );
+        assert_eq!(Tool::CurveShape.shortcut_cycle(true), Some(Tool::LineShape));
         assert_eq!(
             Tool::FreeformShape.shortcut_cycle(false),
             Some(Tool::LineShape)
+        );
+        assert_eq!(
+            Tool::LineShape.shortcut_cycle(true),
+            Some(Tool::FreeformShape)
         );
         assert_eq!(Tool::Move.shortcut_cycle(false), Some(Tool::MoveSelection));
         assert_eq!(Tool::MoveSelection.shortcut_cycle(false), Some(Tool::Move));
@@ -439,6 +467,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Tool::MoveSelection).unwrap(),
             "\"move_selection\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Tool::CurveShape).unwrap(),
+            "\"curve_shape\""
         );
         let back: Tool = serde_json::from_str("\"rect_select\"").unwrap();
         assert_eq!(back, Tool::RectSelect);

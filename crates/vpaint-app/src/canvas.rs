@@ -213,6 +213,16 @@ impl EditorApp {
                 Tool::LineShape => {
                     painter.line_segment([from, to], stroke);
                 }
+                Tool::CurveShape => {
+                    let preview: Vec<egui::Pos2> =
+                        crate::app::curve_preview_points(*start, *current, self.curve_bend)
+                            .into_iter()
+                            .map(|point| self.doc_to_screen(point))
+                            .collect();
+                    if preview.len() >= 2 {
+                        painter.add(egui::Shape::line(preview, stroke));
+                    }
+                }
                 _ => {}
             }
         }
@@ -459,9 +469,10 @@ impl EditorApp {
                     | Tool::Pencil
                     | Tool::FreeformShape
                     | Tool::Fill => egui::CursorIcon::Crosshair,
-                    Tool::RectangleShape | Tool::EllipseShape | Tool::LineShape => {
-                        egui::CursorIcon::Crosshair
-                    }
+                    Tool::RectangleShape
+                    | Tool::EllipseShape
+                    | Tool::LineShape
+                    | Tool::CurveShape => egui::CursorIcon::Crosshair,
                     Tool::Text => egui::CursorIcon::Text,
                     Tool::Gradient => egui::CursorIcon::Crosshair,
                     Tool::Move => egui::CursorIcon::Grab,
@@ -581,7 +592,7 @@ impl EditorApp {
                     self.deselect();
                 }
             }
-            Tool::RectangleShape | Tool::EllipseShape | Tool::LineShape => {
+            Tool::RectangleShape | Tool::EllipseShape | Tool::LineShape | Tool::CurveShape => {
                 if response.drag_started_by(primary) {
                     self.drag = Some(DragState::Shape {
                         start: doc_point,

@@ -1,7 +1,7 @@
 //! QA for the Paint.NET hotkeys and `Selection::translate`
 //! (`task-281/282/283`).
 //!
-//! `Tool::COUNT = 21`: additive `Zoom` (`z`), `Pan` (`h`) and `MoveSelection`
+//! `Tool::COUNT = 22`: additive `Zoom` (`z`), `Pan` (`h`), `MoveSelection`
 //! (`m`, group with `Move`) at the end of `ALL`. Paint.NET single keys:
 //! B/E/F/G/P/L/R/K/T/Z/H; groups cycle with S (selection), O (shapes) and
 //! M (move). `Selection::translate(dx, dy)` shifts the mask without changing
@@ -33,11 +33,12 @@ fn coverage_pixels(selection: &Selection) -> Vec<(i32, i32, u8)> {
 #[test]
 fn paintnet_tool_catalogue_and_unique_shortcuts() {
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 21);
+    assert_eq!(Tool::COUNT, 22);
     assert_eq!(
         &Tool::ALL[18..],
-        [Tool::Zoom, Tool::Pan, Tool::MoveSelection].as_slice()
+        [Tool::Zoom, Tool::Pan, Tool::MoveSelection, Tool::CurveShape].as_slice()
     );
+    assert_eq!(Tool::ALL[21], Tool::CurveShape);
     for (tool, label, serde_name) in [
         (Tool::Zoom, "Zoom", "\"zoom\""),
         (Tool::Pan, "Pan", "\"pan\""),
@@ -97,6 +98,7 @@ fn shortcut_groups_cycle_forward_and_backward_with_wrap() {
         Tool::SHAPE_SHORTCUT_GROUP,
         [
             Tool::LineShape,
+            Tool::CurveShape,
             Tool::RectangleShape,
             Tool::EllipseShape,
             Tool::FreeformShape
@@ -138,6 +140,10 @@ fn shortcut_groups_cycle_forward_and_backward_with_wrap() {
     );
     assert_eq!(
         Tool::LineShape.shortcut_cycle(false),
+        Some(Tool::CurveShape)
+    );
+    assert_eq!(
+        Tool::CurveShape.shortcut_cycle(false),
         Some(Tool::RectangleShape)
     );
     assert_eq!(
@@ -156,6 +162,7 @@ fn shortcut_groups_cycle_forward_and_backward_with_wrap() {
         Tool::LineShape.shortcut_cycle(true),
         Some(Tool::FreeformShape)
     );
+    assert_eq!(Tool::CurveShape.shortcut_cycle(true), Some(Tool::LineShape));
     assert_eq!(Tool::Move.shortcut_cycle(true), Some(Tool::MoveSelection));
     // Unique tools have no group/cycle.
     for tool in [Tool::Brush, Tool::Pencil, Tool::Zoom, Tool::Text] {

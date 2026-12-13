@@ -762,7 +762,11 @@ fn tool_enum_covers_shape_and_text_tools() {
             tool.is_shape(),
             matches!(
                 tool,
-                Tool::RectangleShape | Tool::EllipseShape | Tool::LineShape | Tool::FreeformShape
+                Tool::RectangleShape
+                    | Tool::EllipseShape
+                    | Tool::LineShape
+                    | Tool::FreeformShape
+                    | Tool::CurveShape
             ),
             "is_shape for {tool:?}"
         );

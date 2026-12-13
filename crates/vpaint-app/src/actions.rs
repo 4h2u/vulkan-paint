@@ -13,8 +13,8 @@ use vpaint_core::{
     brush::{BrushKind, paint_line_dirty},
     clone_line, clone_stamp,
     geom::Rect,
-    paint_ellipse, paint_gradient, paint_line_shape, paint_pencil_line, paint_polygon_shape,
-    paint_rect, recolor_line, recolor_stamp,
+    paint_curve_shape, paint_ellipse, paint_gradient, paint_line_shape, paint_pencil_line,
+    paint_polygon_shape, paint_rect, recolor_line, recolor_stamp,
     selection::Selection,
     surface::ResampleFilter,
 };
@@ -638,6 +638,22 @@ impl EditorApp {
                 let surface = &mut self.doc.active_layer_mut().surface;
                 paint_line_shape(surface, selection.as_ref(), from, to, color, width);
                 self.status = format!("Linie gezeichnet (Breite {width:.1})");
+            }
+            Tool::CurveShape => {
+                let width = clamp_stroke_width(self.shape_stroke_width);
+                let bend = crate::app::sanitize_curve_bend(self.curve_bend);
+                self.record_before_labeled("Form: Kurve");
+                let surface = &mut self.doc.active_layer_mut().surface;
+                paint_curve_shape(
+                    surface,
+                    selection.as_ref(),
+                    start,
+                    current,
+                    bend,
+                    color,
+                    width,
+                );
+                self.status = format!("Kurve gezeichnet (Krümmung {bend:.2}, Breite {width:.1})");
             }
             _ => {
                 self.status = "Form: kein passendes Werkzeug aktiv.".to_owned();
@@ -3583,5 +3599,51 @@ mod tests {
         let steps = app.history.undo_len();
         app.apply_effect_to_active_layer(vpaint_core::EffectSpec::Sepia);
         assert_eq!(app.history.undo_len(), steps + 1);
+    }
+    #[test]
+    fn curve_shape_commit_history_and_zero_bend_equals_line() {
+        let make_app = |tool: Tool, bend: f32| {
+            let mut app = crate::app::EditorApp::test_new(Document::new(20, 20));
+            app.tool = tool;
+            app.curve_bend = bend;
+            app.color = Rgba8::opaque(200, 30, 30);
+            app.shape_stroke_width = 3.0;
+            app.drag = Some(crate::app::DragState::Shape {
+                start: Point::new(3, 4),
+                current: Point::new(15, 10),
+            });
+            app
+        };
+
+        let mut curve = make_app(Tool::CurveShape, 0.0);
+        curve.commit_shape();
+        assert_eq!(curve.history.undo_len(), 1);
+        assert!(curve.gpu_dirty);
+        assert!(curve.status.contains("Kurve"));
+
+        let mut line = make_app(Tool::LineShape, 0.0);
+        line.commit_shape();
+        assert_eq!(
+            curve.doc.active_layer().surface,
+            line.doc.active_layer().surface,
+            "bend 0 muss byte-exakt der Linie entsprechen"
+        );
+
+        let mut bent = make_app(Tool::CurveShape, 1.0);
+        bent.commit_shape();
+        assert_ne!(
+            bent.doc.active_layer().surface,
+            curve.doc.active_layer().surface,
+            "gekrümmte Kurve muss anders malen"
+        );
+        assert_eq!(bent.history.undo_len(), 1);
+        bent.undo();
+        assert_eq!(
+            bent.doc.active_layer().surface,
+            crate::app::EditorApp::test_new(Document::new(20, 20))
+                .doc
+                .active_layer()
+                .surface
+        );
     }
 }

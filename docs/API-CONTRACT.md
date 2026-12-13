@@ -1027,3 +1027,18 @@ Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
 - „PDF-Vorschau“ öffnet das temporäre PDF mit `xdg-open` (falls vorhanden).
 - Tests: Options-/Command-Helfer (Programm/Argumente), Dialogzustand, kein
   Panic bei fehlendem `lp`/`xdg-open`; Ctrl+P-Mapping.
+
+## Curve-Werkzeug (v1.57)
+
+- `Tool::CurveShape` (Label „Curve", serde `curve_shape`, `is_shape`, COUNT=22,
+  O-Gruppe: Line → Curve → Rectangle → Ellipse → Freeform; Shift rückwärts).
+- `paint_curve_shape(surface, selection, from: Point, to: Point, bend: f32,
+  color: Rgba8, stroke_width: f32) -> Option<Rect>`:
+  - Quadratische Bézierkurve: Kontrollpunkt = Mittelpunkt + Normale ·
+    `bend·|to−from|/2`, `bend` clamp −2..=2 (NaN→0); Sample-Polyline
+    (mind. 16, max. 256 Segmente) mit `paint_line_shape`-Segmenten;
+  - Selection/Alpharegel wie Linien-Shape, Dirty Rect, <2/0-Größen no-op.
+  - `bend == 0` = gerade Linie (Identity zur LineShape).
+- UI: Drag definiert from/to, Krümmungs-Slider im Formen-Panel, Release malt,
+  Selection/Undo/GPU-Dirty; O-Cycle.
+- Tests: Bézier-Punkte/Symmetrie, bend 0 = Linie, Selection, Breite, Grenzen.
