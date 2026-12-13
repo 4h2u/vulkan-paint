@@ -672,6 +672,40 @@ impl EditorApp {
         }
     }
 
+    // --------------------------------------- Auswahl transformieren
+
+    pub(crate) fn open_selection_transform_dialog(&mut self) {
+        if self.doc.selection().is_none() {
+            self.status = "Auswahl transformieren: keine Auswahl vorhanden.".to_owned();
+            return;
+        }
+        self.selection_transform_state = crate::app::SelectionTransformDialogState::default();
+        self.show_selection_transform_dialog = true;
+    }
+
+    /// Skaliert/rotiert die aktive Auswahlmaske (ein History-Schritt).
+    pub(crate) fn apply_selection_transform(&mut self) {
+        let Some(selection) = self.doc.selection().cloned() else {
+            self.status = "Auswahl transformieren: keine Auswahl vorhanden.".to_owned();
+            return;
+        };
+        let state = self.selection_transform_state.sanitized();
+        let scale_x = state.scale_x_percent / 100.0;
+        let scale_y = state.scale_y_percent / 100.0;
+        let transformed = selection.transformed(scale_x, scale_y, state.angle_degrees);
+        if transformed == selection {
+            self.status = "Auswahl transformieren: keine Änderung.".to_owned();
+            return;
+        }
+        self.record_before_labeled("Auswahl transformieren");
+        self.doc.set_selection(Some(transformed));
+        self.gpu_dirty = true;
+        self.status = format!(
+            "Auswahl transformiert ({} %, {} %, {:.0}°)",
+            state.scale_x_percent, state.scale_y_percent, state.angle_degrees
+        );
+    }
+
     // -------------------------------------------------- Bleistift / Freiform
 
     /// Beginnt einen 1-px-Bleistiftstrich (Primärfarbe, keine Brush-Einstellungen).
@@ -3735,5 +3769,61 @@ mod tests {
                 .active_layer()
                 .surface
         );
+    }
+    #[test]
+    fn selection_transform_identity_noop_scaling_history_and_undo() {
+        // Identity: kein History-Schritt, Status.
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                8,
+                8,
+                Rect::new(2, 2, 4, 4),
+            )));
+        app.selection_transform_state = crate::app::SelectionTransformDialogState::default();
+        app.apply_selection_transform();
+        assert_eq!(app.history.undo_len(), 0);
+        assert!(app.status.contains("keine Änderung"));
+
+        // Skalierung 200 %: neuer Bereich, genau ein History-Schritt.
+        app.selection_transform_state = crate::app::SelectionTransformDialogState {
+            scale_x_percent: 200.0,
+            scale_y_percent: 200.0,
+            angle_degrees: 0.0,
+        };
+        app.apply_selection_transform();
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.gpu_dirty);
+        assert!(app.status.contains("Auswahl transformiert"));
+        let bounds = app
+            .doc
+            .selection()
+            .and_then(|selection| selection.bounds())
+            .expect("selection");
+        assert_eq!((bounds.width, bounds.height), (7, 7));
+        app.undo();
+        let restored = app
+            .doc
+            .selection()
+            .and_then(|selection| selection.bounds())
+            .expect("selection");
+        assert_eq!(
+            (restored.x, restored.y, restored.width, restored.height),
+            (2, 2, 4, 4)
+        );
+
+        // Leere/keine Auswahl: kein Panik, kein History-Schritt.
+        let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
+        app.apply_selection_transform();
+        assert_eq!(app.history.undo_len(), 0);
+        assert!(app.status.contains("keine Auswahl"));
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                4,
+                4,
+                Rect::new(0, 0, 0, 0),
+            )));
+        app.apply_selection_transform();
+        assert_eq!(app.history.undo_len(), 0);
     }
 }

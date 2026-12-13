@@ -59,3 +59,16 @@ UI: *Auswahl weichzeichnen…* mit Radius-Dialog.
   Form; rechteckige Auswahlen bleiben rechteckig.
 - Segment-Semantik: Einheitskanten zwischen coverage>=threshold und
   nicht-ausgewählt/Außenrand, jede Kante genau einmal.
+
+## Auswahl-Transformation (v1.69)
+
+**Bearbeiten → Auswahl transformieren…**
+
+- Skalierung X/Y 10–400 %
+- Rotation −180…180°
+- Transformation um das Dokumentzentrum
+- inverse Abbildung, nearest, Coverage exakt kopiert (weiche Kanten)
+- außerhalb → 0
+- **ein** History-Schritt „Auswahl transformieren“
+- Identity 100 %/100 %/0° oder leere Auswahl = No-op
+- Abbrechen/Esc ohne Änderung

@@ -173,6 +173,16 @@ impl super::app::EditorApp {
                         self.open_feather_dialog();
                         ui.close_menu();
                     }
+                    if ui
+                        .add_enabled(
+                            self.doc.selection().is_some(),
+                            egui::Button::new("Auswahl transformieren…"),
+                        )
+                        .clicked()
+                    {
+                        self.open_selection_transform_dialog();
+                        ui.close_menu();
+                    }
                     ui.separator();
                     let has_bitmap = !self.active_is_group();
                     if ui
@@ -1960,6 +1970,9 @@ impl super::app::EditorApp {
         if self.show_feather_dialog {
             self.feather_dialog(ctx);
         }
+        if self.show_selection_transform_dialog {
+            self.selection_transform_dialog(ctx);
+        }
         if self.show_canvas_size_dialog {
             self.canvas_size_dialog(ctx);
         }
@@ -3052,6 +3065,81 @@ impl super::app::EditorApp {
     }
 
     /// Dialog des Text-Werkzeugs (mehrzeilig, Größe, Farbe).
+    fn selection_transform_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        let mut reset = false;
+        egui::Window::new("Auswahl transformieren")
+            .id(egui::Id::new("vpaint_selection_transform_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(380.0);
+                ui.label("Skaliert und rotiert die aktive Auswahlmaske (weiche Kanten bleiben erhalten).");
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.selection_transform_state.scale_x_percent,
+                        crate::app::SELECTION_TRANSFORM_MIN_PERCENT
+                            ..=crate::app::SELECTION_TRANSFORM_MAX_PERCENT,
+                    )
+                    .text("Skalierung X (%)")
+                    .step_by(1.0)
+                    .fixed_decimals(0),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.selection_transform_state.scale_y_percent,
+                        crate::app::SELECTION_TRANSFORM_MIN_PERCENT
+                            ..=crate::app::SELECTION_TRANSFORM_MAX_PERCENT,
+                    )
+                    .text("Skalierung Y (%)")
+                    .step_by(1.0)
+                    .fixed_decimals(0),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.selection_transform_state.angle_degrees,
+                        crate::app::SELECTION_TRANSFORM_MIN_ANGLE
+                            ..=crate::app::SELECTION_TRANSFORM_MAX_ANGLE,
+                    )
+                    .text("Rotation")
+                    .suffix("°")
+                    .step_by(1.0)
+                    .fixed_decimals(0),
+                );
+                let state = self.selection_transform_state.sanitized();
+                if state.is_identity() {
+                    ui.label("100 % / 100 % / 0° = keine Änderung (kein Undo-Schritt).");
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        reset = true;
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if reset {
+            self.selection_transform_state = crate::app::SelectionTransformDialogState::default();
+        }
+        if apply {
+            self.show_selection_transform_dialog = false;
+            self.apply_selection_transform();
+        } else if cancel || !window_open {
+            self.show_selection_transform_dialog = false;
+        }
+    }
+
     fn text_dialog(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;

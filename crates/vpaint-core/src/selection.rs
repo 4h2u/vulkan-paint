@@ -93,6 +93,22 @@ fn coverage_mul(a: u8, b: u8) -> u8 {
     (((u32::from(a) * u32::from(b)) + 127) / 255) as u8
 }
 
+/// Smallest accepted selection-transform scale factor.
+pub const SELECTION_TRANSFORM_MIN_SCALE: f32 = 0.05;
+/// Largest accepted selection-transform scale factor.
+pub const SELECTION_TRANSFORM_MAX_SCALE: f32 = 20.0;
+/// Default selection-transform scale factor.
+pub const SELECTION_TRANSFORM_DEFAULT_SCALE: f32 = 1.0;
+
+/// Clamp a selection-transform scale into `[0.05, 20]`; NaN -> `1`.
+pub fn sanitize_selection_transform_scale(scale: f32) -> f32 {
+    if scale.is_nan() {
+        SELECTION_TRANSFORM_DEFAULT_SCALE
+    } else {
+        scale.clamp(SELECTION_TRANSFORM_MIN_SCALE, SELECTION_TRANSFORM_MAX_SCALE)
+    }
+}
+
 /// 8-bit coverage mask selection (0 = unselected, 255 = fully selected).
 ///
 /// The mask is soft: ellipse and polygon edges may carry intermediate coverage,
@@ -384,6 +400,52 @@ impl Selection {
                 }
                 out.mask[(y * width + x) as usize] =
                     self.mask[(source_y * width + source_x) as usize];
+            }
+        }
+        out
+    }
+
+    /// Scale and rotate the mask around its centre, keeping the dimensions.
+    ///
+    /// The centre is `(w/2, h/2)`. For every destination pixel the source pixel
+    /// is the nearest neighbour of the inverse mapping
+    /// `p_src = R(-angle) * ((p_dst - centre) / scale) + centre`; source pixels
+    /// outside the mask contribute `0`, otherwise the coverage is copied
+    /// unchanged (soft edges are preserved, no interpolation). `scale_x` and
+    /// `scale_y` clamp to `[0.05, 20]` (NaN -> 1); `angle_degrees` is normalized
+    /// modulo 360 (non-finite -> 0). Zero-sized selections stay empty.
+    pub fn transformed(&self, scale_x: f32, scale_y: f32, angle_degrees: f32) -> Selection {
+        let scale_x = sanitize_selection_transform_scale(scale_x);
+        let scale_y = sanitize_selection_transform_scale(scale_y);
+        let mut out = Selection::empty(self.width, self.height);
+        if self.width == 0 || self.height == 0 {
+            return out;
+        }
+        let width = self.width as f32;
+        let height = self.height as f32;
+        let width_usize = self.width as usize;
+        let height_usize = self.height as usize;
+        let centre_x = width / 2.0;
+        let centre_y = height / 2.0;
+        let angle = if angle_degrees.is_finite() {
+            angle_degrees.rem_euclid(360.0)
+        } else {
+            0.0
+        };
+        let (sin, cos) = angle.to_radians().sin_cos();
+        for y in 0..height_usize {
+            for x in 0..width_usize {
+                let offset_x = (x as f32 - centre_x) / scale_x;
+                let offset_y = (y as f32 - centre_y) / scale_y;
+                // R(-angle) applied to the centred, unscaled destination offset.
+                let source_x = (offset_x * cos + offset_y * sin + centre_x).round();
+                let source_y = (-offset_x * sin + offset_y * cos + centre_y).round();
+                if source_x < 0.0 || source_y < 0.0 || source_x >= width || source_y >= height {
+                    continue;
+                }
+                let source_x = source_x as usize;
+                let source_y = source_y as usize;
+                out.mask[y * width_usize + x] = self.mask[source_y * width_usize + source_x];
             }
         }
         out
@@ -1455,5 +1517,255 @@ mod tests {
             let empty = Selection::empty(width, height);
             assert_eq!(empty.translate(5, -5), empty);
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Scale/rotate transform
+    // -----------------------------------------------------------------------
+
+    fn single_pixel_selection(width: u32, height: u32, x: i32, y: i32, value: u8) -> Selection {
+        let mut selection = Selection::empty(width, height);
+        assert!(selection.set_coverage(Point::new(x, y), value));
+        selection
+    }
+
+    fn coverage_pixels(selection: &Selection) -> Vec<(Point, u8)> {
+        let mut pixels = Vec::new();
+        for y in 0..selection.height() as i32 {
+            for x in 0..selection.width() as i32 {
+                let point = Point::new(x, y);
+                let coverage = selection.coverage(point);
+                if coverage > 0 {
+                    pixels.push((point, coverage));
+                }
+            }
+        }
+        pixels
+    }
+
+    #[test]
+    fn transformed_identity_angles_and_soft_coverage() {
+        let soft = mask(&[0, 1, 128, 255, 200]);
+        // scale 1 / angle 0 is the exact identity for any size (including odd
+        // dimensions and soft coverage).
+        assert_eq!(soft.transformed(1.0, 1.0, 0.0), soft);
+        assert_eq!(soft.transformed(1.0, 1.0, 360.0), soft);
+        assert_eq!(soft.transformed(1.0, 1.0, -360.0), soft);
+        assert_eq!(soft.transformed(f32::NAN, f32::NAN, 0.0), soft);
+        // Angles are normalized modulo 360.
+        let section = Selection::rectangle(9, 7, Rect::new(2, 1, 4, 3));
+        assert_eq!(
+            section.transformed(1.0, 1.0, 90.0),
+            section.transformed(1.0, 1.0, 450.0)
+        );
+        assert_eq!(
+            section.transformed(1.0, 1.0, -90.0),
+            section.transformed(1.0, 1.0, 270.0)
+        );
+        // The centre pixel of an even-sized mask is a fixed point.
+        let centre = single_pixel_selection(4, 4, 2, 2, 255);
+        for (scale_x, scale_y, angle) in [
+            (2.0f32, 2.0f32, 0.0f32),
+            (0.5, 0.5, 0.0),
+            (1.0, 1.0, 90.0),
+            (3.0, 0.5, 45.0),
+        ] {
+            assert_eq!(
+                centre
+                    .transformed(scale_x, scale_y, angle)
+                    .coverage(Point::new(2, 2)),
+                255,
+                "centre scale {scale_x}/{scale_y} angle {angle}"
+            );
+        }
+        // 1x1 and zero-sized selections.
+        let single = single_pixel_selection(1, 1, 0, 0, 77);
+        assert_eq!(
+            single.transformed(1.0, 1.0, 0.0).coverage(Point::new(0, 0)),
+            77
+        );
+        assert_eq!(
+            single.transformed(2.0, 2.0, 0.0).coverage(Point::new(0, 0)),
+            77
+        );
+        // Rotating the single pixel around (0.5, 0.5) maps it out of the mask.
+        assert_eq!(
+            single
+                .transformed(1.0, 1.0, 90.0)
+                .coverage(Point::new(0, 0)),
+            0
+        );
+        for (width, height) in [(0u32, 0u32), (0, 3), (3, 0)] {
+            let empty = Selection::empty(width, height);
+            let transformed = empty.transformed(2.0, 2.0, 45.0);
+            assert_eq!((transformed.width(), transformed.height()), (width, height));
+            assert!(transformed.mask().iter().all(|value| *value == 0));
+        }
+    }
+
+    #[test]
+    fn transformed_scale_uses_nearest_half_away_rounding() {
+        // 4x4 mask with a single pixel at (2,2); centre = (2,2).
+        let selection = single_pixel_selection(4, 4, 2, 2, 255);
+        // scale 2: destination x/y in {1,2} invert to 1.5/2.0 -> round -> 2.
+        let scaled = selection.transformed(2.0, 2.0, 0.0);
+        let painted = coverage_pixels(&scaled);
+        assert_eq!(
+            painted,
+            vec![
+                (Point::new(1, 1), 255),
+                (Point::new(2, 1), 255),
+                (Point::new(1, 2), 255),
+                (Point::new(2, 2), 255)
+            ]
+        );
+        // scale 1/2 keeps a single pixel at the centre.
+        let shrunk = selection.transformed(0.5, 0.5, 0.0);
+        assert_eq!(coverage_pixels(&shrunk), vec![(Point::new(2, 2), 255)]);
+        // Non-uniform scale: only the x axis doubles.
+        let wide = selection.transformed(2.0, 1.0, 0.0);
+        assert_eq!(
+            coverage_pixels(&wide),
+            vec![(Point::new(1, 2), 255), (Point::new(2, 2), 255)]
+        );
+        // Full masks stay full when zoomed in; zooming out clips the corners.
+        let full = Selection::full(6, 4);
+        assert_eq!(full.transformed(2.0, 2.0, 0.0), full);
+        let shrunk = full.transformed(0.5, 0.5, 0.0);
+        assert!(shrunk.coverage(Point::new(0, 0)) == 0);
+        assert!(shrunk.coverage(Point::new(5, 3)) == 0);
+        assert!(shrunk.bounds().is_some());
+    }
+
+    #[test]
+    fn transformed_rotation_90_180_and_coverage_copy() {
+        // 5x5 mask (centre 2.5) with a soft pixel right of the centre.
+        let selection = single_pixel_selection(5, 5, 3, 2, 128);
+        // angle 90: dst (x,y) <- src (y, 5-x); the pixel (3,2) appears at (3,3).
+        let rotated = selection.transformed(1.0, 1.0, 90.0);
+        assert_eq!(
+            coverage_pixels(&rotated),
+            vec![(Point::new(3, 3), 128)],
+            "90 degree rotation copies coverage"
+        );
+        // 180 degrees: (x,y) <- (5-x,5-y) -> (3,2) moves to (2,3).
+        let rotated = selection.transformed(1.0, 1.0, 180.0);
+        assert_eq!(coverage_pixels(&rotated), vec![(Point::new(2, 3), 128)]);
+        // Two 90-degree rotations equal one 180-degree rotation for an interior
+        // block (no intermediate clipping).
+        let block = Selection::rectangle(5, 5, Rect::new(1, 1, 3, 3));
+        assert_eq!(
+            block
+                .transformed(1.0, 1.0, 90.0)
+                .transformed(1.0, 1.0, 90.0),
+            block.transformed(1.0, 1.0, 180.0)
+        );
+        // Soft coverage values are copied unchanged (no interpolation).
+        let mut soft = Selection::empty(7, 7);
+        for (point, value) in [
+            (Point::new(1, 2), 1),
+            (Point::new(2, 2), 128),
+            (Point::new(3, 2), 255),
+        ] {
+            assert!(soft.set_coverage(point, value));
+        }
+        let transformed = soft.transformed(1.0, 1.0, 90.0);
+        assert_eq!(
+            coverage_pixels(&transformed)
+                .into_iter()
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>(),
+            vec![1, 128, 255]
+        );
+    }
+
+    #[test]
+    fn transformed_clamps_bounds_and_matches_a_reference() {
+        // Scale clamps and NaN defaults.
+        let selection = Selection::rectangle(9, 7, Rect::new(2, 1, 4, 3));
+        assert_eq!(
+            selection.transformed(0.0, 0.0, 0.0),
+            selection.transformed(0.05, 0.05, 0.0)
+        );
+        assert_eq!(
+            selection.transformed(1000.0, -5.0, 0.0),
+            selection.transformed(20.0, 0.05, 0.0)
+        );
+        assert_eq!(
+            selection.transformed(f32::NAN, f32::NAN, 0.0),
+            selection.transformed(1.0, 1.0, 0.0)
+        );
+        // Non-finite angles are treated as 0.
+        assert_eq!(
+            selection.transformed(1.0, 1.0, f32::NAN),
+            selection.transformed(1.0, 1.0, 0.0)
+        );
+        // Independent reference mirror over several transforms.
+        let mut soft = Selection::empty(11, 9);
+        for y in 0..9 {
+            for x in 0..11 {
+                let value = ((x * 37 + y * 53) % 256) as u8;
+                assert!(soft.set_coverage(Point::new(x, y), value));
+            }
+        }
+        for (scale_x, scale_y, angle) in [
+            (1.0f32, 1.0f32, 0.0f32),
+            (2.0, 2.0, 0.0),
+            (0.5, 0.75, 0.0),
+            (1.0, 1.0, 90.0),
+            (1.5, 0.5, 30.0),
+            (4.0, 4.0, 180.0),
+            (0.1, 3.0, -45.0),
+        ] {
+            let actual = soft.transformed(scale_x, scale_y, angle);
+            let reference = reference_selection_transform(&soft, scale_x, scale_y, angle);
+            assert_eq!(actual, reference, "transform {scale_x}/{scale_y}/{angle}");
+            // Every nonzero output value is a copied source coverage value.
+            for (_, value) in coverage_pixels(&actual) {
+                assert!(soft.mask().contains(&value), "coverage {value} copied");
+            }
+        }
+        // All output pixels stay inside the mask and keep the dimensions.
+        let out = soft.transformed(3.0, 0.5, 123.0);
+        assert_eq!((out.width(), out.height()), (11, 9));
+        for (point, _) in coverage_pixels(&out) {
+            assert!((0..11).contains(&point.x) && (0..9).contains(&point.y));
+        }
+    }
+
+    /// Independent inverse-mapping reference for the selection transform.
+    fn reference_selection_transform(
+        selection: &Selection,
+        scale_x: f32,
+        scale_y: f32,
+        angle_degrees: f32,
+    ) -> Selection {
+        let scale_x = sanitize_selection_transform_scale(scale_x);
+        let scale_y = sanitize_selection_transform_scale(scale_y);
+        let mut out = Selection::empty(selection.width(), selection.height());
+        let width = selection.width() as f32;
+        let height = selection.height() as f32;
+        let centre_x = width / 2.0;
+        let centre_y = height / 2.0;
+        let angle = if angle_degrees.is_finite() {
+            angle_degrees.rem_euclid(360.0)
+        } else {
+            0.0
+        };
+        let (sin, cos) = angle.to_radians().sin_cos();
+        for y in 0..selection.height() {
+            for x in 0..selection.width() {
+                let offset_x = (x as f32 - centre_x) / scale_x;
+                let offset_y = (y as f32 - centre_y) / scale_y;
+                let source_x = (offset_x * cos + offset_y * sin + centre_x).round();
+                let source_y = (-offset_x * sin + offset_y * cos + centre_y).round();
+                if source_x < 0.0 || source_y < 0.0 || source_x >= width || source_y >= height {
+                    continue;
+                }
+                let value = selection.coverage(Point::new(source_x as i32, source_y as i32));
+                assert!(out.set_coverage(Point::new(x as i32, y as i32), value));
+            }
+        }
+        out
     }
 }

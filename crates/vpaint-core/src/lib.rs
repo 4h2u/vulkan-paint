@@ -105,7 +105,11 @@ pub use gradient::{GradientKind, GradientOptions, paint_gradient};
 pub use history::{DEFAULT_HISTORY_LABEL, History};
 pub use layer::{Layer, LayerId, LayerMeta};
 pub use recolor::{recolor_line, recolor_matches, recolor_stamp};
-pub use selection::{MagicWandOptions, Selection, SelectionCombineMode, magic_wand};
+pub use selection::{
+    MagicWandOptions, SELECTION_TRANSFORM_DEFAULT_SCALE, SELECTION_TRANSFORM_MAX_SCALE,
+    SELECTION_TRANSFORM_MIN_SCALE, Selection, SelectionCombineMode, magic_wand,
+    sanitize_selection_transform_scale,
+};
 pub use shapes::{
     CURVE_BEND_MAX, CURVE_MAX_SEGMENTS, CURVE_MIN_SEGMENTS, MAX_STROKE_WIDTH, ShapeOptions,
     ShapeStyle, paint_curve_shape, paint_ellipse, paint_line_shape, paint_line_shape_dirty,
@@ -868,6 +872,14 @@ mod api_contract {
         let _: fn(&Selection) -> Selection = Selection::inverted;
         let _: fn(&Selection, u8) -> Vec<[Point; 2]> = Selection::boundary_segments;
         let _: fn(&Selection, i32, i32) -> Selection = Selection::translate;
+        let _: fn(&Selection, f32, f32, f32) -> Selection = Selection::transformed;
+        let _: fn(f32) -> f32 = sanitize_selection_transform_scale;
+        assert_eq!(SELECTION_TRANSFORM_MIN_SCALE, 0.05);
+        assert_eq!(SELECTION_TRANSFORM_MAX_SCALE, 20.0);
+        assert_eq!(SELECTION_TRANSFORM_DEFAULT_SCALE, 1.0);
+        assert_eq!(sanitize_selection_transform_scale(f32::NAN), 1.0);
+        assert_eq!(sanitize_selection_transform_scale(0.0), 0.05);
+        assert_eq!(sanitize_selection_transform_scale(1000.0), 20.0);
         let _: fn(&mut Document) -> bool = Document::invert_selection;
         let _: fn(&Surface, Point, u8, MagicWandOptions) -> Selection = magic_wand;
         let _magic_options = [MagicWandOptions::Contiguous, MagicWandOptions::Global];

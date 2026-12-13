@@ -723,6 +723,66 @@ pub(crate) fn canvas_anchor_label(anchor: CanvasAnchor) -> &'static str {
     }
 }
 
+/// Grenzen der Auswahl-Skalierung im Dialog (Prozent).
+pub(crate) const SELECTION_TRANSFORM_MIN_PERCENT: f32 = 10.0;
+pub(crate) const SELECTION_TRANSFORM_MAX_PERCENT: f32 = 400.0;
+/// Grenzen der Auswahl-Rotation im Dialog (Grad).
+pub(crate) const SELECTION_TRANSFORM_MIN_ANGLE: f32 = -180.0;
+pub(crate) const SELECTION_TRANSFORM_MAX_ANGLE: f32 = 180.0;
+
+/// Zustand des Dialogs „Auswahl transformieren…“.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SelectionTransformDialogState {
+    pub(crate) scale_x_percent: f32,
+    pub(crate) scale_y_percent: f32,
+    pub(crate) angle_degrees: f32,
+}
+
+impl Default for SelectionTransformDialogState {
+    fn default() -> Self {
+        Self {
+            scale_x_percent: 100.0,
+            scale_y_percent: 100.0,
+            angle_degrees: 0.0,
+        }
+    }
+}
+
+fn sanitize_transform_percent(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(
+            SELECTION_TRANSFORM_MIN_PERCENT,
+            SELECTION_TRANSFORM_MAX_PERCENT,
+        )
+    } else {
+        100.0
+    }
+}
+
+impl SelectionTransformDialogState {
+    pub(crate) fn sanitized(self) -> Self {
+        let angle_degrees = if self.angle_degrees.is_finite() {
+            self.angle_degrees
+                .clamp(SELECTION_TRANSFORM_MIN_ANGLE, SELECTION_TRANSFORM_MAX_ANGLE)
+        } else {
+            0.0
+        };
+        Self {
+            scale_x_percent: sanitize_transform_percent(self.scale_x_percent),
+            scale_y_percent: sanitize_transform_percent(self.scale_y_percent),
+            angle_degrees,
+        }
+    }
+
+    /// `true`, wenn die Transformation das Original nicht ändert.
+    pub(crate) fn is_identity(&self) -> bool {
+        let state = self.sanitized();
+        (state.scale_x_percent - 100.0).abs() < 1e-6
+            && (state.scale_y_percent - 100.0).abs() < 1e-6
+            && (state.angle_degrees.rem_euclid(360.0)).abs() < 1e-6
+    }
+}
+
 /// Zustand des Dialogs „Canvas-Größe…“.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CanvasSizeDialogState {
@@ -1624,6 +1684,9 @@ pub(crate) struct EditorApp {
     /// Feather-Dialog offen (Auswahl weichzeichnen).
     pub(crate) show_feather_dialog: bool,
     pub(crate) feather_radius: f32,
+    /// Dialog „Auswahl transformieren…“.
+    pub(crate) show_selection_transform_dialog: bool,
+    pub(crate) selection_transform_state: SelectionTransformDialogState,
     /// Zauberstab-Parameter (Toleranz 0..=255, Contiguous oder global).
     pub(crate) magic_wand_tolerance: u8,
     pub(crate) magic_wand_contiguous: bool,
@@ -1917,6 +1980,8 @@ impl EditorApp {
             desaturate_params: DesaturateParams::default(),
             show_feather_dialog: false,
             feather_radius: DEFAULT_FEATHER_RADIUS,
+            show_selection_transform_dialog: false,
+            selection_transform_state: SelectionTransformDialogState::default(),
             magic_wand_tolerance: 24,
             magic_wand_contiguous: true,
             show_canvas_size_dialog: false,
@@ -2421,6 +2486,7 @@ impl EditorApp {
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
             || self.show_feather_dialog
+            || self.show_selection_transform_dialog
             || self.show_canvas_size_dialog
             || self.show_rotate_dialog
             || self.show_layer_transform_dialog
@@ -2478,6 +2544,7 @@ impl EditorApp {
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;
             self.show_feather_dialog = false;
+            self.show_selection_transform_dialog = false;
             self.show_canvas_size_dialog = false;
             self.show_rotate_dialog = false;
             self.show_layer_transform_dialog = false;
@@ -5029,5 +5096,50 @@ mod tests {
         assert!(app.status.contains("0 Fehler"));
         assert!(app.error.is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn selection_transform_dialog_state_defaults_clamps_identity() {
+        let defaults = SelectionTransformDialogState::default();
+        assert_eq!(defaults.scale_x_percent, 100.0);
+        assert_eq!(defaults.scale_y_percent, 100.0);
+        assert_eq!(defaults.angle_degrees, 0.0);
+        assert!(defaults.is_identity());
+
+        let clamped = SelectionTransformDialogState {
+            scale_x_percent: 9999.0,
+            scale_y_percent: 1.0,
+            angle_degrees: 999.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.scale_x_percent, SELECTION_TRANSFORM_MAX_PERCENT);
+        assert_eq!(clamped.scale_y_percent, SELECTION_TRANSFORM_MIN_PERCENT);
+        assert_eq!(clamped.angle_degrees, SELECTION_TRANSFORM_MAX_ANGLE);
+
+        let nan = SelectionTransformDialogState {
+            scale_x_percent: f32::NAN,
+            scale_y_percent: f32::NAN,
+            angle_degrees: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(nan.scale_x_percent, 100.0);
+        assert_eq!(nan.scale_y_percent, 100.0);
+        assert_eq!(nan.angle_degrees, 0.0);
+        assert!(nan.is_identity());
+
+        assert!(
+            !SelectionTransformDialogState {
+                scale_x_percent: 200.0,
+                ..SelectionTransformDialogState::default()
+            }
+            .is_identity()
+        );
+        assert!(
+            !SelectionTransformDialogState {
+                angle_degrees: 90.0,
+                ..SelectionTransformDialogState::default()
+            }
+            .is_identity()
+        );
+        // 0° ist Identität (der Slider begrenzt auf −180..180°).
     }
 }

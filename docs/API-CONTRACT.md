@@ -1202,3 +1202,16 @@ Zwei Effekte (Mode 48/49, `COUNT = 50`):
 - Tab-Leiste bleibt; Status „Tab n/m: Name“.
 - Tests: next/prev wrap, number keys, index bounds, Save-All nur Pfad+Dirty,
   Fehlerpfade, keine History-Änderung.
+
+## Auswahl-Transformation (v1.69)
+
+- `Selection::transformed(scale_x: f32, scale_y: f32, angle_degrees: f32) -> Selection`:
+  - Zentrum `(w/2, h/2)`; inverse Abbildung Ziel→Quelle:
+    `p_src = R(-angle)·((p_dst−c)/scale) + c`, nearest round; außerhalb → 0;
+    Coverage kopiert (weiche Kanten); scale clamp 0.05..=20 (NaN→1), angle
+    beliebig normalisiert; gleiche Dimensionen.
+- UI: **Auswahl → Transformieren…** Dialog: Skalierung X/Y 10–400 %,
+  Rotation −180..180°, Anwenden/Abbrechen/Esc; ein History-Schritt
+  „Auswahl transformieren“, Status; leere Auswahl/Identity no-op.
+- Tests: Identität/Scale/Uniform-Scale/Rotation 90° (Quadrat),
+  Coverage-Erhalt, Zentrum, Clipping, Grenzen, UI-Werte/History.
