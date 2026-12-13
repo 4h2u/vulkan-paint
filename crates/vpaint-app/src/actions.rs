@@ -200,6 +200,71 @@ impl EditorApp {
         self.clear_partial_upload();
     }
 
+    // ------------------------------------------------------------ Plugins
+
+    /// Öffnet den generischen Plugin-Dialog für den Effekt `index`.
+    pub(crate) fn open_plugin_dialog(&mut self, index: usize) {
+        let Some(effect) = self.plugin_host.effects().get(index) else {
+            self.status = "Plugin-Effekt nicht verfügbar.".to_owned();
+            return;
+        };
+        self.plugin_params = effect.default_params();
+        self.plugin_dialog = Some(index);
+    }
+
+    /// Setzt die Plugin-Parameter auf ihre Defaults zurück.
+    pub(crate) fn reset_plugin_params(&mut self) {
+        let Some(index) = self.plugin_dialog else {
+            return;
+        };
+        if let Some(effect) = self.plugin_host.effects().get(index) {
+            self.plugin_params = effect.default_params();
+        }
+    }
+
+    /// Wendet einen Plugin-Effekt mit `params` auf die aktive Bitmap-Ebene an.
+    pub(crate) fn apply_plugin_effect(&mut self, index: usize, params: &[f32]) {
+        if self.active_bitmap_layer_mut("Plugin").is_none() {
+            return;
+        }
+        let Some(effect) = self.plugin_host.effects().get(index).cloned() else {
+            self.status = "Plugin-Effekt nicht verfügbar.".to_owned();
+            return;
+        };
+        let base = self.doc.active_layer().surface.clone();
+        let input = crate::plugins::surface_to_rgba(&base);
+        let output = match effect.apply_rgba(base.width(), base.height(), &input, params) {
+            Ok(output) => output,
+            Err(message) => {
+                self.status = message.clone();
+                self.error = Some(message);
+                return;
+            }
+        };
+        let Some(effected) =
+            crate::plugins::surface_from_rgba(base.width(), base.height(), &output)
+        else {
+            self.status = format!("Plugin „{}“: ungültiger Ausgabepuffer.", effect.name);
+            return;
+        };
+        let Some(masked) =
+            crate::effects::compose_masked_effect(&base, &effected, self.doc.selection())
+        else {
+            self.status = format!("Plugin „{}“: Ausgabe passt nicht zur Ebene.", effect.name);
+            return;
+        };
+        if masked == base {
+            self.status = format!("Plugin „{}“: keine Änderung.", effect.name);
+            return;
+        }
+        self.record_before_labeled(format!("Plugin: {}", effect.name));
+        self.doc.active_layer_mut().surface = masked;
+        self.dirty = true;
+        self.gpu_dirty = true;
+        self.error = None;
+        self.status = format!("Plugin angewendet: {}", effect.label());
+    }
+
     pub(crate) fn undo(&mut self) {
         let label = self.history.undo_label().map(str::to_owned);
         self.clear_partial_upload();

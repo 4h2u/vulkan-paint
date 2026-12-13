@@ -850,3 +850,31 @@ Zwei pointwise Farbton-Effekte (Mode 41/42, `COUNT = 43`):
   highlights·0.5·luma²`; `c'=clamp(c + delta)` für RGB; Alpha exakt.
 - GPU/CPU ≤2 LSB; UI „Farbbalance…“ (3 Slider), „Lichter & Schatten…“ (2 Slider)
   mit Preview.
+
+## Native Effect Plugin ABI v1 (v1.46)
+
+Neue Crate `crates/vpaint-plugin` (rlib, `#![forbid(unsafe_code)]`-API-Definitionen),
+Sample `plugins/vpaint-plugin-sepia` (cdylib):
+
+```c
+typedef int32_t (*vpaint_apply_fn)(const uint8_t* in, uint32_t w, uint32_t h,
+                                   const float* params, uint32_t nparams,
+                                   uint8_t* out);
+struct VpaintParam { const char* name; float min, max, default_value, step; };
+struct VpaintEffect { const char* name; uint32_t param_count;
+                      VpaintParam params[4]; vpaint_apply_fn apply; };
+struct VpaintPlugin { uint32_t abi_version; const char* name;
+                      uint32_t effect_count; const VpaintEffect* effects; };
+const VpaintPlugin* vpaint_plugin_entry(void);
+```
+- Host lädt `~/.local/share/vpaint/plugins/*.so` via `libloading`, prüft
+  `abi_version == 1`, NUL-terminierte Strings, `param_count <= 4`,
+  endliche/geordnete Parameter; kopiert Deskriptoren (Library bleibt geladen).
+- Apply: straight RGBA8, gleiche `w*h*4`, return 0 = ok; Host sanitisiert
+  Parameter auf min/max/NaN, wendet auf aktive Bitmap-Ebene mit Selection an,
+  History/Undo/Status; Fehler/Plugin-Crash werden als Fehler gemeldet (kein
+  Host-Panic; Plugin-Prozess ist in-process, dokumentiertes Risiko).
+- UI: Menü „Plugins“ mit dynamischen Effekten; generischer Dialog mit bis zu
+  4 Slidern, Reset/Anwenden/Abbrechen/Esc; kein EffectPreview (Plugin-CPU).
+- Tests: ABI-Deskriptor/Sample-Plugin, Loader mit temporärer `.so`-Fixture,
+  Parameter-Clamps, Fehlerfälle, UI-Menüaufbau headless.

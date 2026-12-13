@@ -1455,6 +1455,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "vpaint-plugin"
+version = "0.1.0"
+
+[[package]]
 name = "vpaint-qa"
 version = "0.1.0"
 dependencies = [
@@ -1463,12 +1467,14 @@ dependencies = [
  "jflib-gfx",
  "jflib-img-core",
  "jflib-img-pdn",
+ "libloading",
  "pollster",
  "serde_json",
  "vpaint-color",
  "vpaint-core",
  "vpaint-gpu",
  "vpaint-io",
+ "vpaint-plugin",
  "wgpu",
 ]
 

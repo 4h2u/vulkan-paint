@@ -1040,6 +1040,11 @@ pub(crate) struct EditorApp {
     pub(crate) effect_preview: crate::preview::EffectPreview,
     /// Direkt-Effekt (Invert/Graustufen/Sepia), der auf Bestätigung wartet.
     pub(crate) pending_direct_effect: Option<EffectSpec>,
+    /// Geladene native Effekt-Plugins (ABI v1).
+    pub(crate) plugin_host: crate::plugins::PluginHost,
+    /// Offener Plugin-Dialog: Effektindex + aktuelle Parameter.
+    pub(crate) plugin_dialog: Option<usize>,
+    pub(crate) plugin_params: Vec<f32>,
     /// Einstellungen: Undo-Limit, Schachbrett und Dialog.
     pub(crate) show_settings_dialog: bool,
     pub(crate) undo_limit: usize,
@@ -1322,6 +1327,9 @@ impl EditorApp {
             show_effect_preview: true,
             effect_preview: crate::preview::EffectPreview::default(),
             pending_direct_effect: None,
+            plugin_host: crate::plugins::PluginHost::load_default(),
+            plugin_dialog: None,
+            plugin_params: Vec::new(),
             show_settings_dialog: false,
             undo_limit: settings.undo_limit,
             checkerboard: settings.checkerboard,
@@ -1471,7 +1479,7 @@ impl EditorApp {
     #[cfg(test)]
     pub(crate) fn test_new(doc: Document) -> Self {
         let ctx = egui::Context::default();
-        Self::from_loaded(
+        let mut app = Self::from_loaded(
             doc,
             GpuBridge::test_stub(),
             None,
@@ -1480,7 +1488,10 @@ impl EditorApp {
             None,
             PersistedSettings::default(),
             &ctx,
-        )
+        );
+        // Tests laden keine Plugins aus dem echten Benutzerverzeichnis.
+        app.plugin_host = crate::plugins::PluginHost::empty();
+        app
     }
 
     // --------------------------------------------------------- Einstellungen
@@ -1746,6 +1757,7 @@ impl EditorApp {
             || self.show_layer_transform_dialog
             || self.show_text_dialog
             || self.pending_direct_effect.is_some()
+            || self.plugin_dialog.is_some()
             || self.show_pdf_dialog
             || self.show_layer_properties_dialog
             || self.show_image_info_dialog;
@@ -1794,6 +1806,7 @@ impl EditorApp {
             self.show_layer_transform_dialog = false;
             self.show_text_dialog = false;
             self.pending_direct_effect = None;
+            self.plugin_dialog = None;
             self.show_pdf_dialog = false;
             self.pdf_path = None;
             self.show_layer_properties_dialog = false;
@@ -2870,5 +2883,19 @@ mod tests {
             history_compressed_text(app.history.compressed_count()),
             format!("{} komprimiert", app.history.compressed_count())
         );
+    }
+    #[test]
+    fn plugin_host_starts_empty_in_tests_and_dialog_needs_effect() {
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        assert!(app.plugin_host.is_empty());
+        assert!(app.plugin_host.effects().is_empty());
+        assert!(app.plugin_host.errors().is_empty());
+        assert!(app.plugin_dialog.is_none());
+
+        // Ohne geladenen Effekt bleibt der Dialog zu.
+        app.open_plugin_dialog(0);
+        assert!(app.plugin_dialog.is_none());
+        app.reset_plugin_params();
+        assert!(app.plugin_params.is_empty());
     }
 }

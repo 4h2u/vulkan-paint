@@ -5,10 +5,11 @@
 # Runs, in order:
 #   1. cargo fmt --check        (workspace + QA integration package)
 #   2. cargo check --workspace  (all targets)
-#   3. cargo test --workspace --no-fail-fast (crate unit + integration tests)
-#   4. cargo test --manifest-path tests/qa/Cargo.toml --no-fail-fast (QA suite)
-#   5. optional: clippy (--clippy)
-#   6. optional: scripts/headless-gpu-check.sh (--with-gpu)
+#   3. cargo build -p vpaint-plugin-sepia (native sample plugin for the ABI test)
+#   4. cargo test --workspace --no-fail-fast (crate unit + integration tests)
+#   5. cargo test --manifest-path tests/qa/Cargo.toml --no-fail-fast (QA suite)
+#   6. optional: clippy (--clippy)
+#   7. optional: scripts/headless-gpu-check.sh (--with-gpu)
 #
 # Usage:
 #   scripts/test-all.sh [--with-gpu] [--clippy] [-h|--help]
@@ -115,6 +116,8 @@ printf 'cargo    : %s\n' "$(cargo --version 2>/dev/null || echo '<missing>')"
 run_step fmt-workspace -- cargo fmt --all -- --check
 run_step fmt-qa -- cargo fmt --manifest-path tests/qa/Cargo.toml -- --check
 run_step check-workspace -- cargo check --workspace --all-targets
+# The QA plugin_abi test loads the real sample plugin from target/debug.
+run_step build-sepia-plugin -- cargo build -p vpaint-plugin-sepia
 run_step test-workspace -- cargo test --workspace --no-fail-fast
 run_step test-qa -- cargo test --manifest-path tests/qa/Cargo.toml --target-dir target --no-fail-fast
 

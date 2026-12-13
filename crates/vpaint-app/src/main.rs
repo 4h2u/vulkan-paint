@@ -14,6 +14,7 @@ mod effects;
 mod gpu;
 mod ops;
 mod panels;
+mod plugins;
 mod preview;
 mod selection_ui;
 mod settings;

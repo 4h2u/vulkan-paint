@@ -22,10 +22,12 @@ flate2 = "1.1"
 jflib-gfx = "0.2.2"
 jflib-img-core = "0.2.2"
 jflib-img-pdn = "0.2.2"
+libloading = "0.8.9"
 pollster = "1.0.1"
 serde_json = "1.0.157"
 vpaint-color = { path = "../../crates/vpaint-color" }
 vpaint-core = { path = "../../crates/vpaint-core" }
 vpaint-gpu = { path = "../../crates/vpaint-gpu" }
 vpaint-io = { path = "../../crates/vpaint-io" }
+vpaint-plugin = { path = "../../crates/vpaint-plugin" }
 wgpu = "24.0.5"

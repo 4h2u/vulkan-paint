@@ -19,7 +19,7 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 | Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | ICC/lcms2-Anbindung (color), Layer-Gruppen/Settings-MRU-Clipboard/Undo-Limit/Checkerboard/Grid-Lineale/DPI-Dialog/Layer-Properties-Bildinfo/Linux-Packaging/Text-Formatierung/Effekt-Vorschau/Import-als-Ebene/Ebenen-Transform-UI/Ebenen-Thumbnails/Move-Selected-Pixels/Farbwahl/Partial-Upload-Recte (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Invert/Copy-Merged/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/DPI/Ebenen-Transform/Brush/History+Labels/Document (core), Bild-/Projekt-(DPI)/PDF-IO (io, inkl. TGA/TIFF/QOI/DDS-Export+DXT/AVIF/JXL/AVIF-Tools), wgpu-Compositor+Layer-Textur-Cache+Dirty-Rect-Uploads, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
 | Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Gradient/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation + Fill, aktive-Ebene-Rotation/Flip, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
-| Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
+| Gesamtlauf | `scripts/test-all.sh` | fmt, check, Sample-Plugin-Build, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
 
 Es gibt **keinen** automatisierten GUI-End-to-End-Test: eframe/egui braucht ein
 Display und echte Eingaben. Der GPU-Pfad wird stattdessen headless (Compute,
@@ -140,13 +140,14 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/dpi_contract.rs` | DPI: Defaults (96/1/1000) aller Konstruktoren, `new_with_dpi`/`set_dpi` sanitisieren (NaN→96, Clamp 1…1000, Inf), Pixel/Größe/Layer unverändert; Snapshot-Felder + Restore (inkl. Reparatur von NaN/0), History-Undo/Redo; DPI-Erhalt über Resize/Rotate/Flip/Transform/Selection/Layer-Struktur/Flatten/Remove; Projekt: v1 ohne DPI-Felder (Extra-Felder ignoriert→96), v2 Custom-/Fraktional-DPI + Gruppen-Roundtrip, fehlende Felder→96, Custom-DPI erzwingt v2 (auch Y-only), Out-of-Range-Clamp beim Laden, Nicht-Float-DPI → `ProjectJson`-Fehler | 8 |
 | `tests/icc_color.rs` | ICC: `LIBRARY_NAMES`/`available`; `srgb_profile_bytes` mit gültigem ICC-Header (deklarierte Größe, `RGB `, `acsp`); sRGB-Konvertierung nahezu identisch (≤1 LSB RGB, Alpha exakt), leere Puffer/Size-Fehler, korrupte/leere Profile → `Profile`/`Transform` ohne Buffer-Änderung; 8 Threads deterministisch; PNG ohne iCCP byte-gleich, synthetischer sRGB-iCCP-Chunk (eigener CRC32/Zlib-Bau) ≤1 LSB, korrupte/zu kurze/überlange/zu späte iCCP-Chunks → Pixel unverändert, andere Formate unberührt; Skip mit Grund ohne liblcms2 | 9 |
 | `tests/oil_paint_tool.rs` | Oil Paint/Kuwahara: unabhängige Referenz (r=clamp 1..8, vier (r+1)²-Quadranten inkl. Zentrum/edge-repeat, Rec.601-Luma-Populationsvarianz, Epsilon-Tie-Break TL→TR→BL→BR, RGB-Mittel), Parity über Größen 1x1…12x7 × brush 0…10, Flatbild byte-exakt, Impuls 9x9 r2 Zentrum=28, 1×N TL-Sieg, brush-Clamp 0→1/9+→8, Alpha byte-identisch, Maskierung, Undo, Serde/Mode 15/COUNT | 9 |
+| `tests/plugin_abi.rs` | Native Plugin-ABI v1: baut das Sample-Plugin (`cargo build -p vpaint-plugin-sepia`) und lädt `libvpaint_plugin_sepia.so` per `libloading`; Deskriptor-Validierung (ABI 1, Namen NUL/UTF-8/Längen, Effekt-/Parameterzahlen, finite Min/Max/Defaults), Sepia-Matrix byte-genau (200,100,50)@1→(165,147,114), Amount 0/0.5/NaN/Clamp, Alpha-Erhalt, In-Place (`input==output`), fehlende Parameter=Volleffekt; Host-Sanitizing-Spiegel (Clamp 0…1, non-finite→Default); rustc-Fixtures: falsche ABI (99) wird abgelehnt, fehlendes `vpaint_plugin_entry`, Garbage/trunkierte `.so` laden nicht, gültiger Deskriptor mit `APPLY_INVALID`-Rückgabe, Null-Pointer/0-Größe/zu viele Parameter → `APPLY_INVALID`; headless App-Plugin-/Menü-Unit-Tests (`cargo test -p vpaint-app plugin`, 7 Tests) grün; Script-Schritt `build-sepia-plugin` | 5 |
 
 Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`text`, `settings`, `clipboard`): Sie werden headless über die App-Unit-Tests
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **668 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **673 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -188,14 +189,16 @@ als Bestätigung, dass keine Surface-Prüfung nötig war.
 ## Gesamtlauf `scripts/test-all.sh`
 
 ```bash
-scripts/test-all.sh                 # fmt, check, Workspace-Tests, QA-Suite
+scripts/test-all.sh                 # fmt, check, Sample-Plugin-Build, Workspace-Tests, QA-Suite
 scripts/test-all.sh --with-gpu      # zusätzlich headless-GPU-Check
 scripts/test-all.sh --clippy        # zusätzlich clippy mit -D warnings
 ```
 
 Jeder Schritt wird geloggt unter `target/qa/<schritt>.log`; am Ende steht eine
-Tabelle mit OK/FAIL, Dauer und Logpfad. Exit-Code 0 nur, wenn alle Schritte grün
-sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (Effekte)
+Tabelle mit OK/FAIL, Dauer und Logpfad. Der Lauf hat ohne optionale Schritte
+**6 Schritte**, mit `--clippy` 8 und mit `--clippy --with-gpu` **9 Schritte**
+(inkl. `build-sepia-plugin`, das das Sample-Plugin für den ABI-Test baut).
+Exit-Code 0 nur, wenn alle Schritte grün sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (Effekte)
 `task-23` (Blur/Selection-Combine), `task-32` (Levels/Posterize/Feather/Magic Wand)
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold)
 `task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56`
@@ -208,7 +211,7 @@ Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export)
 , `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127`
 (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133`
 (Ebenen-Thumbnails), `task-136` (AVIF-Export), `task-139` (Text-Formatierung), `task-142` (Move Selected Pixels), `task-145` (Farbwahl HSV/Hex/Palette)
-, `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale), `task-158` (Linux-Packaging) und `task-163` (DPI), `task-167` (ICC-Farbmanagement), `task-171` (weitere Blend-Modi), `task-174` (PDN3-Import), `task-177` (Layer-Properties/Bildinfo), `task-182` (vier Farb-/Ton-Effekte), `task-185` (PDN-Mehr-Ebenen), `task-190` (Auto Level), `task-195` (Vignette), `task-199` (PDN via jflib), `task-203` (Recolor), `task-207` (History-Speicherlimit), `task-212` (Ink Sketch/Clouds), `task-217` (Drop Shadow), `task-222` (Outline), `task-227` (Sharpen/Emboss additiv), `task-232` (Radial/Zoom Blur), `task-237` (Bulge/Twist), `task-242` (Black & White/Median Blur), `task-246` (komprimierte History), `task-251` (Surface Blur/Red Eye), `task-256` (Fragment Blur/Tile), `task-261` (Color Balance/Lichter & Schatten)
+, `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale), `task-158` (Linux-Packaging) und `task-163` (DPI), `task-167` (ICC-Farbmanagement), `task-171` (weitere Blend-Modi), `task-174` (PDN3-Import), `task-177` (Layer-Properties/Bildinfo), `task-182` (vier Farb-/Ton-Effekte), `task-185` (PDN-Mehr-Ebenen), `task-190` (Auto Level), `task-195` (Vignette), `task-199` (PDN via jflib), `task-203` (Recolor), `task-207` (History-Speicherlimit), `task-212` (Ink Sketch/Clouds), `task-217` (Drop Shadow), `task-222` (Outline), `task-227` (Sharpen/Emboss additiv), `task-232` (Radial/Zoom Blur), `task-237` (Bulge/Twist), `task-242` (Black & White/Median Blur), `task-246` (komprimierte History), `task-251` (Surface Blur/Red Eye), `task-256` (Fragment Blur/Tile), `task-261` (Color Balance/Lichter & Schatten), `task-265` (Native Plugin-ABI)
 und den Integrationslauf (`task-14`).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
@@ -221,8 +224,9 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **798 Tests grün, 0 rot** — `vpaint-app` 176 (2 Color-Balance-/Lichter-&-Schatten-Parameter-/Preview-Tests, 2 Fragment-Blur-/Tile-Parameter-/Preview-Tests, 2 Surface-Blur-/Red-Eye-Parameter-/Preview-Tests, 2 Black-&-White-/Median-Parameter-/Preview-Tests, 2 Bulge-/Twist-Parameter-/Preview-Tests, 2 Radial-/Zoom-Blur-Parameter-/Preview-Tests, 1 zusätzlicher Sharpen-/Emboss-Parameter-/Preview-Test, 2 Outline-Parameter-/Preview-Tests, 2 Drop-Shadow-Parameter-/Preview-Tests, 2 Ink-/Clouds-Parameter-/Preview-Tests, 2 Undo-Speicher-Settings-/UI-Tests, 2 Recolor-UI-/History-Tests, 3 PDN-Routing-/Dialog-Tests, 2 Vignette-Parameter-/NoOp-/Preview-Tests, 3 Auto-Level-History-/NoOp-/Preview-Tests, 4 Farb-/Ton-Parameter-/NoOp-Tests, 2 Layer-Properties-Tests, 4 DPI-Dialog-/History-Tests, 2 Grid-/Lineal-Tests, 2 Partial-Upload-Rect-Tests, 7 Farbwahl-Tests, 7 Lift/Move-Tests, 17 Text-Formatierungs-Tests, 5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-color` 8 (lcms2-Anbindung), `vpaint-core` 421 (inkl. 4 Color-Balance-/Lichter-&-Schatten-, 5 Fragment-Blur-/Tile-, 4 Surface-Blur-/Red-Eye-, 8 History-Kompressions-/Codec-, 4 B&W-/Median-, 6 Bulge-/Twist-, 5 Radial-/Zoom-Blur-, 5 Laplacian-/Directional-Emboss-, 7 Outline-, 8 Drop-Shadow-Effekt-, 5 Ink-/Clouds-Effekt-, 7 History-Speicher-, 9 Recolor-, 7 DPI-, 4 Blend-Modus-, 6 Farb-/Ton-Effekt-, 5 Auto-Level-, 5 Vignette- und API-Contract-Test), `vpaint-gpu` 69 (4 Blend-Modus-, 2 Farb-/Ton-, 1 Auto-Level-, 1 Vignette-, 2 Ink-/Clouds-, 1 Drop-Shadow-, 1 Outline-, 2 Laplacian-/Directional-, 1 Radial-/Zoom-, 2 Bulge-/Twist-, 1 B&W-/Median-, 1 Surface-Blur-/Red-Eye-, 1 Fragment-Blur-/Tile- und 1 Color-Balance-/Tone-Paritätstest, 6 Gruppen-, 5 Layer-Cache-, 5 Dirty-Rect-Tests), `vpaint-io` 123 (Formate inkl. PDN-jflib/PNG-iCCP/Projekt-DPI/JXL/AVIF-Tools/PDF/DDS) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **668 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
+| `cargo build -p vpaint-plugin-sepia` | grün (erzeugt `target/debug/libvpaint_plugin_sepia.so` für `tests/plugin_abi.rs`) |
+| `cargo test --workspace --no-fail-fast` | **818 Tests grün, 0 rot** — `vpaint-app` 183 (7 Plugin-Menü-/Host-Loader-Tests, 2 Color-Balance-/Lichter-&-Schatten-Parameter-/Preview-Tests, 2 Fragment-Blur-/Tile-Parameter-/Preview-Tests, 2 Surface-Blur-/Red-Eye-Parameter-/Preview-Tests, 2 Black-&-White-/Median-Parameter-/Preview-Tests, 2 Bulge-/Twist-Parameter-/Preview-Tests, 2 Radial-/Zoom-Blur-Parameter-/Preview-Tests, 1 zusätzlicher Sharpen-/Emboss-Parameter-/Preview-Test, 2 Outline-Parameter-/Preview-Tests, 2 Drop-Shadow-Parameter-/Preview-Tests, 2 Ink-/Clouds-Parameter-/Preview-Tests, 2 Undo-Speicher-Settings-/UI-Tests, 2 Recolor-UI-/History-Tests, 3 PDN-Routing-/Dialog-Tests, 2 Vignette-Parameter-/NoOp-/Preview-Tests, 3 Auto-Level-History-/NoOp-/Preview-Tests, 4 Farb-/Ton-Parameter-/NoOp-Tests, 2 Layer-Properties-Tests, 4 DPI-Dialog-/History-Tests, 2 Grid-/Lineal-Tests, 2 Partial-Upload-Rect-Tests, 7 Farbwahl-Tests, 7 Lift/Move-Tests, 17 Text-Formatierungs-Tests, 5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-color` 8 (lcms2-Anbindung), `vpaint-core` 421 (inkl. 4 Color-Balance-/Lichter-&-Schatten-, 5 Fragment-Blur-/Tile-, 4 Surface-Blur-/Red-Eye-, 8 History-Kompressions-/Codec-, 4 B&W-/Median-, 6 Bulge-/Twist-, 5 Radial-/Zoom-Blur-, 5 Laplacian-/Directional-Emboss-, 7 Outline-, 8 Drop-Shadow-Effekt-, 5 Ink-/Clouds-Effekt-, 7 History-Speicher-, 9 Recolor-, 7 DPI-, 4 Blend-Modus-, 6 Farb-/Ton-Effekt-, 5 Auto-Level-, 5 Vignette- und API-Contract-Test), `vpaint-gpu` 69 (4 Blend-Modus-, 2 Farb-/Ton-, 1 Auto-Level-, 1 Vignette-, 2 Ink-/Clouds-, 1 Drop-Shadow-, 1 Outline-, 2 Laplacian-/Directional-, 1 Radial-/Zoom-, 2 Bulge-/Twist-, 1 B&W-/Median-, 1 Surface-Blur-/Red-Eye-, 1 Fragment-Blur-/Tile- und 1 Color-Balance-/Tone-Paritätstest, 6 Gruppen-, 5 Layer-Cache-, 5 Dirty-Rect-Tests), `vpaint-io` 123 (Formate inkl. PDN-jflib/PNG-iCCP/Projekt-DPI/JXL/AVIF-Tools/PDF/DDS), `vpaint-plugin` 5 (ABI-Deskriptor-Konstanten), `vpaint-plugin-sepia` 8 (Descriptor/Matrix/Fehlerpfade des Sample-Plugins) + 1 Doc-Test |
+| QA-Suite `tests/qa` | **673 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **69/69 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -1101,6 +1105,25 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     Töne. Identity 0/0 (NaN wird intern als 0 behandelt und ist dann ein
     byte-exakter No-op, der parameter-level Check vergleicht aber exakte 0.0);
     GPU je ≤1 LSB, Alpha exakt; Serde `color_balance`/`highlights_shadows`.
+
+96. **Native Plugin-ABI v1.** Plugins sind dynamische Bibliotheken (`.so`) in
+    `$XDG_DATA_HOME/vpaint/plugins` (Fallback `~/.local/share/vpaint/plugins`).
+    Die Bin-Crate `vpaint-app` lädt sie mit `libloading`, löst
+    `vpaint_plugin_entry` auf und validiert den `PluginDesc` (ABI-Version exakt
+    1, NUL-terminierte UTF-8-Namen ≤128/256 B, 1…64 Effekte, ≤4 Parameter,
+    finite Min/Max/Defaults, `apply` gesetzt), kopiert die Metadaten und hält
+    die Bibliothek am Leben. Das Sample-Plugin `vpaint-plugin-sepia`
+    (`cargo build -p vpaint-plugin-sepia`) liefert den Effekt „Sepia" mit
+    Amount 0…1 (Default 1, Step 0.05): klassische Sepia-Matrix, mit dem
+    Original gemischt, Alpha unverändert, In-Place-fähig; `apply` meldet
+    `APPLY_INVALID`/`APPLY_INTERNAL` statt zu panicken, fehlende Parameter
+    bedeuten Volleffekt. Der Host sanitisiert Parameter (`[min,max]`,
+    non-finite→Default). Fehlerhafte Bibliotheken/Symbole/ABI-Versionen werden
+    als Statusfehler gemeldet, nicht als Panik (In-Process-Ausführung bleibt
+    dokumentiertes Risiko). Der ABI-Test läuft über `libloading` direkt, da der
+    Host bin-only ist; die UI-/Menü-Tests laufen headless über
+    `cargo test -p vpaint-app plugin`, und `scripts/test-all.sh` baut das
+    Sample-Plugin vor der QA-Suite (9 Schritte mit `--clippy --with-gpu`).
 
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
@@ -2052,6 +2075,26 @@ parameter-level `is_identity`-Check vergleicht exakte 0.0).
 | Metadaten: `COUNT=43`, Labels „Color Balance"/„Highlights & Shadows", IDs 41/42, Serde `color_balance`/`highlights_shadows`, `from_mode_id(43)=None`, Identity-Regeln | `tests/effects_cpu.rs` | grün |
 | UI: Parameter-Clamps, neutrale Werte (0) → kein History-Schritt, Preview == CPU-Referenz | `cargo test -p vpaint-app` (`color_balance_and_highlights_shadows_params`, `color_balance_and_highlights_shadows_previews_match_cpu_reference`) | 2 App-Tests grün |
 
+## Native Plugin-ABI v1 (task-265)
+
+Der Editor lädt native Effekt-Plugins (`.so`) aus
+`$XDG_DATA_HOME/vpaint/plugins` (Fallback `~/.local/share/vpaint/plugins`) über
+den in der Bin-Crate `vpaint-app` implementierten Host (ABI v1,
+`vpaint_plugin_entry`, Deskriptor-Validierung, Parameter-Sanitizing,
+in-process `apply`). Die QA-Suite kann den bin-only Host nicht importieren und
+prüft dieselbe Schnittstelle von außen: Sie baut das Sample-Plugin, lädt es mit
+`libloading`, validiert den Deskriptor, führt Sepia auf RGBA8 aus (inkl.
+In-Place) und kompiliert feindliche `rustc`-Fixtures für ABI-/Symbol-/Lade-/
+`apply`-Fehler. Die headless Menü-/Host-Unit-Tests der App werden als
+Integrationsschritt mit ausgeführt.
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Sample-Plugin baut (`build-sepia-plugin`) und lädt; Deskriptor ABI 1, „Sepia Sample"/„Sepia", 1 Param „Amount" 0…1 Default 1 Step 0.05, `apply` gesetzt | `tests/plugin_abi.rs` + `scripts/test-all.sh` | grün |
+| Sepia-Matrix byte-genau ((200,100,50)@1→(165,147,114)), Amount 0/0.5/NaN/Clamp, Alpha-Erhalt, In-Place identisch, fehlende Parameter = Volleffekt; Host-Sanitizing (Clamp/non-finite→Default) gespiegelt | `tests/plugin_abi.rs` | grün |
+| Fehlerfälle: falsche ABI (99) abgelehnt, fehlendes `vpaint_plugin_entry`, Garbage/trunkierte `.so` laden nicht, gültiger Deskriptor mit `APPLY_INVALID`, Null-Pointer/0-Größe/zu viele Parameter → `APPLY_INVALID` (kein Panic) | `tests/plugin_abi.rs` | grün |
+| Headless UI-Menü/Host: `cargo test -p vpaint-app plugin` → 7 Tests (Deskriptor-Validierung, Host-Menü/Dir-Helper, RGBA-Apply/Fehlercodes) | Workspace-Lauf | grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -2080,6 +2123,7 @@ QA nachverifiziert):
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
 | Vier Farb-/Ton-Effekte (task-179/180) | QA musste Metadaten/Alpha-Tests auf 23 Modes aktualisieren (`effect_spec_identity…`, GPU-Alpha-Test: InvertAlpha invertiert α absichtlich). **API-Befund behoben:** neue Effekt-Helfer fehlten crate-root; core-dev ergänzte die Re-Exports + Compile-Time-Guard, QA importiert wieder `vpaint_core::…`; keine Produktdefekte in Formeln/GPU | `tests/effects_cpu.rs`, `tests/effects_gpu.rs`, `tests/effects_extra_cpu.rs` | **grün** (QA 581, gpu 47) |
 | Layer Properties/Bild-Info (task-176) | QA deckte keinen Defekt auf: Namens-Sanitizing, ein History-Schritt mit atomarem Undo, Gruppen-Isolation, Opacity-Clamp/NaN und read-only Bild-Info-Felder korrekt | – | **grün ohne Befund**; 8 neue Contract-Tests |
+| Native Plugin-ABI (task-263/264) | Neuer QA-Test `plugin_abi.rs` (echtes `.so`, ABI-/Deskriptor-/Sepia-/Fehlerfälle) plus `build-sepia-plugin`-Schritt in `scripts/test-all.sh`; keine Produktdefekte (Host-Validierung und Sample-Plugin korrekt) | `tests/plugin_abi.rs`, `tests/qa/Cargo.toml`, `scripts/test-all.sh` | **grün** (QA 673, Workspace 818) |
 | Color Balance/Highlights-Shadows (task-258/259/260) | QA-Metadaten auf `COUNT=43`/Labels/IDs 41/42/Serde/Identity aktualisiert, GPU-Paritätstest ergänzt (je ≤1 LSB, Alpha exakt); keine Produktdefekte | `tests/effects_cpu.rs`, `tests/recolor_tool.rs`, `tests/effects_color_balance_tone.rs`, `tests/effects_gpu.rs` | **grün** (QA 668, gpu 69) |
 | Fragment Blur/Tile (task-253/254/255) | QA-Metadaten auf `COUNT=41`/Labels/IDs 39/40/Serde/Identity aktualisiert, Alpha-Sampling-Exception ergänzt und GPU-Paritätstest (FragmentBlur ≤1 LSB, Tile 0 LSB, Alpha ≤2) hinzugefügt; keine Produktdefekte | `tests/effects_cpu.rs`, `tests/recolor_tool.rs`, `tests/effects_fragment_tile.rs`, `tests/effects_gpu.rs` | **grün** (QA 664, gpu 68) |
 | Surface Blur/Red Eye (task-248/249/250) | QA-Metadaten auf `COUNT=39`/Labels/IDs 37/38/Serde/Identity aktualisiert, GPU-Paritätstest ergänzt (SurfaceBlur ≤1 LSB, RedEye 0 LSB, Alpha exakt). Produktseitig war die GPU-Luma-Berechnung 1 ULP daneben (threshold 0 schloss das Zentrum aus) — behoben, die QA-Referenz bestätigt die CPU-vorbereitete Luma-Plane | `tests/effects_cpu.rs`, `tests/recolor_tool.rs`, `tests/effects_surface_redeye.rs`, `tests/effects_gpu.rs` | **grün** (QA 660, gpu 66) |

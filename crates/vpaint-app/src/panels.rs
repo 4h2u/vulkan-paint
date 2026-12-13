@@ -718,6 +718,42 @@ impl super::app::EditorApp {
                     ui.label("Wirkt auf die aktive Ebene; eine Auswahl maskiert.");
                 });
 
+                ui.menu_button("Plugins", |ui| {
+                    let has_active = !self.active_is_group();
+                    let entries: Vec<(usize, String)> = self
+                        .plugin_host
+                        .effects()
+                        .iter()
+                        .enumerate()
+                        .map(|(index, effect)| (index, effect.label()))
+                        .collect();
+                    if self.plugin_host.is_empty() {
+                        ui.add_enabled(false, egui::Button::new("Keine Plugins geladen"));
+                        ui.label(format!(
+                            "Ordner: {}",
+                            crate::plugins::PluginHost::default_dir().display()
+                        ));
+                    } else {
+                        for (index, label) in entries {
+                            if ui
+                                .add_enabled(has_active, egui::Button::new(label))
+                                .clicked()
+                            {
+                                self.open_plugin_dialog(index);
+                                ui.close_menu();
+                            }
+                        }
+                    }
+                    for error in self.plugin_host.errors() {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(255, 110, 110),
+                            format!("⚠ {}", error.message),
+                        );
+                    }
+                    ui.separator();
+                    ui.label("Native Effekt-Plugins (ABI v1, in-process).");
+                });
+
                 ui.menu_button("Ansicht", |ui| {
                     if ui.button("Vergrößern    +").clicked() {
                         self.zoom_by(1.25);
@@ -1555,6 +1591,91 @@ impl super::app::EditorApp {
 
     // ------------------------------------------------------------ Dialoge
 
+    /// Generischer Plugin-Dialog: bis zu 4 Slider aus dem Effekt-Deskriptor.
+    fn plugin_dialog_window(&mut self, ctx: &egui::Context) {
+        let Some(index) = self.plugin_dialog else {
+            return;
+        };
+        let Some(effect) = self.plugin_host.effects().get(index).cloned() else {
+            self.plugin_dialog = None;
+            return;
+        };
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        let mut reset = false;
+        egui::Window::new(format!("Plugin: {}", effect.name))
+            .id(egui::Id::new("vpaint_plugin_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Plugin: {} — Effekt: {}",
+                    effect.plugin, effect.name
+                ));
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                ui.label("Kein EffectPreview (Plugin-CPU, in-process).");
+                ui.separator();
+                for (param_index, param) in effect.params.iter().enumerate() {
+                    let mut value = self
+                        .plugin_params
+                        .get(param_index)
+                        .copied()
+                        .unwrap_or(param.default_value);
+                    let changed = ui
+                        .add(
+                            egui::Slider::new(&mut value, param.min..=param.max)
+                                .text(&param.name)
+                                .step_by(f64::from(param.step))
+                                .fixed_decimals(2),
+                        )
+                        .changed();
+                    if changed && let Some(slot) = self.plugin_params.get_mut(param_index) {
+                        *slot = value;
+                    }
+                }
+                if effect.params.is_empty() {
+                    ui.label("Dieser Effekt hat keine Parameter.");
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        reset = true;
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if reset {
+            self.reset_plugin_params();
+        }
+        if apply {
+            self.plugin_dialog = None;
+            let params = self.plugin_params.clone();
+            self.apply_plugin_effect(index, &params);
+        } else if cancel || !window_open {
+            self.plugin_dialog = None;
+        }
+    }
+
     pub(crate) fn show_windows(&mut self, ctx: &egui::Context) {
         if let Some(kind) = self.dialog {
             self.path_dialog(ctx, kind);
@@ -1569,6 +1690,9 @@ impl super::app::EditorApp {
             self.new_document_dialog(ctx);
         }
         self.show_effect_dialogs(ctx);
+        if self.plugin_dialog.is_some() {
+            self.plugin_dialog_window(ctx);
+        }
         if self.show_resize_dialog {
             self.resize_dialog(ctx);
         }

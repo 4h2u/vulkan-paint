@@ -1,0 +1,12 @@
+[package]
+name = "vpaint-plugin-sepia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+vpaint-plugin = { path = "../../crates/vpaint-plugin" }

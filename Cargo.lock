@@ -3046,12 +3046,14 @@ dependencies = [
  "egui",
  "env_logger",
  "fontdue",
+ "libloading",
  "log",
  "serde",
  "serde_json",
  "vpaint-core",
  "vpaint-gpu",
  "vpaint-io",
+ "vpaint-plugin",
  "wgpu",
 ]
 
@@ -3101,6 +3103,17 @@ dependencies = [
  "thiserror 2.0.21",
  "vpaint-color",
  "vpaint-core",
+]
+
+[[package]]
+name = "vpaint-plugin"
+version = "0.1.0"
+
+[[package]]
+name = "vpaint-plugin-sepia"
+version = "0.1.0"
+dependencies = [
+ "vpaint-plugin",
 ]
 
 [[package]]
