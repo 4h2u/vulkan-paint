@@ -916,3 +916,27 @@ Zwei Render-Effekte (Mode 43/44, `COUNT = 45`):
   Verzeichnisliste mit `..`, Home, Refresh; Filter nach Endungen des Dialogs;
   Doppelklick navigiert bzw. wählt Datei; Dateiname-Feld; OK/Abbrechen/Esc.
   Tests: Filter, Navigation, Auswahl, keine Panik bei fehlenden Rechten.
+
+## Pencil + Freeform Shape (v1.50)
+
+Zwei neue Werkzeuge (`Tool::COUNT = 18`):
+
+- `Tool::Pencil` (Shortcut P): 1-Pixel-Bresenham-Linie in Primärfarbe,
+  keine Antialiasing-/Brush-Einstellungen; Selection-Coverage multipliziert
+  Alpha; Normal-Blend; Dirty Rect.
+  ```rust
+  pub fn paint_pencil_line(surface, selection: Option<&Selection>,
+                           color: Rgba8, from: Point, to: Point) -> Option<Rect>;
+  ```
+- `Tool::FreeformShape` (Shortcut F? belegt; Shortcut K): Polygon per Klick
+  (`points`), Abschluss per Doppelklick/Enter; Füllung/Outline wie Shapes.
+  ```rust
+  pub fn paint_polygon_shape(surface, selection, points: &[Point], color: Rgba8,
+                             fill: bool, stroke_width: f32) -> Option<Rect>;
+  ```
+  Fill über `Selection::from_polygon`-Maske (Coverage), Stroke entlang der
+  Polygonkanten via Linien-Shape; Alpha/Selection wie bestehende Shapes.
+- UI: Toolbar/Shortcuts, Panel für Füllung/Strichbreite, Lasso-artige
+  Punktvorschau; Esc verwirft, Enter/Doppelklick schließt; Gruppen blocken.
+- Tests: Bresenham-Pixel/Selection/Grenzen, Polygon Fill/Stroke/Selection,
+  Tool-Metadaten/Shortcuts.

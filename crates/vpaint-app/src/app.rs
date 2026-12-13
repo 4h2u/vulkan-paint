@@ -565,6 +565,8 @@ pub(crate) fn tool_from_key(key: egui::Key) -> Option<Tool> {
         egui::Key::G => Some(Tool::Gradient),
         egui::Key::S => Some(Tool::CloneStamp),
         egui::Key::R => Some(Tool::Recolor),
+        egui::Key::P => Some(Tool::Pencil),
+        egui::Key::K => Some(Tool::FreeformShape),
         _ => None,
     }
 }
@@ -730,6 +732,20 @@ pub(crate) fn brush_history_label(kind: BrushKind) -> &'static str {
 /// History-Label für einen Effekt: „Effekt: <Name>“.
 pub(crate) fn effect_history_label(spec: &EffectSpec) -> String {
     format!("Effekt: {}", spec.label())
+}
+
+/// Freiform-Füllung: `true` bei ShapeStyle::Filled.
+pub(crate) fn freeform_fill_enabled(style: ShapeStyle) -> bool {
+    style == ShapeStyle::Filled
+}
+
+/// Freiform-Konturbreite (auf 1..=64 geklemmt).
+pub(crate) fn freeform_stroke_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.clamp(1.0, 64.0)
+    } else {
+        1.0
+    }
 }
 
 /// Schwellwert der Auswahl-Kontur (mindestens halbe Coverage).
@@ -1211,6 +1227,11 @@ pub(crate) struct EditorApp {
     pub(crate) recolor_target: Option<Rgba8>,
     pub(crate) recolor_tolerance: u8,
     pub(crate) recolor_stroke: Option<RecolorStroke>,
+    /// Bleistift: letzter Punkt des 1-px-Strichs.
+    pub(crate) pencil_last: Option<Point>,
+    /// Freiform-Polygon: gesammelte Klickpunkte + Cursor für die Vorschau.
+    pub(crate) freeform_points: Vec<Point>,
+    pub(crate) freeform_cursor: Option<Point>,
     /// Dialog „Ebenen-Eigenschaften“ und „Bild-Informationen“.
     pub(crate) show_layer_properties_dialog: bool,
     pub(crate) layer_properties: LayerPropertiesState,
@@ -1492,6 +1513,9 @@ impl EditorApp {
             recolor_target: None,
             recolor_tolerance: DEFAULT_RECOLOR_TOLERANCE,
             recolor_stroke: None,
+            pencil_last: None,
+            freeform_points: Vec::new(),
+            freeform_cursor: None,
             show_layer_properties_dialog: false,
             layer_properties: LayerPropertiesState::default(),
             show_image_info_dialog: false,
@@ -2029,6 +2053,8 @@ impl EditorApp {
                         egui::Key::G,
                         egui::Key::S,
                         egui::Key::R,
+                        egui::Key::P,
+                        egui::Key::K,
                     ]
                     .into_iter()
                     .find(|candidate| key(*candidate))
@@ -2052,6 +2078,7 @@ impl EditorApp {
                 match () {
                     _ if self.dialog.is_some() => self.dialog = None,
                     _ if self.pending.is_some() => self.pending = None,
+                    _ if !self.freeform_points.is_empty() => self.discard_freeform_shape(),
                     _ if self.doc.selection().is_some() => self.deselect(),
                     _ => {
                         self.stroke = None;
@@ -2059,6 +2086,12 @@ impl EditorApp {
                     }
                 }
             }
+        }
+        if self.tool == Tool::FreeformShape
+            && !self.freeform_points.is_empty()
+            && ctx.input(|i| i.key_pressed(egui::Key::Enter))
+        {
+            self.close_freeform_shape();
         }
         if shortcut.quit {
             self.request_quit(ctx);
@@ -3182,5 +3215,26 @@ mod tests {
         app.browser_submit(FileDialog::Open);
         assert!(app.browser_error.is_some());
         assert_eq!(app.dialog, Some(FileDialog::SavePdn));
+    }
+    #[test]
+    fn pencil_and_freeform_tool_mapping_and_options() {
+        // Shortcuts P/K (App-Mapping und Core-Metadaten).
+        assert_eq!(tool_from_key(egui::Key::P), Some(Tool::Pencil));
+        assert_eq!(tool_from_key(egui::Key::K), Some(Tool::FreeformShape));
+        assert_eq!(Tool::Pencil.shortcut(), Some('p'));
+        assert_eq!(Tool::FreeformShape.shortcut(), Some('k'));
+        assert_eq!(Tool::from_shortcut('p'), Some(Tool::Pencil));
+        assert_eq!(Tool::from_shortcut('k'), Some(Tool::FreeformShape));
+        assert!(Tool::Pencil.is_paint());
+        assert!(Tool::FreeformShape.is_shape());
+        assert!(!Tool::Pencil.is_selection());
+
+        // Freiform-Parameter: Füllung/Strichbreite.
+        assert!(freeform_fill_enabled(ShapeStyle::Filled));
+        assert!(!freeform_fill_enabled(ShapeStyle::Outline));
+        assert_eq!(freeform_stroke_width(8.0), 8.0);
+        assert_eq!(freeform_stroke_width(0.0), 1.0);
+        assert_eq!(freeform_stroke_width(999.0), 64.0);
+        assert_eq!(freeform_stroke_width(f32::NAN), 1.0);
     }
 }

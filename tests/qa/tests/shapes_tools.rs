@@ -755,13 +755,14 @@ fn tool_enum_covers_shape_and_text_tools() {
         serde_json::to_string(&Tool::Gradient).unwrap(),
         "\"gradient\""
     );
-    // Exactly the three shape tools report `is_shape`, only Text reports is_text.
+    // The shape tools report `is_shape` (FreeformShape is additive), only Text
+    // reports is_text.
     for tool in Tool::ALL {
         assert_eq!(
             tool.is_shape(),
             matches!(
                 tool,
-                Tool::RectangleShape | Tool::EllipseShape | Tool::LineShape
+                Tool::RectangleShape | Tool::EllipseShape | Tool::LineShape | Tool::FreeformShape
             ),
             "is_shape for {tool:?}"
         );

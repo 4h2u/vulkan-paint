@@ -55,7 +55,7 @@ fn changed_pixels(surface: &Surface, before: &Surface) -> Vec<Point> {
 
 #[test]
 fn recolor_tool_metadata_contract() {
-    assert_eq!(Tool::COUNT, 16);
+    assert_eq!(Tool::COUNT, 18);
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
     assert!(Tool::ALL.contains(&Tool::Recolor));
     assert_eq!(Tool::Recolor.label(), "Recolor");

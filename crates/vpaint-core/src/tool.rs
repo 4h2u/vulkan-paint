@@ -30,10 +30,14 @@ pub enum Tool {
     LineShape,
     /// Text tool (rasterised by the app).
     Text,
+    /// Hard 1-pixel Bresenham pencil (see [`crate::brush::paint_pencil_line`]).
+    Pencil,
+    /// Freeform polygon shape (see [`crate::shapes::paint_polygon_shape`]).
+    FreeformShape,
 }
 
 impl Tool {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Brush,
         Self::Eraser,
         Self::RectSelect,
@@ -50,6 +54,8 @@ impl Tool {
         Self::EllipseShape,
         Self::LineShape,
         Self::Text,
+        Self::Pencil,
+        Self::FreeformShape,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -72,6 +78,8 @@ impl Tool {
             Self::EllipseShape => "Ellipse",
             Self::LineShape => "Line",
             Self::Text => "Text",
+            Self::Pencil => "Pencil",
+            Self::FreeformShape => "Freeform Shape",
         }
     }
 
@@ -91,6 +99,7 @@ impl Tool {
                 | Self::Gradient
                 | Self::CloneStamp
                 | Self::Recolor
+                | Self::Pencil
         )
     }
 
@@ -98,7 +107,7 @@ impl Tool {
     pub const fn is_shape(self) -> bool {
         matches!(
             self,
-            Self::RectangleShape | Self::EllipseShape | Self::LineShape
+            Self::RectangleShape | Self::EllipseShape | Self::LineShape | Self::FreeformShape
         )
     }
 
@@ -123,6 +132,8 @@ impl Tool {
             Self::EllipseShape => Some('o'),
             Self::LineShape => Some('l'),
             Self::Text => Some('t'),
+            Self::Pencil => Some('p'),
+            Self::FreeformShape => Some('k'),
             Self::RectSelect | Self::EllipseSelect | Self::LassoSelect => None,
         }
     }
@@ -142,6 +153,8 @@ impl Tool {
             'o' => Some(Self::EllipseShape),
             'l' => Some(Self::LineShape),
             't' => Some(Self::Text),
+            'p' => Some(Self::Pencil),
+            'k' => Some(Self::FreeformShape),
             _ => None,
         }
     }
@@ -189,6 +202,12 @@ mod tests {
         assert!(Tool::LineShape.is_shape());
         assert!(!Tool::Text.is_shape());
         assert!(Tool::Text.is_text());
+        assert!(Tool::Pencil.is_paint());
+        assert!(!Tool::Pencil.is_shape());
+        assert_eq!(Tool::Pencil.shortcut(), Some('p'));
+        assert!(Tool::FreeformShape.is_shape());
+        assert!(!Tool::FreeformShape.is_paint());
+        assert_eq!(Tool::FreeformShape.shortcut(), Some('k'));
         assert!(!Tool::Brush.is_shape());
     }
 
@@ -210,6 +229,11 @@ mod tests {
             serde_json::to_string(&Tool::LassoSelect).unwrap(),
             "\"lasso_select\""
         );
+        assert_eq!(
+            serde_json::to_string(&Tool::FreeformShape).unwrap(),
+            "\"freeform_shape\""
+        );
+        assert_eq!(serde_json::to_string(&Tool::Pencil).unwrap(), "\"pencil\"");
         let back: Tool = serde_json::from_str("\"rect_select\"").unwrap();
         assert_eq!(back, Tool::RectSelect);
     }

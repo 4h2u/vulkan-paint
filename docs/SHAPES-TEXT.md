@@ -59,3 +59,12 @@ paint_line_shape(surface, selection, from, to, color, width)
 - Dialog: Checkboxen Fett/Kursiv + Ausrichtung; Wort-/Zeichenumbruch bleibt
 - Rendering: Glyph-Coverage × Selection × Alpha, `blend_over`, Clipping
 - Tests: App 17 Text-Tests; QA prüft sfnt-Struktur/Hashes der Font-Assets
+
+## Pencil + Freeform Shape (v1.50)
+
+- **Pencil (P)**: 1-px-Bresenham-Linie in Primärfarbe, keine Brush-/AA-
+  Einstellungen; Selection-Coverage multipliziert Alpha; Offscreen-Clipping.
+- **Freeform Shape (K)**: Klicks setzen Polygonpunkte, Doppelklick/Enter
+  schließt, Esc verwirft; Füllung über Polygonmaske oder Kontur mit
+  Strichbreite; Selection/Undo/GPU-Dirty.
+- `Tool::COUNT = 18`.

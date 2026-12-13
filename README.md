@@ -29,6 +29,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 - **Formen:** Rechteck (U), Ellipse (O), Linie (L), Filled/Outline + Konturbreite
 - **Farbverlauf (G):** Linear/Radial, Primär→Sekundärfarbe, Live-Vorschau, Selection
 - **Kopierstempel (S):** Alt+Klick Quelle, Snapshot ohne Feedback, Selection/Undo
+- **Bleistift (P)** und **Freiform-Form (K)**
 - **Farbe ersetzen (R):** Klick sampelt Ziel-Farbe, Ziehen ersetzt per Toleranz,
   Alpha bleibt
 - **Move (M):** ganze Ebene oder – bei aktiver Auswahl – nur die ausgewählten
@@ -75,7 +76,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Parameter-Dialoge, Sample-Plugin Sepia
 - **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
   (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
-- 1534 automatisierte Tests (838 Workspace + 696 QA), Clippy/Fmt clean
+- 1554 automatisierte Tests (852 Workspace + 702 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -196,7 +197,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **838 Workspace-Tests + 696 QA-Tests grün**, 71 Headless-Vulkan-Tests,
+Aktuell: **852 Workspace-Tests + 702 QA-Tests grün**, 71 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

@@ -113,24 +113,25 @@ pub fn sanitize_stroke_width(width: f32) -> f32 {
 }
 
 /// Blend `color` into one pixel with `coverage` (0..=1), multiplied by the
-/// selection coverage. Out-of-bounds pixels are ignored.
+/// selection coverage. Out-of-bounds pixels are ignored. Returns whether the
+/// pixel was touched.
 fn paint_pixel(
     surface: &mut Surface,
     selection: Option<&Selection>,
     point: Point,
     color: Rgba8,
     coverage: f32,
-) {
+) -> bool {
     let coverage = coverage.clamp(0.0, 1.0);
     if coverage <= 0.0 || color.a == 0 {
-        return;
+        return false;
     }
     let selection_coverage = selection.map_or(1.0, |mask| f32::from(mask.coverage(point)) / 255.0);
     let effective = coverage * selection_coverage;
     if effective <= 0.0 {
-        return;
+        return false;
     }
-    let _ = surface.blend_pixel(point, color, BlendMode::Normal, effective);
+    surface.blend_pixel(point, color, BlendMode::Normal, effective)
 }
 
 /// Coverage of pixel `(px, py)` by the axis-aligned rectangle
@@ -283,8 +284,21 @@ pub fn paint_line_shape(
     color: Rgba8,
     width: f32,
 ) {
-    if surface.is_empty() {
-        return;
+    let _ = paint_line_shape_dirty(surface, selection, from, to, color, width);
+}
+
+/// Like [`paint_line_shape`], but returns the union of the touched pixels as a
+/// dirty rectangle (`None` when nothing was painted).
+pub fn paint_line_shape_dirty(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    from: Point,
+    to: Point,
+    color: Rgba8,
+    width: f32,
+) -> Option<Rect> {
+    if surface.is_empty() || color.a == 0 {
+        return None;
     }
     let width = sanitize_stroke_width(width);
     let half = width / 2.0;
@@ -305,22 +319,94 @@ pub fn paint_line_shape(
     let y0 = min_y.max(0);
     let y1 = max_y.min(i64::from(surface.height()) - 1);
     if x1 < x0 || y1 < y0 {
-        return;
+        return None;
     }
+    let mut dirty: Option<Rect> = None;
     for py in y0..=y1 {
         for px in x0..=x1 {
             let center_x = px as f32 + 0.5;
             let center_y = py as f32 + 0.5;
             let distance = distance_to_segment(center_x, center_y, start_x, start_y, end_x, end_y);
             let coverage = (half + 0.5 - distance).clamp(0.0, 1.0);
-            paint_pixel(
+            if paint_pixel(
                 surface,
                 selection,
                 Point::new(px as i32, py as i32),
                 color,
                 coverage,
-            );
+            ) {
+                let pixel = Rect::new(px as i32, py as i32, 1, 1);
+                dirty = Some(match dirty {
+                    Some(acc) => acc.union(pixel).unwrap_or(acc),
+                    None => pixel,
+                });
+            }
         }
+    }
+    dirty
+}
+
+/// Paint a freeform polygon (freeform-shape tool).
+///
+/// `points` are pixel-center vertices of an implicitly closed polygon. With
+/// `fill = true` the interior is filled using the
+/// [`Selection::from_polygon`] coverage mask (soft coverage multiplied by the
+/// optional selection mask, Normal blend, like the other shape helpers). With
+/// `fill = false` only the outline is stroked: every polygon edge (including the
+/// closing edge) is painted via [`paint_line_shape_dirty`] with
+/// `stroke_width` (sanitized to `[1, MAX_STROKE_WIDTH]`).
+///
+/// Fewer than three points, an empty surface, a fully transparent colour or a
+/// polygon entirely outside the surface paint nothing and return `None`.
+/// Returns the union of painted pixels as a dirty rectangle.
+pub fn paint_polygon_shape(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    points: &[Point],
+    color: Rgba8,
+    fill: bool,
+    stroke_width: f32,
+) -> Option<Rect> {
+    if points.len() < 3 || surface.is_empty() || color.a == 0 {
+        return None;
+    }
+    if fill {
+        let mask = Selection::from_polygon(surface.width(), surface.height(), points);
+        let bounds = mask.bounds()?;
+        let clip = bounds.intersect(surface.bounds())?;
+        let mut dirty: Option<Rect> = None;
+        for py in clip.y..clip.bottom() {
+            for px in clip.x..clip.right() {
+                let point = Point::new(px, py);
+                let mask_coverage = f32::from(mask.coverage(point)) / 255.0;
+                if mask_coverage <= 0.0 {
+                    continue;
+                }
+                if paint_pixel(surface, selection, point, color, mask_coverage) {
+                    let pixel = Rect::new(px, py, 1, 1);
+                    dirty = Some(match dirty {
+                        Some(acc) => acc.union(pixel).unwrap_or(acc),
+                        None => pixel,
+                    });
+                }
+            }
+        }
+        dirty
+    } else {
+        let mut dirty: Option<Rect> = None;
+        for index in 0..points.len() {
+            let from = points[index];
+            let to = points[(index + 1) % points.len()];
+            if let Some(rect) =
+                paint_line_shape_dirty(surface, selection, from, to, color, stroke_width)
+            {
+                dirty = Some(match dirty {
+                    Some(acc) => acc.union(rect).unwrap_or(acc),
+                    None => rect,
+                });
+            }
+        }
+        dirty
     }
 }
 
@@ -658,5 +744,254 @@ mod tests {
             );
         }
         assert!(alpha_at(&surface, 3, 3) > 0, "sanitized widths still paint");
+    }
+
+    // -----------------------------------------------------------------------
+    // Freeform polygon shapes
+    // -----------------------------------------------------------------------
+
+    fn painted(surface: &Surface) -> Vec<Point> {
+        surface
+            .pixels()
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel.a > 0)
+            .map(|(index, _)| {
+                Point::new(
+                    (index % surface.width() as usize) as i32,
+                    (index / surface.width() as usize) as i32,
+                )
+            })
+            .collect()
+    }
+
+    fn triangle() -> [Point; 3] {
+        [Point::new(1, 1), Point::new(8, 1), Point::new(1, 8)]
+    }
+
+    #[test]
+    fn polygon_needs_three_points_and_a_real_surface() {
+        let mut surface = Surface::transparent(10, 10);
+        for points in [
+            vec![],
+            vec![Point::new(1, 1)],
+            vec![Point::new(1, 1), Point::new(5, 1)],
+        ] {
+            assert_eq!(
+                paint_polygon_shape(&mut surface, None, &points, Rgba8::WHITE, true, 1.0),
+                None
+            );
+            assert_eq!(
+                paint_polygon_shape(&mut surface, None, &points, Rgba8::WHITE, false, 1.0),
+                None
+            );
+        }
+        assert!(surface.pixels().iter().all(|pixel| pixel.a == 0));
+        // Empty surface / transparent colour.
+        let mut empty = Surface::transparent(0, 0);
+        assert_eq!(
+            paint_polygon_shape(&mut empty, None, &triangle(), Rgba8::WHITE, true, 1.0),
+            None
+        );
+        assert_eq!(
+            paint_polygon_shape(
+                &mut surface,
+                None,
+                &triangle(),
+                Rgba8::TRANSPARENT,
+                true,
+                1.0
+            ),
+            None
+        );
+        // Entirely off-screen polygon.
+        let off_screen = [
+            Point::new(-50, -50),
+            Point::new(-40, -50),
+            Point::new(-50, -40),
+        ];
+        assert_eq!(
+            paint_polygon_shape(&mut surface, None, &off_screen, Rgba8::WHITE, true, 1.0),
+            None
+        );
+    }
+
+    #[test]
+    fn polygon_fill_uses_the_polygon_mask_coverage() {
+        let mut surface = Surface::transparent(10, 10);
+        let dirty = paint_polygon_shape(&mut surface, None, &triangle(), Rgba8::WHITE, true, 1.0);
+        let dirty = dirty.expect("triangle fill paints");
+        assert!(dirty.width > 0 && dirty.height > 0);
+        // Exactly the pixels of the polygon mask are painted.
+        let mask = Selection::from_polygon(10, 10, &triangle());
+        let mut mask_pixels: Vec<Point> = (0..10)
+            .flat_map(|y| (0..10).map(move |x| Point::new(x, y)))
+            .filter(|point| mask.coverage(*point) > 0)
+            .collect();
+        mask_pixels.sort_by_key(|p| (p.x, p.y));
+        let mut painted_pixels = painted(&surface);
+        painted_pixels.sort_by_key(|p| (p.x, p.y));
+        assert_eq!(painted_pixels, mask_pixels);
+        // Inside / outside spot checks (triangle with hypotenuse x + y = 9).
+        assert_eq!(surface.get(Point::new(2, 2)).unwrap(), Rgba8::WHITE);
+        assert_eq!(surface.get(Point::new(8, 8)).unwrap().a, 0);
+        assert_eq!(surface.get(Point::new(7, 7)).unwrap().a, 0);
+        // Fill alpha honours the source alpha on a transparent base.
+        let mut soft = Surface::transparent(10, 10);
+        paint_polygon_shape(
+            &mut soft,
+            None,
+            &triangle(),
+            Rgba8::opaque(10, 20, 30).with_alpha(128),
+            true,
+            1.0,
+        );
+        assert_eq!(soft.get(Point::new(2, 2)).unwrap().a, 128);
+    }
+
+    #[test]
+    fn polygon_stroke_paints_all_edges_including_the_closing_one() {
+        let mut surface = Surface::transparent(10, 10);
+        let dirty = paint_polygon_shape(&mut surface, None, &triangle(), Rgba8::WHITE, false, 1.0);
+        let dirty = dirty.expect("triangle stroke paints");
+        assert!(dirty.width > 0 && dirty.height > 0);
+        let points = painted(&surface);
+        // The interior stays empty for a thin outline.
+        assert_eq!(surface.get(Point::new(3, 3)).unwrap().a, 0);
+        // Every edge has painted pixels: top (y=1), left (x=1), hypotenuse.
+        assert!(points.iter().any(|p| p.y == 1 && (1..=8).contains(&p.x)));
+        assert!(points.iter().any(|p| p.x == 1 && (1..=8).contains(&p.y)));
+        assert!(
+            points
+                .iter()
+                .any(|p| p.x <= 7 && p.y <= 7 && p.x + p.y >= 6)
+        );
+        // The closing edge (last -> first) is the left edge and is painted at
+        // its midpoint.
+        assert_eq!(surface.get(Point::new(1, 8)).unwrap(), Rgba8::WHITE);
+        // Stroke width 3 paints more pixels than a 1px outline.
+        let mut wide = Surface::transparent(10, 10);
+        paint_polygon_shape(&mut wide, None, &triangle(), Rgba8::WHITE, false, 3.0);
+        assert!(painted(&wide).len() > points.len());
+        // Stroke width is sanitized: 0 / NaN behave like 1.
+        let mut zero = Surface::transparent(10, 10);
+        assert!(
+            paint_polygon_shape(&mut zero, None, &triangle(), Rgba8::WHITE, false, 0.0).is_some()
+        );
+        let mut nan = Surface::transparent(10, 10);
+        assert!(
+            paint_polygon_shape(&mut nan, None, &triangle(), Rgba8::WHITE, false, f32::NAN)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn polygon_respects_the_selection_mask() {
+        let mut surface = Surface::transparent(10, 10);
+        let selection = Selection::rectangle(10, 10, Rect::new(0, 0, 5, 10));
+        paint_polygon_shape(
+            &mut surface,
+            Some(&selection),
+            &triangle(),
+            Rgba8::WHITE,
+            true,
+            1.0,
+        );
+        // Masked side (x >= 5) stays transparent even though the triangle covers it.
+        for y in 0..10 {
+            for x in 5..10 {
+                assert_eq!(surface.get(Point::new(x, y)).unwrap().a, 0, "({x},{y})");
+            }
+        }
+        assert!(surface.get(Point::new(2, 2)).unwrap().a > 0);
+        // Fully masked-out polygon paints nothing.
+        let empty = Selection::empty(10, 10);
+        assert_eq!(
+            paint_polygon_shape(
+                &mut surface,
+                Some(&empty),
+                &triangle(),
+                Rgba8::WHITE,
+                true,
+                1.0
+            ),
+            None
+        );
+        assert_eq!(
+            paint_polygon_shape(
+                &mut surface,
+                Some(&empty),
+                &triangle(),
+                Rgba8::WHITE,
+                false,
+                1.0
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn polygon_dirty_rectangle_matches_painted_pixels() {
+        let mut surface = Surface::transparent(10, 10);
+        let dirty = paint_polygon_shape(&mut surface, None, &triangle(), Rgba8::WHITE, true, 1.0)
+            .expect("painted");
+        for point in painted(&surface) {
+            assert!(
+                dirty.contains(point),
+                "painted pixel {point:?} outside dirty {dirty:?}"
+            );
+        }
+        assert_eq!(dirty, dirty.intersect(surface.bounds()).unwrap_or(dirty));
+    }
+
+    #[test]
+    fn paint_line_shape_dirty_matches_the_plain_helper() {
+        let mut plain = Surface::transparent(8, 5);
+        paint_line_shape(
+            &mut plain,
+            None,
+            Point::new(1, 1),
+            Point::new(6, 3),
+            Rgba8::WHITE,
+            2.0,
+        );
+        let mut dirty_surface = Surface::transparent(8, 5);
+        let dirty = paint_line_shape_dirty(
+            &mut dirty_surface,
+            None,
+            Point::new(1, 1),
+            Point::new(6, 3),
+            Rgba8::WHITE,
+            2.0,
+        )
+        .expect("line paints");
+        assert_eq!(dirty_surface, plain);
+        for point in painted(&dirty_surface) {
+            assert!(dirty.contains(point));
+        }
+        // Transparent colour / empty surface -> None.
+        assert_eq!(
+            paint_line_shape_dirty(
+                &mut dirty_surface,
+                None,
+                Point::new(1, 1),
+                Point::new(6, 3),
+                Rgba8::TRANSPARENT,
+                1.0
+            ),
+            None
+        );
+        let mut empty = Surface::transparent(0, 0);
+        assert_eq!(
+            paint_line_shape_dirty(
+                &mut empty,
+                None,
+                Point::new(0, 0),
+                Point::new(1, 1),
+                Rgba8::WHITE,
+                1.0
+            ),
+            None
+        );
     }
 }

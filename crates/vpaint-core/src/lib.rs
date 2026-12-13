@@ -27,7 +27,8 @@ pub mod tool;
 
 pub use blend::{BlendMode, blend_channel, blend_over, blend_over_f32};
 pub use brush::{
-    BrushKind, BrushSettings, MAX_BRUSH_RADIUS, paint_line, paint_line_dirty, stamp, stamp_dirty,
+    BrushKind, BrushSettings, MAX_BRUSH_RADIUS, paint_line, paint_line_dirty, paint_pencil_line,
+    stamp, stamp_dirty,
 };
 pub use clone_stamp::{clone_line, clone_stamp};
 pub use color::Rgba8;
@@ -99,8 +100,8 @@ pub use layer::{Layer, LayerId, LayerMeta};
 pub use recolor::{recolor_line, recolor_matches, recolor_stamp};
 pub use selection::{MagicWandOptions, Selection, SelectionCombineMode, magic_wand};
 pub use shapes::{
-    MAX_STROKE_WIDTH, ShapeOptions, ShapeStyle, paint_ellipse, paint_line_shape, paint_rect,
-    sanitize_stroke_width,
+    MAX_STROKE_WIDTH, ShapeOptions, ShapeStyle, paint_ellipse, paint_line_shape,
+    paint_line_shape_dirty, paint_polygon_shape, paint_rect, sanitize_stroke_width,
 };
 pub use surface::{ResampleFilter, Surface};
 pub use tool::Tool;
@@ -814,6 +815,27 @@ mod api_contract {
         let _: fn(&mut Surface, Option<&Selection>, Rect, Rgba8, ShapeOptions) = paint_rect;
         let _: fn(&mut Surface, Option<&Selection>, Rect, Rgba8, ShapeOptions) = paint_ellipse;
         let _: fn(&mut Surface, Option<&Selection>, Point, Point, Rgba8, f32) = paint_line_shape;
+        #[allow(clippy::type_complexity)]
+        let _: fn(
+            &mut Surface,
+            Option<&Selection>,
+            Point,
+            Point,
+            Rgba8,
+            f32,
+        ) -> Option<Rect> = paint_line_shape_dirty;
+        #[allow(clippy::type_complexity)]
+        let _: fn(
+            &mut Surface,
+            Option<&Selection>,
+            &[Point],
+            Rgba8,
+            bool,
+            f32,
+        ) -> Option<Rect> = paint_polygon_shape;
+        #[allow(clippy::type_complexity)]
+        let _: fn(&mut Surface, Option<&Selection>, Rgba8, Point, Point) -> Option<Rect> =
+            paint_pencil_line;
         let _: fn(f32) -> f32 = sanitize_stroke_width;
         let _: fn(&mut Surface, Option<&Selection>, Point, Point, GradientOptions) = paint_gradient;
         let _gradient_kinds = [GradientKind::Linear, GradientKind::Radial];
@@ -980,11 +1002,13 @@ mod api_contract {
         assert!(Tool::ALL.contains(&Tool::EllipseShape));
         assert!(Tool::ALL.contains(&Tool::LineShape));
         assert!(Tool::ALL.contains(&Tool::Text));
-        assert_eq!(Tool::COUNT, 16);
+        assert_eq!(Tool::COUNT, 18);
         assert!(Tool::ALL.contains(&Tool::Gradient));
         assert!(Tool::ALL.contains(&Tool::CloneStamp));
         assert_eq!(Tool::CloneStamp.shortcut(), Some('s'));
         assert!(Tool::ALL.contains(&Tool::Recolor));
+        assert!(Tool::ALL.contains(&Tool::Pencil));
+        assert!(Tool::ALL.contains(&Tool::FreeformShape));
         assert_eq!(Tool::Recolor.shortcut(), Some('r'));
         assert_eq!(Tool::Gradient.shortcut(), Some('g'));
     }

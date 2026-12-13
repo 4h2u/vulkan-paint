@@ -13,7 +13,8 @@ use vpaint_core::{
     brush::{BrushKind, paint_line_dirty},
     clone_line, clone_stamp,
     geom::Rect,
-    paint_ellipse, paint_gradient, paint_line_shape, paint_rect, recolor_line, recolor_stamp,
+    paint_ellipse, paint_gradient, paint_line_shape, paint_pencil_line, paint_polygon_shape,
+    paint_rect, recolor_line, recolor_stamp,
     selection::Selection,
     surface::ResampleFilter,
 };
@@ -642,6 +643,130 @@ impl EditorApp {
                 self.status = "Form: kein passendes Werkzeug aktiv.".to_owned();
             }
         }
+    }
+
+    // -------------------------------------------------- Bleistift / Freiform
+
+    /// Beginnt einen 1-px-Bleistiftstrich (Primärfarbe, keine Brush-Einstellungen).
+    pub(crate) fn begin_pencil(&mut self, point: Point) {
+        if self.active_bitmap_layer_mut("Bleistift").is_none() {
+            return;
+        }
+        let color = self.color;
+        if color.a == 0 {
+            self.status = "Bleistift: Primärfarbe ist transparent.".to_owned();
+            return;
+        }
+        let selection = self.doc.selection().cloned();
+        self.record_before_labeled("Bleistift");
+        let rect = {
+            let surface = &mut self.doc.active_layer_mut().surface;
+            paint_pencil_line(surface, selection.as_ref(), color, point, point)
+        };
+        self.pencil_last = Some(point);
+        if rect.is_some() {
+            self.dirty = true;
+            self.gpu_dirty = true;
+        }
+        self.status = "Bleistift: 1-px-Linie".to_owned();
+    }
+
+    /// Setzt den Bleistiftstrich bis `point` fort (Bresenham).
+    pub(crate) fn continue_pencil(&mut self, point: Point) {
+        let Some(last) = self.pencil_last else {
+            return;
+        };
+        if last == point {
+            return;
+        }
+        let color = self.color;
+        let selection = self.doc.selection().cloned();
+        let rect = {
+            let surface = &mut self.doc.active_layer_mut().surface;
+            paint_pencil_line(surface, selection.as_ref(), color, last, point)
+        };
+        self.pencil_last = Some(point);
+        if rect.is_some() {
+            self.dirty = true;
+            self.gpu_dirty = true;
+        }
+    }
+
+    pub(crate) fn end_pencil(&mut self) {
+        if self.pencil_last.take().is_some() {
+            self.status = "Bleistift: Strich beendet.".to_owned();
+        }
+    }
+
+    /// Fügt dem Freiform-Polygon einen Klickpunkt hinzu (ohne Doppelte).
+    pub(crate) fn add_freeform_point(&mut self, point: Point) {
+        if self.active_bitmap_layer_mut("Freiform").is_none() {
+            return;
+        }
+        if self
+            .freeform_points
+            .last()
+            .is_none_or(|last| *last != point)
+        {
+            self.freeform_points.push(point);
+        }
+        self.status = format!(
+            "Freiform: {} Punkt(e) — Doppelklick/Enter schließt, Esc verwirft.",
+            self.freeform_points.len()
+        );
+    }
+
+    /// Schließt das Freiform-Polygon und malt es (Füllung/Outline wie Shapes).
+    pub(crate) fn close_freeform_shape(&mut self) {
+        if self.active_bitmap_layer_mut("Freiform").is_none() {
+            self.freeform_points.clear();
+            return;
+        }
+        if self.freeform_points.len() < 3 {
+            self.status = "Freiform: mindestens 3 Punkte nötig.".to_owned();
+            return;
+        }
+        let points = std::mem::take(&mut self.freeform_points);
+        let color = self.color;
+        let selection = self.doc.selection().cloned();
+        let fill = crate::app::freeform_fill_enabled(self.shape_style);
+        let stroke_width = crate::app::freeform_stroke_width(self.shape_stroke_width);
+        let before = self.doc.snapshot();
+        let rect = {
+            let surface = &mut self.doc.active_layer_mut().surface;
+            paint_polygon_shape(
+                surface,
+                selection.as_ref(),
+                &points,
+                color,
+                fill,
+                stroke_width,
+            )
+        };
+        match rect {
+            Some(_) => {
+                self.history.record_labeled(before, "Form: Freiform");
+                self.dirty = true;
+                self.gpu_dirty = true;
+                self.status = format!(
+                    "Freiform gezeichnet ({} Punkte, {})",
+                    points.len(),
+                    crate::app::shape_style_label(self.shape_style)
+                );
+            }
+            None => {
+                self.status = "Freiform: keine Änderung.".to_owned();
+            }
+        }
+    }
+
+    /// Verwirft das offene Freiform-Polygon (Esc).
+    pub(crate) fn discard_freeform_shape(&mut self) {
+        if self.freeform_points.is_empty() {
+            return;
+        }
+        self.freeform_points.clear();
+        self.status = "Freiform verworfen.".to_owned();
     }
 
     /// Stempelt den Text aus dem Text-Dialog in die aktive Ebene.
@@ -2908,5 +3033,108 @@ mod tests {
         assert_eq!(fresh.history.undo_len(), 0);
         assert_eq!(fresh.history.redo_len(), 0);
         assert_eq!(fresh.status, status_before);
+    }
+    #[test]
+    fn pencil_draws_one_pixel_line_with_history_and_selection() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(6, 3));
+        app.color = Rgba8::opaque(255, 0, 0);
+        app.begin_pencil(Point::new(0, 1));
+        app.continue_pencil(Point::new(3, 1));
+        app.end_pencil();
+        let surface = &app.doc.active_layer().surface;
+        for x in 0..=3 {
+            assert_eq!(
+                surface.get(Point::new(x, 1)),
+                Some(Rgba8::opaque(255, 0, 0)),
+                "Bleistift pixel ({x},1)"
+            );
+        }
+        // Nur 1 px hoch: Nachbarzeilen bleiben unverändert (weißer Hintergrund).
+        assert_eq!(surface.get(Point::new(0, 0)), Some(Rgba8::WHITE));
+        assert_eq!(surface.get(Point::new(0, 2)), Some(Rgba8::WHITE));
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.gpu_dirty);
+        assert!(app.status.contains("Bleistift"));
+
+        // Selection multipliziert die Coverage: außerhalb unverändert.
+        let mut app = crate::app::EditorApp::test_new(Document::new(6, 3));
+        app.color = Rgba8::opaque(0, 255, 0);
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                6,
+                3,
+                Rect::new(2, 1, 1, 1),
+            )));
+        app.begin_pencil(Point::new(0, 1));
+        app.continue_pencil(Point::new(4, 1));
+        app.end_pencil();
+        let surface = &app.doc.active_layer().surface;
+        assert_eq!(
+            surface.get(Point::new(2, 1)),
+            Some(Rgba8::opaque(0, 255, 0))
+        );
+        assert_eq!(surface.get(Point::new(0, 1)), Some(Rgba8::WHITE));
+        assert_eq!(surface.get(Point::new(4, 1)), Some(Rgba8::WHITE));
+    }
+
+    #[test]
+    fn freeform_closes_polygon_and_discards_on_escape() {
+        // Geschlossenes, gefülltes Polygon malt Innenfläche und ist ein Schritt.
+        let mut app = crate::app::EditorApp::test_new(Document::new(10, 10));
+        app.color = Rgba8::opaque(0, 0, 255);
+        app.shape_style = vpaint_core::ShapeStyle::Filled;
+        app.add_freeform_point(Point::new(1, 1));
+        app.add_freeform_point(Point::new(8, 1));
+        app.add_freeform_point(Point::new(1, 8));
+        // Doppelten Punkt ignorieren.
+        app.add_freeform_point(Point::new(1, 8));
+        assert_eq!(app.freeform_points.len(), 3);
+        app.close_freeform_shape();
+        assert!(app.freeform_points.is_empty());
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.gpu_dirty);
+        assert!(app.status.contains("Freiform"));
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(2, 2)),
+            Some(Rgba8::opaque(0, 0, 255)),
+            "Füllung muss die Innenfläche bemalen"
+        );
+
+        // Esc/Verwerfen: keine History, Punkte geleert.
+        app.add_freeform_point(Point::new(2, 2));
+        app.add_freeform_point(Point::new(4, 2));
+        app.discard_freeform_shape();
+        assert!(app.freeform_points.is_empty());
+        assert_eq!(app.history.undo_len(), 1);
+
+        // Weniger als 3 Punkte: kein Zeichnen/History.
+        let mut app = crate::app::EditorApp::test_new(Document::new(10, 10));
+        app.add_freeform_point(Point::new(1, 1));
+        app.add_freeform_point(Point::new(4, 1));
+        app.close_freeform_shape();
+        assert_eq!(app.history.undo_len(), 0);
+        assert!(app.status.contains("mindestens 3"));
+        assert_eq!(app.freeform_points.len(), 2);
+    }
+
+    #[test]
+    fn pencil_and_freeform_block_on_groups() {
+        let mut doc = Document::new(4, 4);
+        doc.add_layer("Top");
+        let group = doc.add_group("Gruppe");
+        doc.add_layer_to_group(group, "Kind A");
+        assert!(doc.set_active_path(&[group]));
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.color = Rgba8::opaque(255, 0, 0);
+        app.begin_pencil(Point::new(0, 0));
+        assert!(app.pencil_last.is_none());
+        assert_eq!(
+            app.status,
+            "Bleistift: aktive Auswahl ist eine Gruppe — Bitmap-Aktion nicht möglich."
+        );
+        app.add_freeform_point(Point::new(0, 0));
+        assert!(app.freeform_points.is_empty());
+        assert!(app.status.contains("aktive Auswahl ist eine Gruppe"));
+        assert_eq!(app.history.undo_len(), 0);
     }
 }

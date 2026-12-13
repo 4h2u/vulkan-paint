@@ -786,7 +786,7 @@ fn clone_line_degenerate_and_oob_are_safe() {
 #[test]
 fn clone_stamp_tool_metadata_is_stable() {
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 16);
+    assert_eq!(Tool::COUNT, 18);
     assert!(Tool::ALL.contains(&Tool::CloneStamp));
     assert_eq!(Tool::CloneStamp.label(), "Clone Stamp");
     assert_eq!(Tool::CloneStamp.shortcut(), Some('s'));

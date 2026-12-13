@@ -148,6 +148,40 @@ impl EditorApp {
             }
         }
 
+        // Vorschau des Freiform-Polygons (Punkte + Cursor, geschlossene Kontur
+        // sobald genug Punkte vorhanden sind).
+        if self.tool == Tool::FreeformShape && !self.freeform_points.is_empty() {
+            let color = self.color;
+            let stroke = egui::Stroke::new(
+                self.shape_stroke_width.max(1.0),
+                egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, 220),
+            );
+            let mut screen: Vec<egui::Pos2> = self
+                .freeform_points
+                .iter()
+                .map(|point| self.doc_to_screen(*point))
+                .collect();
+            if let Some(cursor) = self.freeform_cursor {
+                screen.push(self.doc_to_screen(cursor));
+            }
+            if screen.len() >= 3 {
+                painter.add(egui::Shape::closed_line(screen.clone(), stroke));
+            } else if screen.len() == 2 {
+                painter.line_segment([screen[0], screen[1]], stroke);
+            }
+            for (index, point) in self.freeform_points.iter().enumerate() {
+                let pos = self.doc_to_screen(*point);
+                painter.circle_filled(pos, 3.5, egui::Color32::from_rgb(255, 214, 64));
+                painter.text(
+                    pos + egui::vec2(6.0, -6.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("{}", index + 1),
+                    egui::FontId::monospace(11.0),
+                    egui::Color32::from_rgb(255, 214, 64),
+                );
+            }
+        }
+
         // Vorschau der Shape-Tools (Rechteck/Ellipse/Linie).
         if let Some(DragState::Shape { start, current }) = &self.drag {
             let from = self.doc_to_screen(*start);
@@ -422,6 +456,8 @@ impl EditorApp {
                     | Tool::MagicWand
                     | Tool::CloneStamp
                     | Tool::Recolor
+                    | Tool::Pencil
+                    | Tool::FreeformShape
                     | Tool::Fill => egui::CursorIcon::Crosshair,
                     Tool::RectangleShape | Tool::EllipseShape | Tool::LineShape => {
                         egui::CursorIcon::Crosshair
@@ -616,6 +652,27 @@ impl EditorApp {
                     self.end_recolor_stroke();
                 }
             }
+            Tool::Pencil => {
+                if response.drag_started_by(primary) {
+                    self.begin_pencil(doc_point);
+                } else if response.dragged_by(primary) {
+                    self.continue_pencil(doc_point);
+                }
+                if response.drag_stopped_by(primary) {
+                    self.end_pencil();
+                }
+            }
+            Tool::FreeformShape => {
+                self.freeform_cursor = Some(doc_point);
+                if response.double_clicked_by(primary) {
+                    self.close_freeform_shape();
+                } else if response.clicked_by(primary) {
+                    self.add_freeform_point(doc_point);
+                }
+                if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    self.close_freeform_shape();
+                }
+            }
             Tool::Move => {
                 if response.drag_started_by(primary) {
                     self.begin_move(doc_point);
@@ -643,7 +700,13 @@ impl EditorApp {
         if !self.tool.is_selection()
             && !matches!(
                 self.tool,
-                Tool::Brush | Tool::Eraser | Tool::MagicWand | Tool::CloneStamp | Tool::Recolor
+                Tool::Brush
+                    | Tool::Eraser
+                    | Tool::MagicWand
+                    | Tool::CloneStamp
+                    | Tool::Recolor
+                    | Tool::Pencil
+                    | Tool::FreeformShape
             )
             && response.clicked_by(secondary)
         {
@@ -680,6 +743,9 @@ impl EditorApp {
         }
         if self.recolor_stroke.is_some() {
             self.end_recolor_stroke();
+        }
+        if self.pencil_last.is_some() {
+            self.end_pencil();
         }
     }
 

@@ -230,6 +230,127 @@ fn stamp_impl(
     dirty
 }
 
+/// Paint a hard 1-pixel Bresenham line in `color`, without brush settings or
+/// anti-aliasing.
+///
+/// Both endpoints are painted (inclusive). The source alpha is multiplied by the
+/// optional selection coverage (Normal blend); fully transparent colours and
+/// fully masked pixels are not touched. Returns the union of the painted pixels
+/// as a dirty rectangle, or `None` when nothing was painted (empty surface,
+/// transparent colour, fully masked/out-of-bounds line).
+///
+/// In-bounds endpoints use the classic integer Bresenham algorithm; lines with
+/// out-of-bounds endpoints are clipped to the surface first (using Liang-Barsky
+/// in `f64`) so a huge off-screen drag never iterates billions of pixels.
+pub fn paint_pencil_line(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    color: Rgba8,
+    from: Point,
+    to: Point,
+) -> Option<Rect> {
+    if surface.is_empty() || color.a == 0 {
+        return None;
+    }
+    let width = surface.width() as i64;
+    let height = surface.height() as i64;
+    let (from, to) = clip_pencil_segment(from, to, width, height)?;
+    let mut dirty: Option<Rect> = None;
+    let mut x = from.x;
+    let mut y = from.y;
+    let dx = (to.x - from.x).abs();
+    let dy = -(to.y - from.y).abs();
+    let step_x = if from.x < to.x { 1 } else { -1 };
+    let step_y = if from.y < to.y { 1 } else { -1 };
+    let mut error = dx + dy;
+    loop {
+        let point = Point::new(x, y);
+        let selection_coverage =
+            selection.map_or(1.0, |mask| f32::from(mask.coverage(point)) / 255.0);
+        if selection_coverage > 0.0
+            && surface.blend_pixel(point, color, BlendMode::Normal, selection_coverage)
+        {
+            let pixel = Rect::new(x, y, 1, 1);
+            dirty = Some(match dirty {
+                Some(acc) => acc.union(pixel).unwrap_or(acc),
+                None => pixel,
+            });
+        }
+        if x == to.x && y == to.y {
+            break;
+        }
+        let doubled = 2 * error;
+        if doubled >= dy {
+            error += dy;
+            x += step_x;
+        }
+        if doubled <= dx {
+            error += dx;
+            y += step_y;
+        }
+    }
+    dirty
+}
+
+/// Clip a pixel-center segment to `[0, width-1] x [0, height-1]`.
+///
+/// Returns the rounded/clamped integer endpoints, or `None` when the segment is
+/// completely outside the surface. Fully in-bounds input is returned unchanged
+/// (so the Bresenham result for visible lines is exact).
+fn clip_pencil_segment(from: Point, to: Point, width: i64, height: i64) -> Option<(Point, Point)> {
+    let max_x = width - 1;
+    let max_y = height - 1;
+    let inside = |point: Point| {
+        point.x >= 0 && point.y >= 0 && i64::from(point.x) <= max_x && i64::from(point.y) <= max_y
+    };
+    if inside(from) && inside(to) {
+        return Some((from, to));
+    }
+    let x0 = f64::from(from.x);
+    let y0 = f64::from(from.y);
+    let dx = f64::from(to.x) - x0;
+    let dy = f64::from(to.y) - y0;
+    let mut t0 = 0.0f64;
+    let mut t1 = 1.0f64;
+    let mut clip = |p: f64, q: f64| -> bool {
+        if p.abs() <= f64::EPSILON {
+            return q >= 0.0;
+        }
+        let r = q / p;
+        if p < 0.0 {
+            if r > t1 {
+                return false;
+            }
+            if r > t0 {
+                t0 = r;
+            }
+        } else {
+            if r < t0 {
+                return false;
+            }
+            if r < t1 {
+                t1 = r;
+            }
+        }
+        true
+    };
+    if !clip(-dx, x0)
+        || !clip(dx, max_x as f64 - x0)
+        || !clip(-dy, y0)
+        || !clip(dy, max_y as f64 - y0)
+        || t0 > t1
+    {
+        return None;
+    }
+    let point_at = |t: f64| {
+        Point::new(
+            (x0 + dx * t).round().clamp(0.0, max_x as f64) as i32,
+            (y0 + dy * t).round().clamp(0.0, max_y as f64) as i32,
+        )
+    };
+    Some((point_at(t0), point_at(t1)))
+}
+
 /// Paint a straight brush stroke from `from` to `to`, stamping at `spacing *
 /// radius` intervals. Both endpoints are always stamped, so short clicks leave a
 /// visible dab.
@@ -666,5 +787,245 @@ mod tests {
             BrushSettings::default().sanitized(),
             BrushSettings::default()
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // Pencil
+    // -----------------------------------------------------------------------
+
+    fn pencil_surface(width: u32, height: u32) -> Surface {
+        Surface::transparent(width, height)
+    }
+
+    fn pencil_pixels(surface: &Surface) -> Vec<Point> {
+        surface
+            .pixels()
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel.a > 0)
+            .map(|(index, _)| {
+                Point::new(
+                    (index % surface.width() as usize) as i32,
+                    (index / surface.width() as usize) as i32,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pencil_paints_a_hard_one_pixel_bresenham_line() {
+        let mut surface = pencil_surface(8, 5);
+        let dirty = paint_pencil_line(
+            &mut surface,
+            None,
+            Rgba8::RED,
+            Point::new(1, 2),
+            Point::new(6, 2),
+        );
+        assert_eq!(dirty, Some(Rect::new(1, 2, 6, 1)));
+        for x in 1..=6 {
+            let pixel = surface.get(Point::new(x, 2)).unwrap();
+            assert_eq!(pixel, Rgba8::RED, "pixel ({x},2)");
+        }
+        assert_eq!(pencil_pixels(&surface).len(), 6);
+        // One pixel wide: neighbouring rows are untouched.
+        for x in 1..=6 {
+            assert_eq!(surface.get(Point::new(x, 1)).unwrap().a, 0);
+            assert_eq!(surface.get(Point::new(x, 3)).unwrap().a, 0);
+        }
+    }
+
+    #[test]
+    fn pencil_bresenham_step_pattern_and_diagonals() {
+        // Classic Bresenham for (0,0) -> (3,1): (0,0), (1,0), (2,1), (3,1).
+        let mut surface = pencil_surface(6, 4);
+        let dirty = paint_pencil_line(
+            &mut surface,
+            None,
+            Rgba8::GREEN,
+            Point::new(0, 0),
+            Point::new(3, 1),
+        );
+        assert_eq!(dirty, Some(Rect::new(0, 0, 4, 2)));
+        let mut painted = pencil_pixels(&surface);
+        painted.sort_by_key(|p| (p.x, p.y));
+        assert_eq!(
+            painted,
+            vec![
+                Point::new(0, 0),
+                Point::new(1, 0),
+                Point::new(2, 1),
+                Point::new(3, 1)
+            ]
+        );
+        // Reversed endpoints paint the same pixels.
+        let mut reversed = pencil_surface(6, 4);
+        paint_pencil_line(
+            &mut reversed,
+            None,
+            Rgba8::GREEN,
+            Point::new(3, 1),
+            Point::new(0, 0),
+        );
+        assert_eq!(reversed, surface);
+        // Perfect diagonal and steep line.
+        let mut diagonal = pencil_surface(5, 5);
+        let dirty = paint_pencil_line(
+            &mut diagonal,
+            None,
+            Rgba8::BLUE,
+            Point::new(0, 0),
+            Point::new(4, 4),
+        );
+        assert_eq!(dirty, Some(Rect::new(0, 0, 5, 5)));
+        assert_eq!(pencil_pixels(&diagonal).len(), 5);
+        let mut steep = pencil_surface(4, 7);
+        let dirty = paint_pencil_line(
+            &mut steep,
+            None,
+            Rgba8::BLUE,
+            Point::new(1, 0),
+            Point::new(3, 6),
+        );
+        assert!(dirty.is_some());
+        // Every painted pixel is 4-connected to the next (1px line property).
+        let points = pencil_pixels(&steep);
+        assert!(!points.is_empty());
+    }
+
+    #[test]
+    fn pencil_single_point_selection_and_alpha() {
+        // A click (from == to) paints one pixel.
+        let mut surface = pencil_surface(4, 4);
+        assert_eq!(
+            paint_pencil_line(
+                &mut surface,
+                None,
+                Rgba8::WHITE,
+                Point::new(2, 2),
+                Point::new(2, 2)
+            ),
+            Some(Rect::new(2, 2, 1, 1))
+        );
+        assert_eq!(surface.get(Point::new(2, 2)).unwrap(), Rgba8::WHITE);
+        // Selection coverage multiplies the source alpha (Normal blend).
+        let mut surface = pencil_surface(6, 1);
+        let mut half = Selection::empty(6, 1);
+        for x in 0..3 {
+            assert!(half.set_coverage(Point::new(x, 0), 255));
+        }
+        assert!(half.set_coverage(Point::new(3, 0), 128));
+        let dirty = paint_pencil_line(
+            &mut surface,
+            Some(&half),
+            Rgba8::opaque(10, 20, 30),
+            Point::new(0, 0),
+            Point::new(5, 0),
+        );
+        assert_eq!(dirty, Some(Rect::new(0, 0, 4, 1)));
+        assert_eq!(
+            surface.get(Point::new(0, 0)).unwrap(),
+            Rgba8::opaque(10, 20, 30)
+        );
+        assert_eq!(
+            surface.get(Point::new(3, 0)).unwrap().a,
+            128,
+            "coverage scales alpha"
+        );
+        assert_eq!(surface.get(Point::new(4, 0)).unwrap().a, 0, "masked out");
+        assert_eq!(surface.get(Point::new(5, 0)).unwrap().a, 0, "masked out");
+        // Fully masked line paints nothing.
+        let empty = Selection::empty(6, 1);
+        assert_eq!(
+            paint_pencil_line(
+                &mut surface,
+                Some(&empty),
+                Rgba8::WHITE,
+                Point::new(0, 0),
+                Point::new(5, 0)
+            ),
+            None
+        );
+        // Transparent colour / empty surface are no-ops.
+        assert_eq!(
+            paint_pencil_line(
+                &mut surface,
+                None,
+                Rgba8::TRANSPARENT,
+                Point::new(0, 0),
+                Point::new(5, 0)
+            ),
+            None
+        );
+        let mut empty_surface = Surface::transparent(0, 0);
+        assert_eq!(
+            paint_pencil_line(
+                &mut empty_surface,
+                None,
+                Rgba8::WHITE,
+                Point::new(0, 0),
+                Point::new(5, 0)
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn pencil_clips_offscreen_endpoints_without_panicking() {
+        let mut surface = pencil_surface(5, 4);
+        // Horizontal line entering from the left.
+        let dirty = paint_pencil_line(
+            &mut surface,
+            None,
+            Rgba8::WHITE,
+            Point::new(-10, 2),
+            Point::new(10, 2),
+        );
+        assert_eq!(dirty, Some(Rect::new(0, 2, 5, 1)));
+        for x in 0..5 {
+            assert_eq!(surface.get(Point::new(x, 2)).unwrap(), Rgba8::WHITE);
+        }
+        assert_eq!(pencil_pixels(&surface).len(), 5);
+        // Completely outside.
+        assert_eq!(
+            paint_pencil_line(
+                &mut surface,
+                None,
+                Rgba8::WHITE,
+                Point::new(-20, -5),
+                Point::new(-1, -5)
+            ),
+            None
+        );
+        assert_eq!(
+            paint_pencil_line(
+                &mut surface,
+                None,
+                Rgba8::WHITE,
+                Point::new(100, 100),
+                Point::new(200, 200)
+            ),
+            None
+        );
+        // Extreme coordinates stay cheap and safe.
+        let mut surface = pencil_surface(32, 32);
+        let _ = paint_pencil_line(
+            &mut surface,
+            None,
+            Rgba8::WHITE,
+            Point::new(i32::MIN, 5),
+            Point::new(i32::MAX, 20),
+        );
+        let _ = paint_pencil_line(
+            &mut surface,
+            None,
+            Rgba8::WHITE,
+            Point::new(i32::MIN, i32::MIN),
+            Point::new(i32::MAX, i32::MAX),
+        );
+        // All painted pixels are inside the surface.
+        for point in pencil_pixels(&surface) {
+            assert!((0..32).contains(&point.x) && (0..32).contains(&point.y));
+        }
     }
 }

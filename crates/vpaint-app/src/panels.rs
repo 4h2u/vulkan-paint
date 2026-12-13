@@ -1470,7 +1470,9 @@ impl super::app::EditorApp {
 
     fn shape_section(&mut self, ui: &mut egui::Ui) {
         ui.heading("Formen");
-        ui.label("U = Rechteck · O = Ellipse · L = Linie · T = Text");
+        ui.label(
+            "U = Rechteck · O = Ellipse · L = Linie · K = Freiform · P = Bleistift · T = Text",
+        );
 
         ui.horizontal(|ui| {
             ui.radio_value(&mut self.shape_style, ShapeStyle::Filled, "Gefüllt");
@@ -1481,7 +1483,38 @@ impl super::app::EditorApp {
                 .text("Konturbreite")
                 .fixed_decimals(1),
         );
-        ui.label("Gilt für Rechteck/Ellipse (Kontur) und Linien (Breite).");
+        ui.label("Gilt für Rechteck/Ellipse/Freiform (Kontur) und Linien (Breite).");
+
+        if self.tool == Tool::FreeformShape {
+            ui.separator();
+            ui.label(format!(
+                "Freiform: {} Punkt(e) — Klick fügt hinzu, Doppelklick/Enter schließt.",
+                self.freeform_points.len()
+            ));
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        self.freeform_points.len() >= 3,
+                        egui::Button::new("Schließen (Enter)"),
+                    )
+                    .clicked()
+                {
+                    self.close_freeform_shape();
+                }
+                if ui
+                    .add_enabled(
+                        !self.freeform_points.is_empty(),
+                        egui::Button::new("Verwerfen (Esc)"),
+                    )
+                    .clicked()
+                {
+                    self.discard_freeform_shape();
+                }
+            });
+        } else if self.tool == Tool::Pencil {
+            ui.separator();
+            ui.label("Bleistift: 1-px-Linie in der Primärfarbe (keine Brush-Einstellungen).");
+        }
     }
 
     fn selection_section(&mut self, ui: &mut egui::Ui) {
