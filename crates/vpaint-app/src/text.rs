@@ -6,7 +6,8 @@
 //! Glyphenpositionen, [`render_text`] stempelt sie mit Straight-Alpha über
 //! `blend_over` in eine Surface (Selection-Coverage und Clipping inklusive).
 
-use std::sync::OnceLock;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Mutex, OnceLock};
 
 use vpaint_core::{
     Rgba8, Selection, Surface,
@@ -20,6 +21,110 @@ const FONT_BOLD: &[u8] = include_bytes!("../../../assets/DejaVuSans-Bold.ttf");
 const FONT_OBLIQUE: &[u8] = include_bytes!("../../../assets/DejaVuSans-Oblique.ttf");
 const FONT_BOLD_OBLIQUE: &[u8] = include_bytes!("../../../assets/DejaVuSans-BoldOblique.ttf");
 const FONT_BYTES: [&[u8]; 4] = [FONT_REGULAR, FONT_BOLD, FONT_OBLIQUE, FONT_BOLD_OBLIQUE];
+
+/// Standard-Schriftfamilie (eingebettetes DejaVu Sans).
+pub(crate) fn default_family() -> &'static str {
+    "DejaVu Sans"
+}
+
+/// Systemschriften-Datenbank (einmalig geladen).
+fn system_database() -> &'static Mutex<fontdb::Database> {
+    static DB: OnceLock<Mutex<fontdb::Database>> = OnceLock::new();
+    DB.get_or_init(|| {
+        let mut database = fontdb::Database::new();
+        database.load_system_fonts();
+        Mutex::new(database)
+    })
+}
+
+/// Alle verfügbaren Schriftfamilien (dedupliziert, sortiert, inkl. DejaVu Sans).
+pub(crate) fn system_families() -> Vec<String> {
+    let mut families = BTreeSet::new();
+    families.insert(default_family().to_owned());
+    if let Ok(database) = system_database().lock() {
+        for face in database.faces() {
+            for (name, _language) in &face.families {
+                let name = name.trim();
+                if !name.is_empty() {
+                    families.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    families.into_iter().collect()
+}
+
+type FamilyKey = (String, bool, bool);
+type FamilyFont = &'static fontdue::Font;
+type FamilyCache = Mutex<HashMap<FamilyKey, FamilyFont>>;
+
+/// Cache für geladene Systemschriften (pro Familie/Bold/Kursiv).
+fn family_cache() -> &'static FamilyCache {
+    static CACHE: OnceLock<FamilyCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn fontdb_style(style: TextStyle) -> fontdb::Style {
+    match style {
+        TextStyle { italic: true, .. } => fontdb::Style::Italic,
+        _ => fontdb::Style::Normal,
+    }
+}
+
+fn fontdb_weight(style: TextStyle) -> fontdb::Weight {
+    if style.bold {
+        fontdb::Weight::BOLD
+    } else {
+        fontdb::Weight::NORMAL
+    }
+}
+
+fn query_system_font(family: &str, style: TextStyle) -> Option<fontdue::Font> {
+    let database = system_database().lock().ok()?;
+    let families = [fontdb::Family::Name(family)];
+    let query = fontdb::Query {
+        families: &families,
+        weight: fontdb_weight(style),
+        stretch: fontdb::Stretch::Normal,
+        style: fontdb_style(style),
+    };
+    let id = database.query(&query)?;
+    database
+        .with_face_data(id, |data, index| {
+            fontdue::Font::from_bytes(
+                data,
+                fontdue::FontSettings {
+                    collection_index: index,
+                    ..fontdue::FontSettings::default()
+                },
+            )
+            .ok()
+        })
+        .flatten()
+}
+
+/// Schrift für eine Familie/Stil; unbekannte Familie fällt auf DejaVu Sans
+/// (eingebettet) zurück. Geladene Systemschriften werden gecacht.
+pub(crate) fn font_for_family(family: &str, style: TextStyle) -> Option<&'static fontdue::Font> {
+    let family = family.trim();
+    if family.is_empty() || family.eq_ignore_ascii_case(default_family()) {
+        return font_for_style(style);
+    }
+    let key = (family.to_owned(), style.bold, style.italic);
+    if let Ok(cache) = family_cache().lock()
+        && let Some(font) = cache.get(&key)
+    {
+        return Some(*font);
+    }
+    let loaded = query_system_font(family, style)
+        .or_else(|| query_system_font(family, TextStyle::default()))
+        .map(|font| &*Box::leak(Box::new(font)));
+    let font = loaded.or_else(|| font_for_style(style))?;
+    if let Ok(mut cache) = family_cache().lock() {
+        cache.insert(key, font);
+    }
+    Some(font)
+}
 
 /// Schriftstil des Text-Werkzeugs (Regular/Bold/Oblique/BoldOblique).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -182,15 +287,33 @@ fn glyph_run_width(glyphs: &[PlacedGlyph]) -> f32 {
 /// Leerer Text ergibt keine Zeilen; leere Absätze (`\n\n`) ergeben leere
 /// Zeilen, damit die Zeilenhöhe erhalten bleibt. Ein einzelnes Wort, das
 /// breiter als `max_width` ist, wird zeichenweise umbrochen.
+#[allow(dead_code)] // Default-API bleibt für bestehende Aufrufer/Tests erhalten.
 pub(crate) fn layout_text(
     text: &str,
     size: f32,
     max_width: f32,
     style: TextStyle,
 ) -> Vec<TextLine> {
-    let Some(font) = font_for_style(style) else {
-        return Vec::new();
-    };
+    font_for_style(style).map_or_else(Vec::new, |font| {
+        layout_text_impl(font, text, size, max_width)
+    })
+}
+
+/// Layout mit einer Systemschrift-Familie (Fallback: DejaVu Sans).
+#[allow(dead_code)]
+pub(crate) fn layout_text_with_family(
+    text: &str,
+    size: f32,
+    max_width: f32,
+    style: TextStyle,
+    family: &str,
+) -> Vec<TextLine> {
+    font_for_family(family, style).map_or_else(Vec::new, |font| {
+        layout_text_impl(font, text, size, max_width)
+    })
+}
+
+fn layout_text_impl(font: &fontdue::Font, text: &str, size: f32, max_width: f32) -> Vec<TextLine> {
     if text.is_empty() {
         return Vec::new();
     }
@@ -282,6 +405,7 @@ fn line_height(font: &fontdue::Font, size: f32) -> (f32, f32) {
 /// `blend_over` (Normal, straight alpha) komponiert; Alpha der Zielebene wird
 /// dadurch nur dort erhöht, wo Text liegt.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // Default-API bleibt für bestehende Aufrufer/Tests erhalten.
 pub(crate) fn render_text(
     surface: &mut Surface,
     selection: Option<&Selection>,
@@ -292,15 +416,46 @@ pub(crate) fn render_text(
     style: TextStyle,
     align: TextAlign,
 ) -> bool {
-    let Some(font) = font_for_style(style) else {
-        return false;
-    };
+    font_for_style(style).is_some_and(|font| {
+        render_text_impl(font, surface, selection, text, position, size, color, align)
+    })
+}
+
+/// Wie [`render_text`], aber mit einer Systemschrift-Familie (Fallback DejaVu).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_text_with_family(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    text: &str,
+    position: Point,
+    size: f32,
+    color: Rgba8,
+    style: TextStyle,
+    align: TextAlign,
+    family: &str,
+) -> bool {
+    font_for_family(family, style).is_some_and(|font| {
+        render_text_impl(font, surface, selection, text, position, size, color, align)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_text_impl(
+    font: &fontdue::Font,
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    text: &str,
+    position: Point,
+    size: f32,
+    color: Rgba8,
+    align: TextAlign,
+) -> bool {
     if text.is_empty() || color.a == 0 || surface.width() == 0 || surface.height() == 0 {
         return false;
     }
     let size = clamp_size(size);
     let available_width = (surface.width() as i32 - position.x).max(1) as f32;
-    let lines = layout_text(text, size, available_width, style);
+    let lines = layout_text_impl(font, text, size, available_width);
     let (new_line_size, ascent) = line_height(font, size);
     let mut painted = 0usize;
     let mut baseline = position.y as f32 + ascent;
@@ -674,5 +829,80 @@ mod tests {
             TextAlign::Center
         ));
         assert!(layout_text("", 16.0, 100.0, TextStyle::default()).is_empty());
+    }
+    #[test]
+    fn system_families_are_sorted_unique_and_include_default() {
+        let families = system_families();
+        assert!(families.iter().any(|family| family == default_family()));
+        assert!(families.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(families.iter().all(|family| !family.trim().is_empty()));
+        // Zweiter Aufruf liefert dieselbe Liste (Datenbank/Cache).
+        assert_eq!(families, system_families());
+    }
+
+    #[test]
+    fn family_lookup_falls_back_to_embedded_dejavu() {
+        for style in [
+            TextStyle::default(),
+            TextStyle {
+                bold: true,
+                italic: false,
+            },
+            TextStyle {
+                bold: false,
+                italic: true,
+            },
+            TextStyle {
+                bold: true,
+                italic: true,
+            },
+        ] {
+            let default = font_for_family(default_family(), style).expect("DejaVu");
+            let fallback = font_for_family("Diese-Schrift-Gibt-Es-Nicht", style).expect("Fallback");
+            assert!(
+                std::ptr::eq(default, fallback),
+                "unbekannte Familie muss auf DejaVu zurückfallen"
+            );
+            // Wiederholter Lookup nutzt den Cache (gleicher Font-Zeiger).
+            let again = font_for_family("Diese-Schrift-Gibt-Es-Nicht", style).expect("cache");
+            assert!(std::ptr::eq(fallback, again));
+        }
+    }
+
+    #[test]
+    fn layout_and_render_with_family_match_default_for_dejavu() {
+        let text = "Hallo Welt mit Umbruch";
+        let default_lines = layout_text(text, 24.0, 120.0, TextStyle::default());
+        let family_lines =
+            layout_text_with_family(text, 24.0, 120.0, TextStyle::default(), default_family());
+        assert_eq!(default_lines, family_lines);
+
+        // Unbekannte Familie nutzt DejaVu-Fallback: identisches Layout.
+        let unknown_lines = layout_text_with_family(
+            text,
+            24.0,
+            120.0,
+            TextStyle::default(),
+            "Unbekannte Familie",
+        );
+        assert_eq!(unknown_lines, default_lines);
+
+        let mut surface = Surface::transparent(160, 64);
+        let painted = render_text_with_family(
+            &mut surface,
+            None,
+            "Test",
+            Point::new(2, 2),
+            24.0,
+            Rgba8::WHITE,
+            TextStyle::default(),
+            TextAlign::Left,
+            default_family(),
+        );
+        assert!(painted);
+        assert!(
+            !surface.bounds().is_empty(),
+            "Text muss Pixel geschrieben haben"
+        );
     }
 }

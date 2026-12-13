@@ -236,6 +236,8 @@ pub(crate) struct TextParams {
     pub(crate) bold: bool,
     pub(crate) italic: bool,
     pub(crate) align: crate::text::TextAlign,
+    /// Schriftfamilie (Systemfamilie oder „DejaVu Sans“).
+    pub(crate) family: String,
 }
 
 impl Default for TextParams {
@@ -247,6 +249,7 @@ impl Default for TextParams {
             bold: false,
             italic: false,
             align: crate::text::TextAlign::Left,
+            family: crate::text::default_family().to_owned(),
         }
     }
 }
@@ -267,6 +270,11 @@ impl TextParams {
             bold: self.bold,
             italic: self.italic,
             align: self.align,
+            family: if self.family.trim().is_empty() {
+                crate::text::default_family().to_owned()
+            } else {
+                self.family.trim().to_owned()
+            },
         }
     }
 }
@@ -4810,5 +4818,24 @@ mod tests {
         assert!(points.iter().all(|point| point.y == 0));
         let bent = curve_preview_points(Point::new(0, 0), Point::new(20, 0), 1.0);
         assert!(bent.iter().any(|point| point.y > 0));
+    }
+    #[test]
+    fn text_params_family_default_and_sanitize() {
+        let defaults = TextParams::default();
+        assert_eq!(defaults.family, crate::text::default_family());
+        assert_eq!(defaults.family, "DejaVu Sans");
+        let empty = TextParams {
+            family: "  ".to_owned(),
+            size: f32::NAN,
+            ..TextParams::default()
+        }
+        .sanitized();
+        assert_eq!(empty.family, "DejaVu Sans");
+        let trimmed = TextParams {
+            family: "  Liberation Sans  ".to_owned(),
+            ..TextParams::default()
+        }
+        .sanitized();
+        assert_eq!(trimmed.family, "Liberation Sans");
     }
 }

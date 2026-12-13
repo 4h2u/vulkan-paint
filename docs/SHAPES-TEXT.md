@@ -77,3 +77,13 @@ paint_line_shape(surface, selection, from, to, color, width)
 - Krümmung −2…2 im Formen-Panel, 0 = gerade Linie (byte-exakt LineShape)
 - Sample-Polyline 16…256 Segmente, Strichbreite/Farbe/Selection wie Shapes
 - Drag-Vorschau, Release malt, ein Undo-Schritt; Esc verwirft
+
+## Schriftfamilien (v1.64)
+
+- Text-Dialog hat eine **Familien-ComboBox** aus allen installierten
+  Systemschriften (fontdb/fontconfig), dedupliziert/sortiert.
+- Eingebettete **DejaVu Sans** ist immer verfügbar und dient als Fallback
+  für unbekannte/leere Familien.
+- Fett/Kursiv werden über Weight/Style der Familie gesucht, sonst Regular.
+- Fonts werden pro (Familie, Stil) gecacht; Layout/Umbruch/Ausrichtung,
+  Alpha und Selection-Maskierung bleiben unverändert.

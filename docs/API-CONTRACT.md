@@ -1128,3 +1128,18 @@ Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
 - `--portable` mit Dateipfaden kombinierbar; `--thumbnail` bleibt GUI-los.
 - Help-Text und Doku; Tests: Pfadauflösung mit synthetischem exe-Pfad,
   Settings-Roundtrip, Plugin-Dir, Fallback bei fehlendem exe-Dir.
+
+## Text-Schriftfamilien (v1.64)
+
+- Neue Dependency `fontdb` (std/fs/fontconfig) im App-Crate.
+- `text::system_families() -> Vec<String>`: eindeutige Familien aus Systemfonts,
+  sortiert; eingebettete DejaVu Sans ist immer als Fallback verfügbar.
+- `text::FontFamily`/`font_for_family(family, style)`: Query
+  `Family::Name(family)` + Weight/Style; unbekannte Familie → DejaVu-Fallback;
+  Cache pro (family,bold,italic), headless testbar.
+- `layout_text_with_family`/`render_text_with_family`; bestehende Default-
+  APIs bleiben (DejaVu).
+- TextParams.family: String (Default "DejaVu Sans"); Dialog ComboBox mit
+  Systemfamilien + eingebetteter DejaVu; Rendering nutzt Auswahl.
+- Tests: Familienliste nicht leer/duplikatfrei, unbekannte Familie Fallback,
+  Render mit Systemfamilie (falls vorhanden) und DejaVu, Layout/Metrik.

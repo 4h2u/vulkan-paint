@@ -808,7 +808,7 @@ impl EditorApp {
         self.clear_partial_upload();
         let painted = {
             let surface = &mut self.doc.active_layer_mut().surface;
-            crate::text::render_text(
+            crate::text::render_text_with_family(
                 surface,
                 selection.as_ref(),
                 &params.text,
@@ -820,6 +820,7 @@ impl EditorApp {
                     italic: params.italic,
                 },
                 params.align,
+                &params.family,
             )
         };
         if painted {

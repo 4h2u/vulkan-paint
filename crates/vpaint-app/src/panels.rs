@@ -3034,6 +3034,28 @@ impl super::app::EditorApp {
                     self.text_position.y,
                     self.doc.active_index() + 1
                 ));
+                ui.horizontal(|ui| {
+                    ui.label("Schrift:");
+                    let families = crate::text::system_families();
+                    egui::ComboBox::from_id_salt("vpaint_text_family")
+                        .selected_text(self.text_params.family.clone())
+                        .width(240.0)
+                        .show_ui(ui, |ui| {
+                            for family in &families {
+                                ui.selectable_value(
+                                    &mut self.text_params.family,
+                                    family.clone(),
+                                    family,
+                                );
+                            }
+                        });
+                    if !families
+                        .iter()
+                        .any(|family| family == &self.text_params.family)
+                    {
+                        ui.label("(Fallback: DejaVu Sans)");
+                    }
+                });
                 ui.label("Text (Enter = neue Zeile, Umbruch an der Canvas-Breite):");
                 ui.add(
                     egui::TextEdit::multiline(&mut self.text_params.text)

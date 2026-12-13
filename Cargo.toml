@@ -25,6 +25,7 @@ eframe = { version = "0.31.1", default-features = false, features = ["wgpu", "de
 egui = "0.31.1"
 env_logger = "0.11.11"
 fontdue = "0.9.4"
+fontdb = { version = "0.24.0", default-features = false, features = ["std", "fs", "fontconfig"] }
 flate2 = "1.1.11"
 jflib-img-pdn = "0.2.2"
 jflib-img-core = "0.2.2"
