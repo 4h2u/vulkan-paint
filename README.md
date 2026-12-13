@@ -29,9 +29,11 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   automatischem CPU-Fallback
 - PNG/JPEG/WebP/BMP/GIF-Import; PNG/JPEG/WebP/BMP-Export; `.vpaint`-Projektformat
   mit Layer-Metadaten (JSON v1, Base64-PNG je Layer)
-- eframe/egui-Editor: Menü, Toolbar, Canvas mit Zoom/Pan, Layer- und
+- eframe/egui-Editor: Menü, Toolbar, Canvas mit Zoom/Pan, Layer-Baum und
   Eigenschaften-Panel, Color-Picker, Brush-Settings, Drag&Drop
-- 631 automatisierte Tests (362 Workspace + 269 QA), Clippy/Fmt clean
+- **Settings-Persistenz** (XDG JSON, atomar), **MRU** (max. 10) und
+  **Clipboard** Copy/Cut/Paste (Ctrl+C/X/V)
+- 648 automatisierte Tests (379 Workspace + 269 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -100,7 +102,7 @@ Crates:
 | `vpaint-app` | eframe/egui-Editor, Canvas, Panels, Aktionen, GPU-Bridge |
 
 Details: `docs/ARCHITECTURE.md`, `docs/API-CONTRACT.md`, `docs/TESTING.md`,
-`docs/FEATURE-MATRIX.md` (Paint.NET-Paritätsplan), `docs/IMAGE-OPS.md`, `docs/SELECTION-TOOLS.md`, `docs/SHAPES-TEXT.md`, `docs/LAYER-GROUPS.md`.
+`docs/FEATURE-MATRIX.md` (Paint.NET-Paritätsplan), `docs/IMAGE-OPS.md`, `docs/SELECTION-TOOLS.md`, `docs/SHAPES-TEXT.md`, `docs/LAYER-GROUPS.md`, `docs/SETTINGS-CLIPBOARD.md`.
 
 ## Tests
 
@@ -112,7 +114,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **362 Workspace-Tests + 269 QA-Tests grün**, 27 Headless-Vulkan-Tests,
+Aktuell: **379 Workspace-Tests + 269 QA-Tests grün**, 27 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage
@@ -143,7 +145,7 @@ Die dort dokumentierten Tokens/Artefakte sind Referenz, nicht kopierter Code.
 1. Effekt-Breite: Stylize, Curves/Glow, Effekt-Vorschau; Legacy-Effekt-
    Parität als Katalog.
 2. Canvas-Resize mit Hintergrundfarbe, Layer-Rotation.
-3. Clipboard/Settings/MRU, Lokalisierung.
+3. Lokalisierung, Farbmanagement/ICC.
 4. `.pdn`-Import (klassischer Container, Allow-List) und AVIF/JXL/DDS-Import.
 5. Text-/Shape-Tools, Settings-Persistenz, Clipboard/MRU, Lokalisierung.
 6. Performance: GPU-Dirty-Tracking, Tiling, History-Kompression.

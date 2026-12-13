@@ -8,11 +8,13 @@
 mod actions;
 mod app;
 mod canvas;
+mod clipboard;
 mod effects;
 mod gpu;
 mod ops;
 mod panels;
 mod selection_ui;
+mod settings;
 mod text;
 
 use std::path::PathBuf;

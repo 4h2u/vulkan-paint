@@ -953,6 +953,98 @@ impl EditorApp {
         }
     }
 
+    // -------------------------------------------------------- Zwischenablage
+
+    pub(crate) fn copy_active_layer_to_clipboard(&mut self) {
+        self.clipboard_copy_or_cut(false);
+    }
+
+    pub(crate) fn cut_active_layer_to_clipboard(&mut self) {
+        self.clipboard_copy_or_cut(true);
+    }
+
+    fn clipboard_copy_or_cut(&mut self, cut: bool) {
+        let action = if cut { "Ausschneiden" } else { "Kopieren" };
+        if self.active_bitmap_layer_mut(action).is_none() {
+            return;
+        }
+        let selection = self.doc.selection().cloned();
+        let image = {
+            let surface = &self.doc.active_layer().surface;
+            crate::clipboard::copy_surface(surface, selection.as_ref())
+        };
+        let Some(image) = image else {
+            self.status = "Zwischenablage: nichts zu kopieren (leere Auswahl?).".to_owned();
+            return;
+        };
+        let Some(arboard_image) = image.to_arboard() else {
+            self.status = "Zwischenablage: Bild konnte nicht konvertiert werden.".to_owned();
+            return;
+        };
+        match arboard::Clipboard::new() {
+            Ok(mut clipboard) => match clipboard.set_image(arboard_image) {
+                Ok(()) => {
+                    let size = format!("{}×{}", image.width, image.height);
+                    if cut {
+                        self.delete_selection();
+                        self.status = format!("Ausgeschnitten ({size}) — Auswahl geleert");
+                    } else {
+                        self.status = format!("Kopiert ({size})");
+                    }
+                }
+                Err(err) => {
+                    self.status = format!("Zwischenablage: Kopieren fehlgeschlagen: {err}");
+                }
+            },
+            Err(err) => {
+                self.status = format!("Zwischenablage nicht verfügbar: {err}");
+            }
+        }
+    }
+
+    pub(crate) fn paste_layer_from_clipboard(&mut self) {
+        let mut clipboard = match arboard::Clipboard::new() {
+            Ok(clipboard) => clipboard,
+            Err(err) => {
+                self.status = format!("Zwischenablage nicht verfügbar: {err}");
+                return;
+            }
+        };
+        let image = match clipboard.get_image() {
+            Ok(image) => image,
+            Err(err) => {
+                self.status = format!("Einfügen: kein Bild in der Zwischenablage ({err}).");
+                return;
+            }
+        };
+        let Some(image) = crate::clipboard::ClipboardImage::from_arboard(&image) else {
+            self.status = "Einfügen: ungültige Bilddaten in der Zwischenablage.".to_owned();
+            return;
+        };
+        let Some(surface) =
+            crate::clipboard::paste_surface(&image, self.doc.width(), self.doc.height())
+        else {
+            self.status = "Einfügen: Bild passt nicht auf den Canvas.".to_owned();
+            return;
+        };
+        self.record_before();
+        self.clear_collapsed_groups();
+        let index = self.doc.add_layer("Eingefügt");
+        if let Some(layer) = self.doc.layers_mut().get_mut(index) {
+            layer.surface = surface;
+        }
+        self.dirty = true;
+        self.gpu_dirty = true;
+        self.error = None;
+        self.status = format!(
+            "Eingefügt als neue Ebene ({}×{} → {}×{})",
+            image.width,
+            image.height,
+            self.doc.width(),
+            self.doc.height()
+        );
+    }
+
     // ----------------------------------------------------------- Datei-I/O
 
     pub(crate) fn load_path(&mut self, path: PathBuf) {
@@ -968,6 +1060,7 @@ impl EditorApp {
                 self.drag = None;
                 self.error = None;
                 self.status = format!("Geöffnet: {}", path.display());
+                self.remember_recent(&path);
             }
             Err(err) => {
                 self.status = "Öffnen fehlgeschlagen.".to_owned();
@@ -1001,6 +1094,7 @@ impl EditorApp {
                     self.doc.name = stem.to_string_lossy().into_owned();
                 }
                 self.status = format!("Gespeichert: {}", path.display());
+                self.remember_recent(path);
             }
             Err(err) => {
                 self.error = Some(format!(

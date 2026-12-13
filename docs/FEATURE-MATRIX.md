@@ -3,10 +3,10 @@
 > **Nachtrag Effects-Welle (2026-12-13):** Der unten beschriebene Snapshot
 > (GPU/IO/App als Stubs, keine Effekte) ist überholt. Aktuell sind
 > `vpaint-core` (234 Tests), `vpaint-gpu` (27 Headless-Vulkan-Tests),
-> `vpaint-io` (45 Tests), `vpaint-app` (55 Tests) implementiert; Workspace
-> 362 + 269 QA-Tests grün. Zusätzlich existieren **fünf GPU-/CPU-Effekte**
+> `vpaint-io` (45 Tests), `vpaint-app` (72 Tests) implementiert; Workspace
+> 379 + 269 QA-Tests grün. Zusätzlich existieren **fünf GPU-/CPU-Effekte**
 > (Invert, Grayscale, Brightness/Contrast, Sepia, Gauß-Blur) mit Maskierung/Undo
-> sowie **13 Effekte (inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss), Feather und Magic Wand**, **fünf Selection-Combine-Modi** (`docs/EFFECTS.md`, `docs/SELECTION-TOOLS.md`) **Shape-/Text-Tools**, **Layer-Gruppen** und **Layer-/Bildoperationen**
+> sowie **13 Effekte (inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss), Feather und Magic Wand**, **fünf Selection-Combine-Modi** (`docs/EFFECTS.md`, `docs/SELECTION-TOOLS.md`) **Shape-/Text-Tools**, **Layer-Gruppen**, **Settings/MRU/Clipboard** und **Layer-/Bildoperationen**
 > (Merge Down, Crop, Rotate 90°/frei, Flip, Resize, Canvas-Größe mit Anchor;
 > `docs/IMAGE-OPS.md`). Die Matrix bleibt als **Paritätsplan** gültig; die
 > Spalte „Rust-Status v0.1“ ist ein Planungs-Snapshot, nicht der aktuelle

@@ -20,6 +20,42 @@ impl super::app::EditorApp {
                         self.open_dialog(FileDialog::Open);
                         ui.close_menu();
                     }
+                    ui.menu_button("Zuletzt geöffnet", |ui| {
+                        let recent = self.recent_files.clone();
+                        if recent.is_empty() {
+                            ui.label("(keine Dateien)");
+                        }
+                        for path in recent {
+                            let exists = path.exists();
+                            let label = path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| path.display().to_string());
+                            let response = ui
+                                .add_enabled(exists, egui::Button::new(label))
+                                .on_hover_text(path.display().to_string());
+                            let response = if exists {
+                                response
+                            } else {
+                                response.on_disabled_hover_text("Datei existiert nicht mehr")
+                            };
+                            if response.clicked() {
+                                self.request_open(path);
+                                ui.close_menu();
+                            }
+                        }
+                        ui.separator();
+                        if ui
+                            .add_enabled(
+                                !self.recent_files.is_empty(),
+                                egui::Button::new("Liste leeren"),
+                            )
+                            .clicked()
+                        {
+                            self.clear_recent_files();
+                            ui.close_menu();
+                        }
+                    });
                     ui.separator();
                     if ui.button("Speichern    Ctrl+S").clicked() {
                         self.save_current();
@@ -84,6 +120,26 @@ impl super::app::EditorApp {
                         .clicked()
                     {
                         self.open_feather_dialog();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let has_bitmap = !self.active_is_group();
+                    if ui
+                        .add_enabled(has_bitmap, egui::Button::new("Kopieren    Ctrl+C"))
+                        .clicked()
+                    {
+                        self.copy_active_layer_to_clipboard();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_bitmap, egui::Button::new("Ausschneiden    Ctrl+X"))
+                        .clicked()
+                    {
+                        self.cut_active_layer_to_clipboard();
+                        ui.close_menu();
+                    }
+                    if ui.button("Einfügen    Ctrl+V").clicked() {
+                        self.paste_layer_from_clipboard();
                         ui.close_menu();
                     }
                 });
@@ -1540,6 +1596,8 @@ impl super::app::EditorApp {
                     ("Ctrl+Shift+S", "Speichern unter"),
                     ("Ctrl+O", "Öffnen"),
                     ("Ctrl+N", "Neu"),
+                    ("Ctrl+C / Ctrl+X", "Kopieren / Ausschneiden"),
+                    ("Ctrl+V", "Als neue Ebene einfügen"),
                     ("Entf", "Auswahl löschen"),
                     ("Esc", "Auswahl aufheben / Dialog schließen"),
                     ("+ / −", "Zoom"),

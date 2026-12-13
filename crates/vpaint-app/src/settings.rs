@@ -1,0 +1,401 @@
+//! Persistente Editor-Einstellungen.
+//!
+//! Gespeichert wird unter `$XDG_CONFIG_HOME/vpaint/settings.json` (Fallback
+//! `$HOME/.config/vpaint/settings.json`). Laden ist robust: fehlende oder
+//! kaputte Dateien führen zu Defaults, ohne Panik. Speichern ist atomar
+//! (Temp-Datei + Rename im selben Verzeichnis).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use vpaint_core::{Rgba8, ShapeStyle};
+
+/// Aktuelle Schemaversion der Einstellungsdatei.
+pub(crate) const SETTINGS_VERSION: u32 = 1;
+/// Maximale Anzahl MRU-Dateien.
+pub(crate) const MAX_RECENT_FILES: usize = 10;
+
+const MIN_BRUSH_RADIUS: f32 = 1.0;
+const MAX_BRUSH_RADIUS: f32 = 128.0;
+const MIN_STROKE_WIDTH: f32 = 1.0;
+const MAX_STROKE_WIDTH: f32 = 64.0;
+
+/// Persistierte Einstellungen (JSON, versioniert).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct PersistedSettings {
+    pub(crate) version: u32,
+    /// Primärfarbe als RGBA.
+    pub(crate) color: [u8; 4],
+    pub(crate) brush_radius: f32,
+    pub(crate) brush_hardness: f32,
+    pub(crate) brush_opacity: f32,
+    pub(crate) shape_style: ShapeStyle,
+    pub(crate) shape_stroke_width: f32,
+    /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
+    pub(crate) recent_files: Vec<PathBuf>,
+    /// Zuletzt geöffnete/gespeicherte Datei (informativ/MRU-Fallback).
+    pub(crate) last_path: Option<PathBuf>,
+}
+
+impl Default for PersistedSettings {
+    fn default() -> Self {
+        Self {
+            version: SETTINGS_VERSION,
+            color: Rgba8::BLACK.to_array(),
+            brush_radius: 8.0,
+            brush_hardness: 0.8,
+            brush_opacity: 0.9,
+            shape_style: ShapeStyle::Filled,
+            shape_stroke_width: 2.0,
+            recent_files: Vec::new(),
+            last_path: None,
+        }
+    }
+}
+
+fn clamp_or(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        fallback
+    }
+}
+
+impl PersistedSettings {
+    /// Klemmt alle Werte in gültige Bereiche und bereinigt die MRU-Liste
+    /// (leere Pfade raus, Duplikate raus, Cap 10, neueste zuerst).
+    pub(crate) fn sanitized(mut self) -> Self {
+        let defaults = Self::default();
+        self.version = SETTINGS_VERSION;
+        self.brush_radius = clamp_or(
+            self.brush_radius,
+            MIN_BRUSH_RADIUS,
+            MAX_BRUSH_RADIUS,
+            defaults.brush_radius,
+        );
+        self.brush_hardness = clamp_or(self.brush_hardness, 0.0, 1.0, defaults.brush_hardness);
+        self.brush_opacity = clamp_or(self.brush_opacity, 0.01, 1.0, defaults.brush_opacity);
+        self.shape_stroke_width = clamp_or(
+            self.shape_stroke_width,
+            MIN_STROKE_WIDTH,
+            MAX_STROKE_WIDTH,
+            defaults.shape_stroke_width,
+        );
+        let mut cleaned: Vec<PathBuf> = Vec::with_capacity(self.recent_files.len());
+        for path in self.recent_files {
+            if path.as_os_str().is_empty() {
+                continue;
+            }
+            if cleaned.iter().any(|existing| existing == &path) {
+                continue;
+            }
+            cleaned.push(path);
+            if cleaned.len() >= MAX_RECENT_FILES {
+                break;
+            }
+        }
+        self.recent_files = cleaned;
+        if self
+            .last_path
+            .as_ref()
+            .is_some_and(|path| path.as_os_str().is_empty())
+        {
+            self.last_path = None;
+        }
+        // Fallback: falls die MRU-Liste leer ist (z. B. alte Config), die
+        // zuletzt genutzte Datei als einzigen Eintrag anbieten.
+        if self.recent_files.is_empty()
+            && let Some(last) = self.last_path.clone()
+        {
+            self.recent_files.push(last);
+        }
+        self
+    }
+
+    pub(crate) fn color(&self) -> Rgba8 {
+        Rgba8::from_array(self.color)
+    }
+}
+
+/// Reine XDG-Auflösung (ohne Env-Zugriff, damit headless/parallel testbar).
+///
+/// Vorrang: nicht-leeres `XDG_CONFIG_HOME/vpaint`, sonst
+/// `HOME/.config/vpaint`; fehlen/leeren beide → `None`.
+fn config_dir_from(
+    xdg: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    if let Some(xdg) = xdg {
+        let path = PathBuf::from(xdg);
+        if !path.as_os_str().is_empty() {
+            return Some(path.join("vpaint"));
+        }
+    }
+    let home = PathBuf::from(home?);
+    if home.as_os_str().is_empty() {
+        return None;
+    }
+    Some(home.join(".config").join("vpaint"))
+}
+
+fn settings_path_from(
+    xdg: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    config_dir_from(xdg, home).map(|dir| dir.join("settings.json"))
+}
+
+/// Vollständiger Pfad der Einstellungsdatei (falls HOME/XDG vorhanden).
+pub(crate) fn settings_path() -> Option<PathBuf> {
+    settings_path_from(
+        std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+/// Lädt Einstellungen robust: fehlende/kaputte Datei → Defaults.
+pub(crate) fn load_from(path: &Path) -> PersistedSettings {
+    match std::fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice::<PersistedSettings>(&bytes) {
+            Ok(settings) => settings.sanitized(),
+            Err(err) => {
+                log::warn!(
+                    "Einstellungen {} konnten nicht gelesen werden ({err}); nutze Defaults.",
+                    path.display()
+                );
+                PersistedSettings::default()
+            }
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => PersistedSettings::default(),
+        Err(err) => {
+            log::warn!(
+                "Einstellungen {} nicht lesbar ({err}); nutze Defaults.",
+                path.display()
+            );
+            PersistedSettings::default()
+        }
+    }
+}
+
+/// Lädt die Einstellungen vom Standardpfad (Defaults ohne HOME/XDG).
+pub(crate) fn load() -> PersistedSettings {
+    settings_path().map_or_else(PersistedSettings::default, |path| load_from(&path))
+}
+
+/// Speichert atomar: erst Temp-Datei, dann Rename im gleichen Verzeichnis.
+pub(crate) fn save_to(path: &Path, settings: &PersistedSettings) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let settings = settings.clone().sanitized();
+    let json = serde_json::to_vec_pretty(&settings).map_err(std::io::Error::other)?;
+    let temp_path = path.with_extension("json.tmp");
+    std::fs::write(&temp_path, &json)?;
+    std::fs::rename(&temp_path, path)?;
+    Ok(())
+}
+
+/// Speichert am Standardpfad; Fehler werden geloggt, aber nie propagiert.
+pub(crate) fn save(settings: &PersistedSettings) {
+    let Some(path) = settings_path() else {
+        return;
+    };
+    if let Err(err) = save_to(&path, settings) {
+        log::warn!(
+            "Einstellungen konnten nicht gespeichert werden ({}): {err}",
+            path.display()
+        );
+    }
+}
+
+/// Fügt `path` vorne in die MRU-Liste ein (Dedupe, Cap).
+pub(crate) fn push_recent(recent: &mut Vec<PathBuf>, path: &Path) {
+    recent.retain(|existing| existing != path);
+    recent.insert(0, path.to_path_buf());
+    recent.truncate(MAX_RECENT_FILES);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("vpaint-settings-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn default_is_versioned_and_neutral() {
+        let settings = PersistedSettings::default();
+        assert_eq!(settings.version, SETTINGS_VERSION);
+        assert_eq!(settings.color(), Rgba8::BLACK);
+        assert_eq!(settings.recent_files.len(), 0);
+        assert!(settings.last_path.is_none());
+        assert!(settings.brush_radius > 0.0);
+        assert!((0.0..=1.0).contains(&settings.brush_hardness));
+    }
+
+    #[test]
+    fn roundtrip_save_load_preserves_values() {
+        let dir = temp_dir("roundtrip");
+        let path = dir.join("settings.json");
+        let mut settings = PersistedSettings {
+            color: [10, 20, 30, 255],
+            brush_radius: 12.5,
+            brush_hardness: 0.25,
+            brush_opacity: 0.5,
+            shape_style: ShapeStyle::Outline,
+            shape_stroke_width: 7.0,
+            recent_files: vec![PathBuf::from("/tmp/a.png"), PathBuf::from("/tmp/b.vpaint")],
+            last_path: Some(PathBuf::from("/tmp/b.vpaint")),
+            ..PersistedSettings::default()
+        };
+        // Unbekannte/fehlende Felder werden via #[serde(default)] toleriert.
+        save_to(&path, &settings).expect("save");
+        let loaded = load_from(&path);
+        assert_eq!(loaded.color, [10, 20, 30, 255]);
+        assert_eq!(loaded.brush_radius, 12.5);
+        assert_eq!(loaded.shape_style, ShapeStyle::Outline);
+        assert_eq!(loaded.recent_files.len(), 2);
+        assert_eq!(
+            loaded.last_path.as_deref(),
+            Some(Path::new("/tmp/b.vpaint"))
+        );
+
+        settings.version = 999;
+        save_to(&path, &settings).expect("save again");
+        assert_eq!(load_from(&path).version, SETTINGS_VERSION);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_and_corrupt_files_fall_back_to_defaults() {
+        let dir = temp_dir("corrupt");
+        let missing = dir.join("does-not-exist.json");
+        assert_eq!(load_from(&missing), PersistedSettings::default());
+
+        let corrupt = dir.join("corrupt.json");
+        std::fs::write(&corrupt, b"{ this is not json").expect("write");
+        assert_eq!(load_from(&corrupt), PersistedSettings::default());
+
+        // Gültiges JSON, aber Werte außerhalb der Bereiche werden geklemmt.
+        let clamped = dir.join("clamped.json");
+        std::fs::write(
+            &clamped,
+            br#"{"version":1,"brush_radius":9999.0,"brush_hardness":-2.0,"brush_opacity":0.0,"shape_stroke_width":0.0}"#,
+        )
+        .expect("write");
+        let settings = load_from(&clamped);
+        assert_eq!(settings.brush_radius, MAX_BRUSH_RADIUS);
+        assert_eq!(settings.brush_hardness, 0.0);
+        assert_eq!(settings.brush_opacity, 0.01);
+        assert_eq!(settings.shape_stroke_width, MIN_STROKE_WIDTH);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_dedupes_and_caps_recent_files() {
+        let mut recent: Vec<PathBuf> = (0..20)
+            .map(|index| PathBuf::from(format!("/tmp/datei-{index}.png")))
+            .collect();
+        recent.insert(0, PathBuf::from("/tmp/datei-3.png"));
+        recent.push(PathBuf::new());
+        let settings = PersistedSettings {
+            recent_files: recent,
+            last_path: Some(PathBuf::new()),
+            ..PersistedSettings::default()
+        }
+        .sanitized();
+        assert_eq!(settings.recent_files.len(), MAX_RECENT_FILES);
+        assert_eq!(settings.recent_files[0], PathBuf::from("/tmp/datei-3.png"));
+        assert!(settings.last_path.is_none());
+        let mut seen = std::collections::HashSet::new();
+        for path in &settings.recent_files {
+            assert!(seen.insert(path.clone()), "duplicate path {path:?}");
+        }
+    }
+
+    #[test]
+    fn last_path_is_mru_fallback() {
+        let settings = PersistedSettings {
+            recent_files: Vec::new(),
+            last_path: Some(PathBuf::from("/tmp/zuletzt.vpaint")),
+            ..PersistedSettings::default()
+        }
+        .sanitized();
+        assert_eq!(
+            settings.recent_files,
+            vec![PathBuf::from("/tmp/zuletzt.vpaint")]
+        );
+    }
+
+    #[test]
+    fn push_recent_dedupes_and_caps() {
+        let mut recent = vec![PathBuf::from("/tmp/a.png"), PathBuf::from("/tmp/b.png")];
+        push_recent(&mut recent, Path::new("/tmp/b.png"));
+        assert_eq!(recent[0], PathBuf::from("/tmp/b.png"));
+        assert_eq!(recent.len(), 2);
+        for index in 0..15 {
+            push_recent(&mut recent, Path::new(&format!("/tmp/{index}.png")));
+        }
+        assert_eq!(recent.len(), MAX_RECENT_FILES);
+        assert_eq!(recent[0], PathBuf::from("/tmp/14.png"));
+    }
+
+    #[test]
+    fn save_creates_missing_directories() {
+        let dir = temp_dir("mkdir");
+        let nested = dir.join("a/b/settings.json");
+        save_to(&nested, &PersistedSettings::default()).expect("save nested");
+        assert!(nested.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn xdg_config_dir_resolution() {
+        use std::ffi::OsStr;
+
+        let home = OsStr::new("/home/test");
+        let xdg = OsStr::new("/xdg-data");
+
+        // Nicht-leeres XDG_CONFIG_HOME hat Vorrang.
+        assert_eq!(
+            config_dir_from(Some(xdg), Some(home)),
+            Some(PathBuf::from("/xdg-data/vpaint"))
+        );
+        assert_eq!(
+            settings_path_from(Some(xdg), Some(home)),
+            Some(PathBuf::from("/xdg-data/vpaint/settings.json"))
+        );
+
+        // Leeres XDG_CONFIG_HOME -> ~/.config Fallback.
+        assert_eq!(
+            config_dir_from(Some(OsStr::new("")), Some(home)),
+            Some(PathBuf::from("/home/test/.config/vpaint"))
+        );
+        // Kein XDG_CONFIG_HOME -> ~/.config.
+        assert_eq!(
+            config_dir_from(None, Some(home)),
+            Some(PathBuf::from("/home/test/.config/vpaint"))
+        );
+        assert_eq!(
+            settings_path_from(None, Some(home)),
+            Some(PathBuf::from("/home/test/.config/vpaint/settings.json"))
+        );
+
+        // Ohne HOME/XDG (oder leer) gibt es keinen Settings-Pfad -> Defaults.
+        assert_eq!(config_dir_from(None, None), None);
+        assert_eq!(config_dir_from(Some(OsStr::new("")), None), None);
+        assert_eq!(
+            config_dir_from(Some(OsStr::new("")), Some(OsStr::new(""))),
+            None
+        );
+        assert_eq!(settings_path_from(None, None), None);
+    }
+}

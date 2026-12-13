@@ -5,14 +5,14 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-12` (Grundgerüst), `task-18` (Effekte), `task-23` (Blur/Selection-Combine),
 `task-27` (Layer-/Canvas-Operationen), `task-32` (Levels/Posterize/Feather/Magic Wand),
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold),
-`task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56` (Layer-Gruppen)
-und den Integrationslauf (`task-14`).
+`task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56` (Layer-Gruppen),
+`task-59` (Settings/MRU/Clipboard) und den Integrationslauf (`task-14`).
 
 ## Testebenen
 
 | Ebene | Ort | Inhalt |
 |---|---|---|
-| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
+| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
 | Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
 | Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
@@ -45,6 +45,7 @@ geprüft (siehe unten).
 | Nur ein Crate | `cargo test -p vpaint-core` / `-p vpaint-io` / `-p vpaint-gpu` |
 | QA-Integrationstests (Core+IO+Effekte+GPU) | `cargo test --manifest-path tests/qa/Cargo.toml --target-dir target --no-fail-fast` |
 | Nur GPU-Effekt-Parität (headless Vulkan) | `cargo test --manifest-path tests/qa/Cargo.toml --target-dir target --test effects_gpu -- --nocapture` |
+| App-private Logik (headless) | `cargo test -p vpaint-app settings` / `… clipboard` / `… recent` / `… text` |
 | Format prüfen | `cargo fmt --all -- --check` |
 | QA-Paket formatieren | `cargo fmt --manifest-path tests/qa/Cargo.toml` |
 | Clippy | `cargo clippy --workspace --all-targets -- -D warnings` |
@@ -86,6 +87,11 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/shapes_tools.rs` | Shapes: `ShapeStyle`/`ShapeOptions`-Metadaten + Stroke-Clamps, Rect filled/outline (inkl. fraktionaler AA-Innenkante, Outline > Form = gefüllt) gegen unabhängige Overlap-Referenz, Ellipse gegen unabhängige 4×4-Supersampling-Referenz, Linie gegen unabhängige Distanz-zu-Segment-Referenz (Breiten 1/2/3.5, Dot, Diagonale), Clipping/Selection-Masken/Alpha-Blending, Extremkoordinaten/NaN/Inf ohne Panic, Dokument/Undo; Tools: 13er-Enum inkl. Rectangle/Ellipse/Line/Text, `is_shape`/`is_text`, Shortcuts U/O/L/T, Serde-Namen, Dispatch-Mapping der Zeichenwerkzeuge | 22 |
 | `tests/layer_groups.rs` | Gruppen: Konstruktion/Flattening verschachtelter Gruppen, rekursive LayerMeta+Serde, Komposition gegen unabhängige rekursive Referenz (alle BlendModes × Opacity × Visibility, versteckte Kinder, leere Gruppen), `render_layers()`-Synthetik (GPU-Contract), add/group/ungroup/move/add-child inkl. Guards, `active_path`-Validierung/Tiefe 2, Snapshot/Undo mit tiefen Kopien, rekursive Canvas-Transformationen (Rotate/Flip/Crop/Resize auf Kinder), Flatten/Merge-Down–Reduktion, Duplicate mit frischen IDs, UI-Enabled-Regeln headless, GPU akzeptiert Gruppen-Dokument | 21 |
 | `tests/project_groups_io.rs` | Projekt-v2-Roundtrip (Gruppen-Tree, Metadaten, Pixelverlustfreiheit, Composite), `kind`-JSON-Schema (Layer/Group, flache Kinder), v1-Kompatibilität für gruppenfreie Dokumente, leere/versteckte Gruppen, Ablehnung verschachtelter Gruppen mit Pfad, Child-Fehler (Base64/Nicht-PNG/Größenmismatch), Versionsfehler, atomares Speichern, Undo nach Group/Ungroup | 8 |
+
+Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
+(`text`, `settings`, `clipboard`): Sie werden headless über die App-Unit-Tests
+(`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
+Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
 Summe: **269 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
@@ -139,8 +145,8 @@ Tabelle mit OK/FAIL, Dauer und Logpfad. Exit-Code 0 nur, wenn alle Schritte grü
 sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (Effekte)
 `task-23` (Blur/Selection-Combine), `task-32` (Levels/Posterize/Feather/Magic Wand)
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold)
-`task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text) und `task-56`
-(Layer-Gruppen).
+`task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56`
+(Layer-Gruppen) und `task-59` (Settings/MRU/Clipboard).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -152,11 +158,11 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **362 Tests grün, 0 rot** — `vpaint-app` 55 (davon 10 Text-Tests), `vpaint-core` 234, `vpaint-gpu` 27 (6 Gruppen-Tests), `vpaint-io` 45 + 1 Doc-Test |
+| `cargo test --workspace --no-fail-fast` | **379 Tests grün, 0 rot** — `vpaint-app` 72 (10 Text-, 8 Settings-, 9 Clipboard-Tests), `vpaint-core` 234, `vpaint-gpu` 27 (6 Gruppen-Tests), `vpaint-io` 45 + 1 Doc-Test |
 | QA-Suite `tests/qa` | **269 grün, 0 rot** (davon 16 GPU-vs-CPU-Paritätstests auf Vulkan: 9 Effekte inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
-| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **27/27 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
+| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **27/27 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
 
 Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
 `target/qa/test-workspace.log`, `target/qa/test-qa.log`,
@@ -388,6 +394,25 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     Die UI sperrt Group/Ungroup/Move über Enabled-Regeln, die QA headless gegen
     die Core-Guards spiegelt.
 
+31. **Settings liegen app-privat in `vpaint-app`.** Gespeichert wird versioniert
+    (Schema 1) als JSON unter `$XDG_CONFIG_HOME/vpaint/settings.json` bzw.
+    `$HOME/.config/vpaint/settings.json`; fehlende/korrupte Dateien führen ohne
+    Panik zu Defaults, Werte werden geklemmt, gespeichert wird atomar (Temp +
+    Rename). Die MRU-Liste ist auf 10 Einträge begrenzt, dedupliziert und nutzt
+    `last_path` als Fallback. Die XDG-Env-Auflösung ist über
+    `config_dir_from`/`settings_path_from` unit-getestet (XDG-Vorrang,
+    HOME-Fallback, ohne beide `None`).
+32. **Clipboard-Konvertierung ist headless testbar, das System-Clipboard nicht.**
+    `ClipboardImage` validiert Dimensionen/Byte-Länge und konvertiert verlustfrei
+    zu/von `arboard::ImageData`; Copy nutzt bei Auswahl Bounding-Box + Coverage
+    (leere Auswahl → `None`), Paste legt oben links an und clippt auf die
+    Dokumentgröße. Die `arboard`-Anbindung selbst läuft nur in den App-Aktionen
+    und wird per manuellem Smoke-Test (mit Display) geprüft.
+33. **MRU-/Cut-Paste-Helfer sind UI-Pfade.** `remember_recent`,
+    `clear_recent_files`, Copy/Cut/Paste-Aktionen sind an den Editor gebunden
+    (Bin-Crate); QA prüft die zugrundeliegenden Helfer über die App-Tests und
+    die Core-/Projekt-Contracts (z. B. Paste legt Layer/Surface konsistent an).
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -499,6 +524,25 @@ die eigentliche Bedienung ab.
 | Projekt v2: Roundtrip von Gruppen-Tree/Metadaten/Pixeln (verlustfrei), `kind`-Schema, v1-Kompatibilität (gruppenfreie Dokumente bleiben v1), leere/versteckte Gruppen, verschachtelte Gruppen werden mit Pfad abgelehnt, Child-Fehler (Base64/Nicht-PNG/Größenmismatch), Version 3 abgelehnt | `tests/project_groups_io.rs` | grün |
 | UI-nahe Pfad-/Enabled-Logik (Group/Ungroup/Move nur bei sinnvollen Zielen, Tiefe 2) | `tests/layer_groups.rs` + `cargo test -p vpaint-app` (55 UI-Tests) | grün |
 
+## Settings/MRU/Clipboard (task-59)
+
+Diese Logik lebt in der Bin-Crate `vpaint-app` und ist bewusst nicht aus
+`tests/qa` importierbar (kein lib-Target, kein Umbau in dieser Runde). QA
+verifiziert sie headless über die App-Unit-Tests plus den Workspace-Lauf:
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| `PersistedSettings`: Default versioniert/neutral, JSON-Roundtrip save/load, fehlende + **korrupte** Datei → Defaults, Verzeichnis-Anlage, Werte-Sanitizing, Schema-Version 1 | `cargo test -p vpaint-app settings` | **8 Tests grün** |
+| MRU: Dedupe, Cap 10, leere Pfade raus, `last_path`-Fallback, `push_recent` | `cargo test -p vpaint-app settings` (Filter `recent`) | **2 Tests grün** |
+| Settings-Pfad: `$XDG_CONFIG_HOME/vpaint/settings.json`, Fallback `$HOME/.config/vpaint/settings.json`, ohne beides Defaults/`None`; atomares Speichern (Temp + Rename) | `cargo test -p vpaint-app settings` (`xdg_config_dir_resolution`) | **grün** (XDG-Vorrang, leeres XDG → HOME-Fallback, ohne beides `None`, via `config_dir_from`/`settings_path_from`) |
+| `ClipboardImage`: Dimensions-/Byte-Längen-Validierung, arboard-Konvertierung hin/zurück (Pixel exakt), Ablehnung ungültiger Bilder | `cargo test -p vpaint-app clipboard` | **9 Tests grün** |
+| Copy/Cut mit/ohne Selection: ohne Auswahl ganze Surface, mit Auswahl Bounding-Box + Coverage, leere Auswahl → `None`; Paste: Top-Left, Clipping übergroßer Bilder, Dokumentgröße bleibt, Copy→Paste-Identität | `cargo test -p vpaint-app clipboard` | grün |
+| Kein echtes System-Clipboard nötig/verfügbar: alle Tests laufen auf synthetischen `ClipboardImage`-Puffern; die `arboard`-Anbindung wird nur in den App-Aktionen benutzt (manueller Smoke-Test mit Display) | `crates/vpaint-app/src/clipboard.rs` | headless grün |
+
+Externe QA-Tests für die Settings-Datei sind nicht sinnvoll möglich: Pfadwahl
+und Schreiblogik sind app-privat und werden erst beim GUI-Start/-Ende ausgelöst;
+headless lässt sich die Datei nicht beobachten, ohne die Bin-Crate zu importieren.
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -518,6 +562,7 @@ QA nachverifiziert):
 | Noise/Sharpen/Emboss (task-43/44/45) | QA deckte keine Defekte auf: Noise-Hash bit-exakt (0 LSB) und deterministisch, Sharpen/Emboss == unabhängige 3×3-Kernel-Referenzen (Sharpen max 1 LSB, Emboss 0 LSB), Alpha exakt | – | **grün ohne Befund**; 1 GPU-Paritäts-, 19 CPU-Tests |
 | Shapes/Text (task-48/49) | QA deckte keine Defekte auf: Rect/Ellipse/Line == unabhängige Coverage-Referenzen, Selection/Alpha/Clipping korrekt, Tool-Enum/Shortcuts/Serde konsistent, Text-Tests (fontdue, Wrap, Alpha, Selection) grün | – | **grün ohne Befund**; 22 neue Shape-/Tool-Tests + 10 App-Text-Tests |
 | Layer-Gruppen (task-52/53/54/55) | QA deckte keine Defekte auf: Gruppenkomposition == unabhängige rekursive Referenz, `render_layers()` flach/korrekt, Strukturops/Guards/Undo grün, Projekt-v2-Roundtrip inkl. v1-Kompatibilität und Nested-Rejection, GPU-Gruppenrender ±2 LSB | – | **grün ohne Befund**; 21 Gruppen- + 8 Projekt-v2-Tests; v2-Schema-Bump erforderte nur die erwartete Anpassung der alten Schema-Tests (flache Dokumente = v1, Version 3 unsupported) |
+| Settings/MRU/Clipboard (task-58) | QA deckte keinen funktionalen Defekt auf; App-Tests grün (Default/Corrupt/Roundtrip/MRU-Cap/Copy-Paste/Clipping). Einzige Lücke: XDG-Env-Auflösung ohne direkten Unit-Test | – | **behoben** (ui-dev): `xdg_config_dir_resolution` ergänzt (XDG-Vorrang/HOME-Fallback/None), verifiziert; damit 8 Settings-Tests grün |
 
 ## Test-Metriken und Logs
 

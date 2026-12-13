@@ -1,7 +1,8 @@
 //! Anwendungszustand des Editors und eframe-Integration.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use vpaint_core::{
@@ -19,6 +20,7 @@ use crate::{
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
+    settings::PersistedSettings,
 };
 
 pub(crate) const MIN_ZOOM: f32 = 0.05;
@@ -501,6 +503,13 @@ pub(crate) struct EditorApp {
     /// Eingeklappte Gruppen im Ebenen-Panel (Top-Level-Indizes).
     pub(crate) collapsed_groups: BTreeSet<usize>,
 
+    /// MRU-Dateien (neueste zuerst, max. 10).
+    pub(crate) recent_files: Vec<PathBuf>,
+    /// Zuletzt persistierte Einstellungen (Change-Erkennung für Autosave).
+    saved_settings: PersistedSettings,
+    settings_dirty: bool,
+    last_settings_save: Instant,
+
     pub(crate) zoom: f32,
     /// Bildschirmoffset der Dokument-Origin relativ zu `canvas_rect.min`.
     pub(crate) offset: egui::Vec2,
@@ -583,6 +592,7 @@ pub(crate) struct EditorApp {
 
 impl EditorApp {
     pub(crate) fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self {
+        let settings = crate::settings::load();
         let mut doc = Document::new(1280, 800);
         doc.name = "Unbenannt".to_owned();
         let mut path = None;
@@ -605,21 +615,30 @@ impl EditorApp {
         let mut gpu = GpuBridge::new(cc, &doc);
         let texture_id = gpu.texture(&cc.egui_ctx, false, &doc);
 
-        Self {
+        let mut app = Self {
             doc,
             history: History::new(HISTORY_LIMIT),
             gpu,
             texture_id,
             tool: Tool::Brush,
-            brush: BrushSettings::default(),
-            color: Rgba8::BLACK,
+            brush: BrushSettings {
+                radius: settings.brush_radius,
+                hardness: settings.brush_hardness,
+                opacity: settings.brush_opacity,
+                ..BrushSettings::default()
+            },
+            color: settings.color(),
             color2: Rgba8::WHITE,
-            shape_style: ShapeStyle::Filled,
-            shape_stroke_width: 2.0,
+            shape_style: settings.shape_style,
+            shape_stroke_width: settings.shape_stroke_width,
             show_text_dialog: false,
             text_params: TextParams::default(),
             text_position: Point::ZERO,
             collapsed_groups: BTreeSet::new(),
+            recent_files: settings.recent_files.clone(),
+            saved_settings: settings,
+            settings_dirty: false,
+            last_settings_save: Instant::now(),
             zoom: 1.0,
             offset: egui::Vec2::ZERO,
             canvas_rect: egui::Rect::from_min_size(
@@ -677,6 +696,55 @@ impl EditorApp {
             opacity_edit: false,
             allow_close: false,
             window_title: String::new(),
+        };
+        if let Some(path) = app.path.clone() {
+            app.remember_recent(&path);
+        }
+        app
+    }
+
+    // --------------------------------------------------------- Einstellungen
+
+    /// Aktuelle Einstellungen aus dem App-Zustand (wird persistiert).
+    pub(crate) fn current_settings(&self) -> PersistedSettings {
+        PersistedSettings {
+            version: crate::settings::SETTINGS_VERSION,
+            color: self.color.to_array(),
+            brush_radius: self.brush.radius,
+            brush_hardness: self.brush.hardness,
+            brush_opacity: self.brush.opacity,
+            shape_style: self.shape_style,
+            shape_stroke_width: self.shape_stroke_width,
+            recent_files: self.recent_files.clone(),
+            last_path: self.path.clone(),
+        }
+        .sanitized()
+    }
+
+    /// Merkt eine geöffnete/gespeicherte Datei in der MRU-Liste.
+    pub(crate) fn remember_recent(&mut self, path: &Path) {
+        crate::settings::push_recent(&mut self.recent_files, path);
+        self.settings_dirty = true;
+    }
+
+    pub(crate) fn clear_recent_files(&mut self) {
+        if !self.recent_files.is_empty() {
+            self.recent_files.clear();
+            self.settings_dirty = true;
+        }
+    }
+
+    /// Schreibt geänderte Einstellungen gebündelt (max. ~1×/Sekunde).
+    fn persist_settings_if_needed(&mut self) {
+        let current = self.current_settings();
+        if current != self.saved_settings {
+            self.settings_dirty = true;
+        }
+        if self.settings_dirty && self.last_settings_save.elapsed() >= Duration::from_secs(1) {
+            crate::settings::save(&current);
+            self.saved_settings = current;
+            self.settings_dirty = false;
+            self.last_settings_save = Instant::now();
         }
     }
 
@@ -846,6 +914,9 @@ impl EditorApp {
                 actual_size: cmd && key(egui::Key::Num0),
                 zoom_in: !cmd && key(egui::Key::Plus),
                 zoom_out: !cmd && key(egui::Key::Minus),
+                copy: cmd && !shift && key(egui::Key::C),
+                cut: cmd && !shift && key(egui::Key::X),
+                paste: cmd && !shift && key(egui::Key::V),
                 tool: if cmd {
                     None
                 } else {
@@ -905,6 +976,15 @@ impl EditorApp {
         }
         if shortcut.delete {
             self.delete_selection();
+        }
+        if shortcut.copy {
+            self.copy_active_layer_to_clipboard();
+        }
+        if shortcut.cut {
+            self.cut_active_layer_to_clipboard();
+        }
+        if shortcut.paste {
+            self.paste_layer_from_clipboard();
         }
         if shortcut.actual_size {
             self.set_zoom(1.0);
@@ -979,6 +1059,9 @@ struct Shortcuts {
     actual_size: bool,
     zoom_in: bool,
     zoom_out: bool,
+    copy: bool,
+    cut: bool,
+    paste: bool,
     tool: Option<Tool>,
 }
 
@@ -1000,6 +1083,11 @@ impl eframe::App for EditorApp {
         self.canvas(ctx);
         self.show_windows(ctx);
         self.update_title(ctx);
+        self.persist_settings_if_needed();
+    }
+
+    fn on_exit(&mut self) {
+        crate::settings::save(&self.current_settings());
     }
 }
 
