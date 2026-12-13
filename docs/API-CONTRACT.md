@@ -887,3 +887,32 @@ const VpaintPlugin* vpaint_plugin_entry(void);
 - Kein neuer History-Eintrag; jeder Schritt restore + `gpu_dirty`; Status
   „Verlauf: <Label>“; Fehler/leere Stacks no-op.
 - Bestehende Ctrl+Z/Y, Labels, Speicher-/Kompressionsanzeige unverändert.
+
+## Julia Fractal / Mandelbrot (v1.48)
+
+Zwei Render-Effekte (Mode 43/44, `COUNT = 45`):
+
+- `JuliaFractal { zoom: f32, angle_degrees: f32, iterations: u32 }` —
+  zoom 0.1..=8 (NaN→1), angle 0..360 (NaN→45), iterations 16..=256 (NaN→64);
+  Zentrum `((w−1)/2,(h−1)/2)`, Skala `min(w,h)/2`;
+  `z0 = ((x−cx)/skala/zoom, (y−cy)/skala/zoom)`,
+  `c = 0.7885·(cos angle, sin angle)`; Iteration `z=z²+c`, Escape |z|>2;
+  RGB = `escape_iter / iterations · 255` (Graustufen), Alpha exakt.
+- `Mandelbrot { zoom: f32, center_x: f32, center_y: f32 }` — zoom 0.1..=8
+  (NaN→1), center_x/y −2.5..=2.5 (NaN→−0.5/0), iterations fix 128;
+  `c = center + ((x−cx)/skala, (y−cy)/skala)/zoom`, `z=0`; gleiche
+  Escape-/Farbregel, Alpha exakt.
+- GPU/CPU ≤2 LSB; UI „Julia-Fraktal…“ (Zoom/Winkel/Iterationen),
+  „Mandelbrot…“ (Zoom/Mittelpunkt) mit Preview.
+
+## Auswahl-Kontur + Datei-Browser (v1.49)
+
+- `Selection::boundary_segments(threshold: u8) -> Vec<[Point; 2]>`: Pixelkanten
+  zwischen ausgewählten (coverage >= threshold) und nicht ausgewählten Pixeln;
+  Koordinaten in Pixel-Ecken `0..=w`/`0..=h`; Rechteck → 4 Randläufe als
+  Segmente, Lasso/Magic-Wand → echte Maske (kein Bounding-Box-Rechteck).
+- UI zeichnet die Auswahl aus diesen Segmenten (gelb) statt nur `bounds()`.
+- **Datei-Browser-Dialog** für Open/SaveAs/Export/ImportLayer/SavePdn:
+  Verzeichnisliste mit `..`, Home, Refresh; Filter nach Endungen des Dialogs;
+  Doppelklick navigiert bzw. wählt Datei; Dateiname-Feld; OK/Abbrechen/Esc.
+  Tests: Filter, Navigation, Auswahl, keine Panik bei fehlenden Rechten.

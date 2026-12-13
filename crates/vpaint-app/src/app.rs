@@ -19,11 +19,11 @@ use crate::{
         BlackAndWhiteParams, BlurParams, BrightnessContrastParams, BulgeParams, CloudsParams,
         ColorBalanceParams, CurvesParams, DesaturateParams, DropShadowParams, EdgeDetectParams,
         EmbossParams, ExposureParams, FragmentBlurParams, GlowParams, HighlightsShadowsParams,
-        HueSaturationParams, InkSketchParams, LevelsParams, MedianBlurParams, MotionBlurParams,
-        NoiseParams, OilPaintParams, OutlineParams, PencilSketchParams, PixelateParams,
-        PosterizeParams, RadialBlurParams, RedEyeParams, SharpenParams, SurfaceBlurParams,
-        TemperatureTintParams, ThresholdParams, TileParams, TwistParams, VignetteParams,
-        ZoomBlurParams,
+        HueSaturationParams, InkSketchParams, JuliaFractalParams, LevelsParams, MandelbrotParams,
+        MedianBlurParams, MotionBlurParams, NoiseParams, OilPaintParams, OutlineParams,
+        PencilSketchParams, PixelateParams, PosterizeParams, RadialBlurParams, RedEyeParams,
+        SharpenParams, SurfaceBlurParams, TemperatureTintParams, ThresholdParams, TileParams,
+        TwistParams, VignetteParams, ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -72,6 +72,18 @@ impl FileDialog {
             Self::SavePdn => {
                 "Zielpfad für einen Paint.NET-Container, Standardendung .pdn (Enter = speichern)"
             }
+        }
+    }
+
+    /// Dateiendungen, die der Datei-Browser für diesen Dialog anzeigt.
+    pub(crate) fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Open => &["vpaint", "png", "jpg", "jpeg", "webp", "bmp", "gif"],
+            Self::SaveAs => &["vpaint", "png", "jpg", "jpeg", "webp", "bmp", "gif"],
+            Self::Export => &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
+            Self::ImportLayer => &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
+            Self::ExportPdf => &["pdf"],
+            Self::SavePdn => &["pdn"],
         }
     }
 }
@@ -720,6 +732,23 @@ pub(crate) fn effect_history_label(spec: &EffectSpec) -> String {
     format!("Effekt: {}", spec.label())
 }
 
+/// Schwellwert der Auswahl-Kontur (mindestens halbe Coverage).
+pub(crate) const SELECTION_OUTLINE_THRESHOLD: u8 = 128;
+
+/// Kontur einer Auswahl als Bildschirm-Segmente (Marching-Ants-Basis).
+///
+/// `to_screen` bildet Pixel-Ecken-Koordinaten auf Bildschirmpositionen ab.
+pub(crate) fn selection_outline_screen(
+    selection: &vpaint_core::selection::Selection,
+    to_screen: impl Fn(Point) -> egui::Pos2,
+) -> Vec<[egui::Pos2; 2]> {
+    selection
+        .boundary_segments(SELECTION_OUTLINE_THRESHOLD)
+        .into_iter()
+        .map(|[start, end]| [to_screen(start), to_screen(end)])
+        .collect()
+}
+
 /// Anzahl Undo-Schritte für einen Klick auf den `index`-ten Eintrag
 /// (0 = neuester Eintrag der Liste).
 pub(crate) fn undo_steps_for_entry(index: usize) -> usize {
@@ -730,6 +759,94 @@ pub(crate) fn undo_steps_for_entry(index: usize) -> usize {
 /// (0 = nächster Redo-Schritt).
 pub(crate) fn redo_steps_for_entry(index: usize) -> usize {
     index.saturating_add(1)
+}
+
+// ------------------------------------------------------- Datei-Browser
+
+/// Ein Eintrag der Datei-Browser-Liste.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BrowserEntry {
+    pub(crate) name: String,
+    pub(crate) is_dir: bool,
+}
+
+/// Home-Verzeichnis (Fallback: aktuelles Verzeichnis).
+pub(crate) fn home_dir() -> std::path::PathBuf {
+    std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default()
+}
+
+/// `true`, wenn ein Verzeichniseintrag im Browser sichtbar ist: Ordner immer,
+/// Dateien nur mit einer der Dialog-Endungen (case-insensitiv).
+pub(crate) fn browser_entry_visible(name: &str, is_dir: bool, extensions: &[&str]) -> bool {
+    if is_dir {
+        return true;
+    }
+    let Some(extension) = std::path::Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+    else {
+        return false;
+    };
+    extensions
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(extension))
+}
+
+/// Liest ein Verzeichnis für den Browser: Ordner zuerst, dann passende Dateien,
+/// jeweils case-insensitiv nach Namen sortiert. Fehlende Rechte/Verzeichnisse
+/// werden als Fehlertext geliefert (kein Panic).
+pub(crate) fn browser_entries_for_dir(
+    dir: &std::path::Path,
+    extensions: &[&str],
+) -> Result<Vec<BrowserEntry>, String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|err| format!("Verzeichnis nicht lesbar ({}): {err}", dir.display()))?;
+    let mut result = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_dir = path.is_dir();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !browser_entry_visible(name, is_dir, extensions) {
+            continue;
+        }
+        result.push(BrowserEntry {
+            name: name.to_owned(),
+            is_dir,
+        });
+    }
+    result.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(result)
+}
+
+/// Dateiname aus einem Pfad (leer, wenn keiner vorhanden).
+pub(crate) fn browser_file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Übergeordnetes Verzeichnis (None in der Wurzel).
+pub(crate) fn browser_parent_dir(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    dir.parent().map(std::path::Path::to_path_buf)
+}
+
+/// Zielpfad aus Browser-Verzeichnis und Dateiname; absolute Namen gewinnen.
+pub(crate) fn browser_target_path(dir: &std::path::Path, filename: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(filename);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        dir.join(path)
+    }
 }
 
 // --------------------------------------------------------------- DPI/Werte
@@ -1106,6 +1223,11 @@ pub(crate) struct EditorApp {
 
     pub(crate) dialog: Option<FileDialog>,
     pub(crate) path_input: String,
+    /// Datei-Browser-Zustand (Verzeichnis, Einträge, Dateiname, Fehler).
+    pub(crate) browser_dir: std::path::PathBuf,
+    pub(crate) browser_entries: Vec<BrowserEntry>,
+    pub(crate) browser_filename: String,
+    pub(crate) browser_error: Option<String>,
     pub(crate) new_width: u32,
     pub(crate) new_height: u32,
     pub(crate) new_dpi_x: f32,
@@ -1211,6 +1333,11 @@ pub(crate) struct EditorApp {
     pub(crate) color_balance_params: ColorBalanceParams,
     pub(crate) show_highlights_shadows_dialog: bool,
     pub(crate) highlights_shadows_params: HighlightsShadowsParams,
+    /// Julia-Fraktal/Mandelbrot (Effekte-Menü).
+    pub(crate) show_julia_dialog: bool,
+    pub(crate) julia_params: JuliaFractalParams,
+    pub(crate) show_mandelbrot_dialog: bool,
+    pub(crate) mandelbrot_params: MandelbrotParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1374,6 +1501,10 @@ impl EditorApp {
             error,
             dialog: None,
             path_input: String::new(),
+            browser_dir: home_dir(),
+            browser_entries: Vec::new(),
+            browser_filename: String::new(),
+            browser_error: None,
             new_width: 1280,
             new_height: 800,
             new_dpi_x: 96.0,
@@ -1451,6 +1582,10 @@ impl EditorApp {
             color_balance_params: ColorBalanceParams::default(),
             show_highlights_shadows_dialog: false,
             highlights_shadows_params: HighlightsShadowsParams::default(),
+            show_julia_dialog: false,
+            julia_params: JuliaFractalParams::default(),
+            show_mandelbrot_dialog: false,
+            mandelbrot_params: MandelbrotParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -1748,6 +1883,8 @@ impl EditorApp {
             || self.show_tile_dialog
             || self.show_color_balance_dialog
             || self.show_highlights_shadows_dialog
+            || self.show_julia_dialog
+            || self.show_mandelbrot_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -1797,6 +1934,8 @@ impl EditorApp {
             self.show_tile_dialog = false;
             self.show_color_balance_dialog = false;
             self.show_highlights_shadows_dialog = false;
+            self.show_julia_dialog = false;
+            self.show_mandelbrot_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;
@@ -2910,5 +3049,138 @@ mod tests {
         // Saturierend, kein Overflow.
         assert_eq!(undo_steps_for_entry(usize::MAX), usize::MAX);
         assert_eq!(redo_steps_for_entry(usize::MAX), usize::MAX);
+    }
+    #[test]
+    fn selection_outline_uses_true_boundary_segments() {
+        // Rechteck-Auswahl 2×1: sechs Einheitskanten (Domino).
+        let selection = vpaint_core::selection::Selection::rectangle(4, 3, Rect::new(0, 0, 2, 1));
+        let outline = selection_outline_screen(&selection, |point| {
+            egui::pos2(point.x as f32, point.y as f32)
+        });
+        assert_eq!(outline.len(), 6);
+        for [start, end] in &outline {
+            // Achsenparallel und Länge 1 in Pixel-Ecken-Koordinaten.
+            assert!(
+                (start.x == end.x && (start.y - end.y).abs() == 1.0)
+                    || (start.y == end.y && (start.x - end.x).abs() == 1.0),
+                "keine Einheits-Pixelkante: {start:?}..{end:?}"
+            );
+        }
+        // Offset-Mapping wird angewendet.
+        let shifted = selection_outline_screen(&selection, |point| {
+            egui::pos2(point.x as f32 + 10.0, point.y as f32 + 20.0)
+        });
+        assert_eq!(shifted.len(), 6);
+        assert!(
+            shifted
+                .iter()
+                .all(|[a, b]| a.x >= 10.0 && a.y >= 20.0 && b.x >= 10.0)
+        );
+
+        // Vollfläche 2×2: nur der Außenrand (8 Kanten), keine Innenkanten.
+        let full = vpaint_core::selection::Selection::rectangle(2, 2, Rect::new(0, 0, 2, 2));
+        let full_outline =
+            selection_outline_screen(&full, |point| egui::pos2(point.x as f32, point.y as f32));
+        assert_eq!(full_outline.len(), 8);
+
+        // Leere Auswahl bleibt ohne Segmente.
+        let empty = vpaint_core::selection::Selection::rectangle(0, 0, Rect::new(0, 0, 0, 0));
+        assert!(
+            selection_outline_screen(&empty, |point| {
+                egui::pos2(point.x as f32, point.y as f32)
+            })
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn file_dialog_extensions_and_browser_helpers() {
+        // Endungen je Dialog.
+        assert!(FileDialog::Open.extensions().contains(&"vpaint"));
+        assert!(FileDialog::Open.extensions().contains(&"png"));
+        assert!(FileDialog::ImportLayer.extensions().contains(&"gif"));
+        assert_eq!(FileDialog::ExportPdf.extensions(), &["pdf"]);
+        assert_eq!(FileDialog::SavePdn.extensions(), &["pdn"]);
+        assert!(!FileDialog::ExportPdf.extensions().contains(&"png"));
+
+        // Filter: Ordner immer, Dateien nur mit passender Endung.
+        assert!(browser_entry_visible("unterordner", true, &["png"]));
+        assert!(browser_entry_visible("bild.png", false, &["png"]));
+        assert!(browser_entry_visible("BILD.PNG", false, &["png"]));
+        assert!(!browser_entry_visible("notiz.txt", false, &["png"]));
+        assert!(!browser_entry_visible("ohne_endung", false, &["png"]));
+
+        // Verzeichnisliste: Ordner zuerst, dann Filter, sortiert.
+        let dir = std::env::temp_dir().join(format!("vpaint-browser-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Unterordner")).expect("mkdir");
+        std::fs::write(dir.join("b.png"), b"x").expect("write");
+        std::fs::write(dir.join("a.PNG"), b"x").expect("write");
+        std::fs::write(dir.join("notiz.txt"), b"x").expect("write");
+        let entries = browser_entries_for_dir(&dir, &["png"]).expect("read dir");
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Unterordner", "a.PNG", "b.png"]
+        );
+        assert!(entries[0].is_dir);
+
+        // Pfad-Helfer.
+        assert_eq!(
+            browser_file_name(std::path::Path::new("/tmp/a/b.png")),
+            "b.png"
+        );
+        assert_eq!(
+            browser_parent_dir(std::path::Path::new("/tmp/a/b.png")),
+            Some(std::path::PathBuf::from("/tmp/a"))
+        );
+        assert_eq!(
+            browser_target_path(std::path::Path::new("/tmp"), "b.png"),
+            std::path::PathBuf::from("/tmp/b.png")
+        );
+        assert_eq!(
+            browser_target_path(std::path::Path::new("/tmp"), "/abs/c.png"),
+            std::path::PathBuf::from("/abs/c.png")
+        );
+
+        // Fehlerfälle liefern Text statt Panic.
+        let missing = dir.join("gibt-es-nicht");
+        assert!(browser_entries_for_dir(&missing, &["png"]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_dialog_browser_defaults_and_errors() {
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        app.open_dialog(FileDialog::SaveAs);
+        assert_eq!(app.dialog, Some(FileDialog::SaveAs));
+        assert!(
+            app.browser_filename.ends_with(".vpaint"),
+            "SaveAs-Default: {}",
+            app.browser_filename
+        );
+        assert_eq!(app.browser_dir, home_dir());
+        assert!(app.browser_entries.iter().all(|entry| {
+            entry.is_dir
+                || FileDialog::SaveAs
+                    .extensions()
+                    .iter()
+                    .any(|ext| entry.name.to_lowercase().ends_with(&format!(".{ext}")))
+        }));
+
+        app.open_dialog(FileDialog::SavePdn);
+        assert!(app.browser_filename.ends_with(".pdn"));
+
+        // Unlesbares Verzeichnis: Fehler im Browser, keine Panik.
+        app.browser_dir = std::path::PathBuf::from("/nonexistent/vpaint-browser");
+        app.refresh_browser(FileDialog::Open);
+        assert!(app.browser_entries.is_empty());
+        assert!(app.browser_error.is_some());
+        app.browser_filename.clear();
+        app.browser_submit(FileDialog::Open);
+        assert!(app.browser_error.is_some());
+        assert_eq!(app.dialog, Some(FileDialog::SavePdn));
     }
 }

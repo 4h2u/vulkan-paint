@@ -44,6 +44,8 @@ struct EffectParams {
 @group(0) @binding(2) var dst_tex: texture_storage_2d<rgba8unorm, write>;
 // 256 entries, each the mapped 8-bit value (0..255) for that input index.
 @group(0) @binding(3) var<storage, read> lut: array<u32>;
+// Fractal axis maps: [x -> (x-cx)/scale/zoom, y -> (y-cy)/scale/zoom].
+@group(0) @binding(4) var<storage, read> aux: array<f32>;
 
 // Maps one normalized 8-bit channel through the CPU LUT. The source texture is
 // `Rgba8Unorm`, so the channel is exactly k / 255 and rounding recovers k.
@@ -478,6 +480,37 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let delta = params.p1 * 0.5 * (1.0 - luma_value) * (1.0 - luma_value)
             - params.p0 * 0.5 * luma_value * luma_value;
         out = rgb + vec3<f32>(delta, delta, delta);
+    } else if (params.mode == 43u || params.mode == 44u) {
+        // Julia (43) and Mandelbrot (44) share one code path so the backend
+        // contracts the f32 arithmetic identically for both modes; only the
+        // start value and the constant differ.
+        let dims = textureDimensions(src_tex);
+        let xmap = aux[u32(coord.x)];
+        let ymap = aux[dims.x + u32(coord.y)];
+        let is_julia = params.mode == 43u;
+        // Julia: z0 = axis maps, c = (p0, p1).
+        // Mandelbrot: z0 = 0, c = (p0, p1) + axis maps.
+        var zr = select(0.0, xmap, is_julia);
+        var zi = select(0.0, ymap, is_julia);
+        let cr = select(params.p0 + xmap, params.p0, is_julia);
+        let ci = select(params.p1 + ymap, params.p1, is_julia);
+        let iterations = params.seed;
+        var escape = iterations;
+        for (var step = 0u; step < iterations; step = step + 1u) {
+            // CPU core mirrors this exact rounding pattern (see
+            // `complex_square_add` in vpaint-core): real = fma(-zi, zi,
+            // fma(zr, zr, cr)) (nested FMA), imaginary = 2*zr*zi + ci (plain).
+            let next_r = fma(-zi, zi, fma(zr, zr, cr));
+            let next_i = 2.0 * zr * zi + ci;
+            zr = next_r;
+            zi = next_i;
+            if (fma(zr, zr, zi * zi) > 4.0) {
+                escape = step + 1u;
+                break;
+            }
+        }
+        let grey = f32(escape) / f32(iterations);
+        out = vec3<f32>(grey, grey, grey);
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
         // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so

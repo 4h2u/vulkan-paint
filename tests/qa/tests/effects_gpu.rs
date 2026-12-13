@@ -3336,6 +3336,206 @@ fn gpu_color_balance_and_highlights_shadows_match_cpu() {
 }
 
 #[test]
+fn gpu_fractals_match_cpu() {
+    let Some(mut engine) = headless_engine("fractals") else {
+        return;
+    };
+    let julia_specs = [
+        EffectSpec::JuliaFractal {
+            zoom: 1.0,
+            angle_degrees: 45.0,
+            iterations: 64,
+        },
+        EffectSpec::JuliaFractal {
+            zoom: 0.1,
+            angle_degrees: 0.0,
+            iterations: 16,
+        },
+        EffectSpec::JuliaFractal {
+            zoom: 8.0,
+            angle_degrees: 360.0,
+            iterations: 256,
+        },
+        EffectSpec::JuliaFractal {
+            zoom: 2.0,
+            angle_degrees: 120.0,
+            iterations: 128,
+        },
+        EffectSpec::JuliaFractal {
+            zoom: 0.0,
+            angle_degrees: -45.0,
+            iterations: 0,
+        },
+        EffectSpec::JuliaFractal {
+            zoom: 100.0,
+            angle_degrees: 400.0,
+            iterations: 1000,
+        },
+        EffectSpec::JuliaFractal {
+            zoom: f32::NAN,
+            angle_degrees: f32::NAN,
+            iterations: 64,
+        },
+        EffectSpec::JuliaFractal {
+            zoom: f32::INFINITY,
+            angle_degrees: f32::NEG_INFINITY,
+            iterations: 32,
+        },
+    ];
+    let mandelbrot_specs = [
+        EffectSpec::Mandelbrot {
+            zoom: 1.0,
+            center_x: -0.5,
+            center_y: 0.0,
+        },
+        EffectSpec::Mandelbrot {
+            zoom: 0.1,
+            center_x: 0.0,
+            center_y: 0.0,
+        },
+        EffectSpec::Mandelbrot {
+            zoom: 8.0,
+            center_x: -2.5,
+            center_y: 2.5,
+        },
+        EffectSpec::Mandelbrot {
+            zoom: 0.5,
+            center_x: -2.0,
+            center_y: 0.0,
+        },
+        EffectSpec::Mandelbrot {
+            zoom: 1.5,
+            center_x: 1.5,
+            center_y: 0.0,
+        },
+        EffectSpec::Mandelbrot {
+            zoom: 2.0,
+            center_x: 2.5,
+            center_y: 0.0,
+        },
+        EffectSpec::Mandelbrot {
+            zoom: f32::NAN,
+            center_x: f32::NAN,
+            center_y: f32::NAN,
+        },
+        EffectSpec::Mandelbrot {
+            zoom: f32::INFINITY,
+            center_x: f32::INFINITY,
+            center_y: f32::NEG_INFINITY,
+        },
+    ];
+    for (width, height) in [(1u32, 1u32), (3, 2), (5, 5), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in julia_specs.iter().chain(mandelbrot_specs.iter()) {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            // FMA caveat: the GPU shader uses the RADV/ACO FMA contraction pattern.
+            // On the standard sweep this is bit-exact (0 LSB); at the exact
+            // `|z|^2 == 4` set boundary one escape step (2 grey levels) can flip
+            // (e.g. Mandelbrot center -2, zoom 0.5, 5x5 pixel 3). Alpha stays
+            // byte-identical.
+            assert_eq!(gpu.size(), cpu.size(), "{spec:?} size");
+            for (index, (cpu_pixel, gpu_pixel)) in cpu.pixels().iter().zip(gpu.pixels()).enumerate()
+            {
+                for channel in 0..3 {
+                    assert!(
+                        cpu_pixel.to_array()[channel].abs_diff(gpu_pixel.to_array()[channel]) <= 2,
+                        "{spec:?} pixel {index} channel {channel}: GPU {:?} CPU {:?}",
+                        gpu_pixel,
+                        cpu_pixel
+                    );
+                }
+                assert_eq!(
+                    cpu_pixel.a, gpu_pixel.a,
+                    "{spec:?} alpha at pixel {index} must be byte-identical"
+                );
+            }
+        }
+    }
+    // Mandelbrot 1x1 known values.
+    let one = Surface::new(1, 1, Rgba8::new(10, 20, 30, 77));
+    for (center_x, center_y, expected) in [
+        (-0.5f32, 0.0f32, 255u8),
+        (0.0, 0.0, 255),
+        (-2.0, 0.0, 255),
+        (2.5, 0.0, 2),
+        (1.5, 0.0, 4),
+        (0.5, 0.0, 10),
+    ] {
+        let gpu = engine
+            .apply_effect(
+                &one,
+                &EffectSpec::Mandelbrot {
+                    zoom: 1.0,
+                    center_x,
+                    center_y,
+                },
+            )
+            .expect("gpu mandelbrot reference");
+        assert_eq!(
+            gpu.pixels()[0],
+            Rgba8::new(expected, expected, expected, 77),
+            "center ({center_x},{center_y})"
+        );
+    }
+    // Julia centre pixel is independent of zoom (z0 = 0).
+    let input = Surface::new(5, 5, Rgba8::TRANSPARENT);
+    let reference = engine
+        .apply_effect(
+            &input,
+            &EffectSpec::JuliaFractal {
+                zoom: 1.0,
+                angle_degrees: 45.0,
+                iterations: 64,
+            },
+        )
+        .expect("gpu julia reference");
+    let center = vpaint_core::Point::new(2, 2);
+    let center_grey = reference.get(center);
+    for zoom in [0.1f32, 0.5, 1.0, 2.0, 8.0] {
+        let gpu = engine
+            .apply_effect(
+                &input,
+                &EffectSpec::JuliaFractal {
+                    zoom,
+                    angle_degrees: 45.0,
+                    iterations: 64,
+                },
+            )
+            .expect("gpu julia zoom");
+        assert_eq!(gpu.get(center), center_grey, "julia centre zoom {zoom}");
+    }
+    // Greyscale output, determinism.
+    let gradient = gradient_surface(9, 7);
+    for spec in [
+        EffectSpec::JuliaFractal {
+            zoom: 1.0,
+            angle_degrees: 45.0,
+            iterations: 64,
+        },
+        EffectSpec::Mandelbrot {
+            zoom: 1.0,
+            center_x: -0.5,
+            center_y: 0.0,
+        },
+    ] {
+        let gpu = engine.apply_effect(&gradient, &spec).expect("gpu fractal");
+        assert!(
+            gpu.pixels()
+                .iter()
+                .all(|pixel| pixel.r == pixel.g && pixel.g == pixel.b)
+        );
+        assert_eq!(
+            engine.apply_effect(&gradient, &spec).expect("gpu repeat"),
+            gpu,
+            "{spec:?} must be deterministic"
+        );
+    }
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;

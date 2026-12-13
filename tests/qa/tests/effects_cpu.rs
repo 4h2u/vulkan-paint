@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 43);
+    assert_eq!(EffectSpec::COUNT, 45);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -87,7 +87,9 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Fragment Blur",
             "Tile",
             "Color Balance",
-            "Highlights & Shadows"
+            "Highlights & Shadows",
+            "Julia Fractal",
+            "Mandelbrot"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -517,6 +519,32 @@ fn effect_spec_identity_and_metadata_are_stable() {
             radius: 0.0,
             opacity: 0.01,
             color: Rgba8::BLACK,
+        }
+        .is_identity()
+    );
+    // The fractal renders always rewrite RGB (grey levels), so they are never
+    // parameter-level identities; alpha stays byte-identical.
+    assert!(
+        !EffectSpec::JuliaFractal {
+            zoom: 1.0,
+            angle_degrees: 45.0,
+            iterations: 64
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::JuliaFractal {
+            zoom: 0.1,
+            angle_degrees: 0.0,
+            iterations: 16
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::Mandelbrot {
+            zoom: 1.0,
+            center_x: -0.5,
+            center_y: 0.0
         }
         .is_identity()
     );
@@ -987,6 +1015,22 @@ fn effect_spec_serialisation_schema_is_stable() {
                 shadows: 0.5,
             },
             "{\"highlights_shadows\":{\"highlights\":-0.5,\"shadows\":0.5}}",
+        ),
+        (
+            EffectSpec::JuliaFractal {
+                zoom: 1.0,
+                angle_degrees: 45.0,
+                iterations: 64,
+            },
+            "{\"julia_fractal\":{\"zoom\":1.0,\"angle_degrees\":45.0,\"iterations\":64}}",
+        ),
+        (
+            EffectSpec::Mandelbrot {
+                zoom: 1.0,
+                center_x: -0.5,
+                center_y: 0.0,
+            },
+            "{\"mandelbrot\":{\"zoom\":1.0,\"center_x\":-0.5,\"center_y\":0.0}}",
         ),
     ];
     for (spec, expected) in cases {

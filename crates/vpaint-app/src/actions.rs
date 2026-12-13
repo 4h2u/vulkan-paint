@@ -2028,6 +2028,68 @@ impl EditorApp {
             FileDialog::SavePdn => default_pdn_path(self.path.as_deref(), &self.doc.name),
         };
         self.dialog = Some(kind);
+        self.open_browser_for(kind);
+    }
+
+    /// Initialisiert den Datei-Browser für `kind` aus dem bisherigen Pfad.
+    fn open_browser_for(&mut self, kind: FileDialog) {
+        let default = PathBuf::from(self.path_input.trim());
+        let current_dir = match self.path.as_ref().and_then(|path| path.parent()) {
+            Some(parent) if parent.is_dir() => Some(parent.to_path_buf()),
+            _ => None,
+        };
+        let browser_dir = default
+            .parent()
+            .filter(|parent| parent.is_dir() && !parent.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .or(current_dir)
+            .unwrap_or_else(crate::app::home_dir);
+        self.browser_dir = browser_dir;
+        self.browser_filename = crate::app::browser_file_name(&default);
+        if self.browser_filename.is_empty() {
+            self.browser_filename = match kind {
+                FileDialog::Open | FileDialog::ImportLayer => String::new(),
+                FileDialog::SaveAs => format!("{}.vpaint", sanitize_stem(&self.doc.name)),
+                FileDialog::Export => format!("{}.png", sanitize_stem(&self.doc.name)),
+                FileDialog::ExportPdf => format!("{}.pdf", sanitize_stem(&self.doc.name)),
+                FileDialog::SavePdn => format!("{}.pdn", sanitize_stem(&self.doc.name)),
+            };
+        }
+        self.refresh_browser(kind);
+    }
+
+    /// Lädt die Browser-Einträge für das aktuelle Verzeichnis neu.
+    pub(crate) fn refresh_browser(&mut self, kind: FileDialog) {
+        match crate::app::browser_entries_for_dir(&self.browser_dir, kind.extensions()) {
+            Ok(entries) => {
+                self.browser_entries = entries;
+                self.browser_error = None;
+            }
+            Err(message) => {
+                self.browser_entries.clear();
+                self.browser_error = Some(message);
+            }
+        }
+    }
+
+    /// Wechselt im Browser in ein Verzeichnis (None = Wurzel erreicht).
+    pub(crate) fn browser_navigate(&mut self, dir: PathBuf, kind: FileDialog) {
+        self.browser_dir = dir;
+        self.browser_filename.clear();
+        self.refresh_browser(kind);
+    }
+
+    /// Übernimmt Dateiname + Browser-Verzeichnis in den Pfad und führt den
+    /// Dialog aus (OK/Doppelklick auf eine Datei).
+    pub(crate) fn browser_submit(&mut self, kind: FileDialog) {
+        let filename = self.browser_filename.trim();
+        if filename.is_empty() {
+            self.browser_error = Some("Bitte einen Dateinamen angeben.".to_owned());
+            return;
+        }
+        let target = crate::app::browser_target_path(&self.browser_dir, filename);
+        self.path_input = target.display().to_string();
+        self.perform_dialog(kind);
     }
 
     pub(crate) fn save_as_dialog(&mut self) {

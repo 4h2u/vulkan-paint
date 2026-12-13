@@ -16,13 +16,18 @@ use vpaint_core::effects::{
     DIRECTIONAL_EMBOSS_DEFAULT_ANGLE, DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH,
     DIRECTIONAL_EMBOSS_STRENGTH_MAX, DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY,
     DROP_SHADOW_DEFAULT_RADIUS, DROP_SHADOW_MAX_OFFSET, EXPOSURE_AMOUNT_MAX,
+    FRACTAL_DEFAULT_ZOOM as CORE_FRACTAL_DEFAULT_ZOOM, FRACTAL_MAX_ZOOM, FRACTAL_MIN_ZOOM,
     FRAGMENT_BLUR_DEFAULT_DISTANCE, FRAGMENT_BLUR_DEFAULT_FRAGMENTS,
     FRAGMENT_BLUR_DEFAULT_ROTATION, FRAGMENT_BLUR_MAX_DISTANCE, FRAGMENT_BLUR_MAX_FRAGMENTS,
     FRAGMENT_BLUR_MIN_FRAGMENTS, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT,
     HUE_SATURATION_HUE_LIMIT, INK_SKETCH_DEFAULT_STRENGTH as CORE_INK_SKETCH_DEFAULT_STRENGTH,
-    LAPLACIAN_SHARPEN_AMOUNT_MAX, LAPLACIAN_SHARPEN_DEFAULT_AMOUNT, MAX_GAUSSIAN_RADIUS,
-    MEDIAN_BLUR_DEFAULT_RADIUS, MEDIAN_BLUR_MAX_RADIUS, MEDIAN_BLUR_MIN_RADIUS,
-    MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
+    JULIA_DEFAULT_ANGLE as CORE_JULIA_DEFAULT_ANGLE,
+    JULIA_DEFAULT_ITERATIONS as CORE_JULIA_DEFAULT_ITERATIONS, JULIA_MAX_ITERATIONS,
+    JULIA_MIN_ITERATIONS, LAPLACIAN_SHARPEN_AMOUNT_MAX, LAPLACIAN_SHARPEN_DEFAULT_AMOUNT,
+    MANDELBROT_DEFAULT_CENTER_X as CORE_MANDELBROT_CENTER_X,
+    MANDELBROT_DEFAULT_CENTER_Y as CORE_MANDELBROT_CENTER_Y, MANDELBROT_MAX_CENTER,
+    MANDELBROT_MIN_CENTER, MAX_GAUSSIAN_RADIUS, MEDIAN_BLUR_DEFAULT_RADIUS, MEDIAN_BLUR_MAX_RADIUS,
+    MEDIAN_BLUR_MIN_RADIUS, MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
     MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
     NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
     OIL_PAINT_MIN_BRUSH_SIZE, OUTLINE_DEFAULT_WIDTH as CORE_OUTLINE_DEFAULT_WIDTH,
@@ -41,13 +46,14 @@ use vpaint_core::effects::{
     VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX,
     ZOOM_BLUR_DEFAULT_AMOUNT as CORE_ZOOM_BLUR_DEFAULT_AMOUNT, sanitize_black_and_white_weight,
     sanitize_bulge_amount, sanitize_clouds_scale, sanitize_directional_emboss_angle,
-    sanitize_directional_emboss_strength, sanitize_fragment_blur_count,
+    sanitize_directional_emboss_strength, sanitize_fractal_zoom, sanitize_fragment_blur_count,
     sanitize_fragment_blur_distance, sanitize_fragment_blur_rotation, sanitize_gaussian_radius,
-    sanitize_ink_sketch_strength, sanitize_laplacian_sharpen_amount, sanitize_median_blur_radius,
-    sanitize_noise_amount, sanitize_outline_width, sanitize_radial_blur_angle,
-    sanitize_red_eye_amount, sanitize_surface_blur_radius, sanitize_tile_intensity,
-    sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle, sanitize_vignette_amount,
-    sanitize_vignette_radius, sanitize_zoom_blur_amount,
+    sanitize_ink_sketch_strength, sanitize_julia_angle, sanitize_julia_iterations,
+    sanitize_laplacian_sharpen_amount, sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y,
+    sanitize_median_blur_radius, sanitize_noise_amount, sanitize_outline_width,
+    sanitize_radial_blur_angle, sanitize_red_eye_amount, sanitize_surface_blur_radius,
+    sanitize_tile_intensity, sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle,
+    sanitize_vignette_amount, sanitize_vignette_radius, sanitize_zoom_blur_amount,
 };
 use vpaint_core::{
     EffectSpec, Rgba8, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -1520,6 +1526,104 @@ impl HighlightsShadowsParams {
     }
 }
 
+/// Julia-Fraktal: Zoombereich (0,1..=8).
+pub(crate) const JULIA_ZOOM_RANGE: std::ops::RangeInclusive<f32> =
+    FRACTAL_MIN_ZOOM..=FRACTAL_MAX_ZOOM;
+/// Julia-Fraktal: Winkelbereich (0..=360).
+pub(crate) const JULIA_ANGLE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=360.0;
+/// Julia-Fraktal: Iterationsbereich (16..=256).
+pub(crate) const JULIA_ITERATIONS_RANGE: std::ops::RangeInclusive<u32> =
+    JULIA_MIN_ITERATIONS..=JULIA_MAX_ITERATIONS;
+/// Defaults für den Julia-Dialog.
+pub(crate) const JULIA_DEFAULT_ZOOM: f32 = CORE_FRACTAL_DEFAULT_ZOOM;
+pub(crate) const JULIA_DEFAULT_ANGLE: f32 = CORE_JULIA_DEFAULT_ANGLE;
+pub(crate) const JULIA_DEFAULT_ITERATIONS: u32 = CORE_JULIA_DEFAULT_ITERATIONS;
+
+/// Parameter des Julia-Fraktal-Dialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct JuliaFractalParams {
+    pub(crate) zoom: f32,
+    pub(crate) angle_degrees: f32,
+    pub(crate) iterations: u32,
+}
+
+impl Default for JuliaFractalParams {
+    fn default() -> Self {
+        Self {
+            zoom: JULIA_DEFAULT_ZOOM,
+            angle_degrees: JULIA_DEFAULT_ANGLE,
+            iterations: JULIA_DEFAULT_ITERATIONS,
+        }
+    }
+}
+
+impl JuliaFractalParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            zoom: sanitize_fractal_zoom(self.zoom),
+            angle_degrees: sanitize_julia_angle(self.angle_degrees),
+            iterations: sanitize_julia_iterations(self.iterations),
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::JuliaFractal {
+            zoom: params.zoom,
+            angle_degrees: params.angle_degrees,
+            iterations: params.iterations,
+        }
+    }
+}
+
+/// Mandelbrot: Zoombereich (0,1..=8).
+pub(crate) const MANDELBROT_ZOOM_RANGE: std::ops::RangeInclusive<f32> =
+    FRACTAL_MIN_ZOOM..=FRACTAL_MAX_ZOOM;
+/// Mandelbrot: Mittelpunktbereich je Achse (−2,5..=2,5).
+pub(crate) const MANDELBROT_CENTER_RANGE: std::ops::RangeInclusive<f32> =
+    MANDELBROT_MIN_CENTER..=MANDELBROT_MAX_CENTER;
+/// Defaults für den Mandelbrot-Dialog.
+pub(crate) const MANDELBROT_DEFAULT_ZOOM: f32 = CORE_FRACTAL_DEFAULT_ZOOM;
+pub(crate) const MANDELBROT_DEFAULT_CENTER_X: f32 = CORE_MANDELBROT_CENTER_X;
+pub(crate) const MANDELBROT_DEFAULT_CENTER_Y: f32 = CORE_MANDELBROT_CENTER_Y;
+
+/// Parameter des Mandelbrot-Dialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MandelbrotParams {
+    pub(crate) zoom: f32,
+    pub(crate) center_x: f32,
+    pub(crate) center_y: f32,
+}
+
+impl Default for MandelbrotParams {
+    fn default() -> Self {
+        Self {
+            zoom: MANDELBROT_DEFAULT_ZOOM,
+            center_x: MANDELBROT_DEFAULT_CENTER_X,
+            center_y: MANDELBROT_DEFAULT_CENTER_Y,
+        }
+    }
+}
+
+impl MandelbrotParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            zoom: sanitize_fractal_zoom(self.zoom),
+            center_x: sanitize_mandelbrot_center_x(self.center_x),
+            center_y: sanitize_mandelbrot_center_y(self.center_y),
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Mandelbrot {
+            zoom: params.zoom,
+            center_x: params.center_x,
+            center_y: params.center_y,
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -1864,6 +1968,16 @@ impl EditorApp {
         self.show_highlights_shadows_dialog = true;
     }
 
+    pub(crate) fn open_julia_dialog(&mut self) {
+        self.julia_params = JuliaFractalParams::default();
+        self.show_julia_dialog = true;
+    }
+
+    pub(crate) fn open_mandelbrot_dialog(&mut self) {
+        self.mandelbrot_params = MandelbrotParams::default();
+        self.show_mandelbrot_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -1975,6 +2089,12 @@ impl EditorApp {
         }
         if self.show_highlights_shadows_dialog {
             self.show_highlights_shadows_window(ctx);
+        }
+        if self.show_julia_dialog {
+            self.show_julia_window(ctx);
+        }
+        if self.show_mandelbrot_dialog {
+            self.show_mandelbrot_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -4603,6 +4723,155 @@ impl EditorApp {
             self.show_highlights_shadows_dialog = false;
         }
     }
+
+    /// Julia-Fraktal (Zoom 0,1..=8, Winkel 0..=360, Iterationen 16..=256).
+    fn show_julia_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Julia-Fraktal")
+            .id(egui::Id::new("vpaint_effect_julia_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.julia_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.julia_params.zoom, JULIA_ZOOM_RANGE)
+                        .text("Zoom")
+                        .logarithmic(true)
+                        .fixed_decimals(2),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.julia_params.angle_degrees, JULIA_ANGLE_RANGE)
+                        .text("Winkel")
+                        .suffix("°")
+                        .step_by(1.0)
+                        .fixed_decimals(0),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.julia_params.iterations,
+                        JULIA_ITERATIONS_RANGE,
+                    )
+                    .text("Iterationen"),
+                );
+                ui.label(
+                    "Julia-Menge um die Bildmitte; Graustufen aus escape_iter/Iterationen, Alpha bleibt byte-identisch.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.julia_params = JuliaFractalParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_julia_dialog = false;
+            self.apply_effect_to_active_layer(self.julia_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_julia_dialog = false;
+        }
+    }
+
+    /// Mandelbrot (Zoom 0,1..=8, Mittelpunkt X/Y −2,5..=2,5).
+    fn show_mandelbrot_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Mandelbrot")
+            .id(egui::Id::new("vpaint_effect_mandelbrot_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.mandelbrot_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.mandelbrot_params.zoom,
+                        MANDELBROT_ZOOM_RANGE,
+                    )
+                    .text("Zoom")
+                    .logarithmic(true)
+                    .fixed_decimals(2),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.mandelbrot_params.center_x,
+                        MANDELBROT_CENTER_RANGE,
+                    )
+                    .text("Mittelpunkt X")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.mandelbrot_params.center_y,
+                        MANDELBROT_CENTER_RANGE,
+                    )
+                    .text("Mittelpunkt Y")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+                );
+                ui.label(
+                    "Mandelbrot-Menge mit fix 128 Iterationen; Graustufen, Alpha bleibt byte-identisch.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.mandelbrot_params = MandelbrotParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_mandelbrot_dialog = false;
+            self.apply_effect_to_active_layer(self.mandelbrot_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_mandelbrot_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -6005,6 +6274,102 @@ mod tests {
                 assert_eq!(shadows, -0.6);
             }
             other => panic!("expected HighlightsShadows, got {other:?}"),
+        }
+    }
+    #[test]
+    fn julia_and_mandelbrot_params() {
+        // Julia: Defaults 1/45/64, NaN -> Defaults, Clamps, Iterationen 0 -> 64.
+        let defaults = JuliaFractalParams::default();
+        assert_eq!(defaults.zoom, JULIA_DEFAULT_ZOOM);
+        assert_eq!(defaults.angle_degrees, JULIA_DEFAULT_ANGLE);
+        assert_eq!(defaults.iterations, JULIA_DEFAULT_ITERATIONS);
+        let nan = JuliaFractalParams {
+            zoom: f32::NAN,
+            angle_degrees: f32::NAN,
+            iterations: 0,
+        }
+        .sanitized();
+        assert_eq!(nan.zoom, JULIA_DEFAULT_ZOOM);
+        assert_eq!(nan.angle_degrees, JULIA_DEFAULT_ANGLE);
+        assert_eq!(nan.iterations, JULIA_DEFAULT_ITERATIONS);
+        let clamped = JuliaFractalParams {
+            zoom: 99.0,
+            angle_degrees: 999.0,
+            iterations: 9999,
+        }
+        .sanitized();
+        assert_eq!(clamped.zoom, *JULIA_ZOOM_RANGE.end());
+        assert_eq!(clamped.angle_degrees, *JULIA_ANGLE_RANGE.end());
+        assert_eq!(clamped.iterations, *JULIA_ITERATIONS_RANGE.end());
+        let clamped = JuliaFractalParams {
+            zoom: 0.001,
+            angle_degrees: -5.0,
+            iterations: 1,
+        }
+        .sanitized();
+        assert_eq!(clamped.zoom, *JULIA_ZOOM_RANGE.start());
+        assert_eq!(clamped.angle_degrees, 0.0);
+        assert_eq!(clamped.iterations, *JULIA_ITERATIONS_RANGE.start());
+        let spec = JuliaFractalParams {
+            zoom: 2.5,
+            angle_degrees: 90.0,
+            iterations: 128,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::JuliaFractal {
+                zoom,
+                angle_degrees,
+                iterations,
+            } => {
+                assert_eq!(zoom, 2.5);
+                assert_eq!(angle_degrees, 90.0);
+                assert_eq!(iterations, 128);
+            }
+            other => panic!("expected JuliaFractal, got {other:?}"),
+        }
+        assert!(!effect_is_noop(&defaults.into_spec()));
+
+        // Mandelbrot: Defaults 1/−0.5/0, NaN -> Defaults, Clamps.
+        let defaults = MandelbrotParams::default();
+        assert_eq!(defaults.zoom, MANDELBROT_DEFAULT_ZOOM);
+        assert_eq!(defaults.center_x, MANDELBROT_DEFAULT_CENTER_X);
+        assert_eq!(defaults.center_y, MANDELBROT_DEFAULT_CENTER_Y);
+        let nan = MandelbrotParams {
+            zoom: f32::NAN,
+            center_x: f32::NAN,
+            center_y: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(nan.zoom, MANDELBROT_DEFAULT_ZOOM);
+        assert_eq!(nan.center_x, MANDELBROT_DEFAULT_CENTER_X);
+        assert_eq!(nan.center_y, MANDELBROT_DEFAULT_CENTER_Y);
+        let clamped = MandelbrotParams {
+            zoom: 99.0,
+            center_x: 99.0,
+            center_y: -99.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.zoom, *MANDELBROT_ZOOM_RANGE.end());
+        assert_eq!(clamped.center_x, *MANDELBROT_CENTER_RANGE.end());
+        assert_eq!(clamped.center_y, *MANDELBROT_CENTER_RANGE.start());
+        let spec = MandelbrotParams {
+            zoom: 0.5,
+            center_x: -1.0,
+            center_y: 0.25,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::Mandelbrot {
+                zoom,
+                center_x,
+                center_y,
+            } => {
+                assert_eq!(zoom, 0.5);
+                assert_eq!(center_x, -1.0);
+                assert_eq!(center_y, 0.25);
+            }
+            other => panic!("expected Mandelbrot, got {other:?}"),
         }
     }
 }

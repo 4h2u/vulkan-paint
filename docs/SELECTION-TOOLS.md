@@ -50,3 +50,12 @@ UI: *Auswahl weichzeichnen…* mit Radius-Dialog.
   weiche Kanten bleiben weich; ohne Auswahl → alles auswählen)
 - **Esc**: Auswahl aufheben
 - History/Undo nur bei echter Änderung; Statusmeldungen
+
+## Echte Auswahlkontur (v1.49)
+
+- Canvas zeichnet nicht mehr `Selection::bounds()`, sondern die echte Kontur aus
+  `Selection::boundary_segments(128)` (Pixel-Ecken -> Screen).
+- Lasso, Ellipse, Magic Wand und weiche Masken zeigen damit ihre tatsächliche
+  Form; rechteckige Auswahlen bleiben rechteckig.
+- Segment-Semantik: Einheitskanten zwischen coverage>=threshold und
+  nicht-ausgewählt/Außenrand, jede Kante genau einmal.

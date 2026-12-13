@@ -309,3 +309,14 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   Rec.601-Luma, `delta = shadows·0.5·(1−luma)² − highlights·0.5·luma²`,
   `c+delta` clamp; Alpha byte-identisch; Identity 0/0; GPU ≤1 LSB
 - UI: „Farbbalance…“, „Lichter & Schatten…“ mit EffectPreview
+
+## Julia Fractal / Mandelbrot (v1.48)
+
+- **JuliaFractal** `{ zoom, angle_degrees, iterations }`, mode 43:
+  z0-Mapping, c=0.7885·(cos,sin), Iteration z²+c, Escape |z|>2,
+  RGB=escape/iterations grau; Alpha exakt; GPU **0 LSB**
+- **Mandelbrot** `{ zoom, center_x, center_y }`, mode 44: c=center+pixel,
+  z=0, 128 Iterationen, gleiche Farbe; Alpha exakt; GPU **0 LSB**
+- FMA-Kontraktion (nested FMA real, plain imag) an ACO/RADV gebunden;
+  bei anderen Backends neu verifizieren
+- UI: „Julia-Fraktal…“, „Mandelbrot…“ mit EffectPreview

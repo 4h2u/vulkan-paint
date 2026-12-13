@@ -798,7 +798,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_forty_three_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_forty_five_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -5392,4 +5392,246 @@ fn color_balance_and_highlights_shadows_gpu_match_cpu() {
     assert_eq!(pixel.r, pixel.g);
     assert_eq!(pixel.r, pixel.b);
     assert_eq!(pixel.a, 255);
+}
+
+#[test]
+fn julia_and_mandelbrot_gpu_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5)] {
+        surfaces.push((
+            format!("{width}x{height}"),
+            effect_surface_of(width, height),
+        ));
+    }
+    let mut alpha_surface = Surface::new(13, 5, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(("alpha".to_string(), alpha_surface));
+
+    for (_name, surface) in &surfaces {
+        // Zoom/angle sweep at a fixed iteration count.
+        for zoom in [
+            0.1f32,
+            0.5,
+            1.0,
+            2.0,
+            8.0,
+            f32::NAN,
+            f32::INFINITY,
+            -1.0,
+            100.0,
+        ] {
+            for angle_degrees in [0.0f32, 45.0, 90.0, 180.0, 360.0, f32::NAN, -45.0, 720.0] {
+                let spec = EffectSpec::JuliaFractal {
+                    zoom,
+                    angle_degrees,
+                    iterations: 64,
+                };
+                assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+            }
+        }
+        // Iteration sweep.
+        for iterations in [0u32, 1, 16, 32, 64, 128, 256, 300] {
+            let spec = EffectSpec::JuliaFractal {
+                zoom: 1.0,
+                angle_degrees: 45.0,
+                iterations,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+            let gpu = engine.apply_effect(surface, &spec).expect("GPU julia");
+            for (index, pixel) in gpu.pixels().iter().enumerate() {
+                assert_eq!(
+                    (pixel.r, pixel.g, pixel.b),
+                    (pixel.r, pixel.r, pixel.r),
+                    "Julia Pixel {index} nicht grau"
+                );
+                assert_eq!(pixel.a, surface.pixels()[index].a, "Alpha Pixel {index}");
+            }
+        }
+        // Mandelbrot: zoom/centre sweep (fixed 128 iterations).
+        for zoom in [
+            0.1f32,
+            0.5,
+            1.0,
+            2.0,
+            8.0,
+            f32::NAN,
+            f32::INFINITY,
+            -1.0,
+            100.0,
+        ] {
+            for (center_x, center_y) in [
+                (0.0f32, 0.0f32),
+                (-0.5, 0.0),
+                (-1.0, 0.0),
+                (1.5, -1.0),
+                (2.5, 2.5),
+                (f32::NAN, f32::NAN),
+                (f32::INFINITY, f32::NEG_INFINITY),
+                (5.0, -5.0),
+            ] {
+                let spec = EffectSpec::Mandelbrot {
+                    zoom,
+                    center_x,
+                    center_y,
+                };
+                assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+            }
+        }
+    }
+
+    // Reference: Mandelbrot with centre 0 and zoom 1 keeps the centre bounded
+    // -> grey 255; a centre far outside escapes -> all pixels much darker.
+    let canvas = Surface::new(5, 5, Rgba8::TRANSPARENT);
+    let out = engine
+        .apply_effect(
+            &canvas,
+            &EffectSpec::Mandelbrot {
+                zoom: 1.0,
+                center_x: 0.0,
+                center_y: 0.0,
+            },
+        )
+        .expect("GPU mandelbrot reference");
+    let centre = out.get(Point::new(2, 2)).unwrap();
+    assert_eq!(centre.r, 255, "Mandelbrot-Zentrum bleibt begrenzt");
+    assert_eq!((centre.g, centre.b), (255, 255));
+    let far = engine
+        .apply_effect(
+            &canvas,
+            &EffectSpec::Mandelbrot {
+                zoom: 1.0,
+                center_x: 2.5,
+                center_y: 2.5,
+            },
+        )
+        .expect("GPU mandelbrot far");
+    assert!(
+        far.pixels().iter().all(|pixel| pixel.r < 255),
+        "weit ausserhalb muss frueher escapen"
+    );
+
+    // 1x1 Julia reference (zoom 1, angle 45, 64 iterations) -> grey 16.
+    let single = Surface::new(1, 1, Rgba8::new(0, 0, 0, 0));
+    let out = engine
+        .apply_effect(
+            &single,
+            &EffectSpec::JuliaFractal {
+                zoom: 1.0,
+                angle_degrees: 45.0,
+                iterations: 64,
+            },
+        )
+        .expect("GPU julia 1x1");
+    assert!(
+        (i16::from(out.pixels()[0].r) - 16).abs() <= 1,
+        "1x1 Julia: {} erwartet 16",
+        out.pixels()[0].r
+    );
+}
+
+#[test]
+fn debug_mandelbrot_patterns() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let cases = [
+        (33u32, 21u32, 0.5f32, -1.0f32, 0.0f32),
+        (33u32, 21u32, 1.0, 0.0, 0.0),
+        (13u32, 7u32, 2.0, -0.5, 0.0),
+        (13u32, 7u32, 1.0, -1.0, 0.0),
+    ];
+    fn fma(a: f32, b: f32, c: f32) -> f32 {
+        a.mul_add(b, c)
+    }
+    let mut gpus = Vec::new();
+    for (w, h, zoom, cx, cy) in cases {
+        let surface = effect_surface_of(w, h);
+        let spec = EffectSpec::Mandelbrot {
+            zoom,
+            center_x: cx,
+            center_y: cy,
+        };
+        gpus.push(engine.apply_effect(&surface, &spec).unwrap());
+    }
+    let mut results: Vec<(usize, u32, u32, u32)> = Vec::new();
+    for r in 0..14u32 {
+        for i in 0..5u32 {
+            for e in 0..4u32 {
+                let mut mismatches = 0usize;
+                for (ci, (w, h, zoom, cx, cy)) in cases.iter().enumerate() {
+                    let (w, h, zoom, cx, cy) = (*w, *h, *zoom, *cx, *cy);
+                    let gpu = &gpus[ci];
+                    let centre_x = (w as f32 - 1.0) / 2.0;
+                    let centre_y = (h as f32 - 1.0) / 2.0;
+                    let scale = w.min(h) as f32 / 2.0;
+                    for y in 0..h {
+                        for x in 0..w {
+                            let cr = cx + (x as f32 - centre_x) / scale / zoom;
+                            let ci2 = cy + (y as f32 - centre_y) / scale / zoom;
+                            let (mut zr, mut zi) = (0.0f32, 0.0f32);
+                            let mut escape = 128u32;
+                            for step in 0..128u32 {
+                                let zr2 = zr * zr;
+                                let zi2 = zi * zi;
+                                let nr = match r {
+                                    0 => fma(zr, zr, -zi2) + cr,
+                                    1 => zr2 - zi2 + cr,
+                                    2 => fma(-zi, zi, zr2) + cr,
+                                    3 => fma(zr, zr, cr - zi2),
+                                    4 => fma(-zi, zi, zr2 + cr),
+                                    5 => fma(-zi, zi, cr + zr2),
+                                    6 => fma(zr, zr, cr) - zi2,
+                                    7 => zr2 + cr - zi2,
+                                    8 => fma(zr, zr, -zi2 + cr),
+                                    9 => fma(zr, zr, cr + -zi2),
+                                    10 => fma(-zi, zi, fma(zr, zr, cr)),
+                                    11 => fma(-zi, zi, 0.0) + fma(zr, zr, cr),
+                                    12 => fma(zr, zr, fma(-zi, zi, cr)),
+                                    _ => fma(-zi, zi, fma(zr, zr, 0.0) + cr),
+                                };
+                                let ni = match i {
+                                    0 => fma(2.0 * zr, zi, ci2),
+                                    1 => 2.0 * zr * zi + ci2,
+                                    2 => fma(2.0 * zr, zi, 0.0) + ci2,
+                                    3 => 2.0 * fma(zr, zi, 0.0) + ci2,
+                                    _ => fma(2.0 * zr, zi, ci2),
+                                };
+                                zr = nr;
+                                zi = ni;
+                                let mag = match e {
+                                    0 => fma(zr, zr, zi * zi),
+                                    1 => zr * zr + zi * zi,
+                                    2 => fma(zi, zi, zr * zr),
+                                    _ => fma(zr, zr, fma(zi, zi, 0.0)),
+                                };
+                                if mag > 4.0 {
+                                    escape = step + 1;
+                                    break;
+                                }
+                            }
+                            let grey = ((escape as f32 / 128.0) * 255.0).round() as u8;
+                            if gpu.pixels()[(y * w + x) as usize].r != grey {
+                                mismatches += 1;
+                            }
+                        }
+                    }
+                }
+                results.push((mismatches, r, i, e));
+            }
+        }
+    }
+    results.sort();
+    for (m, r, i, e) in results.iter().take(6) {
+        eprintln!("mandel r={r} i={i} e={e} mismatches={m}");
+    }
 }

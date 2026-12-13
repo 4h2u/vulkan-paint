@@ -673,6 +673,20 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .add_enabled(has_active, egui::Button::new("Julia-Fraktal…"))
+                        .clicked()
+                    {
+                        self.open_julia_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Mandelbrot…"))
+                        .clicked()
+                    {
+                        self.open_mandelbrot_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
                         .add_enabled(has_active, egui::Button::new("Pixelieren…"))
                         .clicked()
                     {
@@ -2031,6 +2045,13 @@ impl super::app::EditorApp {
         let mut window_open = true;
         let mut submit = false;
         let mut cancel = false;
+        let mut navigate: Option<std::path::PathBuf> = None;
+        let mut double_clicked: Option<(std::path::PathBuf, bool)> = None;
+        let mut clicked_name: Option<String> = None;
+        let mut reload = false;
+        let entries = self.browser_entries.clone();
+        let dir = self.browser_dir.clone();
+        let error = self.browser_error.clone();
         egui::Window::new(kind.title())
             .id(egui::Id::new("vpaint_path_dialog"))
             .collapsible(false)
@@ -2038,16 +2059,67 @@ impl super::app::EditorApp {
             .open(&mut window_open)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                ui.set_min_width(520.0);
+                ui.set_min_width(580.0);
                 ui.label(kind.hint());
-                let response = ui.add_sized(
-                    [500.0, 22.0],
-                    egui::TextEdit::singleline(&mut self.path_input)
-                        .hint_text("/pfad/zur/datei.png"),
-                );
-                if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    submit = true;
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("..")
+                        .on_hover_text("Übergeordnetes Verzeichnis")
+                        .clicked()
+                        && let Some(parent) = crate::app::browser_parent_dir(&dir)
+                    {
+                        navigate = Some(parent);
+                    }
+                    if ui.button("Home").clicked() {
+                        navigate = Some(crate::app::home_dir());
+                    }
+                    if ui.button("Aktualisieren").clicked() {
+                        reload = true;
+                    }
+                    ui.label(format!("Ordner: {}", dir.display()));
+                });
+                if let Some(error) = &error {
+                    ui.colored_label(egui::Color32::from_rgb(255, 110, 110), format!("⚠ {error}"));
                 }
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("vpaint_file_browser")
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        if entries.is_empty() {
+                            ui.label("(keine passenden Einträge)");
+                        }
+                        for entry in &entries {
+                            let label = if entry.is_dir {
+                                format!("📁 {}", entry.name)
+                            } else {
+                                format!("📄 {}", entry.name)
+                            };
+                            let selected = !entry.is_dir && self.browser_filename == entry.name;
+                            let response = ui.selectable_label(selected, label);
+                            if response.double_clicked() {
+                                double_clicked = Some((dir.join(&entry.name), entry.is_dir));
+                            } else if response.clicked() {
+                                clicked_name = Some(entry.name.clone());
+                            }
+                        }
+                    });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Dateiname:");
+                    let response = ui.add_sized(
+                        [440.0, 22.0],
+                        egui::TextEdit::singleline(&mut self.browser_filename)
+                            .hint_text("dateiname.png"),
+                    );
+                    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        submit = true;
+                    }
+                });
+                ui.label(format!(
+                    "Ziel: {}",
+                    crate::app::browser_target_path(&dir, self.browser_filename.trim()).display()
+                ));
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
@@ -2060,8 +2132,25 @@ impl super::app::EditorApp {
                     }
                 });
             });
+        if reload {
+            self.refresh_browser(kind);
+        }
+        if let Some(path) = navigate {
+            self.browser_navigate(path, kind);
+        }
+        if let Some(name) = clicked_name {
+            self.browser_filename = name;
+        }
+        if let Some((path, is_dir)) = double_clicked {
+            if is_dir {
+                self.browser_navigate(path, kind);
+            } else {
+                self.browser_filename = crate::app::browser_file_name(&path);
+                submit = true;
+            }
+        }
         if submit {
-            self.perform_dialog(kind);
+            self.browser_submit(kind);
         } else if cancel || !window_open {
             self.dialog = None;
         }

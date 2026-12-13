@@ -16,6 +16,8 @@ use vpaint_core::{
     BLACK_AND_WHITE_DEFAULT_BLUE, BLACK_AND_WHITE_DEFAULT_GREEN, BLACK_AND_WHITE_DEFAULT_RED,
     Document, EffectSpec, Layer, LayerId, MAX_GAUSSIAN_RADIUS, Rect, Rgba8, Surface,
     auto_level_channel_stats, curves_lut, gaussian_kernel, levels_lut, luma, posterize_lut,
+    sanitize_fractal_zoom, sanitize_julia_angle, sanitize_julia_iterations,
+    sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y,
 };
 
 use crate::error::GpuError;
@@ -421,6 +423,24 @@ fn clip_rect_to_surface(rect: Rect, width: u32, height: u32) -> Option<Rect> {
     ))
 }
 
+/// CPU-precomputed axis maps for the fractal modes: the first `width` entries
+/// are `(x - cx) / scale / zoom`, the next `height` entries the same for `y`.
+/// Computing them here (same f32 operation order as the core) keeps the chaotic
+/// iteration mapping bit-identical, which GPU division cannot guarantee.
+fn fractal_axis_maps(width: u32, height: u32, zoom: f32) -> Vec<f32> {
+    let centre_x = (width as f32 - 1.0) / 2.0;
+    let centre_y = (height as f32 - 1.0) / 2.0;
+    let scale = width.min(height) as f32 / 2.0;
+    let mut maps = Vec::with_capacity(width as usize + height as usize);
+    for x in 0..width {
+        maps.push((x as f32 - centre_x) / scale / zoom);
+    }
+    for y in 0..height {
+        maps.push((y as f32 - centre_y) / scale / zoom);
+    }
+    maps
+}
+
 /// GPU compositor for one eframe/egui `wgpu` device.
 ///
 /// Created from the `Arc<wgpu::Device>`/`Arc<wgpu::Queue>` that eframe's
@@ -437,6 +457,9 @@ pub struct GpuEngine {
     effect_uniform_buffer: wgpu::Buffer,
     /// 256-entry per-channel LUT for the quantizing effects (Levels/Posterize).
     effect_lut_buffer: wgpu::Buffer,
+    /// Fractal axis maps (or zero padding) for the pointwise shader.
+    effect_aux_buffer: wgpu::Buffer,
+    effect_aux_capacity: u64,
     blur_pipeline: wgpu::ComputePipeline,
     blur_bind_group_layout: wgpu::BindGroupLayout,
     // Two uniform blocks (horizontal/vertical) addressed via dynamic offset.
@@ -609,6 +632,17 @@ impl GpuEngine {
                         },
                         count: None,
                     },
+                    // Fractal axis maps (or zero padding).
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
                 ],
             });
         let effect_pipeline_layout =
@@ -636,6 +670,13 @@ impl GpuEngine {
         let effect_lut_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vpaint effect lut"),
             size: EFFECT_LUT_SIZE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let effect_aux_capacity = 128u64;
+        let effect_aux_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vpaint effect aux"),
+            size: effect_aux_capacity,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1074,6 +1115,8 @@ impl GpuEngine {
             effect_bind_group_layout,
             effect_uniform_buffer,
             effect_lut_buffer,
+            effect_aux_buffer,
+            effect_aux_capacity,
             blur_pipeline,
             blur_bind_group_layout,
             blur_uniform_buffer,
@@ -1604,6 +1647,44 @@ impl GpuEngine {
         }
 
         let mut params = EffectParams::from_spec(&sanitized);
+        // Fractal modes: sanitize (the core spec has no `sanitized()` arms for
+        // them yet) and precompute the axis maps so the chaotic mapping is
+        // bit-identical to the CPU (GPU division can round one ULP off).
+        let mut aux_data: Vec<f32> = Vec::new();
+        match &sanitized {
+            EffectSpec::JuliaFractal {
+                zoom,
+                angle_degrees,
+                iterations,
+            } => {
+                let zoom = sanitize_fractal_zoom(*zoom);
+                let angle = sanitize_julia_angle(*angle_degrees);
+                let iterations = sanitize_julia_iterations(*iterations);
+                let (sine, cosine) = angle.to_radians().sin_cos();
+                params.p0 = 0.7885 * cosine;
+                params.p1 = 0.7885 * sine;
+                params.p2 = zoom;
+                params.seed = iterations;
+                aux_data = fractal_axis_maps(width, height, zoom);
+            }
+            EffectSpec::Mandelbrot {
+                zoom,
+                center_x,
+                center_y,
+            } => {
+                params.p0 = sanitize_mandelbrot_center_x(*center_x);
+                params.p1 = sanitize_mandelbrot_center_y(*center_y);
+                let zoom = sanitize_fractal_zoom(*zoom);
+                params.p2 = zoom;
+                params.seed = vpaint_core::MANDELBROT_ITERATIONS;
+                aux_data = fractal_axis_maps(width, height, zoom);
+            }
+            _ => {}
+        }
+        if aux_data.is_empty() {
+            aux_data = vec![0.0; 32];
+        }
+        self.write_effect_aux(&aux_data);
         if matches!(sanitized, EffectSpec::AutoLevel) {
             // AutoLevel is not parameterized by the spec: the CPU computes the
             // per-channel (min, span) statistics of this input surface and the
@@ -1657,6 +1738,14 @@ impl GpuEngine {
                         buffer: &self.effect_lut_buffer,
                         offset: 0,
                         size: wgpu::BufferSize::new(EFFECT_LUT_SIZE),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.effect_aux_buffer,
+                        offset: 0,
+                        size: None,
                     }),
                 },
             ],
@@ -2561,6 +2650,23 @@ impl GpuEngine {
             padded_row,
             readback_size,
         )
+    }
+
+    /// Uploads the pointwise shader's auxiliary f32 data (fractal axis maps),
+    /// growing the storage buffer on demand.
+    fn write_effect_aux(&mut self, data: &[f32]) {
+        let bytes = (data.len() as u64) * 4;
+        if bytes > self.effect_aux_capacity {
+            self.effect_aux_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("vpaint effect aux"),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.effect_aux_capacity = bytes;
+        }
+        self.queue
+            .write_buffer(&self.effect_aux_buffer, 0, bytemuck::cast_slice(data));
     }
 
     /// Builds the per-pass blur bind group (uniform + taps + source + target).

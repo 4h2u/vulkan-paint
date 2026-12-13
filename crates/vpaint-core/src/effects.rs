@@ -246,6 +246,19 @@
 //!   `delta = shadows*0.5*(1-luma)^2 - highlights*0.5*luma^2`,
 //!   `c' = clamp(c + delta)` for R, G and B; alpha byte-identical; `0/0` is the
 //!   identity.
+//! * `JuliaFractal { zoom, angle_degrees, iterations }`: centre
+//!   `((w-1)/2, (h-1)/2)`, scale `min(w, h)/2`;
+//!   `z0 = ((x-cx)/scale/zoom, (y-cy)/scale/zoom)`,
+//!   `c = 0.7885 * (cos(angle), sin(angle))`; iterate `z = z^2 + c` and record the
+//!   first iteration `i+1` with `|z| > 2` (or `iterations` if it never escapes);
+//!   RGB = `escape / iterations * 255` (grey), alpha byte-identical. `zoom` in
+//!   `[0.1, 8]` (NaN -> 1), `angle` in `[0, 360]` (NaN -> 45), `iterations` in
+//!   `[16, 256]` (0 -> 64).
+//! * `Mandelbrot { zoom, center_x, center_y }`: same centre/scale,
+//!   `c = (center_x, center_y) + ((x-cx)/scale, (y-cy)/scale)/zoom`, `z = 0`,
+//!   fixed 128 iterations and the same escape/colour rule; alpha byte-identical.
+//!   `zoom` in `[0.1, 8]` (NaN -> 1), centres in `[-2.5, 2.5]`
+//!   (NaN -> -0.5 / 0).
 
 use serde::{Deserialize, Serialize};
 
@@ -336,6 +349,31 @@ pub const TEMPERATURE_TINT_MAX: f32 = 1.0;
 /// Minimum channel span for [`EffectSpec::AutoLevel`] to stretch a channel
 /// (`1/255`): a channel with a smaller range is copied unchanged.
 pub const AUTO_LEVEL_MIN_SPAN: f32 = 1.0 / 255.0;
+
+/// Smallest accepted fractal zoom.
+pub const FRACTAL_MIN_ZOOM: f32 = 0.1;
+/// Largest accepted fractal zoom.
+pub const FRACTAL_MAX_ZOOM: f32 = 8.0;
+/// Default fractal zoom.
+pub const FRACTAL_DEFAULT_ZOOM: f32 = 1.0;
+/// Default [`EffectSpec::JuliaFractal`] angle in degrees.
+pub const JULIA_DEFAULT_ANGLE: f32 = 45.0;
+/// Smallest accepted [`EffectSpec::JuliaFractal`] iteration count.
+pub const JULIA_MIN_ITERATIONS: u32 = 16;
+/// Largest accepted [`EffectSpec::JuliaFractal`] iteration count.
+pub const JULIA_MAX_ITERATIONS: u32 = 256;
+/// Default [`EffectSpec::JuliaFractal`] iteration count.
+pub const JULIA_DEFAULT_ITERATIONS: u32 = 64;
+/// Fixed iteration count of [`EffectSpec::Mandelbrot`].
+pub const MANDELBROT_ITERATIONS: u32 = 128;
+/// Default [`EffectSpec::Mandelbrot`] centre x.
+pub const MANDELBROT_DEFAULT_CENTER_X: f32 = -0.5;
+/// Default [`EffectSpec::Mandelbrot`] centre y.
+pub const MANDELBROT_DEFAULT_CENTER_Y: f32 = 0.0;
+/// Smallest accepted [`EffectSpec::Mandelbrot`] centre coordinate.
+pub const MANDELBROT_MIN_CENTER: f32 = -2.5;
+/// Largest accepted [`EffectSpec::Mandelbrot`] centre coordinate.
+pub const MANDELBROT_MAX_CENTER: f32 = 2.5;
 
 /// Smallest accepted [`EffectSpec::FragmentBlur`] fragment count.
 pub const FRAGMENT_BLUR_MIN_FRAGMENTS: u32 = 2;
@@ -1826,6 +1864,179 @@ pub fn highlights_shadows(input: &Surface, highlights: f32, shadows: f32) -> Sur
     out
 }
 
+/// Clamp a fractal zoom into `[0.1, 8]`; NaN -> `1`.
+pub fn sanitize_fractal_zoom(zoom: f32) -> f32 {
+    clamp_range_or(
+        zoom,
+        FRACTAL_MIN_ZOOM,
+        FRACTAL_MAX_ZOOM,
+        FRACTAL_DEFAULT_ZOOM,
+    )
+}
+
+/// Clamp a [`EffectSpec::JuliaFractal`] angle into `[0, 360]`; NaN -> `45`.
+pub fn sanitize_julia_angle(angle_degrees: f32) -> f32 {
+    clamp_range_or(angle_degrees, 0.0, 360.0, JULIA_DEFAULT_ANGLE)
+}
+
+/// Clamp [`EffectSpec::JuliaFractal`] iterations into `[16, 256]`; `0` -> `64`.
+pub fn sanitize_julia_iterations(iterations: u32) -> u32 {
+    if iterations == 0 {
+        JULIA_DEFAULT_ITERATIONS
+    } else {
+        iterations.clamp(JULIA_MIN_ITERATIONS, JULIA_MAX_ITERATIONS)
+    }
+}
+
+/// Clamp [`EffectSpec::Mandelbrot`] centre x into `[-2.5, 2.5]`;
+/// NaN -> `-0.5`.
+pub fn sanitize_mandelbrot_center_x(center_x: f32) -> f32 {
+    clamp_range_or(
+        center_x,
+        MANDELBROT_MIN_CENTER,
+        MANDELBROT_MAX_CENTER,
+        MANDELBROT_DEFAULT_CENTER_X,
+    )
+}
+
+/// Clamp [`EffectSpec::Mandelbrot`] centre y into `[-2.5, 2.5]`; NaN -> `0`.
+pub fn sanitize_mandelbrot_center_y(center_y: f32) -> f32 {
+    clamp_range_or(
+        center_y,
+        MANDELBROT_MIN_CENTER,
+        MANDELBROT_MAX_CENTER,
+        MANDELBROT_DEFAULT_CENTER_Y,
+    )
+}
+
+/// One complex `z = z^2 + c` step, rounded exactly like the GPU shader.
+///
+/// The GPU backend (ACO/RADV) contracts `zr^2 - zi^2 + cr` into
+/// `fma(-zi, zi, zr^2 + cr)`: `zr^2` is rounded separately, `zr^2 + cr` is
+/// rounded, and `-zi^2` is fused into that sum. The CPU reference mirrors this
+/// pattern **explicitly** so the chaotic Julia/Mandelbrot boundary pixels get
+/// bit-identical escape counters (any other rounding order differs by up to one
+/// ulp and can move a boundary pixel by a whole escape step).
+///
+/// ```text
+/// nr = (-zi).mul_add(zi, zr.mul_add(zr, cr))   // nested FMA (GPU contraction)
+/// ni = 2.0 * zr * zi + ci                     // plain, NOT contracted
+/// ```
+///
+/// The real part is two nested fused multiply-adds (`fma(zr, zr, cr)`, then
+/// `fma(-zi, zi, ...)`); the imaginary part stays **plain** because ACO does not
+/// fuse it. Both details were verified by reading back the GPU escape plane
+/// (15 real x 3 imaginary x 2 escape-check patterns over 4 Julia + 3 Mandelbrot
+/// cases, 3304 pixels: only this combination had zero mismatches). Any different
+/// rounding order moves boundary pixels by a whole escape step.
+#[inline]
+fn complex_square_add((zr, zi): (f32, f32), (cr, ci): (f32, f32)) -> (f32, f32) {
+    let real = (-zi).mul_add(zi, zr.mul_add(zr, cr));
+    let imaginary = 2.0 * zr * zi + ci;
+    (real, imaginary)
+}
+
+/// Escape iteration of the Julia/Mandelbrot iteration (1-based, `iterations`
+/// when the point never escapes `|z| > 2`).
+#[inline]
+fn escape_iteration(start: (f32, f32), constant: (f32, f32), iterations: u32) -> u32 {
+    let mut z = start;
+    for step in 0..iterations {
+        z = complex_square_add(z, constant);
+        // Explicit FMA for the squared magnitude as well (same rounding on the
+        // GPU, no contraction into `|z|^2`).
+        if z.0.mul_add(z.0, z.1 * z.1) > 4.0 {
+            return step + 1;
+        }
+    }
+    iterations
+}
+
+/// Grey value of an escape iteration (`escape / iterations * 255`).
+#[inline]
+fn fractal_grey(escape: u32, iterations: u32) -> u8 {
+    let value = escape as f32 / iterations as f32;
+    Rgba8::from_f32([value, value, value, 1.0]).r
+}
+
+/// Write the fractal grey levels (alpha copied from the input pixel).
+fn render_fractal(
+    input: &Surface,
+    iterations: u32,
+    mut sample: impl FnMut(u32, u32) -> u32,
+) -> Surface {
+    let width = input.width();
+    let height = input.height();
+    let mut out = input.clone();
+    for y in 0..height {
+        for x in 0..width {
+            let index = y as usize * width as usize + x as usize;
+            let escape = sample(x, y);
+            let grey = fractal_grey(escape, iterations);
+            let alpha = input.pixels()[index].a;
+            out.pixels_mut()[index] = Rgba8::new(grey, grey, grey, alpha);
+        }
+    }
+    out
+}
+
+/// Julia set render; alpha is copied byte-identically.
+///
+/// Centre `((w-1)/2, (h-1)/2)`, scale `min(w, h)/2`; `z0 = (p - centre) / scale
+/// / zoom`, `c = 0.7885 * (cos(angle), sin(angle))`; iterates `z = z^2 + c` and
+/// uses `escape / iterations * 255` as grey level. `zoom` clamps to `[0.1, 8]`
+/// (NaN -> 1), `angle` to `[0, 360]` degrees (NaN -> 45), `iterations` to
+/// `[16, 256]` (0 -> 64).
+pub fn julia_fractal(input: &Surface, zoom: f32, angle_degrees: f32, iterations: u32) -> Surface {
+    let zoom = sanitize_fractal_zoom(zoom);
+    let angle = sanitize_julia_angle(angle_degrees);
+    let iterations = sanitize_julia_iterations(iterations);
+    if input.is_empty() {
+        return input.clone();
+    }
+    let width = input.width();
+    let height = input.height();
+    let centre_x = (width as f32 - 1.0) / 2.0;
+    let centre_y = (height as f32 - 1.0) / 2.0;
+    let scale = width.min(height) as f32 / 2.0;
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let constant = (0.7885 * cos, 0.7885 * sin);
+    render_fractal(input, iterations, |x, y| {
+        let start = (
+            (x as f32 - centre_x) / scale / zoom,
+            (y as f32 - centre_y) / scale / zoom,
+        );
+        escape_iteration(start, constant, iterations)
+    })
+}
+
+/// Mandelbrot set render; alpha is copied byte-identically.
+///
+/// `c = (center_x, center_y) + ((x-cx)/scale, (y-cy)/scale) / zoom` with the same
+/// centre/scale as the Julia set; `z = 0`, fixed 128 iterations and the same
+/// escape/colour rule. `zoom` clamps to `[0.1, 8]` (NaN -> 1), centres to
+/// `[-2.5, 2.5]` (NaN -> -0.5 / 0).
+pub fn mandelbrot(input: &Surface, zoom: f32, center_x: f32, center_y: f32) -> Surface {
+    let zoom = sanitize_fractal_zoom(zoom);
+    let center_x = sanitize_mandelbrot_center_x(center_x);
+    let center_y = sanitize_mandelbrot_center_y(center_y);
+    if input.is_empty() {
+        return input.clone();
+    }
+    let width = input.width();
+    let height = input.height();
+    let centre_x = (width as f32 - 1.0) / 2.0;
+    let centre_y = (height as f32 - 1.0) / 2.0;
+    let scale = width.min(height) as f32 / 2.0;
+    render_fractal(input, MANDELBROT_ITERATIONS, |x, y| {
+        let constant = (
+            center_x + (x as f32 - centre_x) / scale / zoom,
+            center_y + (y as f32 - centre_y) / scale / zoom,
+        );
+        escape_iteration((0.0, 0.0), constant, MANDELBROT_ITERATIONS)
+    })
+}
+
 /// Clamp a [`EffectSpec::DropShadow`] offset into `[-4096, 4096]`.
 pub fn sanitize_drop_shadow_offset(offset: i32) -> i32 {
     offset.clamp(-DROP_SHADOW_MAX_OFFSET, DROP_SHADOW_MAX_OFFSET)
@@ -2743,6 +2954,18 @@ pub enum EffectSpec {
         highlights: f32,
         shadows: f32,
     },
+    /// Julia set render effect (`z0` from coordinates, fixed `c`).
+    JuliaFractal {
+        zoom: f32,
+        angle_degrees: f32,
+        iterations: u32,
+    },
+    /// Mandelbrot set render effect (`c` from coordinates, `z = 0`).
+    Mandelbrot {
+        zoom: f32,
+        center_x: f32,
+        center_y: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -2759,7 +2982,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 45] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -2900,6 +3123,16 @@ impl EffectSpec {
             highlights: 0.0,
             shadows: 0.0,
         },
+        Self::JuliaFractal {
+            zoom: FRACTAL_DEFAULT_ZOOM,
+            angle_degrees: JULIA_DEFAULT_ANGLE,
+            iterations: JULIA_DEFAULT_ITERATIONS,
+        },
+        Self::Mandelbrot {
+            zoom: FRACTAL_DEFAULT_ZOOM,
+            center_x: MANDELBROT_DEFAULT_CENTER_X,
+            center_y: MANDELBROT_DEFAULT_CENTER_Y,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -2914,7 +3147,7 @@ impl EffectSpec {
     /// 29 SharpenLaplacian, 30 DirectionalEmboss, 31 RadialBlur, 32 ZoomBlur,
     /// 33 Bulge, 34 Twist, 35 BlackAndWhite, 36 MedianBlur, 37 SurfaceBlur,
     /// 38 RedEyeRemoval, 39 FragmentBlur, 40 Tile, 41 ColorBalance,
-    /// 42 HighlightsShadows.
+    /// 42 HighlightsShadows, 43 JuliaFractal, 44 Mandelbrot.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -2960,6 +3193,8 @@ impl EffectSpec {
             Self::Tile { .. } => 40,
             Self::ColorBalance { .. } => 41,
             Self::HighlightsShadows { .. } => 42,
+            Self::JuliaFractal { .. } => 43,
+            Self::Mandelbrot { .. } => 44,
         }
     }
 
@@ -3106,6 +3341,16 @@ impl EffectSpec {
                 highlights: 0.0,
                 shadows: 0.0,
             }),
+            43 => Some(Self::JuliaFractal {
+                zoom: FRACTAL_DEFAULT_ZOOM,
+                angle_degrees: JULIA_DEFAULT_ANGLE,
+                iterations: JULIA_DEFAULT_ITERATIONS,
+            }),
+            44 => Some(Self::Mandelbrot {
+                zoom: FRACTAL_DEFAULT_ZOOM,
+                center_x: MANDELBROT_DEFAULT_CENTER_X,
+                center_y: MANDELBROT_DEFAULT_CENTER_Y,
+            }),
             _ => None,
         }
     }
@@ -3155,6 +3400,8 @@ impl EffectSpec {
             Self::Tile { .. } => "Tile",
             Self::ColorBalance { .. } => "Color Balance",
             Self::HighlightsShadows { .. } => "Highlights & Shadows",
+            Self::JuliaFractal { .. } => "Julia Fractal",
+            Self::Mandelbrot { .. } => "Mandelbrot",
         }
     }
 
@@ -3303,6 +3550,24 @@ impl EffectSpec {
                 highlights: clamp_unit_signed(highlights),
                 shadows: clamp_unit_signed(shadows),
             },
+            Self::JuliaFractal {
+                zoom,
+                angle_degrees,
+                iterations,
+            } => Self::JuliaFractal {
+                zoom: sanitize_fractal_zoom(zoom),
+                angle_degrees: sanitize_julia_angle(angle_degrees),
+                iterations: sanitize_julia_iterations(iterations),
+            },
+            Self::Mandelbrot {
+                zoom,
+                center_x,
+                center_y,
+            } => Self::Mandelbrot {
+                zoom: sanitize_fractal_zoom(zoom),
+                center_x: sanitize_mandelbrot_center_x(center_x),
+                center_y: sanitize_mandelbrot_center_y(center_y),
+            },
             Self::Levels {
                 black,
                 white,
@@ -3425,6 +3690,9 @@ impl EffectSpec {
                 highlights,
                 shadows,
             } => highlights == 0.0 && shadows == 0.0,
+            // Render effects always replace the image content.
+            Self::JuliaFractal { .. } => false,
+            Self::Mandelbrot { .. } => false,
             _ => false,
         }
     }
@@ -3684,6 +3952,8 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         EffectSpec::SurfaceBlur { .. } => (r, g, b),
         EffectSpec::FragmentBlur { .. } => (r, g, b),
         EffectSpec::Tile { .. } => (r, g, b),
+        EffectSpec::JuliaFractal { .. } => (r, g, b),
+        EffectSpec::Mandelbrot { .. } => (r, g, b),
         EffectSpec::ColorBalance {
             cyan_red,
             magenta_green,
@@ -3849,6 +4119,20 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         } => {
             return highlights_shadows(input, highlights, shadows);
         }
+        EffectSpec::JuliaFractal {
+            zoom,
+            angle_degrees,
+            iterations,
+        } => {
+            return julia_fractal(input, zoom, angle_degrees, iterations);
+        }
+        EffectSpec::Mandelbrot {
+            zoom,
+            center_x,
+            center_y,
+        } => {
+            return mandelbrot(input, zoom, center_x, center_y);
+        }
         _ => {}
     }
     let mut out = input.clone();
@@ -3980,7 +4264,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -4201,6 +4485,16 @@ mod tests {
             EffectSpec::HighlightsShadows {
                 highlights: 0.5,
                 shadows: -0.25,
+            },
+            EffectSpec::JuliaFractal {
+                zoom: 2.5,
+                angle_degrees: 120.0,
+                iterations: 200,
+            },
+            EffectSpec::Mandelbrot {
+                zoom: 0.5,
+                center_x: -1.25,
+                center_y: 0.75,
             },
         ];
         for spec in specs {
@@ -6019,12 +6313,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -6191,7 +6485,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -6215,7 +6509,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -6670,12 +6964,12 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -6925,7 +7219,7 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -6939,7 +7233,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -7345,12 +7639,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -7663,7 +7957,7 @@ mod tests {
             "Radial Blur"
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -7682,7 +7976,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -8080,9 +8374,9 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -8264,7 +8558,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -8272,7 +8566,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -8459,12 +8753,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -8556,7 +8850,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -8676,7 +8970,7 @@ mod tests {
             "Drop Shadow"
         );
         assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         let defaults = EffectSpec::DropShadow {
             offset_x: DROP_SHADOW_DEFAULT_OFFSET,
             offset_y: DROP_SHADOW_DEFAULT_OFFSET,
@@ -8685,7 +8979,7 @@ mod tests {
             color: Rgba8::BLACK,
         };
         assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
 
         // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
@@ -8912,12 +9206,12 @@ mod tests {
     fn outline_metadata_mode_and_serde() {
         assert_eq!(outline_spec(3, Rgba8::BLACK).label(), "Outline");
         assert_eq!(outline_spec(3, Rgba8::BLACK).mode_id(), 28);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(28),
             Some(outline_spec(OUTLINE_DEFAULT_WIDTH, Rgba8::BLACK))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert_eq!(OUTLINE_MIN_WIDTH, 1);
         assert_eq!(OUTLINE_MAX_WIDTH, 64);
         assert_eq!(OUTLINE_DEFAULT_WIDTH, 3);
@@ -9095,12 +9389,12 @@ mod tests {
     fn laplacian_sharpen_metadata_mode_and_serde() {
         assert_eq!(laplacian_spec(1.0).label(), "Sharpen (Laplacian)");
         assert_eq!(laplacian_spec(1.0).mode_id(), 29);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(29),
             Some(laplacian_spec(LAPLACIAN_SHARPEN_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert_eq!(LAPLACIAN_SHARPEN_AMOUNT_MAX, 10.0);
         // Sanitizing: [0,10], NaN -> 0.
         assert_eq!(sanitize_laplacian_sharpen_amount(f32::NAN), 0.0);
@@ -9204,7 +9498,7 @@ mod tests {
     fn directional_emboss_metadata_mode_and_serde() {
         assert_eq!(directional_spec(45.0, 1.0).label(), "Emboss (Directional)");
         assert_eq!(directional_spec(45.0, 1.0).mode_id(), 30);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(30),
             Some(directional_spec(
@@ -9212,7 +9506,7 @@ mod tests {
                 DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert_eq!(DIRECTIONAL_EMBOSS_ANGLE_MAX, 360.0);
         assert_eq!(DIRECTIONAL_EMBOSS_STRENGTH_MAX, 10.0);
         // Sanitizing: angle [0,360] NaN->45; strength [0,10] NaN->1.
@@ -9396,7 +9690,7 @@ mod tests {
         assert_eq!(radial_spec(15.0).mode_id(), 31);
         assert_eq!(zoom_spec(0.1).label(), "Zoom Blur");
         assert_eq!(zoom_spec(0.1).mode_id(), 32);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(31),
             Some(radial_spec(RADIAL_BLUR_DEFAULT_ANGLE))
@@ -9405,7 +9699,7 @@ mod tests {
             EffectSpec::from_mode_id(32),
             Some(zoom_spec(ZOOM_BLUR_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert_eq!(BLUR_SAMPLE_COUNT, 16);
         assert_eq!(RADIAL_BLUR_ANGLE_MAX, 360.0);
         assert_eq!(ZOOM_BLUR_AMOUNT_MAX, 1.0);
@@ -9651,7 +9945,7 @@ mod tests {
         assert_eq!(bulge_spec(0.5).mode_id(), 33);
         assert_eq!(twist_spec(30.0).label(), "Twist");
         assert_eq!(twist_spec(30.0).mode_id(), 34);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(33),
             Some(bulge_spec(BULGE_DEFAULT_AMOUNT))
@@ -9660,7 +9954,7 @@ mod tests {
             EffectSpec::from_mode_id(34),
             Some(twist_spec(TWIST_DEFAULT_ANGLE))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert_eq!(BULGE_AMOUNT_MAX, 1.0);
         assert_eq!(TWIST_ANGLE_MAX, 360.0);
         // Sanitizing.
@@ -9919,7 +10213,7 @@ mod tests {
         assert_eq!(median_spec(2).label(), "Median Blur");
         assert_eq!(bw_spec(1.0, 1.0, 1.0).mode_id(), 35);
         assert_eq!(median_spec(1).mode_id(), 36);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(35),
             Some(bw_spec(
@@ -9932,7 +10226,7 @@ mod tests {
             EffectSpec::from_mode_id(36),
             Some(median_spec(MEDIAN_BLUR_DEFAULT_RADIUS))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert_eq!(BLACK_AND_WHITE_WEIGHT_MAX, 2.0);
         assert_eq!(MEDIAN_BLUR_MIN_RADIUS, 1);
         assert_eq!(MEDIAN_BLUR_MAX_RADIUS, 5);
@@ -10225,7 +10519,7 @@ mod tests {
         assert_eq!(surface_spec(2, 32).mode_id(), 37);
         assert_eq!(red_eye_spec(1.0).label(), "Red Eye Removal");
         assert_eq!(red_eye_spec(1.0).mode_id(), 38);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(37),
             Some(surface_spec(
@@ -10237,7 +10531,7 @@ mod tests {
             EffectSpec::from_mode_id(38),
             Some(red_eye_spec(RED_EYE_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         assert_eq!(SURFACE_BLUR_MIN_RADIUS, 1);
         assert_eq!(SURFACE_BLUR_MAX_RADIUS, 5);
         assert_eq!(SURFACE_BLUR_DEFAULT_RADIUS, 2);
@@ -10578,7 +10872,7 @@ mod tests {
         assert_eq!(fragment_spec(8, 8.0, 0.0).mode_id(), 39);
         assert_eq!(tile_spec(40, 8.0, 30.0).label(), "Tile");
         assert_eq!(tile_spec(40, 8.0, 30.0).mode_id(), 40);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(39),
             Some(fragment_spec(
@@ -10595,7 +10889,7 @@ mod tests {
                 TILE_DEFAULT_ROTATION
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         // Sanitizing.
         assert_eq!(sanitize_fragment_blur_count(0), 2);
         assert_eq!(sanitize_fragment_blur_count(1), 2);
@@ -10875,7 +11169,7 @@ mod tests {
         assert_eq!(balance_spec(0.1, 0.2, -0.3).mode_id(), 41);
         assert_eq!(highlights_spec(0.1, -0.2).label(), "Highlights & Shadows");
         assert_eq!(highlights_spec(0.1, -0.2).mode_id(), 42);
-        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(EffectSpec::COUNT, 45);
         assert_eq!(
             EffectSpec::from_mode_id(41),
             Some(balance_spec(0.0, 0.0, 0.0))
@@ -10884,7 +11178,7 @@ mod tests {
             EffectSpec::from_mode_id(42),
             Some(highlights_spec(0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(43), None);
+        assert_eq!(EffectSpec::from_mode_id(45), None);
         // Sanitizing: [-1, 1], NaN -> 0 (both effects).
         assert_eq!(
             balance_spec(f32::NAN, 5.0, -5.0).sanitized(),
@@ -11108,5 +11402,262 @@ mod tests {
         // Combined parameters partially cancel on mid tones.
         let combined = highlights_shadows(&ramp, 1.0, 1.0);
         assert_eq!(combined.size(), ramp.size());
+    }
+    // -----------------------------------------------------------------------
+    // Julia Fractal and Mandelbrot
+    // -----------------------------------------------------------------------
+
+    fn julia_spec(zoom: f32, angle_degrees: f32, iterations: u32) -> EffectSpec {
+        EffectSpec::JuliaFractal {
+            zoom,
+            angle_degrees,
+            iterations,
+        }
+    }
+
+    fn mandelbrot_spec(zoom: f32, center_x: f32, center_y: f32) -> EffectSpec {
+        EffectSpec::Mandelbrot {
+            zoom,
+            center_x,
+            center_y,
+        }
+    }
+
+    #[test]
+    fn fractal_metadata_modes_and_serde() {
+        assert_eq!(julia_spec(1.0, 45.0, 64).label(), "Julia Fractal");
+        assert_eq!(julia_spec(1.0, 45.0, 64).mode_id(), 43);
+        assert_eq!(mandelbrot_spec(1.0, -0.5, 0.0).label(), "Mandelbrot");
+        assert_eq!(mandelbrot_spec(1.0, -0.5, 0.0).mode_id(), 44);
+        assert_eq!(EffectSpec::COUNT, 45);
+        assert_eq!(
+            EffectSpec::from_mode_id(43),
+            Some(julia_spec(
+                FRACTAL_DEFAULT_ZOOM,
+                JULIA_DEFAULT_ANGLE,
+                JULIA_DEFAULT_ITERATIONS
+            ))
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(44),
+            Some(mandelbrot_spec(
+                FRACTAL_DEFAULT_ZOOM,
+                MANDELBROT_DEFAULT_CENTER_X,
+                MANDELBROT_DEFAULT_CENTER_Y
+            ))
+        );
+        assert_eq!(EffectSpec::from_mode_id(45), None);
+        // Sanitizing.
+        assert_eq!(sanitize_fractal_zoom(f32::NAN), 1.0);
+        assert_eq!(sanitize_fractal_zoom(0.0), 0.1);
+        assert_eq!(sanitize_fractal_zoom(100.0), 8.0);
+        assert_eq!(sanitize_julia_angle(f32::NAN), 45.0);
+        assert_eq!(sanitize_julia_angle(1000.0), 360.0);
+        assert_eq!(sanitize_julia_iterations(0), 64);
+        assert_eq!(sanitize_julia_iterations(1), 16);
+        assert_eq!(sanitize_julia_iterations(1000), 256);
+        assert_eq!(sanitize_mandelbrot_center_x(f32::NAN), -0.5);
+        assert_eq!(sanitize_mandelbrot_center_y(f32::NAN), 0.0);
+        assert_eq!(sanitize_mandelbrot_center_x(-100.0), -2.5);
+        assert_eq!(sanitize_mandelbrot_center_y(100.0), 2.5);
+        // `sanitized()` clamps the fractal specs as well.
+        assert_eq!(
+            julia_spec(f32::NAN, f32::NAN, 0).sanitized(),
+            julia_spec(
+                FRACTAL_DEFAULT_ZOOM,
+                JULIA_DEFAULT_ANGLE,
+                JULIA_DEFAULT_ITERATIONS
+            )
+        );
+        assert_eq!(
+            julia_spec(100.0, 1000.0, 1000).sanitized(),
+            julia_spec(FRACTAL_MAX_ZOOM, 360.0, JULIA_MAX_ITERATIONS)
+        );
+        assert_eq!(
+            mandelbrot_spec(f32::NAN, f32::NAN, f32::NAN).sanitized(),
+            mandelbrot_spec(
+                FRACTAL_DEFAULT_ZOOM,
+                MANDELBROT_DEFAULT_CENTER_X,
+                MANDELBROT_DEFAULT_CENTER_Y
+            )
+        );
+        assert_eq!(
+            mandelbrot_spec(-5.0, 100.0, -100.0).sanitized(),
+            mandelbrot_spec(FRACTAL_MIN_ZOOM, 2.5, -2.5)
+        );
+        // Never parameter identities.
+        assert!(!julia_spec(1.0, 45.0, 64).is_identity());
+        assert!(!mandelbrot_spec(1.0, -0.5, 0.0).is_identity());
+        // Serde.
+        assert_eq!(
+            serde_json::to_string(&julia_spec(2.5, 120.0, 200)).unwrap(),
+            "{\"julia_fractal\":{\"zoom\":2.5,\"angle_degrees\":120.0,\"iterations\":200}}"
+        );
+        assert_eq!(
+            serde_json::to_string(&mandelbrot_spec(0.5, -1.25, 0.75)).unwrap(),
+            "{\"mandelbrot\":{\"zoom\":0.5,\"center_x\":-1.25,\"center_y\":0.75}}"
+        );
+        let json = serde_json::to_string(&julia_spec(2.5, 120.0, 200)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>(&json).unwrap(),
+            julia_spec(2.5, 120.0, 200)
+        );
+        // Not pointwise.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &julia_spec(1.0, 45.0, 64)),
+            pixel(1, 2, 3, 4)
+        );
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &mandelbrot_spec(1.0, -0.5, 0.0)),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn mandelbrot_known_escape_points() {
+        // A 1x1 surface makes `c` exactly the requested centre.
+        let probe = |center_x: f32, center_y: f32| {
+            let input = Surface::new(1, 1, Rgba8::WHITE);
+            mandelbrot(&input, 1.0, center_x, center_y)
+                .get(Point::new(0, 0))
+                .unwrap()
+                .r
+        };
+        // Inside the set -> never escapes -> grey 255 (128/128 * 255).
+        assert_eq!(probe(-0.5, 0.0), 255);
+        assert_eq!(probe(0.0, 0.0), 255);
+        // z=2 is a fixed point of z^2 - 2, so it never escapes either.
+        assert_eq!(probe(-2.0, 0.0), 255);
+        // c=2.5 escapes on the first iteration -> 1/128*255 = 1.99 -> 2.
+        assert_eq!(probe(2.5, 0.0), 2);
+        // c=1.5: z1=1.5, z2=3.75 -> escape on the second iteration -> 2/128*255 = 4.
+        assert_eq!(probe(1.5, 0.0), 4);
+        // c=0.5: escapes on the fifth iteration -> 5/128*255 = 9.96 -> 10.
+        assert_eq!(probe(0.5, 0.0), 10);
+        // Clamps: zoom and centre are sanitized identically inside the helper.
+        assert_eq!(
+            mandelbrot(&Surface::new(1, 1, Rgba8::WHITE), 100.0, 0.5, 0.0),
+            mandelbrot(&Surface::new(1, 1, Rgba8::WHITE), 8.0, 0.5, 0.0)
+        );
+        assert_eq!(
+            mandelbrot(&Surface::new(1, 1, Rgba8::WHITE), f32::NAN, 0.5, 0.0),
+            mandelbrot(&Surface::new(1, 1, Rgba8::WHITE), 1.0, 0.5, 0.0)
+        );
+    }
+
+    #[test]
+    fn julia_center_mapping_and_parameters() {
+        // The centre pixel always maps to z0 = 0, independent of zoom.
+        let mut input = Surface::new(9, 7, Rgba8::WHITE);
+        input
+            .set(Point::new(4, 3), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let centre = Point::new(4, 3);
+        let a = julia_fractal(&input, 1.0, 30.0, 64);
+        let b = julia_fractal(&input, 4.0, 30.0, 64);
+        assert_eq!(
+            a.get(centre),
+            b.get(centre),
+            "centre z0 = 0 regardless of zoom"
+        );
+        // Zoom and angle change the off-centre pixels.
+        assert_ne!(a, b);
+        let c = julia_fractal(&input, 1.0, 120.0, 64);
+        assert_ne!(a, c);
+        // Determinism and grey output.
+        assert_eq!(julia_fractal(&input, 1.0, 30.0, 64), a);
+        for pixel in a.pixels() {
+            assert_eq!(pixel.r, pixel.g);
+            assert_eq!(pixel.g, pixel.b);
+        }
+        // Iteration count changes the grey levels but stays in range.
+        for iterations in [16u32, 64, 256] {
+            let out = julia_fractal(&input, 1.0, 30.0, iterations);
+            assert_eq!(out.size(), input.size());
+        }
+        assert_ne!(
+            julia_fractal(&input, 1.0, 30.0, 16),
+            julia_fractal(&input, 1.0, 30.0, 256)
+        );
+        // Clamps.
+        assert_eq!(
+            julia_fractal(&input, 100.0, 30.0, 64),
+            julia_fractal(&input, 8.0, 30.0, 64)
+        );
+        assert_eq!(
+            julia_fractal(&input, 1.0, f32::NAN, 64),
+            julia_fractal(&input, 1.0, 45.0, 64)
+        );
+        assert_eq!(
+            julia_fractal(&input, 1.0, 30.0, 0),
+            julia_fractal(&input, 1.0, 30.0, 64)
+        );
+    }
+
+    #[test]
+    fn fractal_alpha_determinism_and_input_independence() {
+        // Alpha is copied from the source pixel; input RGB is irrelevant.
+        let mut alpha_input = Surface::transparent(6, 5);
+        for y in 0..5 {
+            for x in 0..6 {
+                alpha_input.set(
+                    Point::new(x, y),
+                    Rgba8::new((x * 30) as u8, (y * 40) as u8, 10, (x * 20 + y * 10) as u8),
+                );
+            }
+        }
+        let mut black_input = Surface::new(6, 5, Rgba8::BLACK);
+        for y in 0..5 {
+            for x in 0..6 {
+                black_input.set(
+                    Point::new(x, y),
+                    Rgba8::new(0, 0, 0, alpha_input.get(Point::new(x, y)).unwrap().a),
+                );
+            }
+        }
+        let a = julia_fractal(&alpha_input, 1.5, 60.0, 64);
+        let b = julia_fractal(&black_input, 1.5, 60.0, 64);
+        for (index, (left, right)) in a.pixels().iter().zip(b.pixels()).enumerate() {
+            assert_eq!(
+                (left.r, left.g, left.b),
+                (right.r, right.g, right.b),
+                "pixel {index}"
+            );
+            assert_eq!(left.a, right.a);
+        }
+        for (src, dst) in alpha_input.pixels().iter().zip(a.pixels()) {
+            assert_eq!(src.a, dst.a, "alpha byte-identical");
+        }
+        // Mandelbrot too, and deterministic.
+        let m1 = mandelbrot(&alpha_input, 1.0, -0.5, 0.0);
+        let m2 = mandelbrot(&black_input, 1.0, -0.5, 0.0);
+        for (left, right) in m1.pixels().iter().zip(m2.pixels()) {
+            assert_eq!((left.r, left.g, left.b), (right.r, right.g, right.b));
+        }
+        for (src, dst) in alpha_input.pixels().iter().zip(m1.pixels()) {
+            assert_eq!(src.a, dst.a);
+        }
+        assert_eq!(mandelbrot(&alpha_input, 1.0, -0.5, 0.0), m1);
+        // Dispatch matches the helpers; empty surfaces are safe.
+        assert_eq!(apply_effect(&alpha_input, &julia_spec(1.5, 60.0, 64)), a);
+        assert_eq!(
+            apply_effect(&alpha_input, &mandelbrot_spec(1.0, -0.5, 0.0)),
+            m1
+        );
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = julia_fractal(&empty, 1.0, 45.0, 64);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+            let out = mandelbrot(&empty, 1.0, -0.5, 0.0);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+        // 1x1 surfaces are deterministic.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        let out = julia_fractal(&single, 1.0, 45.0, 64);
+        assert_eq!(out.get(Point::new(0, 0)).unwrap().a, 77);
+        assert_eq!(julia_fractal(&single, 1.0, 45.0, 64), out);
     }
 }

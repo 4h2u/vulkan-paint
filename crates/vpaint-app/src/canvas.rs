@@ -104,19 +104,19 @@ impl EditorApp {
             }
         }
 
-        // Aktive Auswahl als gelbe Kontur.
-        if let Some(bounds) = self
-            .doc
-            .selection()
-            .and_then(|selection| selection.bounds())
-        {
-            let selection_rect = self.screen_rect(bounds);
-            painter.rect_stroke(
-                selection_rect,
-                0.0,
-                egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 214, 64)),
-                egui::StrokeKind::Middle,
-            );
+        // Aktive Auswahl als echte Kontur (Lasso/Magic-Wand-Form, Marching-Ants-
+        // Basis); gezeichnet wird auf die sichtbare Bildfläche geclippt.
+        if let Some(selection) = self.doc.selection() {
+            let stroke = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 214, 64));
+            let clip = image_rect.intersect(rect);
+            if clip.width() > 0.0 && clip.height() > 0.0 {
+                let outline_painter = painter.with_clip_rect(clip);
+                for segment in crate::app::selection_outline_screen(selection, |point| {
+                    self.doc_to_screen(point)
+                }) {
+                    outline_painter.line_segment(segment, stroke);
+                }
+            }
         }
 
         // Vorschau der Auswahl, während aufgezogen wird.

@@ -362,6 +362,57 @@ impl Selection {
         out
     }
 
+    /// Boundary edges of the selected region as pixel-corner coordinate pairs.
+    ///
+    /// A pixel counts as selected when its coverage is both non-zero and
+    /// `>= threshold` (so a threshold of `0` still treats completely unselected
+    /// pixels as outside; an empty selection always yields no segments). For
+    /// every selected pixel every side whose neighbour is outside the mask or
+    /// not selected emits one segment, using corner coordinates in
+    /// `0..=width` / `0..=height`:
+    ///
+    /// * top: `[(x, y), (x+1, y)]`
+    /// * bottom: `[(x, y+1), (x+1, y+1)]`
+    /// * left: `[(x, y), (x, y+1)]`
+    /// * right: `[(x+1, y), (x+1, y+1)]`
+    ///
+    /// Each boundary edge is emitted exactly once (only from its selected side),
+    /// in row-major pixel order. Zero-sized masks return an empty vector.
+    pub fn boundary_segments(&self, threshold: u8) -> Vec<[Point; 2]> {
+        let width = self.width as i64;
+        let height = self.height as i64;
+        if width == 0 || height == 0 {
+            return Vec::new();
+        }
+        let is_selected = |x: i64, y: i64| -> bool {
+            let coverage = self.mask[(y * width + x) as usize];
+            coverage > 0 && coverage >= threshold
+        };
+        let mut segments = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                if !is_selected(x, y) {
+                    continue;
+                }
+                let (left, top) = (x as i32, y as i32);
+                let (right, bottom) = (left + 1, top + 1);
+                if y == 0 || !is_selected(x, y - 1) {
+                    segments.push([Point::new(left, top), Point::new(right, top)]);
+                }
+                if y + 1 == height || !is_selected(x, y + 1) {
+                    segments.push([Point::new(left, bottom), Point::new(right, bottom)]);
+                }
+                if x == 0 || !is_selected(x - 1, y) {
+                    segments.push([Point::new(left, top), Point::new(left, bottom)]);
+                }
+                if x + 1 == width || !is_selected(x + 1, y) {
+                    segments.push([Point::new(right, top), Point::new(right, bottom)]);
+                }
+            }
+        }
+        segments
+    }
+
     /// Invert the mask (preserves anti-aliased edges).
     pub fn invert(&mut self) {
         for v in &mut self.mask {
@@ -1107,5 +1158,199 @@ mod tests {
             serde_json::to_string(&MagicWandOptions::Contiguous).unwrap(),
             "\"contiguous\""
         );
+    }
+    // -----------------------------------------------------------------------
+    // Boundary segments
+    // -----------------------------------------------------------------------
+
+    fn edge_key([a, b]: [Point; 2]) -> ((i32, i32), (i32, i32)) {
+        let (a, b) = ((a.x, a.y), (b.x, b.y));
+        if a <= b { (a, b) } else { (b, a) }
+    }
+
+    fn edge_set(segments: &[[Point; 2]]) -> std::collections::HashSet<((i32, i32), (i32, i32))> {
+        segments.iter().map(|segment| edge_key(*segment)).collect()
+    }
+
+    fn mask_of(width: u32, height: u32, values: &[u8]) -> Selection {
+        Selection::from_mask(width, height, values.to_vec()).expect("valid mask")
+    }
+
+    #[test]
+    fn boundary_segments_single_pixel() {
+        let mut sel = Selection::empty(5, 4);
+        assert!(sel.set_coverage(Point::new(2, 2), 255));
+        let segments = sel.boundary_segments(128);
+        assert_eq!(segments.len(), 4);
+        let expected: std::collections::HashSet<_> = [
+            ((2, 2), (3, 2)),
+            ((2, 3), (3, 3)),
+            ((2, 2), (2, 3)),
+            ((3, 2), (3, 3)),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(edge_set(&segments), expected);
+        // Every edge is a unit axis-aligned segment.
+        for [a, b] in &segments {
+            assert_eq!((a.x - b.x).abs() + (a.y - b.y).abs(), 1);
+        }
+    }
+
+    #[test]
+    fn boundary_segments_rectangle_is_its_perimeter() {
+        let sel = Selection::rectangle(6, 5, Rect::new(1, 1, 3, 2));
+        let segments = sel.boundary_segments(128);
+        // 3x2 rectangle -> 2*(3+2) = 10 unit edges.
+        assert_eq!(segments.len(), 10);
+        let set = edge_set(&segments);
+        assert_eq!(set.len(), segments.len(), "no duplicate edges");
+        // Top and bottom rows.
+        for x in 1..4 {
+            assert!(set.contains(&((x, 1), (x + 1, 1))), "top edge at x={x}");
+            assert!(set.contains(&((x, 3), (x + 1, 3))), "bottom edge at x={x}");
+        }
+        // Left and right columns.
+        for y in 1..3 {
+            assert!(set.contains(&((1, y), (1, y + 1))), "left edge at y={y}");
+            assert!(set.contains(&((4, y), (4, y + 1))), "right edge at y={y}");
+        }
+        // Interior edges are not emitted.
+        assert!(!set.contains(&((2, 1), (2, 2))));
+        assert!(!set.contains(&((3, 3), (3, 4))));
+        // Coordinates stay in 0..=width / 0..=height.
+        for [a, b] in &segments {
+            for point in [a, b] {
+                assert!((0..=6).contains(&point.x) && (0..=5).contains(&point.y));
+            }
+        }
+    }
+
+    #[test]
+    fn boundary_segments_merge_adjacent_pixels() {
+        // Two horizontally adjacent selected pixels share their inner edge.
+        let domino = mask_of(4, 1, &[0, 255, 255, 0]);
+        let segments = domino.boundary_segments(128);
+        assert_eq!(segments.len(), 6, "perimeter of a 2x1 block");
+        let set = edge_set(&segments);
+        assert!(!set.contains(&((2, 0), (2, 1))), "inner edge omitted");
+        // Full 2x2 block: perimeter 8, no interior edges.
+        let block = mask_of(2, 2, &[255, 255, 255, 255]);
+        let segments = block.boundary_segments(1);
+        assert_eq!(segments.len(), 8);
+        assert!(!edge_set(&segments).contains(&((1, 0), (1, 1))));
+        // Diagonal neighbours only touch at a corner: 8 separate edges.
+        let diagonal = mask_of(2, 2, &[255, 0, 0, 255]);
+        assert_eq!(diagonal.boundary_segments(1).len(), 8);
+    }
+
+    #[test]
+    fn boundary_segments_threshold_and_empty_selection() {
+        // One row: coverage 255, 128, 64, 0.
+        let sel = mask_of(4, 1, &[255, 128, 64, 0]);
+        // threshold 0 -> pixels 0..2 selected (coverage > 0) -> 3x1 block: 8 edges.
+        assert_eq!(sel.boundary_segments(0).len(), 8);
+        // threshold 128 -> 2x1 block: 6 edges.
+        assert_eq!(sel.boundary_segments(128).len(), 6);
+        // threshold 129 -> only the 255 pixel: 4 edges.
+        assert_eq!(sel.boundary_segments(129).len(), 4);
+        // threshold 255 -> only the 255 pixel: 4 edges.
+        assert_eq!(sel.boundary_segments(255).len(), 4);
+        // Completely empty selections are empty for every threshold.
+        let empty = Selection::empty(5, 4);
+        for threshold in [0u8, 1, 64, 128, 254, 255] {
+            assert!(
+                empty.boundary_segments(threshold).is_empty(),
+                "threshold {threshold}"
+            );
+        }
+        // A coverage of 1 is selected at threshold 0 and 1, but not at 2.
+        let faint = mask_of(3, 1, &[0, 1, 0]);
+        assert_eq!(faint.boundary_segments(0).len(), 4);
+        assert_eq!(faint.boundary_segments(1).len(), 4);
+        assert!(faint.boundary_segments(2).is_empty());
+    }
+
+    #[test]
+    fn boundary_segments_ellipse_forms_closed_loops() {
+        let sel = Selection::ellipse(20, 14, Rect::new(2, 1, 16, 12));
+        let segments = sel.boundary_segments(128);
+        assert!(!segments.is_empty());
+        for [a, b] in &segments {
+            assert_eq!((a.x - b.x).abs() + (a.y - b.y).abs(), 1, "unit edge");
+            for point in [a, b] {
+                assert!((0..=20).contains(&point.x), "x bound {point:?}");
+                assert!((0..=14).contains(&point.y), "y bound {point:?}");
+            }
+        }
+        // The boundary of a pixel region is a union of closed loops: every
+        // vertex is used an even number of times.
+        let mut degrees = std::collections::HashMap::new();
+        for [a, b] in &segments {
+            *degrees.entry((a.x, a.y)).or_insert(0u32) += 1;
+            *degrees.entry((b.x, b.y)).or_insert(0u32) += 1;
+        }
+        for (vertex, degree) in degrees {
+            assert_eq!(degree % 2, 0, "odd degree at {vertex:?}");
+        }
+        // No edge appears twice.
+        assert_eq!(edge_set(&segments).len(), segments.len());
+        // Thresholds across the whole range never panic.
+        for threshold in 0..=255u8 {
+            let _ = sel.boundary_segments(threshold);
+        }
+    }
+
+    #[test]
+    fn boundary_segments_lasso_triangle_and_magic_wand() {
+        // Lasso triangle.
+        let triangle = Selection::from_polygon(
+            12,
+            10,
+            &[Point::new(1, 1), Point::new(10, 1), Point::new(1, 8)],
+        );
+        let segments = triangle.boundary_segments(128);
+        assert!(!segments.is_empty());
+        for [a, b] in &segments {
+            assert_eq!((a.x - b.x).abs() + (a.y - b.y).abs(), 1);
+            for point in [a, b] {
+                assert!((0..=12).contains(&point.x) && (0..=10).contains(&point.y));
+            }
+        }
+        // Magic wand on a white rectangle over black.
+        let mut surface = Surface::new(10, 10, Rgba8::BLACK);
+        for y in 2..6 {
+            for x in 2..6 {
+                surface.set(Point::new(x, y), Rgba8::WHITE);
+            }
+        }
+        let selection = crate::magic_wand(&surface, Point::new(3, 3), 0, MagicWandOptions::Global);
+        let segments = selection.boundary_segments(128);
+        // 4x4 white rectangle -> perimeter 16.
+        assert_eq!(segments.len(), 16);
+        let set = edge_set(&segments);
+        assert!(set.contains(&((2, 2), (3, 2))));
+        assert!(set.contains(&((5, 6), (6, 6))), "bottom-right edge");
+        assert!(!set.contains(&((3, 2), (3, 3))), "inner edges omitted");
+    }
+
+    #[test]
+    fn boundary_segments_zero_sizes_and_degenerate_masks() {
+        for (width, height) in [(0u32, 0u32), (0, 3), (3, 0)] {
+            let sel = Selection::empty(width, height);
+            for threshold in [0u8, 128, 255] {
+                assert!(
+                    sel.boundary_segments(threshold).is_empty(),
+                    "{width}x{height} threshold {threshold}"
+                );
+            }
+        }
+        // Full-surface selection: only the outer border remains.
+        let full = Selection::full(4, 3);
+        let segments = full.boundary_segments(255);
+        // Perimeter 2*(4+3) = 14 edges.
+        assert_eq!(segments.len(), 14);
+        // The row-major order is deterministic.
+        assert_eq!(full.boundary_segments(128), segments);
     }
 }
