@@ -102,3 +102,14 @@ let out = gpu_engine.apply_effect(&layer_surface, &EffectSpec::Sepia)?;
 
 GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 (Sharpen ≤1 LSB, Emboss 0 LSB). `EffectSpec::COUNT = 13`.
+
+## Effekt-Vorschau (v0.7)
+
+- Alle 13 Effekt-Dialoge zeigen ein CPU-Thumbnail der aktiven Bitmap-Ebene,
+  bilinear auf max. 256 px skaliert, inklusive Selection-Maske.
+- Cache über `EffectSpec` + Surface-/Selection-Signatur; Parameteränderungen
+  invalidieren gezielt.
+- Globaler Toggle im Effekte-Menü: „Vorschau vor dem Anwenden“; Invert/
+  Graustufen/Sepia nutzen bei aktivierter Vorschau einen Bestätigungs-Dialog.
+- Anwenden selbst bleibt Full-Res und GPU-first mit CPU-Fallback; die Vorschau
+  ist rein CPU und panikt nicht bei leerer/0-Größe-Ebene.

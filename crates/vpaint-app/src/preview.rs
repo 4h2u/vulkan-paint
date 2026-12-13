@@ -1,0 +1,367 @@
+//! CPU-Vorschau für Effekte.
+//!
+//! Die Vorschau arbeitet immer auf einer herunterskalierten Kopie der aktiven
+//! Bitmap-Ebene (bilinear, max. 256 px), wendet den CPU-Effekt inklusive
+//! Selection-Maske an und hält das Ergebnis als egui-`TextureHandle` im Cache.
+//! Sie ist damit unabhängig vom GPU-Pfad und kann weder GPU-Fehler noch
+//! 0-Größen-Panics verursachen.
+
+use eframe::egui;
+use vpaint_core::{
+    EffectSpec, Selection, Surface, apply_effect, apply_masked, geom::Point,
+    surface::ResampleFilter,
+};
+
+/// Maximale Kantenlänge der Vorschau in Pixeln.
+pub(crate) const MAX_PREVIEW_SIZE: u32 = 256;
+
+/// Billige Signatur einer Surface (Dimensionen + gesampelte Prüfsumme).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SurfaceSignature {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) checksum: u64,
+}
+
+/// Billige Signatur einer Auswahlmaske.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SelectionSignature {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) checksum: u64,
+}
+
+fn sample_checksum(bytes: &[u8]) -> u64 {
+    // FNV-1a über höchstens ~4096 gesampelte Bytes (O(1) unabhängig von der
+    // Bildgröße, deterministisch).
+    let mut checksum = 0xcbf2_9ce4_8422_2325u64;
+    let step = (bytes.len() / 4096).max(1);
+    for (index, &byte) in bytes.iter().enumerate() {
+        // Die ersten 4 KiB immer erfassen (kleine Änderungen oben links), den
+        // Rest gleichmäßig sampeln -> O(1) bezogen auf die Bildgröße.
+        if index < 4096 || index % step == 0 {
+            checksum ^= u64::from(byte);
+            checksum = checksum.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    checksum ^ (bytes.len() as u64)
+}
+
+pub(crate) fn surface_signature(surface: &Surface) -> SurfaceSignature {
+    SurfaceSignature {
+        width: surface.width(),
+        height: surface.height(),
+        checksum: sample_checksum(surface.as_bytes()),
+    }
+}
+
+pub(crate) fn selection_signature(selection: &Selection) -> SelectionSignature {
+    SelectionSignature {
+        width: selection.width(),
+        height: selection.height(),
+        checksum: sample_checksum(selection.mask()),
+    }
+}
+
+/// Vorschau-Dimensionen: verkleinert so, dass die längere Kante ≤ 256 ist;
+/// kleine Bilder bleiben unverändert.
+pub(crate) fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
+    if width == 0 || height == 0 {
+        return (0, 0);
+    }
+    let longest = width.max(height);
+    if longest <= MAX_PREVIEW_SIZE {
+        return (width, height);
+    }
+    let scale = f64::from(MAX_PREVIEW_SIZE) / f64::from(longest);
+    let scaled_width = (f64::from(width) * scale).round().max(1.0) as u32;
+    let scaled_height = (f64::from(height) * scale).round().max(1.0) as u32;
+    (scaled_width.max(1), scaled_height.max(1))
+}
+
+/// Skaliert eine Auswahlmaske auf die Vorschaugröße (Box-Sampling).
+pub(crate) fn resample_selection(
+    selection: &Selection,
+    new_width: u32,
+    new_height: u32,
+) -> Option<Selection> {
+    if new_width == 0 || new_height == 0 || selection.width() == 0 || selection.height() == 0 {
+        return None;
+    }
+    let scale_x = f64::from(selection.width()) / f64::from(new_width);
+    let scale_y = f64::from(selection.height()) / f64::from(new_height);
+    let mut mask = vec![0u8; new_width as usize * new_height as usize];
+    for y in 0..new_height {
+        for x in 0..new_width {
+            // 2×2-Samples pro Zielpixel, gemittelt (weiche Kanten bleiben).
+            let mut sum = 0u32;
+            for offset_y in [0.25f64, 0.75] {
+                for offset_x in [0.25f64, 0.75] {
+                    let src_x = ((f64::from(x) + offset_x) * scale_x)
+                        .floor()
+                        .clamp(0.0, f64::from(selection.width()) - 1.0)
+                        as i32;
+                    let src_y = ((f64::from(y) + offset_y) * scale_y)
+                        .floor()
+                        .clamp(0.0, f64::from(selection.height()) - 1.0)
+                        as i32;
+                    sum += u32::from(selection.coverage(Point::new(src_x, src_y)));
+                }
+            }
+            mask[(y * new_width + x) as usize] = (sum / 4) as u8;
+        }
+    }
+    Selection::from_mask(new_width, new_height, mask)
+}
+
+/// Baut die Vorschau-Surface: Downscale (bilinear) → CPU-Effekt → Maskierung.
+///
+/// Gibt `None` bei leerer Basis zurück (0-Größe); niemals Panic.
+pub(crate) fn build_preview(
+    base: &Surface,
+    selection: Option<&Selection>,
+    spec: &EffectSpec,
+) -> Option<Surface> {
+    if base.width() == 0 || base.height() == 0 {
+        return None;
+    }
+    let (preview_width, preview_height) = preview_dimensions(base.width(), base.height());
+    let small = base.resampled(preview_width, preview_height, ResampleFilter::Bilinear);
+    let effected = apply_effect(&small, spec);
+    let scaled_selection =
+        selection.and_then(|mask| resample_selection(mask, preview_width, preview_height));
+    Some(apply_masked(&small, &effected, scaled_selection.as_ref()))
+}
+
+/// Cache-Schlüssel: Effekt + Basis-Signatur + Auswahl-Signatur.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PreviewKey {
+    spec: EffectSpec,
+    base: SurfaceSignature,
+    selection: Option<SelectionSignature>,
+}
+
+impl PreviewKey {
+    fn new(base: &Surface, selection: Option<&Selection>, spec: &EffectSpec) -> Self {
+        Self {
+            spec: *spec,
+            base: surface_signature(base),
+            selection: selection.map(selection_signature),
+        }
+    }
+}
+
+/// Cache für die egui-Vorschau-Textur.
+#[derive(Default)]
+pub(crate) struct EffectPreview {
+    key: Option<PreviewKey>,
+    texture: Option<egui::TextureHandle>,
+}
+
+impl EffectPreview {
+    /// Liefert die Texture-ID der aktuellen Vorschau (oder `None`, wenn keine
+    /// Vorschau möglich ist, z. B. leere Surface).
+    pub(crate) fn texture(
+        &mut self,
+        ctx: &egui::Context,
+        base: &Surface,
+        selection: Option<&Selection>,
+        spec: &EffectSpec,
+    ) -> Option<egui::TextureId> {
+        let key = PreviewKey::new(base, selection, spec);
+        if self.key == Some(key)
+            && let Some(texture) = &self.texture
+        {
+            return Some(texture.id());
+        }
+        let preview = build_preview(base, selection, spec)?;
+        let size = [preview.width() as usize, preview.height() as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, preview.as_bytes());
+        match &mut self.texture {
+            Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
+            None => {
+                self.texture = Some(ctx.load_texture(
+                    "vpaint-effect-preview",
+                    image,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+        }
+        self.key = Some(key);
+        self.texture.as_ref().map(|texture| texture.id())
+    }
+
+    /// `true`, wenn die aktuelle Vorschau zu dieser Basis/Spec passt (Cache-Hit).
+    #[cfg(test)]
+    pub(crate) fn is_cached_for(
+        &self,
+        base: &Surface,
+        selection: Option<&Selection>,
+        spec: &EffectSpec,
+    ) -> bool {
+        self.key == Some(PreviewKey::new(base, selection, spec))
+    }
+
+    /// Verwirft den Cache (z. B. beim Schließen eines Dialogs).
+    pub(crate) fn clear(&mut self) {
+        self.key = None;
+        self.texture = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vpaint_core::{Rgba8, geom::Rect};
+
+    fn gradient_surface(width: u32, height: u32) -> Surface {
+        let mut surface = Surface::transparent(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                let value = ((x + y) % 256) as u8;
+                surface.set(
+                    Point::new(x as i32, y as i32),
+                    Rgba8::opaque(value, 255 - value, value / 2),
+                );
+            }
+        }
+        surface
+    }
+
+    #[test]
+    fn preview_dimensions_downscale_to_max_256() {
+        assert_eq!(preview_dimensions(100, 50), (100, 50));
+        assert_eq!(preview_dimensions(256, 256), (256, 256));
+        assert_eq!(preview_dimensions(1024, 512), (256, 128));
+        assert_eq!(preview_dimensions(512, 1024), (128, 256));
+        assert_eq!(preview_dimensions(16384, 1), (256, 1));
+        assert_eq!(preview_dimensions(0, 0), (0, 0));
+    }
+
+    #[test]
+    fn preview_downscales_bilinearly_and_applies_effect() {
+        let base = gradient_surface(512, 256);
+        let spec = EffectSpec::Invert;
+        let preview = build_preview(&base, None, &spec).expect("preview");
+        assert_eq!((preview.width(), preview.height()), (256, 128));
+        // Vorschau entspricht der CPU-Referenz auf der herunterskalierten Basis.
+        let small = base.resampled(256, 128, ResampleFilter::Bilinear);
+        assert_eq!(preview, apply_effect(&small, &spec));
+    }
+
+    #[test]
+    fn identity_effect_keeps_downscaled_pixels() {
+        let base = gradient_surface(300, 100);
+        let neutral = EffectSpec::BrightnessContrast {
+            brightness: 0.0,
+            contrast: 0.0,
+        };
+        let preview = build_preview(&base, None, &neutral).expect("preview");
+        let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
+        assert_eq!(preview, small);
+    }
+
+    #[test]
+    fn preview_is_masked_by_selection() {
+        let base = gradient_surface(200, 100);
+        let selection = Selection::rectangle(200, 100, Rect::new(0, 0, 100, 100));
+        let preview = build_preview(&base, Some(&selection), &EffectSpec::Invert).expect("preview");
+        let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
+        // Linke Hälfte invertiert, rechte Hälfte unverändert.
+        let left = Point::new(10, 10);
+        let right = Point::new(preview.width() as i32 - 10, 10);
+        assert_eq!(
+            preview.get(left),
+            apply_effect(&small, &EffectSpec::Invert).get(left)
+        );
+        assert_eq!(preview.get(right), small.get(right));
+    }
+
+    #[test]
+    fn zero_sized_surfaces_yield_none() {
+        let base = Surface::new(0, 0, Rgba8::BLACK);
+        assert!(build_preview(&base, None, &EffectSpec::Invert).is_none());
+        let base = Surface::new(0, 10, Rgba8::BLACK);
+        assert!(build_preview(&base, None, &EffectSpec::Grayscale).is_none());
+    }
+
+    #[test]
+    fn resampled_selection_keeps_coverage() {
+        let selection = Selection::rectangle(100, 50, Rect::new(0, 0, 50, 50));
+        let scaled = resample_selection(&selection, 50, 25).expect("scaled");
+        assert_eq!((scaled.width(), scaled.height()), (50, 25));
+        assert_eq!(scaled.coverage(Point::new(0, 0)), 255);
+        assert_eq!(scaled.coverage(Point::new(24, 12)), 255);
+        assert_eq!(scaled.coverage(Point::new(49, 12)), 0);
+        assert!(resample_selection(&selection, 0, 10).is_none());
+    }
+
+    #[test]
+    fn signatures_change_only_on_real_changes() {
+        let base = gradient_surface(64, 64);
+        let a = surface_signature(&base);
+        let b = surface_signature(&base);
+        assert_eq!(a, b);
+        let mut changed = base.clone();
+        changed.set(Point::new(0, 0), Rgba8::TRANSPARENT);
+        assert_ne!(a, surface_signature(&changed));
+
+        let selection = Selection::rectangle(64, 64, Rect::new(0, 0, 10, 10));
+        let sa = selection_signature(&selection);
+        let other = Selection::rectangle(64, 64, Rect::new(0, 0, 20, 20));
+        assert_ne!(sa, selection_signature(&other));
+    }
+
+    #[test]
+    fn cache_key_tracks_spec_base_and_selection() {
+        let base = gradient_surface(64, 64);
+        let selection = Selection::rectangle(64, 64, Rect::new(0, 0, 32, 32));
+        let key = PreviewKey::new(&base, Some(&selection), &EffectSpec::Invert);
+        assert_eq!(
+            key,
+            PreviewKey::new(&base, Some(&selection), &EffectSpec::Invert)
+        );
+        assert_ne!(
+            key,
+            PreviewKey::new(&base, Some(&selection), &EffectSpec::Grayscale)
+        );
+        assert_ne!(key, PreviewKey::new(&base, None, &EffectSpec::Invert));
+        let mut changed = base.clone();
+        changed.set(Point::new(1, 1), Rgba8::TRANSPARENT);
+        assert_ne!(
+            key,
+            PreviewKey::new(&changed, Some(&selection), &EffectSpec::Invert)
+        );
+    }
+
+    #[test]
+    fn texture_cache_hits_without_work_and_updates_on_change() {
+        // egui-Context funktioniert headless (nur Texture-Registrierung).
+        let ctx = egui::Context::default();
+        let base = gradient_surface(128, 64);
+        let mut preview = EffectPreview::default();
+        assert!(!preview.is_cached_for(&base, None, &EffectSpec::Invert));
+
+        let first = preview.texture(&ctx, &base, None, &EffectSpec::Invert);
+        assert!(first.is_some());
+        assert!(preview.is_cached_for(&base, None, &EffectSpec::Invert));
+        let second = preview.texture(&ctx, &base, None, &EffectSpec::Invert);
+        assert_eq!(first, second, "Cache-Hit liefert dieselbe Textur-ID");
+
+        // Anderer Effekt -> neuer Cache-Schlüssel (Textur wird aktualisiert).
+        let third = preview.texture(&ctx, &base, None, &EffectSpec::Grayscale);
+        assert!(third.is_some());
+        assert!(preview.is_cached_for(&base, None, &EffectSpec::Grayscale));
+        assert!(!preview.is_cached_for(&base, None, &EffectSpec::Invert));
+
+        // Leere Surface -> None, ohne Panic und ohne Cache-Müll.
+        let empty = Surface::new(0, 0, Rgba8::BLACK);
+        assert!(
+            preview
+                .texture(&ctx, &empty, None, &EffectSpec::Invert)
+                .is_none()
+        );
+        preview.clear();
+        assert!(!preview.is_cached_for(&base, None, &EffectSpec::Grayscale));
+    }
+}

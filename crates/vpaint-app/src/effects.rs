@@ -542,6 +542,112 @@ impl EditorApp {
         if self.show_emboss_dialog {
             self.show_emboss_window(ctx);
         }
+        if self.pending_direct_effect.is_some() {
+            self.show_direct_effect_window(ctx);
+        }
+    }
+
+    /// Direkt-Effekte (Invert/Graustufen/Sepia): bei aktiver Vorschau erst
+    /// einen Bestätigungs-Dialog mit Thumbnail zeigen, sonst sofort anwenden.
+    pub(crate) fn request_direct_effect(&mut self, spec: EffectSpec) {
+        if self.show_effect_preview && !self.doc.active_layer().is_group() {
+            self.pending_direct_effect = Some(spec);
+        } else {
+            self.apply_effect_to_active_layer(spec);
+        }
+    }
+
+    /// CPU-Vorschau-Toggle + Thumbnail (max. 256 px) für einen Effekt-Dialog.
+    fn effect_preview_section(&mut self, ui: &mut egui::Ui, spec: EffectSpec) {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.show_effect_preview, "Vorschau (CPU, max. 256 px)");
+        });
+        if !self.show_effect_preview {
+            self.effect_preview.clear();
+            return;
+        }
+        if self.doc.active_layer().is_group() {
+            ui.label("Gruppe ausgewählt: keine Vorschau (nur Bitmap-Ebenen).");
+            return;
+        }
+        let selection = self.doc.selection();
+        let (preview_width, preview_height) =
+            crate::preview::preview_dimensions(self.doc.width(), self.doc.height());
+        let texture = self.effect_preview.texture(
+            ui.ctx(),
+            &self.doc.active_layer().surface,
+            selection,
+            &spec,
+        );
+        match texture {
+            Some(texture) if preview_width > 0 && preview_height > 0 => {
+                let texture_size = egui::vec2(preview_width as f32, preview_height as f32);
+                let max_size = egui::vec2(240.0, 160.0);
+                let scale = (max_size.x / texture_size.x)
+                    .min(max_size.y / texture_size.y)
+                    .min(1.0);
+                let size = texture_size * scale;
+                ui.add(egui::Image::new((texture, size)));
+                ui.label(format!(
+                    "Vorschau: {preview_width}×{preview_height} (CPU, aktive Ebene{})",
+                    if selection.is_some() {
+                        ", maskiert"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+            _ => {
+                ui.label("Vorschau nicht verfügbar (leere Ebene?).");
+            }
+        }
+    }
+
+    /// Bestätigungs-Dialog für Direkt-Effekte mit Vorschau.
+    fn show_direct_effect_window(&mut self, ctx: &egui::Context) {
+        let Some(spec) = self.pending_direct_effect else {
+            return;
+        };
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new(format!("Effekt: {}", spec.label()))
+            .id(egui::Id::new("vpaint_effect_direct_preview"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, spec);
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.pending_direct_effect = None;
+            self.apply_effect_to_active_layer(spec);
+        } else if cancel || !window_open {
+            self.pending_direct_effect = None;
+        }
     }
 
     /// Helligkeit/Kontrast-Dialog (offen über das Effekte-Menü).
@@ -567,6 +673,7 @@ impl EditorApp {
                 } else {
                     ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
                 }
+                self.effect_preview_section(ui, self.effect_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.effect_params.brightness, BRIGHTNESS_RANGE)
                         .text("Helligkeit")
@@ -628,6 +735,7 @@ impl EditorApp {
                 } else {
                     ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
                 }
+                self.effect_preview_section(ui, self.blur_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.blur_params.radius, 0.0..=MAX_BLUR_RADIUS)
                         .text("Radius")
@@ -688,6 +796,7 @@ impl EditorApp {
                 } else {
                     ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
                 }
+                self.effect_preview_section(ui, self.levels_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.levels_params.black, LEVELS_BLACK_RANGE)
                         .text("Schwarzpunkt")
@@ -762,6 +871,7 @@ impl EditorApp {
                 } else {
                     ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
                 }
+                self.effect_preview_section(ui, self.posterize_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.posterize_params.levels, POSTERIZE_LEVELS_RANGE)
                         .text("Stufen")
@@ -819,6 +929,7 @@ impl EditorApp {
                 } else {
                     ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
                 }
+                self.effect_preview_section(ui, self.pixelate_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.pixelate_params.size, PIXELATE_SIZE_RANGE)
                         .text("Blockgröße")
@@ -879,6 +990,7 @@ impl EditorApp {
                 } else {
                     ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
                 }
+                self.effect_preview_section(ui, self.edge_detect_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.edge_detect_params.strength, EDGE_STRENGTH_RANGE)
                         .text("Stärke")
@@ -940,6 +1052,7 @@ impl EditorApp {
                 } else {
                     ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
                 }
+                self.effect_preview_section(ui, self.threshold_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.threshold_params.level, THRESHOLD_LEVEL_RANGE)
                         .text("Level")
@@ -1002,6 +1115,7 @@ impl EditorApp {
                 } else {
                     ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
                 }
+                self.effect_preview_section(ui, self.noise_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.noise_params.amount, NOISE_AMOUNT_RANGE)
                         .text("Stärke")
@@ -1066,6 +1180,7 @@ impl EditorApp {
                 } else {
                     ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
                 }
+                self.effect_preview_section(ui, self.sharpen_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.sharpen_params.amount, SHARPEN_AMOUNT_RANGE)
                         .text("Stärke")
@@ -1126,6 +1241,7 @@ impl EditorApp {
                 } else {
                     ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
                 }
+                self.effect_preview_section(ui, self.emboss_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.emboss_params.amount, EMBOSS_AMOUNT_RANGE)
                         .text("Stärke")

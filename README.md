@@ -31,13 +31,15 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Levels, Posterize, Pixelate, Edge Detect, Threshold, Noise, Sharpen und Emboss
   über Vulkan-Compute mit CPU-Referenz, Selection-Maskierung, Undo und
   automatischem CPU-Fallback
+- **Effekt-Vorschau:** CPU-Thumbnail (max. 256 px, Selection-Maske, Cache) in
+  allen 13 Effekt-Dialogen, global zuschaltbar
 - PNG/JPEG/WebP/BMP/GIF-Import; PNG/JPEG/WebP/BMP-Export; `.vpaint`-Projektformat
   mit Layer-Metadaten (JSON v1, Base64-PNG je Layer)
 - eframe/egui-Editor: Menü, Toolbar, Canvas mit Zoom/Pan, Layer-Baum und
   Eigenschaften-Panel, Color-Picker, Brush-Settings, Drag&Drop
 - **Settings-Persistenz** (XDG JSON, atomar), **MRU** (max. 10) und
   **Clipboard** Copy/Cut/Paste (Ctrl+C/X/V)
-- 697 automatisierte Tests (401 Workspace + 296 QA), Clippy/Fmt clean
+- 710 automatisierte Tests (410 Workspace + 300 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -118,7 +120,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **401 Workspace-Tests + 296 QA-Tests grün**, 27 Headless-Vulkan-Tests,
+Aktuell: **410 Workspace-Tests + 300 QA-Tests grün**, 27 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage
@@ -146,8 +148,7 @@ Die dort dokumentierten Tokens/Artefakte sind Referenz, nicht kopierter Code.
 
 ## Nächste Schritte (Priorität)
 
-1. Effekt-Breite: Stylize, Curves/Glow, Effekt-Vorschau; Legacy-Effekt-
-   Parität als Katalog.
+1. Effekt-Breite: Stylize, Curves/Glow; Legacy-Effekt-Parität als Katalog.
 2. Stylize/Curves/Glow, Effekt-Vorschau.
 3. Lokalisierung, Farbmanagement/ICC.
 4. `.pdn`-Import (klassischer Container, Allow-List) und AVIF/JXL/DDS-Import.

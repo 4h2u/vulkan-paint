@@ -352,18 +352,27 @@ impl super::app::EditorApp {
                 ui.menu_button("Effekte", |ui| {
                     // Effekte wirken nur auf Bitmap-Ebenen, nicht auf Gruppen.
                     let has_active = !self.active_is_group();
+                    let mut preview = self.show_effect_preview;
+                    if ui
+                        .checkbox(&mut preview, "Vorschau vor dem Anwenden")
+                        .on_hover_text("CPU-Thumbnail (max. 256 px) in Effekt-Dialogen; Direkt-Effekte fragen vorher nach")
+                        .changed()
+                    {
+                        self.show_effect_preview = preview;
+                    }
+                    ui.separator();
                     if ui
                         .add_enabled(has_active, egui::Button::new("Invertieren"))
                         .clicked()
                     {
-                        self.apply_effect_to_active_layer(EffectSpec::Invert);
+                        self.request_direct_effect(EffectSpec::Invert);
                         ui.close_menu();
                     }
                     if ui
                         .add_enabled(has_active, egui::Button::new("Graustufen"))
                         .clicked()
                     {
-                        self.apply_effect_to_active_layer(EffectSpec::Grayscale);
+                        self.request_direct_effect(EffectSpec::Grayscale);
                         ui.close_menu();
                     }
                     ui.separator();
@@ -379,7 +388,7 @@ impl super::app::EditorApp {
                         .add_enabled(has_active, egui::Button::new("Sepia"))
                         .clicked()
                     {
-                        self.apply_effect_to_active_layer(EffectSpec::Sepia);
+                        self.request_direct_effect(EffectSpec::Sepia);
                         ui.close_menu();
                     }
                     ui.separator();

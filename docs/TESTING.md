@@ -6,14 +6,14 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-27` (Layer-/Canvas-Operationen), `task-32` (Levels/Posterize/Feather/Magic Wand),
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold),
 `task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56` (Layer-Gruppen),
-`task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool)
-und den Integrationslauf (`task-14`).
+`task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool),
+`task-70` (Effekt-Vorschau) und den Integrationslauf (`task-14`).
 
 ## Testebenen
 
 | Ebene | Ort | Inhalt |
 |---|---|---|
-| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
+| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text/Effekt-Vorschau (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
 | Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Gradient/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation + Fill, aktive-Ebene-Rotation/Flip, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
 | Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
@@ -46,7 +46,7 @@ geprüft (siehe unten).
 | Nur ein Crate | `cargo test -p vpaint-core` / `-p vpaint-io` / `-p vpaint-gpu` |
 | QA-Integrationstests (Core+IO+Effekte+GPU) | `cargo test --manifest-path tests/qa/Cargo.toml --target-dir target --no-fail-fast` |
 | Nur GPU-Effekt-Parität (headless Vulkan) | `cargo test --manifest-path tests/qa/Cargo.toml --target-dir target --test effects_gpu -- --nocapture` |
-| App-private Logik (headless) | `cargo test -p vpaint-app settings` / `… clipboard` / `… recent` / `… text` |
+| App-private Logik (headless) | `cargo test -p vpaint-app settings` / `… clipboard` / `… recent` / `… text` / `… preview` |
 | Format prüfen | `cargo fmt --all -- --check` |
 | QA-Paket formatieren | `cargo fmt --manifest-path tests/qa/Cargo.toml` |
 | Clippy | `cargo clippy --workspace --all-targets -- -D warnings` |
@@ -148,7 +148,8 @@ sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (E
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold)
 `task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56`
 (Layer-Gruppen), `task-59` (Settings/MRU/Clipboard), `task-63`
-(Canvas-Fill/Layer-Transformationen) und `task-67` (Gradient-Tool).
+(Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool) und
+`task-70` (Effekt-Vorschau).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -160,8 +161,8 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **401 Tests grün, 0 rot** — `vpaint-app` 74 (10 Text-, 8 Settings-, 9 Clipboard-Tests), `vpaint-core` 254, `vpaint-gpu` 27 (6 Gruppen-Tests), `vpaint-io` 45 + 1 Doc-Test |
-| QA-Suite `tests/qa` | **296 grün, 0 rot** (davon 16 GPU-vs-CPU-Paritätstests auf Vulkan: 9 Effekte inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
+| `cargo test --workspace --no-fail-fast` | **410 Tests grün, 0 rot** — `vpaint-app` 83 (9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-Tests), `vpaint-core` 254, `vpaint-gpu` 27 (6 Gruppen-Tests), `vpaint-io` 45 + 1 Doc-Test |
+| QA-Suite `tests/qa` | **300 grün, 0 rot** (davon 16 GPU-vs-CPU-Paritätstests auf Vulkan: 9 Effekte inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **27/27 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -451,6 +452,17 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     `"gradient"`. Die UI prüft Degenerate-Drags über `gradient_is_degenerate`
     (`from == to`) und zeigt eindeutige Kind-Labels (Linear/Radial).
 
+39. **Die Effekt-Vorschau ist CPU-only und app-privat.** Sie verkleinert die
+    aktive Bitmap-Ebene bilinear auf max. 256 px lange Kante (Seitenverhältnis
+    gerundet, min. 1 px), wendet den CPU-Effekt an und maskiert mit einer
+    box-gesampelten Selection (2×2-Samples, weiche Kanten bleiben). Cache-Keys
+    sind Effekt-Spec + gesampelte Surface-Signatur + Selection-Signatur
+    (FNV-1a über ≤4 KiB plus gleichmäßige Stichproben), die Textur liegt als
+    egui-`TextureHandle` im Cache. Leere Surfaces liefern `None` statt Panic.
+    Die Helper sind wegen der Bin-Crate nur über `cargo test -p vpaint-app
+    preview` testbar; der Core-Teil der Pipeline ist in
+    `tests/effect_preview_contract.rs` abgedeckt.
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -609,6 +621,23 @@ with overflow). QA-Reproduktion → Meldung an core-dev; Fix: Cast **vor** der
 Subtraktion (`to.x as f32 - from.x as f32`, analog y) plus Core-Regressionstest
 `gradient_handles_extreme_coordinates_without_overflow`; QA-Guard bleibt aktiv.
 
+## Effekt-Vorschau (task-70)
+
+Die Preview-Helfer (`preview_dimensions`, `resample_selection`, `build_preview`,
+`SurfaceSignature`/`SelectionSignature`, `EffectPreview`-Cache) liegen in der
+Bin-Crate `vpaint-app` und sind dadurch nicht aus `tests/qa` importierbar. QA
+verifiziert sie headless über die App-Unit-Tests plus die Core-Contract-Tests
+der Pipeline:
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Downscale: max. 256 px auf der langen Kante, Seitenverhältnis, kleine Bilder unverändert, 0-Größe → (0,0) | `cargo test -p vpaint-app preview` (`preview_dimensions_downscale_to_max_256`) | **9 Preview-Tests grün** |
+| Vorschau == CPU-Effekt auf bilinear verkleinerter Basis; Identitäts-Effekt erhält die verkleinerten Pixel | `cargo test -p vpaint-app preview` (`preview_downscales_bilinearly_and_applies_effect`, `identity_effect_keeps_downscaled_pixels`) | grün |
+| Selection-Maske: Auswahl wird box-gesampelt auf Preview-Größe skaliert und maskiert (links invertiert/rechts original); 0-Size → `None`, keine Panic | `cargo test -p vpaint-app preview` (`preview_is_masked_by_selection`, `resampled_selection_keeps_coverage`, `zero_sized_surfaces_yield_none`) | grün |
+| Cache/Signaturen: gleiche Basis+Spec+Selection ⇒ gleiche Signatur/Textur-ID; Änderung an Pixel/Spec/Selection invalidiert; leere Surface → `None`; `clear()` leert | `cargo test -p vpaint-app preview` (`signatures_change_only_on_real_changes`, `cache_key_tracks_spec_base_and_selection`, `texture_cache_hits_without_work_and_updates_on_change`) | grün (egui-Kontext headless) |
+| Core-Contract der Pipeline: Preview-Dimensionen-Regel als Referenz, alle 13 Effekt-Specs deterministisch auf 256×128, maskierte Vorschau (None/leer/Selection), 0-/1-px-/huge-Inputs panic-frei | `tests/effect_preview_contract.rs` | 4 Tests grün |
+| UI-Toggle: Checkbox „Vorschau (CPU, max. 256 px)“; GPU-Pfad unabhängig (Vorschau nutzt nur CPU) | manueller Smoke-Test (Display) | dokumentiert |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -631,6 +660,7 @@ QA nachverifiziert):
 | Settings/MRU/Clipboard (task-58) | QA deckte keinen funktionalen Defekt auf; App-Tests grün (Default/Corrupt/Roundtrip/MRU-Cap/Copy-Paste/Clipping). Einzige Lücke: XDG-Env-Auflösung ohne direkten Unit-Test | – | **behoben** (ui-dev): `xdg_config_dir_resolution` ergänzt (XDG-Vorrang/HOME-Fallback/None), verifiziert; damit 8 Settings-Tests grün |
 | Canvas-Fill + Layer-Transformationen (task-61/62) | QA deckte keine Defekte auf: Fill == unabhängige Anker-Referenz inkl. Alpha/Gruppen, Vierteldrehungen exakt/zentriert, freie Winkel == unabhängige bilineare Referenz, Selection-Erhalt und Group-Guards korrekt | – | **grün ohne Befund**; 13 neue Canvas-/Layer-Transform-Tests |
 | Gradient-Tool (task-65/66) | **Panic** in `paint_gradient` bei Extremkoordinaten (`i32::MIN`/`MAX`): `attempt to subtract with overflow` an `(to.x - from.x)` | i32-Subtraktion vor dem f32-Cast | **behoben** (core-dev): Cast vor Subtraktion + Core-Regressionstest; QA-Regressionstest (`gradient_clips_to_the_surface_and_handles_extreme_coordinates`) grün; `Tool::COUNT` 14/Gradient im QA-Tooltest nachgezogen |
+| Effekt-Vorschau (task-69) | QA deckte keinen funktionalen Defekt auf; 9 App-Preview-Tests grün (Downscale/Aspect/CPU-Parität/Selection/Cache/Zero-Size) | – | **grün ohne Befund**; 4 Core-Contract-Tests in `tests/effect_preview_contract.rs` ergänzt |
 
 ## Test-Metriken und Logs
 

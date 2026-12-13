@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use vpaint_core::{
-    CanvasAnchor, Document, GradientKind, History, Layer, Point, Rgba8, SelectionCombineMode,
-    ShapeStyle, Surface, Tool,
+    CanvasAnchor, Document, EffectSpec, GradientKind, History, Layer, Point, Rgba8,
+    SelectionCombineMode, ShapeStyle, Surface, Tool,
     brush::{BrushKind, BrushSettings},
     surface::ResampleFilter,
 };
@@ -546,6 +546,11 @@ pub(crate) struct EditorApp {
     /// Eingeklappte Gruppen im Ebenen-Panel (Top-Level-Indizes).
     pub(crate) collapsed_groups: BTreeSet<usize>,
 
+    /// Effekt-Vorschau (CPU-Thumbnail) aktiv?
+    pub(crate) show_effect_preview: bool,
+    pub(crate) effect_preview: crate::preview::EffectPreview,
+    /// Direkt-Effekt (Invert/Graustufen/Sepia), der auf Bestätigung wartet.
+    pub(crate) pending_direct_effect: Option<EffectSpec>,
     /// MRU-Dateien (neueste zuerst, max. 10).
     pub(crate) recent_files: Vec<PathBuf>,
     /// Zuletzt persistierte Einstellungen (Change-Erkennung für Autosave).
@@ -679,6 +684,9 @@ impl EditorApp {
             text_params: TextParams::default(),
             text_position: Point::ZERO,
             collapsed_groups: BTreeSet::new(),
+            show_effect_preview: true,
+            effect_preview: crate::preview::EffectPreview::default(),
+            pending_direct_effect: None,
             recent_files: settings.recent_files.clone(),
             saved_settings: settings,
             settings_dirty: false,
@@ -887,7 +895,8 @@ impl EditorApp {
             || self.show_feather_dialog
             || self.show_canvas_size_dialog
             || self.show_rotate_dialog
-            || self.show_text_dialog;
+            || self.show_text_dialog
+            || self.pending_direct_effect.is_some();
         if any {
             self.show_brightness_contrast = false;
             self.show_blur_dialog = false;
@@ -904,6 +913,7 @@ impl EditorApp {
             self.show_canvas_size_dialog = false;
             self.show_rotate_dialog = false;
             self.show_text_dialog = false;
+            self.pending_direct_effect = None;
         }
         any
     }
