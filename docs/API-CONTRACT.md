@@ -1235,3 +1235,18 @@ Zwei Effekte (Mode 48/49, `COUNT = 50`):
   mit Gewicht 1; Nachbar `q` mit `w = 1 − strength·|luma255(q)−luma255(center)|/255`
   (clamp 0..1); gewichtetes RGB-Mittel, einmal gerundet; Alpha byte-identisch.
 - GPU/CPU ≤2 LSB; UI „Rauschen entfernen…“ (Radius/Stärke) mit Live-Preview.
+
+## Release-Tarball + CI (v1.72)
+
+- `scripts/package-release.sh [--help]`:
+  - baut `cargo build --release -p vpaint-app`
+  - erstellt `dist/vpaint-<version>-x86_64-linux/` mit:
+    `bin/vpaint`, `README.md`, `LICENSE*`, Desktop, Icon, MIME-XML,
+    Thumbnailer, AppStream-Metainfo, `docs/` (ausgewählte), `VERSION`
+  - packt `dist/vpaint-<version>-x86_64-linux.tar.gz` + `.sha256`
+  - keine Downloads, keine Shell-Injection, klare Fehler, `--help`.
+- `.github/workflows/ci.yml`: rust stable, fmt, check, test workspace,
+  clippy -D warnings, QA suite, headless-GPU (continue-on-error / optional),
+  Cache; keine Secrets.
+- Tests: Script-Syntax/Help/fehlende cargo/Output-Pfade/Tarball-Inhalt
+  (headless), CI-YAML-Schlüssel (jobs/steps/cargo-Befehle).
