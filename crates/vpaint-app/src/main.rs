@@ -5,6 +5,7 @@
 //! startet ein leeres Dokument; Dateien können per Drag&Drop oder über das
 //! Datei-Menü (Pfad-Textfeld, kein natives `rfd`) geöffnet werden.
 
+mod acquire;
 mod actions;
 mod app;
 mod canvas;

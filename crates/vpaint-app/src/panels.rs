@@ -83,6 +83,16 @@ impl super::app::EditorApp {
                         self.open_print_dialog();
                         ui.close_menu();
                     }
+                    ui.menu_button("Acquire", |ui| {
+                        if ui.button("Bildschirmfoto…").clicked() {
+                            self.acquire_screenshot();
+                            ui.close_menu();
+                        }
+                        if ui.button("Aus Zwischenablage").clicked() {
+                            self.acquire_clipboard_image();
+                            ui.close_menu();
+                        }
+                    });
                     if ui.button("Als Paint.NET (.pdn) speichern…").clicked() {
                         self.open_dialog(FileDialog::SavePdn);
                         ui.close_menu();

@@ -2524,6 +2524,38 @@ impl EditorApp {
         }
     }
 
+    // ------------------------------------------------------------- Acquire
+
+    /// Bildschirmfoto über ein externes Werkzeug aufnehmen und als Tab öffnen.
+    pub(crate) fn acquire_screenshot(&mut self) {
+        match crate::acquire::capture_screenshot() {
+            Ok(doc) => {
+                self.open_document_in_tab(doc, None, "Bildschirmfoto übernommen".to_owned());
+            }
+            Err(message) => {
+                self.status = "Bildschirmfoto fehlgeschlagen.".to_owned();
+                self.error = Some(message);
+            }
+        }
+    }
+
+    /// Bild aus der System-Zwischenablage als neuen Tab öffnen.
+    pub(crate) fn acquire_clipboard_image(&mut self) {
+        match crate::acquire::capture_clipboard_image() {
+            Ok(doc) => {
+                self.open_document_in_tab(
+                    doc,
+                    None,
+                    "Bild aus Zwischenablage übernommen".to_owned(),
+                );
+            }
+            Err(message) => {
+                self.status = "Zwischenablage-Bild nicht übernommen.".to_owned();
+                self.error = Some(message);
+            }
+        }
+    }
+
     // ------------------------------------------------------------- Drucken
 
     /// Öffnet den Druckdialog mit Defaults (A4, 18 pt, 1 Kopie).

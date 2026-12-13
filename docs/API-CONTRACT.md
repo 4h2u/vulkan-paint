@@ -1042,3 +1042,16 @@ Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
 - UI: Drag definiert from/to, Krümmungs-Slider im Formen-Panel, Release malt,
   Selection/Undo/GPU-Dirty; O-Cycle.
 - Tests: Bézier-Punkte/Symmetrie, bend 0 = Linie, Selection, Breite, Grenzen.
+
+## Acquire: Screenshot + Zwischenablage (v1.58)
+
+- Datei→„Acquire“-Untermenü:
+  - **Bildschirmfoto…**: ermittelt ein Screenshot-Werkzeug
+    (`spectacle -b -n -o <tmp.png>`, `gnome-screenshot -f <tmp>`,
+    `grim <tmp>`, `scrot <tmp>`) und führt es aus; danach `load_image` und
+    neuer Tab. Fehlt ein Werkzeug, klare Statusmeldung.
+  - **Aus Zwischenablage**: `arboard`-Bild als RGBA lesen, Surface bauen,
+    neuer Tab; Fehler (kein Bild/Clipboard) als Status.
+- Helfer `screenshot_command(tool, path) -> (program,args)` rein/testbar;
+  Pfade als getrennte Argumente, keine Shell, Temp-Datei wird aufgeräumt.
+- Tests: Command-Resolver, RGBA→Surface, Fehlerpfade, Menü-/Tab-Anbindung.
