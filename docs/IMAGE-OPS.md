@@ -123,3 +123,16 @@ nur für Bitmap-Ebenen/-Kinder; Gruppen-Auswahl deaktiviert das Untermenü.
   (bzw. über der aktiven Gruppe), Name = Dateistamm
 - Neue Ebene wird aktiv; Undo/History, `gpu_dirty`, Status mit Originalmaßen
 - Fehler (fehlende/korrupte Datei) als Status, Dokument bleibt unverändert
+
+## Ebene drehen/skalieren (v1.11)
+
+`Document::transform_active_layer(angle_degrees, scale)`:
+
+- nur aktive Bitmap-Ebene (auch Gruppen-Kind), Dokumentgröße bleibt
+- Winkel clockwise, NaN→0; Scale 0.01–16, NaN→1; Identity 0°/1 → `false`
+- 90/180/270 bei Scale 1 exakt (zentrierte Permutation), sonst inverse
+  Rotation/Skalierung ums Zentrum mit bilinearer premultiplied Abtastung,
+  außerhalb transparent
+- Alpha/Selection/andere Layer unverändert; Gruppen → `false`
+- UI: **Ebene → Ebene drehen/skalieren…** (Winkel −180..180, Scale 0.1–4,
+  Reset/Anwenden/Abbrechen/Esc), genau ein Undo-Schritt

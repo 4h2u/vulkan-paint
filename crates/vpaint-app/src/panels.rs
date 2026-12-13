@@ -281,6 +281,16 @@ impl super::app::EditorApp {
                     if !can_transform {
                         ui.label("(Gruppe ausgewählt: keine Bitmap-Transformationen)");
                     }
+                    if ui
+                        .add_enabled(
+                            can_transform,
+                            egui::Button::new("Ebene drehen/skalieren…"),
+                        )
+                        .clicked()
+                    {
+                        self.open_layer_transform_dialog();
+                        ui.close_menu();
+                    }
                     ui.separator();
                     if ui
                         .add_enabled(
@@ -1166,6 +1176,9 @@ impl super::app::EditorApp {
         if self.show_rotate_dialog {
             self.rotate_dialog(ctx);
         }
+        if self.show_layer_transform_dialog {
+            self.layer_transform_dialog(ctx);
+        }
         if self.show_text_dialog {
             self.text_dialog(ctx);
         }
@@ -1666,6 +1679,90 @@ impl super::app::EditorApp {
     }
 
     /// Dialog „Drehen“ (freie Rotation, -180..=180 in 0,1°-Schritten).
+    fn layer_transform_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Ebene drehen/skalieren")
+            .id(egui::Id::new("vpaint_layer_transform_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(460.0);
+                ui.label(format!(
+                    "Aktive Ebene: {} ({}×{} dokumentweit)",
+                    self.doc.active_layer().name,
+                    self.doc.width(),
+                    self.doc.height()
+                ));
+                ui.label(
+                    "Dreht und skaliert nur die aktive Bitmap-Ebene um ihr Zentrum;                      die Dokumentgröße bleibt, außerhalb wird transparent.",
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.layer_transform_angle, -180.0..=180.0)
+                        .text("Winkel")
+                        .suffix("°")
+                        .step_by(0.1)
+                        .fixed_decimals(1),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.layer_transform_scale, 0.1..=4.0)
+                        .text("Skalierung")
+                        .step_by(0.01)
+                        .fixed_decimals(2),
+                );
+                ui.horizontal(|ui| {
+                    for (label, angle) in [
+                        ("−90°", -90.0_f32),
+                        ("0°", 0.0),
+                        ("+90°", 90.0),
+                        ("180°", 180.0),
+                    ] {
+                        if ui.small_button(label).clicked() {
+                            self.layer_transform_angle = angle;
+                        }
+                    }
+                    if ui.small_button("Skalierung 1").clicked() {
+                        self.layer_transform_scale = 1.0;
+                    }
+                });
+                let angle =
+                    crate::app::sanitize_rotation_degrees(self.layer_transform_angle);
+                let scale = crate::app::sanitize_layer_scale(self.layer_transform_scale);
+                if crate::app::layer_transform_is_noop(angle, scale) {
+                    ui.label("Neutral: keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(format!(
+                        "Wirksam: Winkel {angle:.1}°, Skalierung {scale:.2} (ein Undo-Schritt)."
+                    ));
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.layer_transform_angle = 0.0;
+                        self.layer_transform_scale = 1.0;
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_layer_transform_dialog = false;
+            self.apply_layer_transform(self.layer_transform_angle, self.layer_transform_scale);
+        } else if cancel || !window_open {
+            self.show_layer_transform_dialog = false;
+        }
+    }
+
     fn rotate_dialog(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;

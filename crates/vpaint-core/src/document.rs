@@ -198,6 +198,42 @@ fn rotate_surface_bilinear(
     out
 }
 
+/// Combined rotate (clockwise, degrees) + uniform scale around the centre,
+/// sampled with an inverse mapping into `out_width` x `out_height`.
+fn transform_surface_bilinear(
+    source: &Surface,
+    degrees: f32,
+    scale: f32,
+    out_width: u32,
+    out_height: u32,
+) -> Surface {
+    let mut out = Surface::transparent(out_width, out_height);
+    if source.is_empty() || out_width == 0 || out_height == 0 {
+        return out;
+    }
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let source_center_x = source.width() as f32 / 2.0;
+    let source_center_y = source.height() as f32 / 2.0;
+    let target_center_x = out_width as f32 / 2.0;
+    let target_center_y = out_height as f32 / 2.0;
+    let inverse_scale = 1.0 / scale;
+    for y in 0..out_height {
+        for x in 0..out_width {
+            let u = x as f32 + 0.5 - target_center_x;
+            let v = y as f32 + 0.5 - target_center_y;
+            // Inverse clockwise rotation followed by the inverse scale.
+            let source_u = (cos * u + sin * v) * inverse_scale;
+            let source_v = (-sin * u + cos * v) * inverse_scale;
+            let sample_x = source_center_x + source_u - 0.5;
+            let sample_y = source_center_y + source_v - 0.5;
+            let pixel = sample_bilinear_transparent(source, sample_x, sample_y);
+            let position = y as usize * out_width as usize + x as usize;
+            out.pixels_mut()[position] = pixel;
+        }
+    }
+    out
+}
+
 /// Place `surface` centred inside a `width` x `height` canvas, cropping or
 /// padding with transparency as needed. Same-size input is returned unchanged.
 fn center_into(surface: Surface, width: u32, height: u32) -> Surface {
@@ -1199,6 +1235,58 @@ impl Document {
             return false;
         };
         *target = rotated;
+        true
+    }
+
+    /// Combined rotate + uniform scale of the active **bitmap** layer around its
+    /// centre while keeping the document size.
+    ///
+    /// `angle_degrees` is clockwise; NaN/infinities and normalized 0 mean no
+    /// rotation for the angle part. `scale` is clamped to `[0.01, 16]` (NaN -> 1;
+    /// values above 1 zoom in, below 1 zoom out). Pixels are sampled with an
+    /// inverse mapping (`source = centre + rotate(dest - centre, -angle) / scale`,
+    /// bilinear in premultiplied alpha, transparent outside the source).
+    /// Multiples of 90 with `scale == 1` use exact pixel permutations instead of
+    /// interpolation.
+    ///
+    /// Only the active bitmap layer (including a bitmap child of a group) is
+    /// touched; groups return `false`, and the selection/other layers are left
+    /// unchanged. `angle == 0 && scale == 1` returns `false`.
+    pub fn transform_active_layer(&mut self, angle_degrees: f32, scale: f32) -> bool {
+        let angle = normalize_degrees(angle_degrees);
+        let scale = if scale.is_nan() {
+            1.0
+        } else {
+            scale.clamp(0.01, 16.0)
+        };
+        if angle == 0.0 && scale == 1.0 {
+            return false;
+        }
+        let Some(source) = self
+            .active_bitmap_surface_mut()
+            .map(|surface| surface.clone())
+        else {
+            return false;
+        };
+        if source.is_empty() {
+            return false;
+        }
+        let width = self.width;
+        let height = self.height;
+        let transformed = if scale == 1.0 {
+            match angle {
+                90.0 => center_into(source.rotated_90_cw(), width, height),
+                180.0 => center_into(source.rotated_90_cw().rotated_90_cw(), width, height),
+                270.0 => center_into(source.rotated_90_ccw(), width, height),
+                _ => transform_surface_bilinear(&source, angle, scale, width, height),
+            }
+        } else {
+            transform_surface_bilinear(&source, angle, scale, width, height)
+        };
+        let Some(target) = self.active_bitmap_surface_mut() else {
+            return false;
+        };
+        *target = transformed;
         true
     }
 
@@ -3233,5 +3321,309 @@ mod tests {
         assert!(doc.invert_selection());
         assert_eq!(doc.layers()[0].surface, before.layers[0].surface);
         assert_eq!(doc.total_layer_count(), before.layers.len());
+    }
+    // -----------------------------------------------------------------------
+    // Active-layer rotate/zoom
+    // -----------------------------------------------------------------------
+
+    fn layer_alpha_count(surface: &Surface) -> usize {
+        surface.pixels().iter().filter(|pixel| pixel.a > 0).count()
+    }
+
+    #[test]
+    fn transform_active_layer_identity_and_guards() {
+        let mut doc = cleared_doc(5, 4);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 1), Rgba8::RED);
+        let before = doc.active_layer().surface.clone();
+        for (angle, scale) in [
+            (0.0f32, 1.0f32),
+            (-0.0, 1.0),
+            (360.0, 1.0),
+            (720.0, 1.0),
+            (f32::NAN, 1.0),
+            (f32::INFINITY, 1.0),
+            (0.0, f32::NAN),
+        ] {
+            assert!(
+                !doc.transform_active_layer(angle, scale),
+                "angle {angle}, scale {scale} must be an identity"
+            );
+            assert_eq!(doc.active_layer().surface, before);
+        }
+        assert_eq!(doc.size(), Size::new(5, 4));
+
+        // Non-identity transformations are applied.
+        assert!(doc.transform_active_layer(0.0, 2.0));
+        assert!(doc.transform_active_layer(45.0, 1.0));
+        assert_eq!(doc.size(), Size::new(5, 4), "document size never changes");
+    }
+
+    #[test]
+    fn transform_active_layer_90_180_270_with_scale_one_are_exact() {
+        // Square canvas: transform(90, 1) equals the exact layer rotation.
+        let mut doc = cleared_doc(4, 4);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(0, 0), Rgba8::RED);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(3, 0), Rgba8::GREEN);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(0, 3), Rgba8::BLUE);
+        let source = doc.active_layer().surface.clone();
+
+        let mut expected = doc.clone();
+        assert!(expected.rotate_active_layer(90.0));
+        assert!(doc.transform_active_layer(90.0, 1.0));
+        assert_eq!(doc.active_layer().surface, expected.active_layer().surface);
+        assert_eq!(doc.active_layer().surface, source.rotated_90_cw());
+
+        // Four 90 degree steps on a square canvas restore the layer exactly.
+        let mut doc = cleared_doc(4, 4);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 2), Rgba8::RED);
+        let source = doc.active_layer().surface.clone();
+        for _ in 0..4 {
+            assert!(doc.transform_active_layer(90.0, 1.0));
+        }
+        assert_eq!(doc.active_layer().surface, source);
+        // 180 and 270 match the exact layer rotation as well.
+        let mut doc = cleared_doc(4, 3);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 1), Rgba8::RED);
+        let mut expected = doc.clone();
+        assert!(expected.rotate_active_layer(180.0));
+        assert!(doc.transform_active_layer(180.0, 1.0));
+        assert_eq!(doc.active_layer().surface, expected.active_layer().surface);
+        assert!(expected.rotate_active_layer(90.0));
+        assert!(doc.transform_active_layer(90.0, 1.0));
+        assert_eq!(doc.active_layer().surface, expected.active_layer().surface);
+        assert_eq!(doc.size(), Size::new(4, 3));
+    }
+
+    #[test]
+    fn transform_active_layer_45_degrees_keeps_centre_and_clears_corners() {
+        let mut doc = cleared_doc(9, 9);
+        doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+        assert!(doc.transform_active_layer(45.0, 1.0));
+        assert_eq!(doc.size(), Size::new(9, 9));
+        let surface = &doc.active_layer().surface;
+        assert_eq!(
+            surface.get(Point::new(4, 4)).unwrap().a,
+            255,
+            "centre opaque"
+        );
+        for (x, y) in [(0, 0), (8, 0), (0, 8), (8, 8)] {
+            assert_eq!(
+                surface.get(Point::new(x, y)).unwrap().a,
+                0,
+                "corner ({x},{y}) transparent"
+            );
+        }
+        assert!(
+            layer_alpha_count(surface) < 81,
+            "rotated canvas has transparent corners"
+        );
+    }
+
+    #[test]
+    fn transform_active_layer_scales_up_and_down() {
+        // 11x11 transparent layer with a 3x3 white block in the centre.
+        let mut doc = cleared_doc(11, 11);
+        for y in 4..=6 {
+            for x in 4..=6 {
+                doc.active_layer_mut()
+                    .surface
+                    .set(Point::new(x, y), Rgba8::WHITE);
+            }
+        }
+        let before = layer_alpha_count(&doc.active_layer().surface);
+        assert_eq!(before, 9);
+
+        // Scale 2 zooms in: the block covers roughly four times the area.
+        let mut up = doc.clone();
+        assert!(up.transform_active_layer(0.0, 2.0));
+        let scaled_up = layer_alpha_count(&up.active_layer().surface);
+        assert!(scaled_up > before, "zoom-in grows the block: {scaled_up}");
+        assert_eq!(
+            up.active_layer().surface.get(Point::new(5, 5)).unwrap().a,
+            255
+        );
+        assert_eq!(
+            up.active_layer().surface.get(Point::new(0, 0)).unwrap().a,
+            0
+        );
+
+        // Scale 0.5 zooms out: the block shrinks.
+        let mut down = doc.clone();
+        assert!(down.transform_active_layer(0.0, 0.5));
+        let scaled_down = layer_alpha_count(&down.active_layer().surface);
+        assert!(
+            scaled_down < before,
+            "zoom-out shrinks the block: {scaled_down}"
+        );
+        assert!(down.active_layer().surface.get(Point::new(5, 5)).unwrap().a > 0);
+
+        // Clamping: 0 behaves like 0.01, 1000 like 16.
+        let mut zero = doc.clone();
+        let mut minimum = doc.clone();
+        assert!(zero.transform_active_layer(0.0, 0.0));
+        assert!(minimum.transform_active_layer(0.0, 0.01));
+        assert_eq!(zero.active_layer().surface, minimum.active_layer().surface);
+        let mut huge = doc.clone();
+        let mut maximum = doc.clone();
+        assert!(huge.transform_active_layer(0.0, 1000.0));
+        assert!(maximum.transform_active_layer(0.0, 16.0));
+        assert_eq!(huge.active_layer().surface, maximum.active_layer().surface);
+    }
+
+    #[test]
+    fn transform_active_layer_combines_rotation_and_scale() {
+        let mut doc = cleared_doc(9, 9);
+        doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+        // Mark an asymmetric corner to prove the combination is not a pure
+        // rotation.
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(6, 2), Rgba8::RED);
+        let rotation_only = {
+            let mut copy = doc.clone();
+            assert!(copy.transform_active_layer(45.0, 1.0));
+            copy
+        };
+        assert!(doc.transform_active_layer(45.0, 1.5));
+        assert_ne!(
+            doc.active_layer().surface,
+            rotation_only.active_layer().surface,
+            "scale changes the result"
+        );
+        assert_eq!(doc.size(), Size::new(9, 9));
+        assert_eq!(
+            doc.active_layer().surface.get(Point::new(4, 4)).unwrap().a,
+            255,
+            "centre stays opaque"
+        );
+        // Zooming in covers more of the rotated canvas: more opaque pixels than
+        // the rotation-only result.
+        assert!(
+            layer_alpha_count(&doc.active_layer().surface)
+                > layer_alpha_count(&rotation_only.active_layer().surface),
+            "scale 1.5 covers more area"
+        );
+        assert_eq!(
+            doc.active_layer().surface.get(Point::new(4, 4)).unwrap().r,
+            255
+        );
+    }
+
+    #[test]
+    fn transform_active_layer_preserves_alpha_and_handles_degenerate_sizes() {
+        let mut doc = cleared_doc(9, 9);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(4, 4), Rgba8::new(255, 0, 0, 128));
+        assert!(doc.transform_active_layer(45.0, 1.0));
+        let centre = doc.active_layer().surface.get(Point::new(4, 4)).unwrap();
+        assert!(
+            (127..=129).contains(&centre.a),
+            "alpha preserved: {centre:?}"
+        );
+        assert!(centre.r > 250 && centre.g < 5);
+
+        // 1x1 documents keep their only pixel.
+        let mut single = cleared_doc(1, 1);
+        single
+            .active_layer_mut()
+            .surface
+            .set(Point::new(0, 0), Rgba8::new(10, 20, 30, 77));
+        assert!(single.transform_active_layer(45.0, 1.0));
+        let pixel = single.active_layer().surface.get(Point::new(0, 0)).unwrap();
+        assert_eq!((pixel.r, pixel.g, pixel.b, pixel.a), (10, 20, 30, 77));
+
+        // Empty documents are a no-op.
+        let mut empty = Document::from_surface(Surface::transparent(0, 0), "empty");
+        assert!(!empty.transform_active_layer(45.0, 2.0));
+    }
+
+    #[test]
+    fn transform_active_layer_guards_groups_and_touches_only_the_active_layer() {
+        let mut doc = cleared_doc(5, 5);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(0, 0), Rgba8::RED);
+        doc.add_layer("Second");
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(4, 4), Rgba8::BLUE);
+        doc.set_selection(Some(Selection::full(5, 5)));
+        let bottom_before = doc.layers()[0].surface.clone();
+        let selection_before = doc.selection().cloned();
+
+        // Active top-level group -> false.
+        let group = doc.add_group("Group");
+        assert_eq!(doc.active_path(), &[group]);
+        assert!(!doc.transform_active_layer(45.0, 1.0));
+        assert!(doc.layers()[group].is_group());
+
+        // Active bitmap child inside the group is transformed; everything else
+        // stays untouched.
+        let child = doc.add_layer_to_group(group, "Child").unwrap();
+        doc.layers_mut()[group].children[child]
+            .surface
+            .fill(Rgba8::WHITE);
+        let sibling_before = doc.layers()[1].surface.clone();
+        let group_surface_before = doc.layers()[group].surface.clone();
+        assert!(doc.transform_active_layer(45.0, 1.0));
+        assert_ne!(
+            doc.layers()[group].children[child].surface,
+            doc.layers()[group].surface,
+            "child changed"
+        );
+        assert_eq!(doc.layers()[group].surface, group_surface_before);
+        assert_eq!(doc.layers()[1].surface, sibling_before);
+        assert_eq!(doc.layers()[0].surface, bottom_before);
+        assert_eq!(doc.selection(), selection_before.as_ref());
+    }
+
+    #[test]
+    fn transform_active_layer_nan_parameters_and_history_roundtrip() {
+        let mut doc = cleared_doc(7, 5);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(2, 1), Rgba8::RED);
+        let original = doc.active_layer().surface.clone();
+
+        // NaN angle behaves like 0, NaN scale like 1.
+        let mut nan_angle = doc.clone();
+        assert!(nan_angle.transform_active_layer(f32::NAN, 2.0));
+        let mut zero_angle = doc.clone();
+        assert!(zero_angle.transform_active_layer(0.0, 2.0));
+        assert_eq!(
+            nan_angle.active_layer().surface,
+            zero_angle.active_layer().surface
+        );
+        let mut nan_scale = doc.clone();
+        assert!(nan_scale.transform_active_layer(90.0, f32::NAN));
+        let mut unit_scale = doc.clone();
+        assert!(unit_scale.transform_active_layer(90.0, 1.0));
+        assert_eq!(
+            nan_scale.active_layer().surface,
+            unit_scale.active_layer().surface
+        );
+
+        // Snapshot/restore and history integration.
+        let mut history = History::new(4);
+        history.record(doc.snapshot());
+        assert!(doc.transform_active_layer(45.0, 1.5));
+        let previous = history.undo(&doc).expect("undo");
+        doc.restore(previous);
+        assert_eq!(doc.active_layer().surface, original);
+        assert_eq!(doc.size(), Size::new(7, 5));
+        assert_eq!(doc.total_layer_count(), 1);
     }
 }

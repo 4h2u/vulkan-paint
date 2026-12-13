@@ -997,6 +997,37 @@ impl EditorApp {
         }
     }
 
+    /// Dreht und skaliert die aktive Bitmap-Ebene um ihr Zentrum (ein History-
+    /// Schritt; Dokumentgröße bleibt).
+    pub(crate) fn apply_layer_transform(&mut self, angle: f32, scale: f32) {
+        let path = self.active_path();
+        if !crate::app::can_transform_layer(self.doc.layers(), &path) {
+            self.status =
+                "Ebene drehen/skalieren: aktive Auswahl ist eine Gruppe — nur Bitmap-Ebenen."
+                    .to_owned();
+            return;
+        }
+        let angle = crate::app::sanitize_rotation_degrees(angle);
+        let scale = crate::app::sanitize_layer_scale(scale);
+        if crate::app::layer_transform_is_noop(angle, scale) {
+            self.status = "Ebene drehen/skalieren: neutrale Werte, keine Änderung.".to_owned();
+            return;
+        }
+        // Snapshot erst in die History, wenn der Core wirklich transformiert
+        // (Identity -> false, z. B. Winkel 0 und Skalierung 1).
+        let before = self.doc.snapshot();
+        if self.doc.transform_active_layer(angle, scale) {
+            self.history
+                .record_labeled(before, "Ebene: Drehen/Skalieren");
+            self.dirty = true;
+            self.gpu_dirty = true;
+            self.status =
+                format!("Ebene transformiert (Winkel {angle:.1}°, Skalierung {scale:.2})");
+        } else {
+            self.status = "Ebene transformieren nicht möglich.".to_owned();
+        }
+    }
+
     pub(crate) fn delete_active_layer(&mut self) {
         let path = self.active_path();
         if !crate::app::can_delete_path(self.doc.layers(), &path) {

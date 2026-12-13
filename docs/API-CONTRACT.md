@@ -396,3 +396,18 @@ pub fn save_pdf(doc: &Document, path: &Path, options: PdfOptions) -> anyhow::Res
   Bildmaß in Punkten (1 px = 1 pt)
 - Composite (sichtbare Ebenen) wird eingebettet, Alpha über Weiß
 - Atomar (Temp + Rename); gültige xref/Trailer; keine externen Tools
+
+## Layer Rotate/Zoom (additiv, v1.11)
+
+```rust
+impl Document {
+    /// Combined rotate+uniform scale of the active bitmap layer around its
+    /// centre, keeping the document size. Bilinear, premultiplied, transparent
+    /// outside; groups -> false; angle NaN->0, scale clamp 0.01..=16 NaN->1;
+    /// identity (angle 0 and scale 1) -> false.
+    pub fn transform_active_layer(&mut self, angle_degrees: f32, scale: f32) -> bool;
+}
+```
+
+UI: Ebene → „Ebene drehen/skalieren…“ mit Winkel −180..180 und Skalierung
+0.1..4, Reset/Anwenden/Abbrechen/Esc, ein History-Schritt.

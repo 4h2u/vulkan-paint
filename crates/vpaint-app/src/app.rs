@@ -667,6 +667,19 @@ pub(crate) fn rotation_is_noop(degrees: f32) -> bool {
     sanitize_rotation_degrees(degrees).abs() < 0.05
 }
 
+/// Skalierung des Ebenen-Transform-Dialogs: NaN->1, 0.1..=4, auf 0.01 gerundet.
+pub(crate) fn sanitize_layer_scale(scale: f32) -> f32 {
+    if !scale.is_finite() {
+        return 1.0;
+    }
+    (scale.clamp(0.1, 4.0) * 100.0).round() / 100.0
+}
+
+/// `true`, wenn Winkel und Skalierung nach Sanitizing neutral sind (kein Undo).
+pub(crate) fn layer_transform_is_noop(angle: f32, scale: f32) -> bool {
+    sanitize_rotation_degrees(angle) == 0.0 && (sanitize_layer_scale(scale) - 1.0).abs() < 1e-6
+}
+
 pub(crate) struct EditorApp {
     pub(crate) doc: Document,
     pub(crate) history: History,
@@ -802,6 +815,10 @@ pub(crate) struct EditorApp {
     /// Dialog „Drehen…“ (freie Rotation) offen.
     pub(crate) show_rotate_dialog: bool,
     pub(crate) rotate_degrees: f32,
+    /// Dialog „Ebene drehen/skalieren…“ (ein History-Schritt).
+    pub(crate) show_layer_transform_dialog: bool,
+    pub(crate) layer_transform_angle: f32,
+    pub(crate) layer_transform_scale: f32,
     /// Modus zum Kombinieren neuer Auswahlen mit der bestehenden.
     pub(crate) selection_mode: SelectionCombineMode,
 
@@ -937,6 +954,9 @@ impl EditorApp {
             canvas_size_state: CanvasSizeDialogState::new(1280, 800),
             show_rotate_dialog: false,
             rotate_degrees: 0.0,
+            show_layer_transform_dialog: false,
+            layer_transform_angle: 0.0,
+            layer_transform_scale: 1.0,
             selection_mode: SelectionCombineMode::Replace,
             opacity_edit: false,
             allow_close: false,
@@ -1061,6 +1081,13 @@ impl EditorApp {
         self.show_rotate_dialog = true;
     }
 
+    /// Öffnet „Ebene drehen/skalieren…“ mit neutralen Werten.
+    pub(crate) fn open_layer_transform_dialog(&mut self) {
+        self.layer_transform_angle = 0.0;
+        self.layer_transform_scale = 1.0;
+        self.show_layer_transform_dialog = true;
+    }
+
     /// Öffnet den Text-Dialog an einer Canvas-Position (Klick mit T).
     pub(crate) fn open_text_dialog(&mut self, position: Point) {
         self.text_position = position;
@@ -1094,6 +1121,7 @@ impl EditorApp {
             || self.show_feather_dialog
             || self.show_canvas_size_dialog
             || self.show_rotate_dialog
+            || self.show_layer_transform_dialog
             || self.show_text_dialog
             || self.pending_direct_effect.is_some()
             || self.show_pdf_dialog;
@@ -1119,6 +1147,7 @@ impl EditorApp {
             self.show_feather_dialog = false;
             self.show_canvas_size_dialog = false;
             self.show_rotate_dialog = false;
+            self.show_layer_transform_dialog = false;
             self.show_text_dialog = false;
             self.pending_direct_effect = None;
             self.show_pdf_dialog = false;
@@ -1850,5 +1879,32 @@ mod tests {
         assert!(bytes.starts_with(b"%PDF-1.4"), "PDF-Header fehlt");
         assert!(bytes.windows(5).any(|window| window == b"%%EOF"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn layer_transform_dialog_parameters_and_noop() {
+        // Skalierung: NaN/Inf -> 1, geklemmt 0.1..=4, auf 0.01 gerundet.
+        assert_eq!(sanitize_layer_scale(f32::NAN), 1.0);
+        assert_eq!(sanitize_layer_scale(f32::INFINITY), 1.0);
+        assert_eq!(sanitize_layer_scale(-5.0), 0.1);
+        assert_eq!(sanitize_layer_scale(0.0), 0.1);
+        assert_eq!(sanitize_layer_scale(99.0), 4.0);
+        assert!((sanitize_layer_scale(1.234) - 1.23).abs() < 1e-6);
+
+        // Winkel nutzt die bestehende Rundung/Klemmung (-180..=180, 0.1°).
+        assert_eq!(sanitize_rotation_degrees(45.04), 45.0);
+        assert_eq!(sanitize_rotation_degrees(-999.0), -180.0);
+
+        // No-op: Winkel 0 (auch gerundet) und Skalierung 1 (auch gerundet).
+        assert!(layer_transform_is_noop(0.0, 1.0));
+        assert!(layer_transform_is_noop(0.04, 1.0));
+        assert!(layer_transform_is_noop(0.0, 1.001));
+        assert!(!layer_transform_is_noop(45.0, 1.0));
+        assert!(!layer_transform_is_noop(0.0, 0.5));
+
+        // Enabled-Logik: Bitmap-Ebenen ja, Gruppe nein.
+        let doc = sample_group_document();
+        assert!(can_transform_layer(doc.layers(), &[1]));
+        assert!(can_transform_layer(doc.layers(), &[2, 0]));
+        assert!(!can_transform_layer(doc.layers(), &[2]));
     }
 }

@@ -22,7 +22,8 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Flip H/V, Resize (Nearest/Bilinear) mit Aspect-Lock, Canvas-Größe mit 3×3-Anker
   und optionaler Füllfarbe
 - **Layer-Transformationen:** aktive Bitmap-Ebene 90°/180°/frei drehen,
-  horizontal/vertikal spiegeln (Dokumentgröße bleibt, Undo)
+  **frei skalieren** (Rotate/Zoom-Dialog), horizontal/vertikal spiegeln
+  (Dokumentgröße bleibt, Undo)
 - **Bild als Ebene importieren** (Datei-Menü oder Ctrl+Drag&Drop), zentriert/geclippt
 - **Formen:** Rechteck (U), Ellipse (O), Linie (L), Filled/Outline + Konturbreite
 - **Farbverlauf (G):** Linear/Radial, Primär→Sekundärfarbe, Live-Vorschau, Selection
@@ -46,7 +47,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Eigenschaften-Panel, Color-Picker, Brush-Settings, Drag&Drop
 - **Settings-Persistenz** (XDG JSON, atomar), **MRU** (max. 10) und
   **Clipboard** Copy/Cut/Paste (Ctrl+C/X/V)
-- 959 automatisierte Tests (522 Workspace + 437 QA), Clippy/Fmt clean
+- 981 automatisierte Tests (531 Workspace + 450 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -127,7 +128,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **522 Workspace-Tests + 437 QA-Tests grün**, 33 Headless-Vulkan-Tests,
+Aktuell: **531 Workspace-Tests + 450 QA-Tests grün**, 33 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage
