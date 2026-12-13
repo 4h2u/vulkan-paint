@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 27);
+    assert_eq!(EffectSpec::COUNT, 28);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -71,7 +71,8 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Auto Level",
             "Vignette",
             "Ink Sketch",
-            "Clouds"
+            "Clouds",
+            "Drop Shadow"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -168,6 +169,16 @@ fn effect_spec_identity_and_metadata_are_stable() {
                 seed: 0,
             },
             26,
+        ),
+        (
+            EffectSpec::DropShadow {
+                offset_x: 2,
+                offset_y: -3,
+                radius: 2.0,
+                opacity: 0.5,
+                color: Rgba8::BLACK,
+            },
+            27,
         ),
     ] {
         assert_eq!(spec.mode_id(), expected_id, "parameterized {spec:?}");
@@ -429,6 +440,49 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "clouds scale {scale} must not be an identity"
         );
     }
+    // DropShadow is an identity exactly for radius < 0.5 AND opacity <= 0;
+    // it intentionally changes alpha (composed shadow), so it is not in the
+    // byte-identical alpha list.
+    assert!(
+        EffectSpec::DropShadow {
+            offset_x: 4,
+            offset_y: 4,
+            radius: 0.0,
+            opacity: 0.0,
+            color: Rgba8::BLACK,
+        }
+        .is_identity()
+    );
+    assert!(
+        EffectSpec::DropShadow {
+            offset_x: 0,
+            offset_y: 0,
+            radius: f32::NAN,
+            opacity: -1.0,
+            color: Rgba8::WHITE,
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::DropShadow {
+            offset_x: 1,
+            offset_y: 1,
+            radius: 1.0,
+            opacity: 0.0,
+            color: Rgba8::BLACK,
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::DropShadow {
+            offset_x: 1,
+            offset_y: 1,
+            radius: 0.0,
+            opacity: 0.01,
+            color: Rgba8::BLACK,
+        }
+        .is_identity()
+    );
     // Vignette is an identity exactly at amount 0 (radius is irrelevant then).
     for radius in [0.0f32, 0.5, 1.0, f32::NAN] {
         assert!(
@@ -584,6 +638,16 @@ fn effect_spec_serialisation_schema_is_stable() {
                 seed: 7,
             },
             "{\"clouds\":{\"scale\":32.0,\"seed\":7}}",
+        ),
+        (
+            EffectSpec::DropShadow {
+                offset_x: 4,
+                offset_y: 4,
+                radius: 6.0,
+                opacity: 0.5,
+                color: Rgba8::BLACK,
+            },
+            "{\"drop_shadow\":{\"offset_x\":4,\"offset_y\":4,\"radius\":6.0,\"opacity\":0.5,\"color\":{\"r\":0,\"g\":0,\"b\":0,\"a\":255}}}",
         ),
     ];
     for (spec, expected) in cases {

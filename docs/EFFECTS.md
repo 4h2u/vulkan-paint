@@ -212,3 +212,14 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   mit wrapping-u32-Hash, smoothstep-Bilinear, `0.5^o`-Amplituden; Graustufen,
   Alpha exakt; scale 4–256, seed u32; GPU ≤1 LSB
 - UI: „Tuscheskizze…“, „Wolken…“ (Skala/Seed + Neu würfeln) mit EffectPreview
+
+## Drop Shadow (v1.36)
+
+- `EffectSpec::DropShadow { offset_x, offset_y, radius, opacity, color }`, mode 27,
+  `COUNT = 28`
+- Offsets ±4096, Radius 0–64, Opacity 0–1, Farbe inkl. Alpha
+- Alpha-Maske gauß-blurren (bestehende Taps), Offset, Schattenfarbe×Opacity,
+  Schatten **unter** der Quelle; Alpha wird komponiert (Exception)
+- Identity `radius<0.5 && opacity<=0` byte-exakt
+- GPU: f32-Alpha-Blur + `drop_shadow.wgsl`-Combine → **0 LSB bit-exakt**
+- UI: „Schlagschatten…“ mit Offset/Radius/Opacity/Farbe + EffectPreview

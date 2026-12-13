@@ -38,23 +38,25 @@ pub use document::{
 };
 pub use effects::{
     AUTO_LEVEL_MIN_SPAN, CLOUDS_DEFAULT_SCALE, CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE, CLOUDS_OCTAVES,
-    CURVE_KNOTS, CURVES_IDENTITY, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX, EMBOSS_AMOUNT_MAX,
-    EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, EffectSpec, GLOW_INTENSITY_DEFAULT,
-    GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT, INK_SKETCH_DEFAULT_STRENGTH,
-    LEVELS_GAMMA_MAX, LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN, LUMA_RED, MAX_GAUSSIAN_RADIUS,
-    MOTION_BLUR_DEFAULT_ANGLE, MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
-    NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
-    OIL_PAINT_MIN_BRUSH_SIZE, OIL_PAINT_VARIANCE_EPSILON, PENCIL_SKETCH_DEFAULT_STRENGTH,
-    PENCIL_SKETCH_STRENGTH_MAX, PIXELATE_DEFAULT_SIZE, PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS,
-    POSTERIZE_MAX_LEVELS, POSTERIZE_MIN_LEVELS, SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT,
-    TEMPERATURE_TINT_MAX, THRESHOLD_LEVEL_DEFAULT, VIGNETTE_DEFAULT_AMOUNT,
-    VIGNETTE_DEFAULT_RADIUS, apply_effect, apply_effect_pixel, apply_masked, auto_level,
-    auto_level_channel_stats, clamp_unit_signed, clouds, clouds_hash, clouds_value, curve_channel,
-    curves_lut, desaturate, edge_detect, emboss, exposure, gaussian_blur, gaussian_kernel,
-    gaussian_radius, gaussian_sigma, glow, hsl_to_rgb, hue_saturation, ink_sketch, invert_alpha,
-    levels_channel, levels_lut, luma, motion_blur, noise, noise_hash, noise_unit, oil_paint,
-    pencil_sketch, pixelate, posterize_channel, posterize_lut, rgb_to_hsl, sanitize_clouds_scale,
-    sanitize_desaturate_amount, sanitize_edge_strength, sanitize_emboss_amount,
+    CURVE_KNOTS, CURVES_IDENTITY, DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY,
+    DROP_SHADOW_DEFAULT_RADIUS, DROP_SHADOW_MAX_OFFSET, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX,
+    EMBOSS_AMOUNT_MAX, EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, EffectSpec,
+    GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
+    INK_SKETCH_DEFAULT_STRENGTH, LEVELS_GAMMA_MAX, LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN,
+    LUMA_RED, MAX_GAUSSIAN_RADIUS, MOTION_BLUR_DEFAULT_ANGLE, MOTION_BLUR_DEFAULT_DISTANCE,
+    MOTION_BLUR_MAX_DISTANCE, NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, OIL_PAINT_DEFAULT_BRUSH_SIZE,
+    OIL_PAINT_MAX_BRUSH_SIZE, OIL_PAINT_MIN_BRUSH_SIZE, OIL_PAINT_VARIANCE_EPSILON,
+    PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX, PIXELATE_DEFAULT_SIZE,
+    PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS, POSTERIZE_MAX_LEVELS, POSTERIZE_MIN_LEVELS,
+    SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT, TEMPERATURE_TINT_MAX, THRESHOLD_LEVEL_DEFAULT,
+    VIGNETTE_DEFAULT_AMOUNT, VIGNETTE_DEFAULT_RADIUS, apply_effect, apply_effect_pixel,
+    apply_masked, auto_level, auto_level_channel_stats, clamp_unit_signed, clouds, clouds_hash,
+    clouds_value, curve_channel, curves_lut, desaturate, drop_shadow, edge_detect, emboss,
+    exposure, gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma, glow, hsl_to_rgb,
+    hue_saturation, ink_sketch, invert_alpha, levels_channel, levels_lut, luma, motion_blur, noise,
+    noise_hash, noise_unit, oil_paint, pencil_sketch, pixelate, posterize_channel, posterize_lut,
+    rgb_to_hsl, sanitize_clouds_scale, sanitize_desaturate_amount, sanitize_drop_shadow_offset,
+    sanitize_drop_shadow_opacity, sanitize_edge_strength, sanitize_emboss_amount,
     sanitize_exposure_amount, sanitize_gaussian_radius, sanitize_glow_intensity, sanitize_hue,
     sanitize_ink_sketch_strength, sanitize_levels, sanitize_motion_blur_angle,
     sanitize_motion_blur_distance, sanitize_noise_amount, sanitize_oil_brush_size,
@@ -119,7 +121,24 @@ mod api_contract {
                 radius: VIGNETTE_DEFAULT_RADIUS
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(27), None);
+        let _: fn(&Surface, i32, i32, f32, f32, Rgba8) -> Surface = crate::drop_shadow;
+        let _: fn(i32) -> i32 = crate::sanitize_drop_shadow_offset;
+        let _: fn(f32) -> f32 = crate::sanitize_drop_shadow_opacity;
+        assert_eq!(crate::DROP_SHADOW_MAX_OFFSET, 4096);
+        assert_eq!(crate::DROP_SHADOW_DEFAULT_OFFSET, 4);
+        assert_eq!(crate::DROP_SHADOW_DEFAULT_RADIUS, 6.0);
+        assert_eq!(crate::DROP_SHADOW_DEFAULT_OPACITY, 0.5);
+        assert_eq!(
+            EffectSpec::from_mode_id(27),
+            Some(EffectSpec::DropShadow {
+                offset_x: 4,
+                offset_y: 4,
+                radius: 6.0,
+                opacity: 0.5,
+                color: Rgba8::BLACK
+            })
+        );
+        assert_eq!(EffectSpec::from_mode_id(28), None);
         let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
         let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
@@ -148,7 +167,24 @@ mod api_contract {
                 seed: 0
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(27), None);
+        let _: fn(&Surface, i32, i32, f32, f32, Rgba8) -> Surface = crate::drop_shadow;
+        let _: fn(i32) -> i32 = crate::sanitize_drop_shadow_offset;
+        let _: fn(f32) -> f32 = crate::sanitize_drop_shadow_opacity;
+        assert_eq!(crate::DROP_SHADOW_MAX_OFFSET, 4096);
+        assert_eq!(crate::DROP_SHADOW_DEFAULT_OFFSET, 4);
+        assert_eq!(crate::DROP_SHADOW_DEFAULT_RADIUS, 6.0);
+        assert_eq!(crate::DROP_SHADOW_DEFAULT_OPACITY, 0.5);
+        assert_eq!(
+            EffectSpec::from_mode_id(27),
+            Some(EffectSpec::DropShadow {
+                offset_x: 4,
+                offset_y: 4,
+                radius: 6.0,
+                opacity: 0.5,
+                color: Rgba8::BLACK
+            })
+        );
+        assert_eq!(EffectSpec::from_mode_id(28), None);
     }
 
     /// Compile-time check that every signature promised by
@@ -413,7 +449,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 14);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(EffectSpec::COUNT, 28);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

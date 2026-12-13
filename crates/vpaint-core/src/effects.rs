@@ -160,10 +160,23 @@
 //!   by `1.875` (sum of amplitudes). The value is written as grey to R, G and B;
 //!   alpha is copied byte-identically. Fully deterministic for a given
 //!   `scale`/`seed`.
+//! * `DropShadow { offset_x, offset_y, radius, opacity, color }`: the source
+//!   **alpha mask** is blurred with the existing Gaussian kernel, shifted by
+//!   `(offset_x, offset_y)`, tinted with `color.rgb` and scaled by
+//!   `opacity * color.a`; the source is composed Normal over that shadow, so
+//!   `out = source over shadow`. Offsets are clamped to `[-4096, 4096]`,
+//!   `radius` to `[0, 64]` (NaN -> 0), `opacity` to `[0, 1]` (NaN -> 1).
+//!   `radius < 0.5 && opacity <= 0` is the identity.
 
 use serde::{Deserialize, Serialize};
 
-use crate::{color::Rgba8, geom::Point, selection::Selection, surface::Surface};
+use crate::{
+    blend::{BlendMode, blend_over_f32},
+    color::Rgba8,
+    geom::Point,
+    selection::Selection,
+    surface::Surface,
+};
 
 /// Rec. 601 luma coefficients used by [`EffectSpec::Grayscale`].
 pub const LUMA_RED: f32 = 0.299;
@@ -244,6 +257,15 @@ pub const TEMPERATURE_TINT_MAX: f32 = 1.0;
 /// Minimum channel span for [`EffectSpec::AutoLevel`] to stretch a channel
 /// (`1/255`): a channel with a smaller range is copied unchanged.
 pub const AUTO_LEVEL_MIN_SPAN: f32 = 1.0 / 255.0;
+
+/// Largest absolute [`EffectSpec::DropShadow`] offset in pixels.
+pub const DROP_SHADOW_MAX_OFFSET: i32 = 4096;
+/// Default [`EffectSpec::DropShadow`] offset (down-right).
+pub const DROP_SHADOW_DEFAULT_OFFSET: i32 = 4;
+/// Default [`EffectSpec::DropShadow`] blur radius.
+pub const DROP_SHADOW_DEFAULT_RADIUS: f32 = 6.0;
+/// Default [`EffectSpec::DropShadow`] opacity.
+pub const DROP_SHADOW_DEFAULT_OPACITY: f32 = 0.5;
 
 /// Default [`EffectSpec::InkSketch`] strength.
 pub const INK_SKETCH_DEFAULT_STRENGTH: f32 = 1.0;
@@ -790,6 +812,88 @@ pub fn clouds(input: &Surface, scale: f32, seed: u32) -> Surface {
             let index = y as usize * width as usize + x as usize;
             let alpha = input.pixels()[index].a;
             out.pixels_mut()[index] = Rgba8::new(grey, grey, grey, alpha);
+        }
+    }
+    out
+}
+
+/// Clamp a [`EffectSpec::DropShadow`] offset into `[-4096, 4096]`.
+pub fn sanitize_drop_shadow_offset(offset: i32) -> i32 {
+    offset.clamp(-DROP_SHADOW_MAX_OFFSET, DROP_SHADOW_MAX_OFFSET)
+}
+
+/// Clamp a [`EffectSpec::DropShadow`] opacity into `[0, 1]`; NaN -> `1`.
+pub fn sanitize_drop_shadow_opacity(opacity: f32) -> f32 {
+    clamp_range_or(opacity, 0.0, 1.0, 1.0)
+}
+
+/// Drop shadow behind the image.
+///
+/// The source alpha mask is Gaussian-blurred with the existing kernel
+/// (`gaussian_blur` on a surface whose RGB channels are the alpha values),
+/// shifted by `(offset_x, offset_y)` and tinted with `color.rgb`; its alpha is
+/// `clamp(blurred_alpha * opacity * color.a/255, 0, 1)`. The source is then
+/// composed Normal over the shadow (`out = source over shadow`), so opaque
+/// source pixels stay untouched and the shadow only shows through transparent
+/// or semi-transparent source pixels. Offsets clamp to `[-4096, 4096]`, radius
+/// to `[0, 64]` (NaN -> 0), opacity to `[0, 1]` (NaN -> 1). The identity
+/// (`radius < 0.5 && opacity <= 0`) returns a byte-exact clone.
+pub fn drop_shadow(
+    input: &Surface,
+    offset_x: i32,
+    offset_y: i32,
+    radius: f32,
+    opacity: f32,
+    color: Rgba8,
+) -> Surface {
+    let offset_x = i64::from(sanitize_drop_shadow_offset(offset_x));
+    let offset_y = i64::from(sanitize_drop_shadow_offset(offset_y));
+    let radius = sanitize_gaussian_radius(radius);
+    let opacity = sanitize_drop_shadow_opacity(opacity);
+    let mut out = input.clone();
+    if input.is_empty() || (radius < 0.5 && opacity <= 0.0) {
+        return out;
+    }
+    let width = input.width() as i64;
+    let height = input.height() as i64;
+    // Blur the alpha mask: RGB = alpha, so the existing blur filters it.
+    let mut mask = input.clone();
+    for pixel in mask.pixels_mut() {
+        let alpha = pixel.a;
+        *pixel = Rgba8::new(alpha, alpha, alpha, 255);
+    }
+    let blurred = gaussian_blur(&mask, radius);
+    let color_alpha = f32::from(color.a) / 255.0;
+    let shadow_rgb = [
+        f32::from(color.r) / 255.0,
+        f32::from(color.g) / 255.0,
+        f32::from(color.b) / 255.0,
+    ];
+    for y in 0..height {
+        for x in 0..width {
+            let source_x = x - offset_x;
+            let source_y = y - offset_y;
+            let shadow_alpha =
+                if source_x < 0 || source_y < 0 || source_x >= width || source_y >= height {
+                    0.0
+                } else {
+                    let index = source_y as usize * width as usize + source_x as usize;
+                    let blurred_alpha = f32::from(blurred.pixels()[index].r) / 255.0;
+                    (blurred_alpha * opacity * color_alpha).clamp(0.0, 1.0)
+                };
+            let index = y as usize * width as usize + x as usize;
+            let source = input.pixels()[index];
+            if shadow_alpha <= 0.0 {
+                out.pixels_mut()[index] = source;
+                continue;
+            }
+            let shadow = [shadow_rgb[0], shadow_rgb[1], shadow_rgb[2], shadow_alpha];
+            out.pixels_mut()[index] = Rgba8::from_f32(blend_over_f32(
+                shadow,
+                source.to_f32(),
+                BlendMode::Normal,
+                1.0,
+            ));
         }
     }
     out
@@ -1548,6 +1652,15 @@ pub enum EffectSpec {
         scale: f32,
         seed: u32,
     },
+    /// Drop shadow behind the image: blurred alpha mask, offset, shadow colour
+    /// and the source composed normally on top.
+    DropShadow {
+        offset_x: i32,
+        offset_y: i32,
+        radius: f32,
+        opacity: f32,
+        color: Rgba8,
+    },
 }
 
 impl Default for EffectSpec {
@@ -1564,7 +1677,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -1641,6 +1754,13 @@ impl EffectSpec {
             scale: CLOUDS_DEFAULT_SCALE,
             seed: 0,
         },
+        Self::DropShadow {
+            offset_x: DROP_SHADOW_DEFAULT_OFFSET,
+            offset_y: DROP_SHADOW_DEFAULT_OFFSET,
+            radius: DROP_SHADOW_DEFAULT_RADIUS,
+            opacity: DROP_SHADOW_DEFAULT_OPACITY,
+            color: Rgba8::BLACK,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -1651,7 +1771,7 @@ impl EffectSpec {
     /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow, 15 OilPaint,
     /// 16 MotionBlur, 17 PencilSketch, 18 HueSaturation, 19 Exposure,
     /// 20 TemperatureTint, 21 Desaturate, 22 InvertAlpha, 23 AutoLevel,
-    /// 24 Vignette, 25 InkSketch, 26 Clouds.
+    /// 24 Vignette, 25 InkSketch, 26 Clouds, 27 DropShadow.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -1681,6 +1801,7 @@ impl EffectSpec {
             Self::Vignette { .. } => 24,
             Self::InkSketch { .. } => 25,
             Self::Clouds { .. } => 26,
+            Self::DropShadow { .. } => 27,
         }
     }
 
@@ -1763,6 +1884,13 @@ impl EffectSpec {
                 scale: CLOUDS_DEFAULT_SCALE,
                 seed: 0,
             }),
+            27 => Some(Self::DropShadow {
+                offset_x: DROP_SHADOW_DEFAULT_OFFSET,
+                offset_y: DROP_SHADOW_DEFAULT_OFFSET,
+                radius: DROP_SHADOW_DEFAULT_RADIUS,
+                opacity: DROP_SHADOW_DEFAULT_OPACITY,
+                color: Rgba8::BLACK,
+            }),
             _ => None,
         }
     }
@@ -1796,6 +1924,7 @@ impl EffectSpec {
             Self::Vignette { .. } => "Vignette",
             Self::InkSketch { .. } => "Ink Sketch",
             Self::Clouds { .. } => "Clouds",
+            Self::DropShadow { .. } => "Drop Shadow",
         }
     }
 
@@ -1858,6 +1987,19 @@ impl EffectSpec {
             Self::Clouds { scale, seed } => Self::Clouds {
                 scale: sanitize_clouds_scale(scale),
                 seed,
+            },
+            Self::DropShadow {
+                offset_x,
+                offset_y,
+                radius,
+                opacity,
+                color,
+            } => Self::DropShadow {
+                offset_x: sanitize_drop_shadow_offset(offset_x),
+                offset_y: sanitize_drop_shadow_offset(offset_y),
+                radius: sanitize_gaussian_radius(radius),
+                opacity: sanitize_drop_shadow_opacity(opacity),
+                color,
             },
             Self::Levels {
                 black,
@@ -1952,6 +2094,9 @@ impl EffectSpec {
             Self::InkSketch { strength } => strength <= 0.0,
             // Clouds always replaces the RGB content deterministically.
             Self::Clouds { .. } => false,
+            Self::DropShadow {
+                radius, opacity, ..
+            } => radius < 0.5 && opacity <= 0.0,
             _ => false,
         }
     }
@@ -2177,6 +2322,8 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         // Ink sketch and clouds need neighbours/surface coordinates: not pointwise.
         EffectSpec::InkSketch { .. } => (r, g, b),
         EffectSpec::Clouds { .. } => (r, g, b),
+        // Drop shadow needs the whole alpha mask: not pointwise.
+        EffectSpec::DropShadow { .. } => (r, g, b),
         EffectSpec::HueSaturation {
             hue,
             saturation,
@@ -2246,6 +2393,15 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         EffectSpec::Vignette { amount, radius } => return vignette(input, amount, radius),
         EffectSpec::InkSketch { strength } => return ink_sketch(input, strength),
         EffectSpec::Clouds { scale, seed } => return clouds(input, scale, seed),
+        EffectSpec::DropShadow {
+            offset_x,
+            offset_y,
+            radius,
+            opacity,
+            color,
+        } => {
+            return drop_shadow(input, offset_x, offset_y, radius, opacity, color);
+        }
         _ => {}
     }
     let mut out = input.clone();
@@ -2377,7 +2533,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(27), None);
+        assert_eq!(EffectSpec::from_mode_id(28), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -2544,6 +2700,13 @@ mod tests {
             EffectSpec::Clouds {
                 scale: 32.0,
                 seed: 7,
+            },
+            EffectSpec::DropShadow {
+                offset_x: 3,
+                offset_y: -2,
+                radius: 5.0,
+                opacity: 0.75,
+                color: Rgba8::new(10, 20, 30, 200),
             },
         ];
         for spec in specs {
@@ -4352,12 +4515,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(EffectSpec::COUNT, 28);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(27), None);
+        assert_eq!(EffectSpec::from_mode_id(28), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -4524,7 +4687,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(EffectSpec::COUNT, 28);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -4548,7 +4711,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(27), None);
+        assert_eq!(EffectSpec::from_mode_id(28), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -4963,13 +5126,24 @@ mod tests {
             .label(),
             "Clouds"
         );
+        assert_eq!(
+            EffectSpec::DropShadow {
+                offset_x: 4,
+                offset_y: 4,
+                radius: 6.0,
+                opacity: 0.5,
+                color: Rgba8::BLACK
+            }
+            .label(),
+            "Drop Shadow"
+        );
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(EffectSpec::COUNT, 28);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(27), None);
+        assert_eq!(EffectSpec::from_mode_id(28), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -5179,8 +5353,19 @@ mod tests {
             .label(),
             "Clouds"
         );
+        assert_eq!(
+            EffectSpec::DropShadow {
+                offset_x: 4,
+                offset_y: 4,
+                radius: 6.0,
+                opacity: 0.5,
+                color: Rgba8::BLACK
+            }
+            .label(),
+            "Drop Shadow"
+        );
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(EffectSpec::COUNT, 28);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -5194,7 +5379,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(27), None);
+        assert_eq!(EffectSpec::from_mode_id(28), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -5454,6 +5639,17 @@ mod tests {
             .label(),
             "Clouds"
         );
+        assert_eq!(
+            EffectSpec::DropShadow {
+                offset_x: 4,
+                offset_y: 4,
+                radius: 6.0,
+                opacity: 0.5,
+                color: Rgba8::BLACK
+            }
+            .label(),
+            "Drop Shadow"
+        );
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
         assert!(!EffectSpec::PencilSketch { strength: 0.0 }.is_identity());
         assert!(!EffectSpec::PencilSketch { strength: 4.0 }.is_identity());
@@ -5561,12 +5757,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(EffectSpec::COUNT, 28);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(27), None);
+        assert_eq!(EffectSpec::from_mode_id(28), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -5840,7 +6036,18 @@ mod tests {
             .label(),
             "Clouds"
         );
-        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(
+            EffectSpec::DropShadow {
+                offset_x: 4,
+                offset_y: 4,
+                radius: 6.0,
+                opacity: 0.5,
+                color: Rgba8::BLACK
+            }
+            .label(),
+            "Drop Shadow"
+        );
+        assert_eq!(EffectSpec::COUNT, 28);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -5859,7 +6066,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(27), None);
+        assert_eq!(EffectSpec::from_mode_id(28), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -6217,10 +6424,21 @@ mod tests {
             .label(),
             "Clouds"
         );
+        assert_eq!(
+            EffectSpec::DropShadow {
+                offset_x: 4,
+                offset_y: 4,
+                radius: 6.0,
+                opacity: 0.5,
+                color: Rgba8::BLACK
+            }
+            .label(),
+            "Drop Shadow"
+        );
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(EffectSpec::COUNT, 28);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(27), None);
+        assert_eq!(EffectSpec::from_mode_id(28), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -6402,7 +6620,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(EffectSpec::COUNT, 28);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -6410,7 +6628,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(27), None);
+        assert_eq!(EffectSpec::from_mode_id(28), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -6597,12 +6815,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(EffectSpec::COUNT, 28);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(27), None);
+        assert_eq!(EffectSpec::from_mode_id(28), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -6694,7 +6912,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 27);
+        assert_eq!(EffectSpec::COUNT, 28);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -6783,6 +7001,257 @@ mod tests {
         for (w, h) in [(0, 0), (0, 3), (3, 0)] {
             let empty = Surface::transparent(w, h);
             let out = clouds(&empty, 64.0, 0);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+    }
+    // -----------------------------------------------------------------------
+    // Drop Shadow
+    // -----------------------------------------------------------------------
+
+    fn drop_shadow_spec(
+        offset_x: i32,
+        offset_y: i32,
+        radius: f32,
+        opacity: f32,
+        color: Rgba8,
+    ) -> EffectSpec {
+        EffectSpec::DropShadow {
+            offset_x,
+            offset_y,
+            radius,
+            opacity,
+            color,
+        }
+    }
+
+    #[test]
+    fn drop_shadow_metadata_mode_and_serde() {
+        assert_eq!(
+            drop_shadow_spec(4, 4, 6.0, 0.5, Rgba8::BLACK).label(),
+            "Drop Shadow"
+        );
+        assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
+        assert_eq!(EffectSpec::COUNT, 28);
+        let defaults = EffectSpec::DropShadow {
+            offset_x: DROP_SHADOW_DEFAULT_OFFSET,
+            offset_y: DROP_SHADOW_DEFAULT_OFFSET,
+            radius: DROP_SHADOW_DEFAULT_RADIUS,
+            opacity: DROP_SHADOW_DEFAULT_OPACITY,
+            color: Rgba8::BLACK,
+        };
+        assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
+        assert_eq!(EffectSpec::from_mode_id(28), None);
+        assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
+
+        // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
+        // opacity [0,1] NaN->1.
+        assert_eq!(sanitize_drop_shadow_offset(100_000), 4096);
+        assert_eq!(sanitize_drop_shadow_offset(-100_000), -4096);
+        assert_eq!(sanitize_drop_shadow_offset(-7), -7);
+        assert_eq!(sanitize_drop_shadow_opacity(f32::NAN), 1.0);
+        assert_eq!(sanitize_drop_shadow_opacity(-3.0), 0.0);
+        assert_eq!(sanitize_drop_shadow_opacity(9.0), 1.0);
+        assert_eq!(
+            drop_shadow_spec(99_999, -99_999, 1000.0, 5.0, Rgba8::RED).sanitized(),
+            drop_shadow_spec(4096, -4096, 64.0, 1.0, Rgba8::RED)
+        );
+        let nan = drop_shadow_spec(0, 0, f32::NAN, f32::NAN, Rgba8::BLACK);
+        let sanitized = nan.sanitized();
+        assert_eq!(sanitized, drop_shadow_spec(0, 0, 0.0, 1.0, Rgba8::BLACK));
+
+        // Identity: radius < 0.5 && opacity <= 0.
+        assert!(drop_shadow_spec(0, 0, 0.4, 0.0, Rgba8::BLACK).is_identity());
+        assert!(drop_shadow_spec(5, -5, 0.0, -1.0, Rgba8::RED).is_identity());
+        assert!(!drop_shadow_spec(0, 0, 0.4, 0.1, Rgba8::BLACK).is_identity());
+        assert!(!drop_shadow_spec(0, 0, 2.0, 0.0, Rgba8::BLACK).is_identity());
+
+        let spec = drop_shadow_spec(3, -2, 5.0, 0.75, Rgba8::new(10, 20, 30, 200));
+        let json = serde_json::to_string(&spec).unwrap();
+        assert_eq!(
+            json,
+            "{\"drop_shadow\":{\"offset_x\":3,\"offset_y\":-2,\"radius\":5.0,\"opacity\":0.75,\
+             \"color\":{\"r\":10,\"g\":20,\"b\":30,\"a\":200}}}"
+        );
+        assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
+        // Not pointwise: the single-pixel helper is the identity.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &spec),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn drop_shadow_identity_is_byte_exact() {
+        let pattern = oil_surface(7, 5, 61);
+        for spec in [
+            drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK),
+            drop_shadow_spec(5, -3, 0.4, 0.0, Rgba8::RED),
+            drop_shadow_spec(-4, 2, 0.0, -2.0, Rgba8::new(1, 2, 3, 4)),
+        ] {
+            assert!(spec.is_identity());
+            assert_eq!(apply_effect(&pattern, &spec), pattern, "{spec:?}");
+        }
+        // Opacity 0 with a blur radius still yields the plain source (all shadow
+        // contributions are zero, so the source is copied byte-exactly).
+        let no_shadow = apply_effect(&pattern, &drop_shadow_spec(3, 2, 4.0, 0.0, Rgba8::BLACK));
+        assert_eq!(no_shadow, pattern);
+    }
+
+    #[test]
+    fn drop_shadow_shifts_the_alpha_mask_by_the_offset() {
+        // 7x7 transparent with a single opaque white pixel at (2,2).
+        let mut surface = Surface::transparent(7, 7);
+        surface
+            .set(Point::new(2, 2), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let out = apply_effect(&surface, &drop_shadow_spec(2, 1, 0.0, 1.0, Rgba8::BLACK));
+        assert_eq!(out, drop_shadow(&surface, 2, 1, 0.0, 1.0, Rgba8::BLACK));
+        // Source pixel untouched (source is opaque and painted over the shadow).
+        assert_eq!(out.get(Point::new(2, 2)).unwrap(), Rgba8::WHITE);
+        // Sharp shadow at (2+2, 2+1).
+        let shadow = out.get(Point::new(4, 3)).unwrap();
+        assert_eq!(shadow, Rgba8::new(0, 0, 0, 255), "sharp shadow at offset");
+        // Nothing else changed.
+        for y in 0..7 {
+            for x in 0..7 {
+                if (x, y) != (2, 2) && (x, y) != (4, 3) {
+                    assert_eq!(
+                        out.get(Point::new(x, y)).unwrap().a,
+                        0,
+                        "unexpected alpha at ({x},{y})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn drop_shadow_radius_blurs_the_shadow() {
+        let mut surface = Surface::transparent(9, 9);
+        surface
+            .set(Point::new(4, 4), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let sharp = apply_effect(&surface, &drop_shadow_spec(0, 0, 0.0, 1.0, Rgba8::BLACK));
+        let blurred = apply_effect(&surface, &drop_shadow_spec(0, 0, 2.0, 1.0, Rgba8::BLACK));
+        assert_eq!(
+            blurred.get(Point::new(4, 4)).unwrap().a,
+            sharp.get(Point::new(4, 4)).unwrap().a
+        );
+        // The blurred shadow covers multiple pixels around the centre.
+        let sharp_count = sharp.pixels().iter().filter(|p| p.a > 0).count();
+        let blurred_count = blurred.pixels().iter().filter(|p| p.a > 0).count();
+        assert!(
+            blurred_count > sharp_count,
+            "{blurred_count} > {sharp_count}"
+        );
+        assert_eq!(
+            blurred.get(Point::new(5, 4)).unwrap().a,
+            sharp
+                .get(Point::new(5, 4))
+                .unwrap()
+                .a
+                .max(blurred.get(Point::new(5, 4)).unwrap().a)
+        );
+        assert!(blurred.get(Point::new(5, 4)).unwrap().a > 0);
+        assert!(blurred.get(Point::new(6, 4)).unwrap().a > 0);
+        // The source pixel stays white.
+        assert_eq!(blurred.get(Point::new(4, 4)).unwrap(), Rgba8::WHITE);
+    }
+
+    #[test]
+    fn drop_shadow_scales_with_opacity_and_colour_alpha() {
+        let mut surface = Surface::transparent(9, 9);
+        surface
+            .set(Point::new(4, 4), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        // Sharp shadow at (5,5): opacity 0.5 -> alpha 128.
+        let half = apply_effect(&surface, &drop_shadow_spec(1, 1, 0.0, 0.5, Rgba8::BLACK));
+        let shadow = half.get(Point::new(5, 5)).unwrap();
+        assert!((127..=128).contains(&shadow.a), "half shadow {shadow:?}");
+        // Colour alpha also scales the shadow (0.5 * 128/255).
+        let coloured = apply_effect(
+            &surface,
+            &drop_shadow_spec(1, 1, 0.0, 0.5, Rgba8::new(255, 0, 0, 128)),
+        );
+        let shadow = coloured.get(Point::new(5, 5)).unwrap();
+        assert!((63..=65).contains(&shadow.a), "colour alpha {shadow:?}");
+        assert_eq!((shadow.r, shadow.g, shadow.b), (255, 0, 0));
+        // Opaque coloured shadow keeps the shadow colour.
+        let red = apply_effect(&surface, &drop_shadow_spec(1, 1, 0.0, 1.0, Rgba8::RED));
+        assert_eq!(red.get(Point::new(5, 5)).unwrap(), Rgba8::RED);
+    }
+
+    #[test]
+    fn drop_shadow_flat_and_transparent_images_are_unchanged() {
+        // Fully opaque flat image: the shadow is completely hidden underneath.
+        let opaque = Surface::new(6, 5, Rgba8::opaque(64, 128, 192));
+        for spec in [
+            drop_shadow_spec(3, 2, 0.0, 1.0, Rgba8::BLACK),
+            drop_shadow_spec(-4, -3, 8.0, 0.75, Rgba8::RED),
+        ] {
+            assert_eq!(apply_effect(&opaque, &spec), opaque, "{spec:?}");
+        }
+        // Fully transparent image: the alpha mask is empty -> no shadow at all.
+        let transparent = Surface::transparent(6, 5);
+        for spec in [
+            drop_shadow_spec(1, 1, 0.0, 1.0, Rgba8::BLACK),
+            drop_shadow_spec(2, -2, 4.0, 0.8, Rgba8::RED),
+        ] {
+            assert_eq!(apply_effect(&transparent, &spec), transparent, "{spec:?}");
+        }
+    }
+
+    #[test]
+    fn drop_shadow_composes_semi_transparent_source_over_the_shadow() {
+        // 1 opaque 50%-alpha colour pixel, shadow directly underneath.
+        let mut surface = Surface::transparent(3, 3);
+        surface
+            .set(Point::new(1, 1), Rgba8::new(200, 100, 50, 128))
+            .then_some(())
+            .unwrap();
+        let out = apply_effect(&surface, &drop_shadow_spec(0, 0, 0.0, 1.0, Rgba8::BLACK));
+        let centre = out.get(Point::new(1, 1)).unwrap();
+        // source (a=0.502) over black shadow (a=0.502): out.a = 0.502+0.502*0.498
+        // = 0.752 -> 192; rgb = 0.502*cs/0.752.
+        assert!((191..=192).contains(&centre.a), "composed alpha {centre:?}");
+        assert!((133..=135).contains(&centre.r), "composed red {centre:?}");
+        assert!((66..=68).contains(&centre.g), "composed green {centre:?}");
+        assert!((33..=34).contains(&centre.b), "composed blue {centre:?}");
+    }
+
+    #[test]
+    fn drop_shadow_handles_clamps_and_zero_sizes() {
+        let pattern = oil_surface(5, 4, 71);
+        assert_eq!(
+            drop_shadow(&pattern, 99_999, -99_999, 4.0, 1.0, Rgba8::BLACK),
+            drop_shadow(&pattern, 4096, -4096, 4.0, 1.0, Rgba8::BLACK),
+            "offsets clamp"
+        );
+        assert_eq!(
+            drop_shadow(&pattern, 0, 0, 1000.0, 1.0, Rgba8::BLACK),
+            drop_shadow(&pattern, 0, 0, 64.0, 1.0, Rgba8::BLACK),
+            "radius clamps"
+        );
+        assert_eq!(
+            drop_shadow(&pattern, 0, 0, 4.0, 9.0, Rgba8::BLACK),
+            drop_shadow(&pattern, 0, 0, 4.0, 1.0, Rgba8::BLACK),
+            "opacity clamps"
+        );
+        // 1x1: opaque stays opaque/unchanged, transparent stays transparent.
+        let opaque = Surface::from_pixels(1, 1, vec![Rgba8::RED]).unwrap();
+        assert_eq!(drop_shadow(&opaque, 1, 1, 3.0, 1.0, Rgba8::BLACK), opaque);
+        let transparent = Surface::transparent(1, 1);
+        assert_eq!(
+            drop_shadow(&transparent, 1, 1, 3.0, 1.0, Rgba8::BLACK),
+            transparent
+        );
+        for (w, h) in [(0, 0), (0, 4), (4, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = apply_effect(&empty, &drop_shadow_spec(2, 2, 3.0, 1.0, Rgba8::BLACK));
             assert_eq!(out.size(), empty.size());
             assert!(out.pixels().is_empty());
         }

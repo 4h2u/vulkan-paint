@@ -33,6 +33,9 @@ const BLUR_PARAMS_SIZE: u64 = 16;
 const NEIGHBORHOOD_PARAMS_SIZE: u64 = 32;
 /// Size of the `GlowParams` uniform struct (`f32` + 3x pad).
 const GLOW_PARAMS_SIZE: u64 = 16;
+/// Size of the `DropShadowParams` uniform struct (`vec2<i32>`, `f32`, pad,
+/// `vec4<f32>`).
+const DROP_SHADOW_PARAMS_SIZE: u64 = 32;
 /// Must match `@workgroup_size(8, 8)` in `shaders/blend.wgsl`/`effect.wgsl`.
 const WORKGROUP_SIZE: u32 = 8;
 /// Hard upper bound from `docs/API-CONTRACT.md` (vpaint-io max. image size).
@@ -44,6 +47,7 @@ const BLUR_SHADER_SRC: &str = include_str!("../shaders/blur.wgsl");
 const BLUR32_SHADER_SRC: &str = include_str!("../shaders/blur32.wgsl");
 const NEIGHBORHOOD_SHADER_SRC: &str = include_str!("../shaders/neighborhood.wgsl");
 const GLOW_SHADER_SRC: &str = include_str!("../shaders/glow.wgsl");
+const DROP_SHADOW_SHADER_SRC: &str = include_str!("../shaders/drop_shadow.wgsl");
 
 const ACCUMULATOR_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::STORAGE_BINDING
     .union(wgpu::TextureUsages::TEXTURE_BINDING)
@@ -252,6 +256,17 @@ struct GlowParams {
     _padding: [u32; 3],
 }
 
+/// `std140`-compatible uniform block; must match `DropShadowParams` in
+/// drop_shadow.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct DropShadowParams {
+    offset: [i32; 2],
+    opacity: f32,
+    _padding: f32,
+    color: [f32; 4],
+}
+
 /// Geometry and readback layout shared by the GPU effect compute paths.
 #[derive(Clone, Copy, Debug)]
 struct EffectTarget {
@@ -259,6 +274,16 @@ struct EffectTarget {
     height: u32,
     padded_row: u64,
     readback_size: u64,
+}
+
+/// Sanitized DropShadow parameters (compact argument bundle for the GPU path).
+#[derive(Clone, Copy, Debug)]
+struct DropShadowSettings {
+    offset_x: i32,
+    offset_y: i32,
+    radius: f32,
+    opacity: f32,
+    color: Rgba8,
 }
 
 /// A texture together with its default (full-resource) view.
@@ -381,6 +406,9 @@ pub struct GpuEngine {
     glow_pipeline: wgpu::ComputePipeline,
     glow_bind_group_layout: wgpu::BindGroupLayout,
     glow_uniform_buffer: wgpu::Buffer,
+    drop_shadow_pipeline: wgpu::ComputePipeline,
+    drop_shadow_bind_group_layout: wgpu::BindGroupLayout,
+    drop_shadow_uniform_buffer: wgpu::Buffer,
     uniform_stride: u64,
     uniform_buffer: wgpu::Buffer,
     uniform_capacity: usize,
@@ -841,6 +869,78 @@ impl GpuEngine {
         });
         pop_error_scope(&device, GpuError::Pipeline)?;
 
+        // Drop shadow combine pipeline (blur runs through the f32 blur pipeline).
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let drop_shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vpaint drop shadow combine"),
+            source: wgpu::ShaderSource::Wgsl(DROP_SHADOW_SHADER_SRC.into()),
+        });
+        pop_error_scope(&device, GpuError::Shader)?;
+
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let drop_shadow_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("vpaint drop shadow bind group layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(DROP_SHADOW_PARAMS_SIZE),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let drop_shadow_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("vpaint drop shadow pipeline layout"),
+                bind_group_layouts: &[&drop_shadow_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+        let drop_shadow_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("vpaint drop shadow pipeline"),
+                layout: Some(&drop_shadow_pipeline_layout),
+                module: &drop_shadow_shader,
+                entry_point: Some("main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            });
+        pop_error_scope(&device, GpuError::Pipeline)?;
+
         let uniform_stride = uniform_stride(&device);
         let uniform_buffer = create_uniform_buffer(&device, uniform_stride, 1);
         // Two uniformly aligned blocks: horizontal pass and vertical pass.
@@ -862,6 +962,12 @@ impl GpuEngine {
         let glow_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vpaint glow params"),
             size: GLOW_PARAMS_SIZE,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let drop_shadow_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vpaint drop shadow params"),
+            size: DROP_SHADOW_PARAMS_SIZE,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -916,6 +1022,9 @@ impl GpuEngine {
             glow_pipeline,
             glow_bind_group_layout,
             glow_uniform_buffer,
+            drop_shadow_pipeline,
+            drop_shadow_bind_group_layout,
+            drop_shadow_uniform_buffer,
             uniform_stride,
             uniform_buffer,
             uniform_capacity: 1,
@@ -1101,6 +1210,25 @@ impl GpuEngine {
             }
             EffectSpec::Glow { radius, intensity } => {
                 return self.apply_glow_effect(input, target, radius, intensity);
+            }
+            EffectSpec::DropShadow {
+                offset_x,
+                offset_y,
+                radius,
+                opacity,
+                color,
+            } => {
+                return self.apply_drop_shadow_effect(
+                    input,
+                    target,
+                    DropShadowSettings {
+                        offset_x,
+                        offset_y,
+                        radius,
+                        opacity,
+                        color,
+                    },
+                );
             }
             EffectSpec::OilPaint { brush_size } => {
                 return self.apply_neighborhood_effect(
@@ -1675,6 +1803,233 @@ impl GpuEngine {
             });
             pass.set_pipeline(&self.glow_pipeline);
             pass.set_bind_group(0, &glow_bind_group, &[]);
+            pass.dispatch_workgroups(
+                width.div_ceil(WORKGROUP_SIZE),
+                height.div_ceil(WORKGROUP_SIZE),
+                1,
+            );
+        }
+        self.queue.submit(Some(encoder.finish()));
+
+        self.read_texture_into_surface(&output.texture, width, height, padded_row, readback_size)
+    }
+
+    /// Drop shadow: Gaussian blur of the source alpha mask (`blur32.wgsl`, f32
+    /// accumulators like the CPU) and a combine pass (`drop_shadow.wgsl`) that
+    /// shifts the mask, tints it and composes the source Normal over it.
+    ///
+    /// Mirrors `vpaint_core::effects::drop_shadow`: the identity
+    /// (`radius < 0.5 && opacity <= 0`) returns a byte-exact clone, the blurred
+    /// mask is quantized to u8 before the shadow alpha is computed, and pixels
+    /// without shadow copy the source byte-exactly.
+    fn apply_drop_shadow_effect(
+        &mut self,
+        input: &Surface,
+        target: EffectTarget,
+        shadow: DropShadowSettings,
+    ) -> Result<Surface, GpuError> {
+        let DropShadowSettings {
+            offset_x,
+            offset_y,
+            radius,
+            opacity,
+            color,
+        } = shadow;
+        if radius < 0.5 && opacity <= 0.0 {
+            return Ok(input.clone());
+        }
+        let EffectTarget {
+            width,
+            height,
+            padded_row,
+            readback_size,
+        } = target;
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+
+        // Original pixels for the source-over combine.
+        let source = GpuTexture::new(
+            &self.device,
+            "vpaint drop shadow source",
+            width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            EFFECT_SOURCE_USAGE,
+        );
+        self.queue.write_texture(
+            source.texture.as_image_copy(),
+            input.as_bytes(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: None,
+            },
+            extent,
+        );
+
+        // Alpha mask as Rgba32Float: RGB = alpha, like the CPU mask surface.
+        let mut mask_values = vec![0.0f32; width as usize * height as usize * 4];
+        for (index, pixel) in input.pixels().iter().enumerate() {
+            let value = f32::from(pixel.a) / 255.0;
+            mask_values[index * 4] = value;
+            mask_values[index * 4 + 1] = value;
+            mask_values[index * 4 + 2] = value;
+            mask_values[index * 4 + 3] = 1.0;
+        }
+        let mask = GpuTexture::new(
+            &self.device,
+            "vpaint drop shadow mask",
+            width,
+            height,
+            wgpu::TextureFormat::Rgba32Float,
+            wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST),
+        );
+        self.queue.write_texture(
+            mask.texture.as_image_copy(),
+            bytemuck::cast_slice(&mask_values),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 16),
+                rows_per_image: None,
+            },
+            extent,
+        );
+
+        let temp = [
+            GpuTexture::new(
+                &self.device,
+                "vpaint drop shadow blur temp 0",
+                width,
+                height,
+                wgpu::TextureFormat::Rgba32Float,
+                GLOW_BLUR_USAGE,
+            ),
+            GpuTexture::new(
+                &self.device,
+                "vpaint drop shadow blur temp 1",
+                width,
+                height,
+                wgpu::TextureFormat::Rgba32Float,
+                GLOW_BLUR_USAGE,
+            ),
+        ];
+
+        // Same normalized CPU Gaussian taps the CPU `gaussian_blur` uses.
+        let kernel = gaussian_kernel(radius);
+        let integer_radius = kernel.len().saturating_sub(1);
+        let mut tap_bytes = vec![0u8; (MAX_GAUSSIAN_RADIUS as usize + 1) * 4];
+        for (slot, weight) in kernel.iter().enumerate() {
+            tap_bytes[slot * 4..slot * 4 + 4].copy_from_slice(&weight.to_le_bytes());
+        }
+        self.queue
+            .write_buffer(&self.blur_weights_buffer, 0, &tap_bytes[..kernel.len() * 4]);
+
+        let stride = self.uniform_stride as usize;
+        let horizontal = BlurParams {
+            direction: [1, 0],
+            radius: integer_radius as i32,
+            _padding: 0,
+        };
+        let vertical = BlurParams {
+            direction: [0, 1],
+            radius: integer_radius as i32,
+            _padding: 0,
+        };
+        let mut uniform_bytes = vec![0u8; stride * 2];
+        uniform_bytes[..BLUR_PARAMS_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&horizontal));
+        uniform_bytes[stride..stride + BLUR_PARAMS_SIZE as usize]
+            .copy_from_slice(bytemuck::bytes_of(&vertical));
+        self.queue
+            .write_buffer(&self.blur_uniform_buffer, 0, &uniform_bytes);
+
+        let weights_size = (kernel.len() * 4) as u64;
+        let bind_group_horizontal =
+            self.create_blur32_bind_group(&mask.view, &temp[0].view, weights_size);
+        let bind_group_vertical =
+            self.create_blur32_bind_group(&temp[0].view, &temp[1].view, weights_size);
+
+        let output = GpuTexture::new(
+            &self.device,
+            "vpaint drop shadow output",
+            width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            EFFECT_OUTPUT_USAGE,
+        );
+        let params = DropShadowParams {
+            offset: [offset_x, offset_y],
+            opacity,
+            _padding: 0.0,
+            color: [
+                f32::from(color.r) / 255.0,
+                f32::from(color.g) / 255.0,
+                f32::from(color.b) / 255.0,
+                f32::from(color.a) / 255.0,
+            ],
+        };
+        self.queue.write_buffer(
+            &self.drop_shadow_uniform_buffer,
+            0,
+            bytemuck::bytes_of(&params),
+        );
+        let combine_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vpaint drop shadow bind group"),
+            layout: &self.drop_shadow_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.drop_shadow_uniform_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(DROP_SHADOW_PARAMS_SIZE),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&source.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&temp[1].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&output.view),
+                },
+            ],
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vpaint drop shadow"),
+            });
+        for (bind_group, offset) in [
+            (&bind_group_horizontal, 0u32),
+            (&bind_group_vertical, self.uniform_stride as u32),
+        ] {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("vpaint drop shadow blur pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.blur32_pipeline);
+            pass.set_bind_group(0, bind_group, &[offset]);
+            pass.dispatch_workgroups(
+                width.div_ceil(WORKGROUP_SIZE),
+                height.div_ceil(WORKGROUP_SIZE),
+                1,
+            );
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("vpaint drop shadow combine pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.drop_shadow_pipeline);
+            pass.set_bind_group(0, &combine_bind_group, &[]);
             pass.dispatch_workgroups(
                 width.div_ceil(WORKGROUP_SIZE),
                 height.div_ceil(WORKGROUP_SIZE),

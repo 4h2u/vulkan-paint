@@ -706,3 +706,16 @@ Zwei neue Effekte (Mode-IDs 25/26, `COUNT = 27`):
   (NaN→64), deterministisches value-noise-fBm (4 Oktaven, wrapping u32 hash);
   Ausgabe Graustufen in RGB, Alpha exakt; deterministisch pro seed/scale.
 - GPU pointwise/neighborhood; CPU/GPU ≤2 LSB; UI-Dialoge mit Preview.
+
+## Drop Shadow (v1.36)
+
+`EffectSpec::DropShadow { offset_x: i32, offset_y: i32, radius: f32, opacity: f32, color: Rgba8 }`
+(Mode 27, `COUNT = 28`):
+
+- offset clamp −4096..=4096, radius 0..=64 (NaN→0), opacity 0..=1 (NaN→1)
+- CPU: Alpha-Maske der Quelle mit Gauß-Kernel (bestehende Taps) blurren, um
+  `(offset_x, offset_y)` verschieben, mit `color` und `opacity` als Schatten
+  einfärben; Schatten zuerst, Quelle Normal darüber; Alpha = compose(source, shadow)
+- Identity: radius<0.5 und opacity<=0 (kein Schatten) → Original
+- GPU: Alpha-Blur-Pass + Combine-Pass; CPU/GPU ≤2 LSB
+- UI: „Schlagschatten…“ mit Offset X/Y, Radius, Deckkraft, Farbe, EffectPreview

@@ -28,6 +28,10 @@ fn tolerance_for(spec: &EffectSpec) -> i16 {
 }
 
 /// All effect variants including sanitizing edge cases.
+fn pixel_color(r: u8, g: u8, b: u8, a: u8) -> Rgba8 {
+    Rgba8::new(r, g, b, a)
+}
+
 fn effect_specs() -> Vec<EffectSpec> {
     let mut specs: Vec<EffectSpec> = EffectSpec::ALL.to_vec();
     specs.extend([
@@ -1559,6 +1563,207 @@ fn gpu_ink_sketch_and_clouds_match_cpu() {
 }
 
 #[test]
+fn gpu_drop_shadow_matches_cpu_and_changes_alpha_by_composition() {
+    let Some(mut engine) = headless_engine("drop-shadow") else {
+        return;
+    };
+    let specs = [
+        EffectSpec::DropShadow {
+            offset_x: 0,
+            offset_y: 0,
+            radius: 0.0,
+            opacity: 1.0,
+            color: Rgba8::BLACK,
+        },
+        EffectSpec::DropShadow {
+            offset_x: 2,
+            offset_y: 1,
+            radius: 0.0,
+            opacity: 1.0,
+            color: Rgba8::BLACK,
+        },
+        EffectSpec::DropShadow {
+            offset_x: -3,
+            offset_y: 2,
+            radius: 0.0,
+            opacity: 1.0,
+            color: Rgba8::RED,
+        },
+        EffectSpec::DropShadow {
+            offset_x: 2,
+            offset_y: 2,
+            radius: 1.0,
+            opacity: 0.5,
+            color: Rgba8::BLACK,
+        },
+        EffectSpec::DropShadow {
+            offset_x: 4,
+            offset_y: 4,
+            radius: 6.0,
+            opacity: 0.5,
+            color: pixel_color(10, 20, 30, 128),
+        },
+        EffectSpec::DropShadow {
+            offset_x: 0,
+            offset_y: 0,
+            radius: f32::NAN,
+            opacity: 1.0,
+            color: Rgba8::BLACK,
+        },
+        EffectSpec::DropShadow {
+            offset_x: 100,
+            offset_y: -100,
+            radius: 64.0,
+            opacity: 0.25,
+            color: Rgba8::WHITE,
+        },
+        EffectSpec::DropShadow {
+            offset_x: 0,
+            offset_y: 0,
+            radius: 0.0,
+            opacity: 0.0,
+            color: Rgba8::BLACK,
+        },
+    ];
+    for (width, height) in [(1u32, 1u32), (3, 2), (7, 7), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in &specs {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_effect_parity(&gpu, &cpu, 2, &format!("{width}x{height} {spec:?}"));
+            // Alpha is composed (source over shadow): GPU must match CPU within
+            // one rounding unit, never simply preserve the source alpha.
+            for (index, (cpu_pixel, gpu_pixel)) in cpu.pixels().iter().zip(gpu.pixels()).enumerate()
+            {
+                assert!(
+                    cpu_pixel.a.abs_diff(gpu_pixel.a) <= 1,
+                    "{spec:?} alpha at pixel {index}: GPU {} CPU {}",
+                    gpu_pixel.a,
+                    cpu_pixel.a
+                );
+            }
+        }
+    }
+
+    // 7x7 reference, white pixel at (2,2), offset (2,1), radius 0, black.
+    let mut reference = Surface::new(7, 7, Rgba8::TRANSPARENT);
+    reference.set(vpaint_core::Point::new(2, 2), Rgba8::WHITE);
+    let spec = EffectSpec::DropShadow {
+        offset_x: 2,
+        offset_y: 1,
+        radius: 0.0,
+        opacity: 1.0,
+        color: Rgba8::BLACK,
+    };
+    let gpu = engine
+        .apply_effect(&reference, &spec)
+        .expect("gpu drop shadow ref");
+    assert_eq!(
+        gpu.get(vpaint_core::Point::new(2, 2)),
+        Some(Rgba8::WHITE),
+        "opaque source stays untouched"
+    );
+    let shadow = gpu.get(vpaint_core::Point::new(4, 3)).unwrap();
+    assert_eq!((shadow.r, shadow.g, shadow.b, shadow.a), (0, 0, 0, 255));
+    for y in 0..7 {
+        for x in 0..7 {
+            if (x, y) == (2, 2) || (x, y) == (4, 3) {
+                continue;
+            }
+            assert_eq!(
+                gpu.get(vpaint_core::Point::new(x, y)).unwrap().a,
+                0,
+                "unexpected alpha at ({x},{y})"
+            );
+        }
+    }
+    // opacity 0.5 -> 127/128; color alpha 128 + opacity 0.5 -> 63/64.
+    for (opacity, color_alpha, expected) in [(0.5f32, 255u8, 127u8..=128u8), (0.5, 128, 63..=64)] {
+        let spec = EffectSpec::DropShadow {
+            offset_x: 2,
+            offset_y: 1,
+            radius: 0.0,
+            opacity,
+            color: pixel_color(0, 0, 0, color_alpha),
+        };
+        let gpu = engine
+            .apply_effect(&reference, &spec)
+            .expect("gpu opacity ref");
+        let alpha = gpu.get(vpaint_core::Point::new(4, 3)).unwrap().a;
+        assert!(
+            expected.contains(&alpha),
+            "shadow alpha {alpha} not in {expected:?}"
+        );
+    }
+
+    // Semi-transparent source over shadow: composed alpha ~192 (source+shadow).
+    let mut semi = Surface::transparent(3, 3);
+    semi.set(vpaint_core::Point::new(1, 1), pixel_color(10, 20, 30, 128));
+    let spec = EffectSpec::DropShadow {
+        offset_x: 0,
+        offset_y: 0,
+        radius: 0.0,
+        opacity: 1.0,
+        color: Rgba8::BLACK,
+    };
+    let gpu = engine.apply_effect(&semi, &spec).expect("gpu composed");
+    let centre = gpu.get(vpaint_core::Point::new(1, 1)).unwrap();
+    assert!((191..=192).contains(&centre.a), "composed alpha {centre:?}");
+    // Flat opaque image is unchanged; transparent/full-clipped shadow is a no-op.
+    let flat = Surface::new(9, 5, pixel_color(120, 130, 140, 255));
+    assert_eq!(
+        engine
+            .apply_effect(
+                &flat,
+                &EffectSpec::DropShadow {
+                    offset_x: 3,
+                    offset_y: 2,
+                    radius: 6.0,
+                    opacity: 0.5,
+                    color: Rgba8::BLACK,
+                }
+            )
+            .expect("gpu flat"),
+        flat
+    );
+    let mut impulse = Surface::transparent(5, 5);
+    impulse.set(vpaint_core::Point::new(1, 1), Rgba8::WHITE);
+    assert_eq!(
+        engine
+            .apply_effect(
+                &impulse,
+                &EffectSpec::DropShadow {
+                    offset_x: 50,
+                    offset_y: 50,
+                    radius: 0.0,
+                    opacity: 1.0,
+                    color: Rgba8::BLACK,
+                }
+            )
+            .expect("gpu clipped"),
+        impulse
+    );
+    // Identity (radius < 0.5 && opacity <= 0) is byte-exact.
+    assert_eq!(
+        engine
+            .apply_effect(
+                &impulse,
+                &EffectSpec::DropShadow {
+                    offset_x: 4,
+                    offset_y: 4,
+                    radius: 0.4,
+                    opacity: 0.0,
+                    color: Rgba8::BLACK,
+                }
+            )
+            .expect("gpu identity"),
+        impulse
+    );
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -1576,7 +1781,7 @@ fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
 
     for spec in effect_specs() {
         let gpu = engine.apply_effect(&surface, &spec).expect("gpu effect");
-        for (source, result) in surface.pixels().iter().zip(gpu.pixels()) {
+        for (index, (source, result)) in surface.pixels().iter().zip(gpu.pixels()).enumerate() {
             if spec == EffectSpec::InvertAlpha {
                 // InvertAlpha intentionally flips alpha: 255 - a, RGB untouched.
                 assert_eq!(
@@ -1588,6 +1793,15 @@ fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
                     (result.r, result.g, result.b),
                     (source.r, source.g, source.b),
                     "{spec:?}: RGB must stay unchanged"
+                );
+            } else if let EffectSpec::DropShadow { .. } = spec {
+                // DropShadow composes a shadow behind the source, so alpha may
+                // increase; it must match the CPU reference exactly in alpha.
+                let cpu = apply_effect(&surface, &spec);
+                assert_eq!(
+                    result.a,
+                    cpu.pixels()[index].a,
+                    "{spec:?}: GPU alpha must match CPU at pixel {index}"
                 );
             } else {
                 assert_eq!(source.a, result.a, "{spec:?}: alpha must be byte-identical");

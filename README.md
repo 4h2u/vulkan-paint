@@ -46,7 +46,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Levels, Posterize, Pixelate, Edge Detect, Threshold, Noise, Sharpen, Emboss,
   Curves, Glow, Oil Paint, Motion Blur, Pencil Sketch, Hue/Saturation,
   Exposure, Temperature/Tint, Desaturate, Invert Alpha, Auto Level, Vignette,
-  Ink Sketch und Clouds über Vulkan-Compute mit CPU-Referenz,
+  Ink Sketch, Clouds und Drop Shadow über Vulkan-Compute mit CPU-Referenz,
   Selection-Maskierung, Undo und automatischem CPU-Fallback
 - **Effekt-Vorschau:** CPU-Thumbnail (max. 256 px, Selection-Maske, Cache) in
   allen 13 Effekt-Dialogen, global zuschaltbar
@@ -68,7 +68,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   **Bild-Informationen** (Maße, DPI, Ebenen, Auswahl, Backend)
 - **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
   (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
-- 1321 automatisierte Tests (706 Workspace + 615 QA), Clippy/Fmt clean
+- 1338 automatisierte Tests (717 Workspace + 621 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -189,7 +189,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **706 Workspace-Tests + 615 QA-Tests grün**, 51 Headless-Vulkan-Tests,
+Aktuell: **717 Workspace-Tests + 621 QA-Tests grün**, 52 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

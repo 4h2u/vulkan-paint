@@ -765,7 +765,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_twenty_seven_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_twenty_eight_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -3308,5 +3308,206 @@ fn clouds_gpu_matches_cpu() {
         a.pixels(),
         b.pixels(),
         "verschiedene Seeds muessen variieren"
+    );
+}
+
+#[test]
+fn drop_shadow_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    // Padding sizes with various alpha patterns, plus flat opaque/transparent.
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let mut surface = Surface::new(width, height, Rgba8::TRANSPARENT);
+        for y in 0..height as i32 {
+            for x in 0..width as i32 {
+                surface.set(
+                    Point::new(x, y),
+                    Rgba8::new(
+                        ((x * 37 + y * 11) % 256) as u8,
+                        ((x * 13 + y * 29) % 256) as u8,
+                        ((x * 7 + y * 53) % 256) as u8,
+                        ((x * 31 + y * 17) % 256) as u8,
+                    ),
+                );
+            }
+        }
+        surfaces.push((format!("{width}x{height}"), surface));
+    }
+    surfaces.push((
+        "flat opaque".to_string(),
+        Surface::new(11, 6, Rgba8::opaque(90, 140, 200)),
+    ));
+    surfaces.push((
+        "flat transparent".to_string(),
+        Surface::new(11, 6, Rgba8::TRANSPARENT),
+    ));
+    let mut shape = Surface::new(17, 13, Rgba8::TRANSPARENT);
+    for y in 3..10i32 {
+        for x in 4..13i32 {
+            shape.set(Point::new(x, y), Rgba8::new(255, 200, 40, 255));
+        }
+    }
+    surfaces.push(("shape".to_string(), shape.clone()));
+
+    let colors = [
+        Rgba8::opaque(0, 0, 0),
+        Rgba8::opaque(255, 0, 0),
+        Rgba8::new(0, 0, 255, 128),
+        Rgba8::new(20, 200, 90, 0),
+    ];
+    // Curated main sweep.
+    for (_name, surface) in &surfaces {
+        for (offset_x, offset_y) in [(0, 0), (2, 1), (4, 4), (-3, -2)] {
+            for radius in [0.0f32, 1.0, 2.0, 4.0, 8.0] {
+                for opacity in [0.5f32, 1.0] {
+                    let spec = EffectSpec::DropShadow {
+                        offset_x,
+                        offset_y,
+                        radius,
+                        opacity,
+                        color: Rgba8::opaque(0, 0, 0),
+                    };
+                    assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+                }
+            }
+        }
+    }
+    // Extremes: clamps, NaN/inf radius/opacity, colors with alpha.
+    let sample = effect_surface_of(13, 7);
+    for (offset_x, offset_y) in [(4096, 4096), (-4096, 4096), (300, -300)] {
+        for radius in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, 65.0, 64.0] {
+            for opacity in [f32::NAN, f32::INFINITY, -1.0, 2.0, 0.0] {
+                let spec = EffectSpec::DropShadow {
+                    offset_x,
+                    offset_y,
+                    radius,
+                    opacity,
+                    color: Rgba8::opaque(255, 255, 255),
+                };
+                assert_effect_matches_cpu(&mut engine, &sample, &spec, 2);
+            }
+        }
+    }
+    for color in colors {
+        let spec = EffectSpec::DropShadow {
+            offset_x: 3,
+            offset_y: -2,
+            radius: 2.5,
+            opacity: 0.75,
+            color,
+        };
+        assert_effect_matches_cpu(&mut engine, &sample, &spec, 2);
+    }
+
+    // Identity: no shadow at all -> byte-exact clone.
+    let identity = shape.clone();
+    let out = engine
+        .apply_effect(
+            &identity,
+            &EffectSpec::DropShadow {
+                offset_x: 4,
+                offset_y: 4,
+                radius: 0.4,
+                opacity: 0.0,
+                color: Rgba8::opaque(0, 0, 0),
+            },
+        )
+        .expect("GPU drop shadow identity");
+    assert_eq!(out.pixels(), identity.pixels(), "kein Schatten -> Identity");
+
+    // Reference (core): 7x7 transparent, white pixel at (2,2), offset (2,1),
+    // radius 0, opacity 1, black -> source untouched, shadow at (4,3).
+    let mut reference = Surface::new(7, 7, Rgba8::TRANSPARENT);
+    reference.set(Point::new(2, 2), Rgba8::WHITE);
+    let spec = EffectSpec::DropShadow {
+        offset_x: 2,
+        offset_y: 1,
+        radius: 0.0,
+        opacity: 1.0,
+        color: Rgba8::opaque(0, 0, 0),
+    };
+    let out = engine
+        .apply_effect(&reference, &spec)
+        .expect("GPU drop shadow reference");
+    assert_eq!(
+        out.get(Point::new(2, 2)).unwrap(),
+        Rgba8::WHITE,
+        "Quelle bleibt weiss"
+    );
+    let shadow = out.get(Point::new(4, 3)).unwrap();
+    assert_eq!(
+        (shadow.r, shadow.g, shadow.b, shadow.a),
+        (0, 0, 0, 255),
+        "Schatten bei (4,3)"
+    );
+    for y in 0..7 {
+        for x in 0..7 {
+            if (x, y) == (2, 2) || (x, y) == (4, 3) {
+                continue;
+            }
+            assert_eq!(
+                out.get(Point::new(x, y)).unwrap().a,
+                0,
+                "Pixel ({x},{y}) muss transparent bleiben"
+            );
+        }
+    }
+    // opacity 0.5 -> shadow alpha 127/128; color alpha 128 + opacity 0.5 -> 63/64.
+    for (opacity, color_alpha, expected) in [(0.5f32, 255u8, 127u8..=128u8), (0.5, 128, 63..=64)] {
+        let spec = EffectSpec::DropShadow {
+            offset_x: 2,
+            offset_y: 1,
+            radius: 0.0,
+            opacity,
+            color: Rgba8::new(0, 0, 0, color_alpha),
+        };
+        let out = engine
+            .apply_effect(&reference, &spec)
+            .expect("GPU drop shadow alpha");
+        let shadow = out.get(Point::new(4, 3)).unwrap();
+        assert!(
+            expected.contains(&shadow.a),
+            "opacity {opacity} color.a {color_alpha}: Schatten-Alpha {shadow:?}"
+        );
+    }
+    // radius 2 spreads the shadow.
+    let spec = EffectSpec::DropShadow {
+        offset_x: 2,
+        offset_y: 1,
+        radius: 2.0,
+        opacity: 1.0,
+        color: Rgba8::opaque(0, 0, 0),
+    };
+    let out = engine
+        .apply_effect(&reference, &spec)
+        .expect("GPU drop shadow spread");
+    for (x, y) in [(5, 4), (6, 4)] {
+        assert!(
+            out.get(Point::new(x, y)).unwrap().a > 0,
+            "Radius 2 muss den Schatten zu ({x},{y}) spreaden"
+        );
+    }
+    // Semi-transparent source over semi-transparent shadow: out.a ~= 192.
+    let mut translucent = Surface::new(7, 7, Rgba8::TRANSPARENT);
+    // (0,1) casts its shadow onto (2,2) (offset 2,1); both are semi-transparent.
+    translucent.set(Point::new(0, 1), Rgba8::new(0, 0, 0, 128));
+    translucent.set(Point::new(2, 2), Rgba8::new(255, 255, 255, 128));
+    let spec = EffectSpec::DropShadow {
+        offset_x: 2,
+        offset_y: 1,
+        radius: 0.0,
+        opacity: 1.0,
+        color: Rgba8::opaque(0, 0, 0),
+    };
+    let out = engine
+        .apply_effect(&translucent, &spec)
+        .expect("GPU drop shadow compose");
+    let alpha = out.get(Point::new(2, 2)).unwrap().a;
+    assert!(
+        (190..=193).contains(&alpha),
+        "Compose-Alpha ~192, war {alpha}"
     );
 }

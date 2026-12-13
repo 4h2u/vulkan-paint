@@ -9,8 +9,9 @@
 use eframe::egui;
 use vpaint_core::effects::{
     CLOUDS_DEFAULT_SCALE as CORE_CLOUDS_DEFAULT_SCALE, CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE,
-    EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX,
-    GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
+    DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY, DROP_SHADOW_DEFAULT_RADIUS,
+    DROP_SHADOW_MAX_OFFSET, EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, GLOW_INTENSITY_DEFAULT,
+    GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
     INK_SKETCH_DEFAULT_STRENGTH as CORE_INK_SKETCH_DEFAULT_STRENGTH, MAX_GAUSSIAN_RADIUS,
     MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
     MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
@@ -23,7 +24,7 @@ use vpaint_core::effects::{
     sanitize_vignette_radius,
 };
 use vpaint_core::{
-    EffectSpec, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
+    EffectSpec, Rgba8, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
     surface::Surface,
 };
 
@@ -885,6 +886,84 @@ impl CloudsParams {
     }
 }
 
+/// Grenze für Schatten-Offsets in Pixeln.
+pub(crate) const DROP_SHADOW_OFFSET_LIMIT: i32 = DROP_SHADOW_MAX_OFFSET;
+/// Schatten-Radiusbereich (0..=64).
+pub(crate) const DROP_SHADOW_RADIUS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=64.0;
+/// Schatten-Deckkraftbereich (0..=1).
+pub(crate) const DROP_SHADOW_OPACITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+
+/// Parameter des Schlagschatten-Dialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DropShadowParams {
+    pub(crate) offset_x: i32,
+    pub(crate) offset_y: i32,
+    pub(crate) radius: f32,
+    pub(crate) opacity: f32,
+    pub(crate) color: Rgba8,
+}
+
+impl Default for DropShadowParams {
+    fn default() -> Self {
+        Self {
+            offset_x: DROP_SHADOW_DEFAULT_OFFSET,
+            offset_y: DROP_SHADOW_DEFAULT_OFFSET,
+            radius: DROP_SHADOW_DEFAULT_RADIUS,
+            opacity: DROP_SHADOW_DEFAULT_OPACITY,
+            color: Rgba8::BLACK,
+        }
+    }
+}
+
+impl DropShadowParams {
+    pub(crate) fn sanitized(self) -> Self {
+        let radius = if self.radius.is_nan() {
+            0.0
+        } else {
+            self.radius.clamp(
+                *DROP_SHADOW_RADIUS_RANGE.start(),
+                *DROP_SHADOW_RADIUS_RANGE.end(),
+            )
+        };
+        let opacity = if self.opacity.is_nan() {
+            1.0
+        } else {
+            self.opacity.clamp(
+                *DROP_SHADOW_OPACITY_RANGE.start(),
+                *DROP_SHADOW_OPACITY_RANGE.end(),
+            )
+        };
+        Self {
+            offset_x: self
+                .offset_x
+                .clamp(-DROP_SHADOW_OFFSET_LIMIT, DROP_SHADOW_OFFSET_LIMIT),
+            offset_y: self
+                .offset_y
+                .clamp(-DROP_SHADOW_OFFSET_LIMIT, DROP_SHADOW_OFFSET_LIMIT),
+            radius,
+            opacity,
+            color: self.color,
+        }
+    }
+
+    /// `true`, wenn kein sichtbarer Schatten entsteht (Deckkraft/Alpha 0).
+    pub(crate) fn is_noop(&self) -> bool {
+        let params = self.sanitized();
+        params.opacity < 1e-6 || params.color.a == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::DropShadow {
+            offset_x: params.offset_x,
+            offset_y: params.offset_y,
+            radius: params.radius,
+            opacity: params.opacity,
+            color: params.color,
+        }
+    }
+}
+
 /// Maskierte Anwendung: außerhalb der Auswahl bleibt `base` erhalten, innerhalb
 /// wird per Coverage zwischen `base` und `effected` gemischt.
 ///
@@ -924,6 +1003,7 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         EffectSpec::Desaturate { amount } => *amount < 1e-6,
         EffectSpec::Vignette { amount, .. } => *amount < 1e-6,
         EffectSpec::InkSketch { strength } => *strength <= 0.0,
+        EffectSpec::DropShadow { opacity, color, .. } => *opacity < 1e-6 || color.a == 0,
         other => other.is_identity(),
     }
 }
@@ -1106,6 +1186,11 @@ impl EditorApp {
         self.show_clouds_dialog = true;
     }
 
+    pub(crate) fn open_drop_shadow_dialog(&mut self) {
+        self.drop_shadow_params = DropShadowParams::default();
+        self.show_drop_shadow_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -1175,6 +1260,9 @@ impl EditorApp {
         }
         if self.show_clouds_dialog {
             self.show_clouds_window(ctx);
+        }
+        if self.show_drop_shadow_dialog {
+            self.show_drop_shadow_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -2778,6 +2866,112 @@ impl EditorApp {
             self.show_clouds_dialog = false;
         }
     }
+
+    /// Schlagschatten-Dialog (Offset, Radius, Deckkraft, Farbe+Alpha).
+    fn show_drop_shadow_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Schlagschatten")
+            .id(egui::Id::new("vpaint_effect_drop_shadow_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(440.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.drop_shadow_params.into_spec());
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Offset X:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.drop_shadow_params.offset_x)
+                            .range(-DROP_SHADOW_OFFSET_LIMIT..=DROP_SHADOW_OFFSET_LIMIT)
+                            .speed(1.0),
+                    );
+                    ui.label("Y:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.drop_shadow_params.offset_y)
+                            .range(-DROP_SHADOW_OFFSET_LIMIT..=DROP_SHADOW_OFFSET_LIMIT)
+                            .speed(1.0),
+                    );
+                });
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.drop_shadow_params.radius,
+                        DROP_SHADOW_RADIUS_RANGE,
+                    )
+                    .text("Radius")
+                    .fixed_decimals(1),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.drop_shadow_params.opacity,
+                        DROP_SHADOW_OPACITY_RANGE,
+                    )
+                    .text("Deckkraft")
+                    .fixed_decimals(2),
+                );
+                ui.horizontal(|ui| {
+                    ui.label("Farbe:");
+                    let mut rgb = [
+                        self.drop_shadow_params.color.r,
+                        self.drop_shadow_params.color.g,
+                        self.drop_shadow_params.color.b,
+                    ];
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        let alpha = self.drop_shadow_params.color.a;
+                        self.drop_shadow_params.color =
+                            Rgba8::new(rgb[0], rgb[1], rgb[2], alpha);
+                    }
+                    let mut alpha = u32::from(self.drop_shadow_params.color.a);
+                    if ui
+                        .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
+                        .changed()
+                    {
+                        self.drop_shadow_params.color =
+                            self.drop_shadow_params.color.with_alpha(alpha as u8);
+                    }
+                });
+                if self.drop_shadow_params.is_noop() {
+                    ui.label("Deckkraft/Alpha 0 = kein Schatten (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Alpha-Maske wird geblurrt und um den Offset versetzt hinter die Quelle gelegt; Alpha = Quelle über Schatten.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.drop_shadow_params = DropShadowParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_drop_shadow_dialog = false;
+            self.apply_effect_to_active_layer(self.drop_shadow_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_drop_shadow_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3580,5 +3774,79 @@ mod tests {
             other => panic!("expected Clouds, got {other:?}"),
         }
         assert!(!effect_is_noop(&spec));
+    }
+    #[test]
+    fn drop_shadow_params_clamp_and_noop() {
+        let defaults = DropShadowParams::default();
+        assert_eq!((defaults.offset_x, defaults.offset_y), (4, 4));
+        assert_eq!(defaults.radius, 6.0);
+        assert!((defaults.opacity - 0.5).abs() < 1e-6);
+        assert_eq!(defaults.color, Rgba8::BLACK);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+
+        // Offsets/Radius/Deckkraft klemmen; NaN-Fälle.
+        let clamped = DropShadowParams {
+            offset_x: 99_999,
+            offset_y: -99_999,
+            radius: 999.0,
+            opacity: -5.0,
+            color: Rgba8::new(1, 2, 3, 200),
+        }
+        .sanitized();
+        assert_eq!(clamped.offset_x, DROP_SHADOW_OFFSET_LIMIT);
+        assert_eq!(clamped.offset_y, -DROP_SHADOW_OFFSET_LIMIT);
+        assert_eq!(clamped.radius, *DROP_SHADOW_RADIUS_RANGE.end());
+        assert_eq!(clamped.opacity, *DROP_SHADOW_OPACITY_RANGE.start());
+        assert!(effect_is_noop(&clamped.into_spec()));
+
+        let nan = DropShadowParams {
+            radius: f32::NAN,
+            opacity: f32::NAN,
+            ..DropShadowParams::default()
+        }
+        .sanitized();
+        assert_eq!(nan.radius, 0.0);
+        assert_eq!(nan.opacity, 1.0);
+
+        // Deckkraft 0 oder Schattenfarbe mit Alpha 0 = kein Schatten.
+        assert!(
+            DropShadowParams {
+                opacity: 0.0,
+                ..DropShadowParams::default()
+            }
+            .is_noop()
+        );
+        assert!(
+            DropShadowParams {
+                color: Rgba8::new(0, 0, 0, 0),
+                ..DropShadowParams::default()
+            }
+            .is_noop()
+        );
+
+        let spec = DropShadowParams {
+            offset_x: -3,
+            offset_y: 5,
+            radius: 12.0,
+            opacity: 0.75,
+            color: Rgba8::new(10, 20, 30, 160),
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::DropShadow {
+                offset_x,
+                offset_y,
+                radius,
+                opacity,
+                color,
+            } => {
+                assert_eq!((offset_x, offset_y), (-3, 5));
+                assert_eq!(radius, 12.0);
+                assert_eq!(opacity, 0.75);
+                assert_eq!(color, Rgba8::new(10, 20, 30, 160));
+            }
+            other => panic!("expected DropShadow, got {other:?}"),
+        }
     }
 }

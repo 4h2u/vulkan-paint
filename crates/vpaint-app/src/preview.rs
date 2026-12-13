@@ -576,4 +576,34 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn drop_shadow_preview_matches_cpu_reference_and_neutral() {
+        let base = gradient_surface(300, 120);
+        let spec = EffectSpec::DropShadow {
+            offset_x: 4,
+            offset_y: -2,
+            radius: 3.0,
+            opacity: 0.6,
+            color: vpaint_core::Rgba8::new(0, 0, 0, 180),
+        };
+        let preview = build_preview(&base, None, &spec).expect("preview");
+        let small = {
+            let (w, h) = preview_dimensions(base.width(), base.height());
+            base.resampled(w, h, ResampleFilter::Bilinear)
+        };
+        assert_eq!(preview, apply_effect(&small, &spec));
+
+        // Kein Schatten (Deckkraft 0) -> reine Downscale-Basis.
+        let neutral = EffectSpec::DropShadow {
+            offset_x: 8,
+            offset_y: 8,
+            radius: 8.0,
+            opacity: 0.0,
+            color: vpaint_core::Rgba8::BLACK,
+        };
+        assert_eq!(
+            build_preview(&base, None, &neutral).expect("preview"),
+            small
+        );
+    }
 }
