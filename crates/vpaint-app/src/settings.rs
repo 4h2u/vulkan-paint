@@ -35,6 +35,26 @@ pub(crate) const MIN_GRID_SIZE: u32 = 4;
 pub(crate) const MAX_GRID_SIZE: u32 = 256;
 /// Default für die Lineale.
 pub(crate) const DEFAULT_SHOW_RULERS: bool = true;
+/// Hell/Dunkel-Theme der Oberfläche.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Theme {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl Theme {
+    pub(crate) const ALL: [Self; 2] = [Self::Dark, Self::Light];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dunkel",
+            Self::Light => "Hell",
+        }
+    }
+}
+
 /// Default-Sichtbarkeit der Panels (F5–F8).
 pub(crate) const DEFAULT_SHOW_TOOLS_PANEL: bool = true;
 pub(crate) const DEFAULT_SHOW_HISTORY_PANEL: bool = true;
@@ -79,6 +99,8 @@ pub(crate) struct PersistedSettings {
     pub(crate) grid_size: u32,
     /// Lineale oben/links anzeigen.
     pub(crate) show_rulers: bool,
+    /// Hell/Dunkel-Theme.
+    pub(crate) theme: Theme,
     /// Panel-Sichtbarkeit (F5/F6/F7/F8).
     pub(crate) show_tools_panel: bool,
     pub(crate) show_history_panel: bool,
@@ -110,6 +132,7 @@ impl Default for PersistedSettings {
             show_grid: DEFAULT_SHOW_GRID,
             grid_size: DEFAULT_GRID_SIZE,
             show_rulers: DEFAULT_SHOW_RULERS,
+            theme: Theme::default(),
             show_tools_panel: DEFAULT_SHOW_TOOLS_PANEL,
             show_history_panel: DEFAULT_SHOW_HISTORY_PANEL,
             show_layers_panel: DEFAULT_SHOW_LAYERS_PANEL,
@@ -327,6 +350,7 @@ mod tests {
         assert!(!settings.show_grid);
         assert_eq!(settings.grid_size, DEFAULT_GRID_SIZE);
         assert!(settings.show_rulers);
+        assert_eq!(settings.theme, Theme::Dark);
         assert!(settings.show_tools_panel);
         assert!(settings.show_history_panel);
         assert!(settings.show_layers_panel);
@@ -352,6 +376,7 @@ mod tests {
             show_grid: true,
             grid_size: 64,
             show_rulers: false,
+            theme: Theme::Light,
             show_tools_panel: false,
             show_history_panel: false,
             show_layers_panel: false,
@@ -378,6 +403,7 @@ mod tests {
         assert!(loaded.show_grid);
         assert_eq!(loaded.grid_size, 64);
         assert!(!loaded.show_rulers);
+        assert_eq!(loaded.theme, Theme::Light);
         assert_eq!(loaded.undo_memory_mb, 2048);
         assert!(!loaded.show_tools_panel);
         assert!(!loaded.show_history_panel);

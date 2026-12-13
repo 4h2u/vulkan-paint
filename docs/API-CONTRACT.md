@@ -1215,3 +1215,13 @@ Zwei Effekte (Mode 48/49, `COUNT = 50`):
   „Auswahl transformieren“, Status; leere Auswahl/Identity no-op.
 - Tests: Identität/Scale/Uniform-Scale/Rotation 90° (Quadrat),
   Coverage-Erhalt, Zentrum, Clipping, Grenzen, UI-Werte/History.
+
+## Theme Hell/Dunkel (v1.70)
+
+- `Theme { Dark, Light }` (Default Dark), persistiert in Settings.
+- App wendet das Theme pro Frame über `egui::Context::set_visuals` an
+  (`Visuals::dark()`/`Visuals::light()`); Checkerboard/Canvas/Thumbnails
+  unabhängig.
+- Einstellungen-Dialog: ComboBox „Dunkel/Hell“, sofortige Anwendung.
+- Tests: Default/Roundtrip, Visuals-Auswahl, Umschalten ohne Doc/History-
+  Änderung.

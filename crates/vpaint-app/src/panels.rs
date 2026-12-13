@@ -2160,6 +2160,20 @@ impl super::app::EditorApp {
                     }
                 });
                 ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Theme:");
+                    egui::ComboBox::from_id_salt("vpaint_theme")
+                        .selected_text(self.theme.label())
+                        .show_ui(ui, |ui| {
+                            for theme in crate::settings::Theme::ALL {
+                                ui.selectable_value(
+                                    &mut self.theme,
+                                    theme,
+                                    theme.label(),
+                                );
+                            }
+                        });
+                });
                 ui.checkbox(
                     &mut self.checkerboard,
                     "Transparenz als Schachbrett anzeigen",

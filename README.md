@@ -77,8 +77,8 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 - **Flatpak-Manifest + AppStream-Metadaten** (`scripts/build-flatpak.sh`)
 - **System-Schriftfamilien** fürs Text-Werkzeug (fontdb/fontconfig)
 - **Settings-Persistenz** (XDG JSON, atomar), **Einstellungen-Dialog**
-  (Undo-Limit, Undo-Speicher, Checkerboard), **MRU** (max. 10) und **Clipboard**
-  Copy/Cut/Paste (Ctrl+C/X/V)
+  (Undo-Limit, Undo-Speicher, Checkerboard, **Hell/Dunkel-Theme**), **MRU**
+  (max. 10) und **Clipboard** Copy/Cut/Paste (Ctrl+C/X/V)
 - **Farbwahl** mit HSV-Slidern, Hex-Feld und 24-Farben-Palette für Primär/Sekundär
 - **Canvas-Overlays:** optionales Dokumentraster, Lineale mit Ticks/Labels und
   Mauspositions-Marker
@@ -91,7 +91,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Parameter-Dialoge, Sample-Plugin Sepia
 - **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
   (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
-- 1726 automatisierte Tests (942 Workspace + 784 QA), Clippy/Fmt clean
+- 1730 automatisierte Tests (943 Workspace + 787 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -212,7 +212,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **942 Workspace-Tests + 784 QA-Tests grün**, 76 Headless-Vulkan-Tests,
+Aktuell: **943 Workspace-Tests + 787 QA-Tests grün**, 76 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

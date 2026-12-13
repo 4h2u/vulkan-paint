@@ -49,3 +49,10 @@ Datei → **Zuletzt geöffnet**:
   am Dokument-Origin verankert (pan-korrekt)
 - Dialog **Bearbeiten → Einstellungen…** zeigt Undo-Limit, Checkerboard,
   GPU-Backend-Info; Reset/OK/Esc; Autosave
+
+## Theme (v1.70)
+
+- Einstellungen → Theme: **Dunkel** (Default) oder **Hell**
+- wirkt sofort über `egui::Visuals::dark()/light()`
+- wird in den Settings gespeichert und beim Start geladen
+- Dokument/History/Dirty bleiben unberührt

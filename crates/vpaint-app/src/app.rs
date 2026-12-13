@@ -1475,6 +1475,8 @@ pub(crate) struct EditorApp {
     pub(crate) show_grid: bool,
     pub(crate) grid_size: u32,
     pub(crate) show_rulers: bool,
+    /// Hell/Dunkel-Theme.
+    pub(crate) theme: crate::settings::Theme,
     /// Panel-Sichtbarkeit (F5–F8), persistiert.
     pub(crate) show_tools_panel: bool,
     pub(crate) show_history_panel: bool,
@@ -1828,6 +1830,7 @@ impl EditorApp {
             show_grid: settings.show_grid,
             grid_size: settings.grid_size,
             show_rulers: settings.show_rulers,
+            theme: settings.theme,
             show_tools_panel: settings.show_tools_panel,
             show_history_panel: settings.show_history_panel,
             show_layers_panel: settings.show_layers_panel,
@@ -2038,6 +2041,7 @@ impl EditorApp {
             show_grid: self.show_grid,
             grid_size: self.grid_size,
             show_rulers: self.show_rulers,
+            theme: self.theme,
             show_tools_panel: self.show_tools_panel,
             show_history_panel: self.show_history_panel,
             show_layers_panel: self.show_layers_panel,
@@ -2958,6 +2962,15 @@ impl EditorApp {
 
     // ------------------------------------------------------------- Tabs
 
+    /// Setzt das egui-Theme (Dark/Light) vor dem Aufbau der Oberfläche.
+    pub(crate) fn apply_theme(&self, ctx: &egui::Context) {
+        let visuals = match self.theme {
+            crate::settings::Theme::Dark => egui::Visuals::dark(),
+            crate::settings::Theme::Light => egui::Visuals::light(),
+        };
+        ctx.set_visuals(visuals);
+    }
+
     /// Wurzelverzeichnis im Portable-Modus (None = XDG-Standard).
     pub(crate) fn portable_root(&self) -> Option<&std::path::Path> {
         self.portable.as_ref().map(|paths| paths.root.as_path())
@@ -3382,6 +3395,7 @@ struct Shortcuts {
 
 impl eframe::App for EditorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.apply_theme(ctx);
         self.drain_instance_messages();
         self.handle_shortcuts(ctx);
         self.handle_close_request(ctx);
@@ -5141,5 +5155,60 @@ mod tests {
             .is_identity()
         );
         // 0° ist Identität (der Slider begrenzt auf −180..180°).
+    }
+    #[test]
+    fn theme_defaults_visuals_toggle_and_settings_roundtrip() {
+        let ctx = egui::Context::default();
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        assert_eq!(
+            app.theme,
+            crate::settings::Theme::Dark,
+            "Default ist dunkel"
+        );
+        assert_eq!(
+            crate::settings::Theme::default(),
+            crate::settings::Theme::Dark
+        );
+
+        app.apply_theme(&ctx);
+        assert!(ctx.style().visuals.dark_mode, "Dark-Visuals");
+        app.theme = crate::settings::Theme::Light;
+        app.apply_theme(&ctx);
+        assert!(!ctx.style().visuals.dark_mode, "Light-Visuals");
+        app.theme = crate::settings::Theme::Dark;
+        app.apply_theme(&ctx);
+        assert!(ctx.style().visuals.dark_mode);
+
+        // Theme landet in den Settings, ändert aber weder Doku noch History.
+        let history_before = app.history.undo_len();
+        app.theme = crate::settings::Theme::Light;
+        assert_eq!(app.current_settings().theme, crate::settings::Theme::Light);
+        assert_eq!(app.history.undo_len(), history_before);
+        assert!(!app.dirty);
+        assert_eq!(
+            crate::settings::Theme::ALL
+                .iter()
+                .map(|theme| theme.label())
+                .collect::<Vec<_>>(),
+            vec!["Dunkel", "Hell"]
+        );
+
+        // Startwerte aus den Settings (Light).
+        let settings = crate::settings::PersistedSettings {
+            theme: crate::settings::Theme::Light,
+            ..crate::settings::PersistedSettings::default()
+        };
+        let ctx = egui::Context::default();
+        let app = EditorApp::from_loaded(
+            Document::new(4, 4),
+            GpuBridge::test_stub(),
+            None,
+            None,
+            "Test".to_owned(),
+            None,
+            settings,
+            &ctx,
+        );
+        assert_eq!(app.theme, crate::settings::Theme::Light);
     }
 }
