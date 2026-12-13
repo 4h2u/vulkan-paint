@@ -222,6 +222,22 @@ impl EffectParams {
             EffectSpec::RedEyeRemoval { amount } => {
                 params.p0 = amount;
             }
+            EffectSpec::ColorBalance {
+                cyan_red,
+                magenta_green,
+                yellow_blue,
+            } => {
+                params.p0 = cyan_red;
+                params.p1 = magenta_green;
+                params.p2 = yellow_blue;
+            }
+            EffectSpec::HighlightsShadows {
+                highlights,
+                shadows,
+            } => {
+                params.p0 = highlights;
+                params.p1 = shadows;
+            }
             _ => {}
         };
         params

@@ -1424,6 +1424,102 @@ impl TileParams {
     }
 }
 
+/// Farbbalance: Bereich je Achse (−1..=1).
+pub(crate) const COLOR_BALANCE_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
+
+/// Parameter des Farbbalance-Dialogs (Cyan/Rot, Magenta/Grün, Gelb/Blau).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ColorBalanceParams {
+    pub(crate) cyan_red: f32,
+    pub(crate) magenta_green: f32,
+    pub(crate) yellow_blue: f32,
+}
+
+impl Default for ColorBalanceParams {
+    fn default() -> Self {
+        Self {
+            cyan_red: 0.0,
+            magenta_green: 0.0,
+            yellow_blue: 0.0,
+        }
+    }
+}
+
+fn sanitize_balance(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(*COLOR_BALANCE_RANGE.start(), *COLOR_BALANCE_RANGE.end())
+    }
+}
+
+impl ColorBalanceParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            cyan_red: sanitize_balance(self.cyan_red),
+            magenta_green: sanitize_balance(self.magenta_green),
+            yellow_blue: sanitize_balance(self.yellow_blue),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        let params = self.sanitized();
+        params.cyan_red.abs() < 1e-6
+            && params.magenta_green.abs() < 1e-6
+            && params.yellow_blue.abs() < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::ColorBalance {
+            cyan_red: params.cyan_red,
+            magenta_green: params.magenta_green,
+            yellow_blue: params.yellow_blue,
+        }
+    }
+}
+
+/// Lichter & Schatten: Bereich je Regler (−1..=1).
+pub(crate) const HIGHLIGHTS_SHADOWS_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
+
+/// Parameter des Lichter-&-Schatten-Dialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HighlightsShadowsParams {
+    pub(crate) highlights: f32,
+    pub(crate) shadows: f32,
+}
+
+impl Default for HighlightsShadowsParams {
+    fn default() -> Self {
+        Self {
+            highlights: 0.0,
+            shadows: 0.0,
+        }
+    }
+}
+
+impl HighlightsShadowsParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            highlights: sanitize_balance(self.highlights),
+            shadows: sanitize_balance(self.shadows),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        let params = self.sanitized();
+        params.highlights.abs() < 1e-6 && params.shadows.abs() < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::HighlightsShadows {
+            highlights: params.highlights,
+            shadows: params.shadows,
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -1758,6 +1854,16 @@ impl EditorApp {
         self.show_tile_dialog = true;
     }
 
+    pub(crate) fn open_color_balance_dialog(&mut self) {
+        self.color_balance_params = ColorBalanceParams::default();
+        self.show_color_balance_dialog = true;
+    }
+
+    pub(crate) fn open_highlights_shadows_dialog(&mut self) {
+        self.highlights_shadows_params = HighlightsShadowsParams::default();
+        self.show_highlights_shadows_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -1863,6 +1969,12 @@ impl EditorApp {
         }
         if self.show_tile_dialog {
             self.show_tile_window(ctx);
+        }
+        if self.show_color_balance_dialog {
+            self.show_color_balance_window(ctx);
+        }
+        if self.show_highlights_shadows_dialog {
+            self.show_highlights_shadows_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -4341,6 +4453,156 @@ impl EditorApp {
             self.show_tile_dialog = false;
         }
     }
+
+    /// Farbbalance (drei Achsen −1..=1).
+    fn show_color_balance_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Farbbalance")
+            .id(egui::Id::new("vpaint_effect_color_balance_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.color_balance_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.color_balance_params.cyan_red, COLOR_BALANCE_RANGE)
+                        .text("Cyan ↔ Rot")
+                        .step_by(0.01)
+                        .fixed_decimals(2),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.color_balance_params.magenta_green,
+                        COLOR_BALANCE_RANGE,
+                    )
+                    .text("Magenta ↔ Grün")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.color_balance_params.yellow_blue,
+                        COLOR_BALANCE_RANGE,
+                    )
+                    .text("Gelb ↔ Blau")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+                );
+                if self.color_balance_params.is_noop() {
+                    ui.label("Alle Regler 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label("Pro Kanal ±0,2·Regler zum RGB-Wert; Alpha bleibt byte-identisch.");
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.color_balance_params = ColorBalanceParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_color_balance_dialog = false;
+            self.apply_effect_to_active_layer(self.color_balance_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_color_balance_dialog = false;
+        }
+    }
+
+    /// Lichter & Schatten (zwei Regler −1..=1).
+    fn show_highlights_shadows_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Lichter & Schatten")
+            .id(egui::Id::new("vpaint_effect_highlights_shadows_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.highlights_shadows_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.highlights_shadows_params.highlights,
+                        HIGHLIGHTS_SHADOWS_RANGE,
+                    )
+                    .text("Lichter")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.highlights_shadows_params.shadows,
+                        HIGHLIGHTS_SHADOWS_RANGE,
+                    )
+                    .text("Schatten")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+                );
+                if self.highlights_shadows_params.is_noop() {
+                    ui.label("Beide Regler 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Rec.601-Luma: Schatten hellt dunkle, Lichter dunkelt helle Bereiche auf/ab; Alpha bleibt byte-identisch.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.highlights_shadows_params = HighlightsShadowsParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_highlights_shadows_dialog = false;
+            self.apply_effect_to_active_layer(self.highlights_shadows_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_highlights_shadows_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -5663,6 +5925,86 @@ mod tests {
                 assert_eq!(rotation_degrees, -20.0);
             }
             other => panic!("expected Tile, got {other:?}"),
+        }
+    }
+    #[test]
+    fn color_balance_and_highlights_shadows_params() {
+        // Farbbalance: Default 0/0/0 = NoOp, NaN -> 0, Clamp −1..=1.
+        let defaults = ColorBalanceParams::default();
+        assert_eq!((defaults.cyan_red, defaults.magenta_green), (0.0, 0.0));
+        assert_eq!(defaults.yellow_blue, 0.0);
+        assert!(defaults.is_noop());
+        assert!(effect_is_noop(&defaults.into_spec()));
+        let nan = ColorBalanceParams {
+            cyan_red: f32::NAN,
+            magenta_green: f32::NAN,
+            yellow_blue: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(
+            (nan.cyan_red, nan.magenta_green, nan.yellow_blue),
+            (0.0, 0.0, 0.0)
+        );
+        let clamped = ColorBalanceParams {
+            cyan_red: 99.0,
+            magenta_green: -99.0,
+            yellow_blue: 0.5,
+        }
+        .sanitized();
+        assert_eq!(clamped.cyan_red, *COLOR_BALANCE_RANGE.end());
+        assert_eq!(clamped.magenta_green, *COLOR_BALANCE_RANGE.start());
+        assert!(!clamped.is_noop());
+        let spec = ColorBalanceParams {
+            cyan_red: 0.3,
+            magenta_green: -0.2,
+            yellow_blue: 0.1,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::ColorBalance {
+                cyan_red,
+                magenta_green,
+                yellow_blue,
+            } => {
+                assert_eq!(cyan_red, 0.3);
+                assert_eq!(magenta_green, -0.2);
+                assert_eq!(yellow_blue, 0.1);
+            }
+            other => panic!("expected ColorBalance, got {other:?}"),
+        }
+
+        // Lichter & Schatten: Default 0/0 = NoOp, NaN -> 0, Clamp −1..=1.
+        let defaults = HighlightsShadowsParams::default();
+        assert!(defaults.is_noop());
+        assert!(effect_is_noop(&defaults.into_spec()));
+        let nan = HighlightsShadowsParams {
+            highlights: f32::NAN,
+            shadows: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!((nan.highlights, nan.shadows), (0.0, 0.0));
+        let clamped = HighlightsShadowsParams {
+            highlights: 99.0,
+            shadows: -99.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.highlights, *HIGHLIGHTS_SHADOWS_RANGE.end());
+        assert_eq!(clamped.shadows, *HIGHLIGHTS_SHADOWS_RANGE.start());
+        assert!(!clamped.is_noop());
+        let spec = HighlightsShadowsParams {
+            highlights: 0.4,
+            shadows: -0.6,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::HighlightsShadows {
+                highlights,
+                shadows,
+            } => {
+                assert_eq!(highlights, 0.4);
+                assert_eq!(shadows, -0.6);
+            }
+            other => panic!("expected HighlightsShadows, got {other:?}"),
         }
     }
 }

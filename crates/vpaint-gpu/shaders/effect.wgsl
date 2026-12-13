@@ -459,6 +459,25 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 exact_channel(c.b),
             );
         }
+    } else if (params.mode == 41u) {
+        // Color balance: additive per-channel offsets (0.2 * component).
+        out = vec3<f32>(
+            exact_channel(c.r) + 0.2 * params.p0,
+            exact_channel(c.g) + 0.2 * params.p1,
+            exact_channel(c.b) + 0.2 * params.p2,
+        );
+    } else if (params.mode == 42u) {
+        // Highlights & shadows: lift/dampen by the Rec.601 luma.
+        // p0 = highlights, p1 = shadows.
+        let rgb = vec3<f32>(
+            exact_channel(c.r),
+            exact_channel(c.g),
+            exact_channel(c.b),
+        );
+        let luma_value = 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
+        let delta = params.p1 * 0.5 * (1.0 - luma_value) * (1.0 - luma_value)
+            - params.p0 * 0.5 * luma_value * luma_value;
+        out = rgb + vec3<f32>(delta, delta, delta);
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
         // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so

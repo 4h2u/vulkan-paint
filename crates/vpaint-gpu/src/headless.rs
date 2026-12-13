@@ -798,7 +798,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_forty_one_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_forty_three_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -5142,4 +5142,254 @@ fn fragment_blur_tile_reference_values() {
         negative.pixels(),
         "+8 und -8 muessen entgegengesetzt verschieben"
     );
+}
+
+#[test]
+fn color_balance_and_highlights_shadows_gpu_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push((
+            format!("{width}x{height}"),
+            effect_surface_of(width, height),
+        ));
+    }
+    let mut alpha_surface = Surface::new(13, 5, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(("alpha".to_string(), alpha_surface));
+    surfaces.push((
+        "flat".to_string(),
+        Surface::new(9, 4, Rgba8::new(200, 100, 50, 128)),
+    ));
+
+    let balance_weights = [
+        (0.0f32, 0.0f32, 0.0f32),
+        (1.0, 0.0, 0.0),
+        (0.0, 1.0, 0.0),
+        (0.0, 0.0, 1.0),
+        (0.5, -0.5, 0.5),
+        (1.0, 1.0, 1.0),
+        (-1.0, -1.0, -1.0),
+        (f32::NAN, f32::NAN, f32::NAN),
+        (f32::INFINITY, f32::NEG_INFINITY, f32::NAN),
+        (2.0, -2.0, 0.25),
+    ];
+    let tonal_values = [
+        (0.0f32, 0.0f32),
+        (1.0, 0.0),
+        (0.0, 1.0),
+        (-1.0, 0.0),
+        (0.0, -1.0),
+        (0.5, 0.5),
+        (-0.5, -0.5),
+        (1.0, 1.0),
+        (-1.0, -1.0),
+        (f32::NAN, f32::NAN),
+        (f32::INFINITY, f32::NEG_INFINITY),
+        (2.0, -2.0),
+    ];
+    for (_name, surface) in &surfaces {
+        for (cyan_red, magenta_green, yellow_blue) in balance_weights {
+            let spec = EffectSpec::ColorBalance {
+                cyan_red,
+                magenta_green,
+                yellow_blue,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+        for (highlights, shadows) in tonal_values {
+            let spec = EffectSpec::HighlightsShadows {
+                highlights,
+                shadows,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+    }
+
+    // Identities are byte-exact.
+    let source = effect_surface_of(13, 7);
+    for spec in [
+        EffectSpec::ColorBalance {
+            cyan_red: 0.0,
+            magenta_green: 0.0,
+            yellow_blue: 0.0,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: 0.0,
+            shadows: 0.0,
+        },
+    ] {
+        let out = engine
+            .apply_effect(&source, &spec)
+            .expect("GPU tonal identity");
+        assert_eq!(
+            out.pixels(),
+            source.pixels(),
+            "{spec:?} muss Identitaet sein"
+        );
+    }
+
+    // ColorBalance reference: grey 128 with cyan_red 1 -> 128 + 51 = 179.
+    let grey = Surface::new(1, 1, Rgba8::new(128, 128, 128, 77));
+    let out = engine
+        .apply_effect(
+            &grey,
+            &EffectSpec::ColorBalance {
+                cyan_red: 1.0,
+                magenta_green: 0.0,
+                yellow_blue: -1.0,
+            },
+        )
+        .expect("GPU color balance reference");
+    let pixel = out.pixels()[0];
+    assert!((178..=180).contains(&pixel.r), "R {} erwartet 179", pixel.r);
+    assert_eq!(pixel.g, 128);
+    assert!((76..=78).contains(&pixel.b), "B {} erwartet 77", pixel.b);
+    assert_eq!(pixel.a, 77);
+
+    // Mix on (100,150,200): r += 0.2 -> ~151, g -= 0.2 -> ~99, b += 0.1 -> ~226.
+    let mix = Surface::new(1, 1, Rgba8::opaque(100, 150, 200));
+    let out = engine
+        .apply_effect(
+            &mix,
+            &EffectSpec::ColorBalance {
+                cyan_red: 1.0,
+                magenta_green: -1.0,
+                yellow_blue: 0.5,
+            },
+        )
+        .expect("GPU color balance mix");
+    let pixel = out.pixels()[0];
+    assert!((150..=152).contains(&pixel.r), "R {} erwartet 151", pixel.r);
+    assert!((98..=100).contains(&pixel.g), "G {} erwartet 99", pixel.g);
+    assert!((225..=227).contains(&pixel.b), "B {} erwartet 226", pixel.b);
+
+    // ColorBalance: black + cyan_red 1 -> (51,0,0); white stays white; black -1 stays black.
+    let black_balance = Surface::new(1, 1, Rgba8::opaque(0, 0, 0));
+    let out = engine
+        .apply_effect(
+            &black_balance,
+            &EffectSpec::ColorBalance {
+                cyan_red: 1.0,
+                magenta_green: 0.0,
+                yellow_blue: 0.0,
+            },
+        )
+        .expect("GPU color balance black");
+    let pixel = out.pixels()[0];
+    assert!(
+        (50..=52).contains(&pixel.r),
+        "Schwarz+R: {} erwartet 51",
+        pixel.r
+    );
+    assert_eq!((pixel.g, pixel.b), (0, 0));
+    let white_balance = Surface::new(1, 1, Rgba8::WHITE);
+    for (cyan_red, magenta_green, yellow_blue) in [(1.0f32, 0.0f32, 0.0f32), (0.0, 1.0, 1.0)] {
+        let out = engine
+            .apply_effect(
+                &white_balance,
+                &EffectSpec::ColorBalance {
+                    cyan_red,
+                    magenta_green,
+                    yellow_blue,
+                },
+            )
+            .expect("GPU color balance white");
+        assert_eq!(out.pixels()[0].to_array(), [255, 255, 255, 255]);
+    }
+    let out = engine
+        .apply_effect(
+            &black_balance,
+            &EffectSpec::ColorBalance {
+                cyan_red: -1.0,
+                magenta_green: -1.0,
+                yellow_blue: -1.0,
+            },
+        )
+        .expect("GPU color balance black negative");
+    assert_eq!(out.pixels()[0].to_array(), [0, 0, 0, 255]);
+
+    // HighlightsShadows references: grey 128 shadows 1 -> ~160; highlights 1 -> ~96;
+    // black highlights 1 and white shadows 1 stay untouched.
+    let grey128 = Surface::new(1, 1, Rgba8::new(128, 128, 128, 42));
+    for (highlights, shadows, expected) in [(0.0f32, 1.0f32, 160u8), (1.0, 0.0, 96)] {
+        let out = engine
+            .apply_effect(
+                &grey128,
+                &EffectSpec::HighlightsShadows {
+                    highlights,
+                    shadows,
+                },
+            )
+            .expect("GPU tonal grey reference");
+        let pixel = out.pixels()[0];
+        assert!(
+            (i16::from(pixel.r) - i16::from(expected)).abs() <= 2,
+            "Grau 128 h={highlights} s={shadows}: {} erwartet {expected}",
+            pixel.r
+        );
+        assert_eq!((pixel.g, pixel.b), (pixel.r, pixel.r));
+        assert_eq!(pixel.a, 42);
+    }
+    for (surface, highlights, shadows) in [
+        (Rgba8::opaque(0, 0, 0), 1.0f32, 0.0f32),
+        (Rgba8::opaque(255, 255, 255), 0.0, 1.0),
+    ] {
+        let one = Surface::new(1, 1, surface);
+        let out = engine
+            .apply_effect(
+                &one,
+                &EffectSpec::HighlightsShadows {
+                    highlights,
+                    shadows,
+                },
+            )
+            .expect("GPU tonal endpoint");
+        assert_eq!(out.pixels()[0].to_array(), surface.to_array());
+    }
+
+    // HighlightsShadows: black + shadows 1 -> grey 128; white + highlights 1 -> 128.
+    let black = Surface::new(1, 1, Rgba8::new(0, 0, 0, 55));
+    let out = engine
+        .apply_effect(
+            &black,
+            &EffectSpec::HighlightsShadows {
+                highlights: 0.0,
+                shadows: 1.0,
+            },
+        )
+        .expect("GPU shadows reference");
+    let pixel = out.pixels()[0];
+    assert!(
+        (127..=128).contains(&pixel.r),
+        "Schwarz+Schatten: {}",
+        pixel.r
+    );
+    assert_eq!(pixel.r, pixel.g);
+    assert_eq!(pixel.r, pixel.b);
+    assert_eq!(pixel.a, 55);
+    let white = Surface::new(1, 1, Rgba8::opaque(255, 255, 255));
+    let out = engine
+        .apply_effect(
+            &white,
+            &EffectSpec::HighlightsShadows {
+                highlights: 1.0,
+                shadows: 0.0,
+            },
+        )
+        .expect("GPU highlights reference");
+    let pixel = out.pixels()[0];
+    assert!((127..=128).contains(&pixel.r), "Weiss+Lichter: {}", pixel.r);
+    assert_eq!(pixel.r, pixel.g);
+    assert_eq!(pixel.r, pixel.b);
+    assert_eq!(pixel.a, 255);
 }

@@ -3082,6 +3082,260 @@ fn gpu_fragment_blur_and_tile_match_cpu() {
 }
 
 #[test]
+fn gpu_color_balance_and_highlights_shadows_match_cpu() {
+    let Some(mut engine) = headless_engine("color-balance-tone") else {
+        return;
+    };
+    let color_balance_specs = [
+        EffectSpec::ColorBalance {
+            cyan_red: 0.0,
+            magenta_green: 0.0,
+            yellow_blue: 0.0,
+        },
+        EffectSpec::ColorBalance {
+            cyan_red: 1.0,
+            magenta_green: 0.0,
+            yellow_blue: 0.0,
+        },
+        EffectSpec::ColorBalance {
+            cyan_red: 0.0,
+            magenta_green: 1.0,
+            yellow_blue: 0.0,
+        },
+        EffectSpec::ColorBalance {
+            cyan_red: 0.0,
+            magenta_green: 0.0,
+            yellow_blue: 1.0,
+        },
+        EffectSpec::ColorBalance {
+            cyan_red: -1.0,
+            magenta_green: 0.0,
+            yellow_blue: 0.0,
+        },
+        EffectSpec::ColorBalance {
+            cyan_red: 0.5,
+            magenta_green: -0.5,
+            yellow_blue: 1.0,
+        },
+        EffectSpec::ColorBalance {
+            cyan_red: -1.0,
+            magenta_green: 1.0,
+            yellow_blue: -1.0,
+        },
+        EffectSpec::ColorBalance {
+            cyan_red: 2.0,
+            magenta_green: -2.0,
+            yellow_blue: 0.5,
+        },
+        EffectSpec::ColorBalance {
+            cyan_red: f32::NAN,
+            magenta_green: f32::NAN,
+            yellow_blue: f32::NAN,
+        },
+        EffectSpec::ColorBalance {
+            cyan_red: f32::INFINITY,
+            magenta_green: f32::NEG_INFINITY,
+            yellow_blue: f32::INFINITY,
+        },
+    ];
+    let tone_specs = [
+        EffectSpec::HighlightsShadows {
+            highlights: 0.0,
+            shadows: 0.0,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: 0.0,
+            shadows: 1.0,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: 1.0,
+            shadows: 0.0,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: 0.5,
+            shadows: 0.5,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: -1.0,
+            shadows: -1.0,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: 1.0,
+            shadows: -1.0,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: -1.0,
+            shadows: 1.0,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: 0.5,
+            shadows: -0.5,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: f32::NAN,
+            shadows: f32::NAN,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: f32::INFINITY,
+            shadows: f32::NEG_INFINITY,
+        },
+    ];
+    for (width, height) in [(1u32, 1u32), (3, 2), (5, 5), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in color_balance_specs.iter().chain(tone_specs.iter()) {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_effect_parity(&gpu, &cpu, 1, &format!("{width}x{height} {spec:?}"));
+            for (index, (source, result)) in surface.pixels().iter().zip(gpu.pixels()).enumerate() {
+                assert_eq!(
+                    source.a, result.a,
+                    "{spec:?}: alpha at pixel {index} must be byte-identical"
+                );
+            }
+        }
+    }
+
+    // ColorBalance references: black +1 -> 51; grey 128 ±1 -> 179/77; white stays.
+    let black = Surface::new(2, 2, Rgba8::BLACK);
+    let gpu = engine
+        .apply_effect(
+            &black,
+            &EffectSpec::ColorBalance {
+                cyan_red: 1.0,
+                magenta_green: 0.0,
+                yellow_blue: 0.0,
+            },
+        )
+        .expect("gpu color balance black");
+    assert_eq!(gpu.pixels()[0], Rgba8::new(51, 0, 0, 255));
+    let grey = Surface::new(1, 1, Rgba8::new(128, 128, 128, 77));
+    for (cyan_red, expected) in [(1.0f32, 179u8), (-1.0, 77)] {
+        let gpu = engine
+            .apply_effect(
+                &grey,
+                &EffectSpec::ColorBalance {
+                    cyan_red,
+                    magenta_green: 0.0,
+                    yellow_blue: 0.0,
+                },
+            )
+            .expect("gpu color balance grey");
+        assert_eq!(gpu.pixels()[0], Rgba8::new(expected, 128, 128, 77));
+    }
+    let white = Surface::new(1, 1, Rgba8::WHITE);
+    assert_eq!(
+        engine
+            .apply_effect(
+                &white,
+                &EffectSpec::ColorBalance {
+                    cyan_red: 1.0,
+                    magenta_green: 1.0,
+                    yellow_blue: 1.0
+                }
+            )
+            .expect("gpu color balance white"),
+        white
+    );
+
+    // HighlightsShadows references: black shadows1 -> 128; white highlights1 -> 128;
+    // grey shadows1 -> 160, highlights1 -> 96.
+    let gpu = engine
+        .apply_effect(
+            &black,
+            &EffectSpec::HighlightsShadows {
+                highlights: 0.0,
+                shadows: 1.0,
+            },
+        )
+        .expect("gpu tone black");
+    // CPU reference is 128; allow the measured <=1 LSB GPU rounding margin.
+    assert!(
+        gpu.pixels()[0].r.abs_diff(128) <= 1,
+        "black shadows: {:?}",
+        gpu.pixels()[0]
+    );
+    let gpu = engine
+        .apply_effect(
+            &white,
+            &EffectSpec::HighlightsShadows {
+                highlights: 1.0,
+                shadows: 0.0,
+            },
+        )
+        .expect("gpu tone white");
+    assert!(
+        gpu.pixels()[0].r.abs_diff(128) <= 1,
+        "white highlights: {:?}",
+        gpu.pixels()[0]
+    );
+    for (highlights, shadows, expected) in [(0.0f32, 1.0f32, 160u8), (1.0, 0.0, 96)] {
+        let gpu = engine
+            .apply_effect(
+                &grey,
+                &EffectSpec::HighlightsShadows {
+                    highlights,
+                    shadows,
+                },
+            )
+            .expect("gpu tone grey");
+        assert_eq!(
+            gpu.pixels()[0],
+            Rgba8::new(expected, expected, expected, 77)
+        );
+    }
+    // Identities are byte-exact (zero components, and NaN clamps to a no-op).
+    let gradient = gradient_surface(9, 7);
+    for spec in [
+        EffectSpec::ColorBalance {
+            cyan_red: 0.0,
+            magenta_green: 0.0,
+            yellow_blue: 0.0,
+        },
+        EffectSpec::ColorBalance {
+            cyan_red: f32::NAN,
+            magenta_green: f32::NAN,
+            yellow_blue: f32::NAN,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: 0.0,
+            shadows: 0.0,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: f32::NAN,
+            shadows: f32::NAN,
+        },
+    ] {
+        assert_eq!(
+            engine
+                .apply_effect(&gradient, &spec)
+                .expect("gpu tone identity"),
+            gradient,
+            "{spec:?} identity"
+        );
+    }
+    // Determinism.
+    for spec in [
+        EffectSpec::ColorBalance {
+            cyan_red: 0.5,
+            magenta_green: -0.5,
+            yellow_blue: 1.0,
+        },
+        EffectSpec::HighlightsShadows {
+            highlights: 0.5,
+            shadows: 0.5,
+        },
+    ] {
+        assert_eq!(
+            engine.apply_effect(&gradient, &spec).expect("gpu repeat"),
+            engine.apply_effect(&gradient, &spec).expect("gpu first"),
+            "{spec:?} must be deterministic"
+        );
+    }
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;

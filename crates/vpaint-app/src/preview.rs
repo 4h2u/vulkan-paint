@@ -873,4 +873,54 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn color_balance_and_highlights_shadows_previews_match_cpu_reference() {
+        let base = gradient_surface(300, 120);
+        let small = {
+            let (w, h) = preview_dimensions(base.width(), base.height());
+            base.resampled(w, h, ResampleFilter::Bilinear)
+        };
+
+        for spec in [
+            EffectSpec::ColorBalance {
+                cyan_red: 0.3,
+                magenta_green: -0.2,
+                yellow_blue: 0.1,
+            },
+            EffectSpec::HighlightsShadows {
+                highlights: 0.4,
+                shadows: -0.6,
+            },
+        ] {
+            let preview = build_preview(&base, None, &spec).expect("preview");
+            assert_eq!(
+                preview,
+                apply_effect(&small, &spec),
+                "preview mismatch for {spec:?}"
+            );
+            assert_ne!(preview, small, "effect must change pixels for {spec:?}");
+            for (before, after) in small.pixels().iter().zip(preview.pixels().iter()) {
+                assert_eq!(before.a, after.a, "alpha must stay exact");
+            }
+        }
+
+        // Neutrale Parameter -> reine Downscale-Basis.
+        for spec in [
+            EffectSpec::ColorBalance {
+                cyan_red: 0.0,
+                magenta_green: 0.0,
+                yellow_blue: 0.0,
+            },
+            EffectSpec::HighlightsShadows {
+                highlights: 0.0,
+                shadows: 0.0,
+            },
+        ] {
+            assert_eq!(
+                build_preview(&base, None, &spec).expect("preview"),
+                small,
+                "neutral preview for {spec:?}"
+            );
+        }
+    }
 }

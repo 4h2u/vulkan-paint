@@ -836,3 +836,17 @@ Zwei Sampling-Effekte nach Paint.NET/Pinta-Semantik (Mode 39/40, `COUNT = 41`):
   RGBA; intensity 0 = Identity.
 - GPU/CPU ≤2 LSB; UI „Fragment…“ (Kopien/Abstand/Winkel), „Kacheln…“
   (Kachelgröße/Stärke/Winkel) mit Preview.
+
+## Color Balance / Highlights & Shadows (v1.45)
+
+Zwei pointwise Farbton-Effekte (Mode 41/42, `COUNT = 43`):
+
+- `ColorBalance { cyan_red: f32, magenta_green: f32, yellow_blue: f32 }` —
+  je −1..=1 (NaN→0), Identity alle 0; `r'=clamp(r + 0.2·cyan_red)`,
+  `g'=clamp(g + 0.2·magenta_green)`, `b'=clamp(b + 0.2·yellow_blue)`;
+  Alpha exakt.
+- `HighlightsShadows { highlights: f32, shadows: f32 }` — je −1..=1 (NaN→0),
+  Identity 0/0; `luma` Rec.601; `delta = shadows·0.5·(1−luma)² −
+  highlights·0.5·luma²`; `c'=clamp(c + delta)` für RGB; Alpha exakt.
+- GPU/CPU ≤2 LSB; UI „Farbbalance…“ (3 Slider), „Lichter & Schatten…“ (2 Slider)
+  mit Preview.

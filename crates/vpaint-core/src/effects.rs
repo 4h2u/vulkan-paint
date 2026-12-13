@@ -237,6 +237,15 @@
 //!   written. `tile_size` clamps to `[2, 200]` (0 -> 40), `intensity` to
 //!   `[-20, 20]` (NaN -> 8), `rotation` to `[-45, 45]` (NaN -> 30);
 //!   `intensity == 0` is a byte-exact identity.
+//! * `ColorBalance { cyan_red, magenta_green, yellow_blue }`: each component in
+//!   `[-1, 1]` (NaN -> 0); `r' = clamp(r + 0.2*cyan_red)`,
+//!   `g' = clamp(g + 0.2*magenta_green)`, `b' = clamp(b + 0.2*yellow_blue)` per
+//!   normalized channel; alpha byte-identical; all zero is the identity.
+//! * `HighlightsShadows { highlights, shadows }`: each in `[-1, 1]` (NaN -> 0);
+//!   `luma` is the Rec.601 luma of the pixel,
+//!   `delta = shadows*0.5*(1-luma)^2 - highlights*0.5*luma^2`,
+//!   `c' = clamp(c + delta)` for R, G and B; alpha byte-identical; `0/0` is the
+//!   identity.
 
 use serde::{Deserialize, Serialize};
 
@@ -1756,6 +1765,67 @@ pub fn tile(input: &Surface, tile_size: u32, intensity: f32, rotation_degrees: f
     out
 }
 
+/// Colour balance: additive per-channel offsets (0.2 * component); alpha is
+/// copied byte-identically.
+///
+/// Components clamp to `[-1, 1]` (NaN -> 0): `r' = clamp(r + 0.2*cyan_red)`,
+/// `g' = clamp(g + 0.2*magenta_green)`, `b' = clamp(b + 0.2*yellow_blue)` on
+/// normalized sRGB channels. All zero returns a byte-exact clone.
+pub fn color_balance(
+    input: &Surface,
+    cyan_red: f32,
+    magenta_green: f32,
+    yellow_blue: f32,
+) -> Surface {
+    let cyan_red = clamp_unit_signed(cyan_red);
+    let magenta_green = clamp_unit_signed(magenta_green);
+    let yellow_blue = clamp_unit_signed(yellow_blue);
+    let mut out = input.clone();
+    if cyan_red == 0.0 && magenta_green == 0.0 && yellow_blue == 0.0 {
+        return out;
+    }
+    for (index, pixel) in input.pixels().iter().enumerate() {
+        let [r, g, b, _] = pixel.to_f32();
+        out.pixels_mut()[index] = Rgba8::from_f32([
+            color_channel(r + 0.2 * cyan_red),
+            color_channel(g + 0.2 * magenta_green),
+            color_channel(b + 0.2 * yellow_blue),
+            f32::from(pixel.a) / 255.0,
+        ])
+        .with_alpha(pixel.a);
+    }
+    out
+}
+
+/// Highlights/shadows lift/dampen based on the Rec.601 luma; alpha is copied
+/// byte-identically.
+///
+/// `delta = shadows*0.5*(1-luma)^2 - highlights*0.5*luma^2` and
+/// `c' = clamp(c + delta)` for R, G and B; `luma` is the Rec.601 luma of the
+/// source pixel. Both components clamp to `[-1, 1]` (NaN -> 0); `0/0` returns a
+/// byte-exact clone.
+pub fn highlights_shadows(input: &Surface, highlights: f32, shadows: f32) -> Surface {
+    let highlights = clamp_unit_signed(highlights);
+    let shadows = clamp_unit_signed(shadows);
+    let mut out = input.clone();
+    if highlights == 0.0 && shadows == 0.0 {
+        return out;
+    }
+    for (index, pixel) in input.pixels().iter().enumerate() {
+        let luma = luma(*pixel);
+        let delta = shadows * 0.5 * (1.0 - luma) * (1.0 - luma) - highlights * 0.5 * luma * luma;
+        let [r, g, b, _] = pixel.to_f32();
+        out.pixels_mut()[index] = Rgba8::from_f32([
+            color_channel(r + delta),
+            color_channel(g + delta),
+            color_channel(b + delta),
+            f32::from(pixel.a) / 255.0,
+        ])
+        .with_alpha(pixel.a);
+    }
+    out
+}
+
 /// Clamp a [`EffectSpec::DropShadow`] offset into `[-4096, 4096]`.
 pub fn sanitize_drop_shadow_offset(offset: i32) -> i32 {
     offset.clamp(-DROP_SHADOW_MAX_OFFSET, DROP_SHADOW_MAX_OFFSET)
@@ -2662,6 +2732,17 @@ pub enum EffectSpec {
         intensity: f32,
         rotation_degrees: f32,
     },
+    /// Per-channel colour balance offsets (`[-0.2, 0.2]` effective).
+    ColorBalance {
+        cyan_red: f32,
+        magenta_green: f32,
+        yellow_blue: f32,
+    },
+    /// Lift/dampen the shadows and highlights by the Rec.601 luma.
+    HighlightsShadows {
+        highlights: f32,
+        shadows: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -2678,7 +2759,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 43] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -2810,6 +2891,15 @@ impl EffectSpec {
             intensity: TILE_DEFAULT_INTENSITY,
             rotation_degrees: TILE_DEFAULT_ROTATION,
         },
+        Self::ColorBalance {
+            cyan_red: 0.0,
+            magenta_green: 0.0,
+            yellow_blue: 0.0,
+        },
+        Self::HighlightsShadows {
+            highlights: 0.0,
+            shadows: 0.0,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -2823,7 +2913,8 @@ impl EffectSpec {
     /// 24 Vignette, 25 InkSketch, 26 Clouds, 27 DropShadow, 28 Outline,
     /// 29 SharpenLaplacian, 30 DirectionalEmboss, 31 RadialBlur, 32 ZoomBlur,
     /// 33 Bulge, 34 Twist, 35 BlackAndWhite, 36 MedianBlur, 37 SurfaceBlur,
-    /// 38 RedEyeRemoval, 39 FragmentBlur, 40 Tile.
+    /// 38 RedEyeRemoval, 39 FragmentBlur, 40 Tile, 41 ColorBalance,
+    /// 42 HighlightsShadows.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -2867,6 +2958,8 @@ impl EffectSpec {
             Self::RedEyeRemoval { .. } => 38,
             Self::FragmentBlur { .. } => 39,
             Self::Tile { .. } => 40,
+            Self::ColorBalance { .. } => 41,
+            Self::HighlightsShadows { .. } => 42,
         }
     }
 
@@ -3004,6 +3097,15 @@ impl EffectSpec {
                 intensity: TILE_DEFAULT_INTENSITY,
                 rotation_degrees: TILE_DEFAULT_ROTATION,
             }),
+            41 => Some(Self::ColorBalance {
+                cyan_red: 0.0,
+                magenta_green: 0.0,
+                yellow_blue: 0.0,
+            }),
+            42 => Some(Self::HighlightsShadows {
+                highlights: 0.0,
+                shadows: 0.0,
+            }),
             _ => None,
         }
     }
@@ -3051,6 +3153,8 @@ impl EffectSpec {
             Self::RedEyeRemoval { .. } => "Red Eye Removal",
             Self::FragmentBlur { .. } => "Fragment Blur",
             Self::Tile { .. } => "Tile",
+            Self::ColorBalance { .. } => "Color Balance",
+            Self::HighlightsShadows { .. } => "Highlights & Shadows",
         }
     }
 
@@ -3183,6 +3287,22 @@ impl EffectSpec {
                 intensity: sanitize_tile_intensity(intensity),
                 rotation_degrees: sanitize_tile_rotation(rotation_degrees),
             },
+            Self::ColorBalance {
+                cyan_red,
+                magenta_green,
+                yellow_blue,
+            } => Self::ColorBalance {
+                cyan_red: clamp_unit_signed(cyan_red),
+                magenta_green: clamp_unit_signed(magenta_green),
+                yellow_blue: clamp_unit_signed(yellow_blue),
+            },
+            Self::HighlightsShadows {
+                highlights,
+                shadows,
+            } => Self::HighlightsShadows {
+                highlights: clamp_unit_signed(highlights),
+                shadows: clamp_unit_signed(shadows),
+            },
             Self::Levels {
                 black,
                 white,
@@ -3296,6 +3416,15 @@ impl EffectSpec {
             Self::FragmentBlur { distance, .. } => distance <= 0.0,
             // Intensity 0 produces no displacement; NaN -> 8 is not identity.
             Self::Tile { intensity, .. } => intensity == 0.0,
+            Self::ColorBalance {
+                cyan_red,
+                magenta_green,
+                yellow_blue,
+            } => cyan_red == 0.0 && magenta_green == 0.0 && yellow_blue == 0.0,
+            Self::HighlightsShadows {
+                highlights,
+                shadows,
+            } => highlights == 0.0 && shadows == 0.0,
             _ => false,
         }
     }
@@ -3555,6 +3684,30 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         EffectSpec::SurfaceBlur { .. } => (r, g, b),
         EffectSpec::FragmentBlur { .. } => (r, g, b),
         EffectSpec::Tile { .. } => (r, g, b),
+        EffectSpec::ColorBalance {
+            cyan_red,
+            magenta_green,
+            yellow_blue,
+        } => (
+            color_channel(r + 0.2 * clamp_unit_signed(cyan_red)),
+            color_channel(g + 0.2 * clamp_unit_signed(magenta_green)),
+            color_channel(b + 0.2 * clamp_unit_signed(yellow_blue)),
+        ),
+        EffectSpec::HighlightsShadows {
+            highlights,
+            shadows,
+        } => {
+            let highlights = clamp_unit_signed(highlights);
+            let shadows = clamp_unit_signed(shadows);
+            let luma = LUMA_RED * r + LUMA_GREEN * g + LUMA_BLUE * b;
+            let delta =
+                shadows * 0.5 * (1.0 - luma) * (1.0 - luma) - highlights * 0.5 * luma * luma;
+            (
+                color_channel(r + delta),
+                color_channel(g + delta),
+                color_channel(b + delta),
+            )
+        }
         EffectSpec::RedEyeRemoval { amount } => {
             let amount = sanitize_red_eye_amount(amount);
             let red = f32::from(pixel.r);
@@ -3682,6 +3835,19 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
             rotation_degrees,
         } => {
             return tile(input, tile_size, intensity, rotation_degrees);
+        }
+        EffectSpec::ColorBalance {
+            cyan_red,
+            magenta_green,
+            yellow_blue,
+        } => {
+            return color_balance(input, cyan_red, magenta_green, yellow_blue);
+        }
+        EffectSpec::HighlightsShadows {
+            highlights,
+            shadows,
+        } => {
+            return highlights_shadows(input, highlights, shadows);
         }
         _ => {}
     }
@@ -3814,7 +3980,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -4026,6 +4192,15 @@ mod tests {
                 tile_size: 64,
                 intensity: -4.0,
                 rotation_degrees: -15.0,
+            },
+            EffectSpec::ColorBalance {
+                cyan_red: 0.5,
+                magenta_green: -0.25,
+                yellow_blue: 0.75,
+            },
+            EffectSpec::HighlightsShadows {
+                highlights: 0.5,
+                shadows: -0.25,
             },
         ];
         for spec in specs {
@@ -5844,12 +6019,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -6016,7 +6191,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -6040,7 +6215,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -6495,12 +6670,12 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -6750,7 +6925,7 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -6764,7 +6939,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -7170,12 +7345,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -7488,7 +7663,7 @@ mod tests {
             "Radial Blur"
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -7507,7 +7682,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -7905,9 +8080,9 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -8089,7 +8264,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -8097,7 +8272,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -8284,12 +8459,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -8381,7 +8556,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -8501,7 +8676,7 @@ mod tests {
             "Drop Shadow"
         );
         assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         let defaults = EffectSpec::DropShadow {
             offset_x: DROP_SHADOW_DEFAULT_OFFSET,
             offset_y: DROP_SHADOW_DEFAULT_OFFSET,
@@ -8510,7 +8685,7 @@ mod tests {
             color: Rgba8::BLACK,
         };
         assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
 
         // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
@@ -8737,12 +8912,12 @@ mod tests {
     fn outline_metadata_mode_and_serde() {
         assert_eq!(outline_spec(3, Rgba8::BLACK).label(), "Outline");
         assert_eq!(outline_spec(3, Rgba8::BLACK).mode_id(), 28);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(28),
             Some(outline_spec(OUTLINE_DEFAULT_WIDTH, Rgba8::BLACK))
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert_eq!(OUTLINE_MIN_WIDTH, 1);
         assert_eq!(OUTLINE_MAX_WIDTH, 64);
         assert_eq!(OUTLINE_DEFAULT_WIDTH, 3);
@@ -8920,12 +9095,12 @@ mod tests {
     fn laplacian_sharpen_metadata_mode_and_serde() {
         assert_eq!(laplacian_spec(1.0).label(), "Sharpen (Laplacian)");
         assert_eq!(laplacian_spec(1.0).mode_id(), 29);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(29),
             Some(laplacian_spec(LAPLACIAN_SHARPEN_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert_eq!(LAPLACIAN_SHARPEN_AMOUNT_MAX, 10.0);
         // Sanitizing: [0,10], NaN -> 0.
         assert_eq!(sanitize_laplacian_sharpen_amount(f32::NAN), 0.0);
@@ -9029,7 +9204,7 @@ mod tests {
     fn directional_emboss_metadata_mode_and_serde() {
         assert_eq!(directional_spec(45.0, 1.0).label(), "Emboss (Directional)");
         assert_eq!(directional_spec(45.0, 1.0).mode_id(), 30);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(30),
             Some(directional_spec(
@@ -9037,7 +9212,7 @@ mod tests {
                 DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert_eq!(DIRECTIONAL_EMBOSS_ANGLE_MAX, 360.0);
         assert_eq!(DIRECTIONAL_EMBOSS_STRENGTH_MAX, 10.0);
         // Sanitizing: angle [0,360] NaN->45; strength [0,10] NaN->1.
@@ -9221,7 +9396,7 @@ mod tests {
         assert_eq!(radial_spec(15.0).mode_id(), 31);
         assert_eq!(zoom_spec(0.1).label(), "Zoom Blur");
         assert_eq!(zoom_spec(0.1).mode_id(), 32);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(31),
             Some(radial_spec(RADIAL_BLUR_DEFAULT_ANGLE))
@@ -9230,7 +9405,7 @@ mod tests {
             EffectSpec::from_mode_id(32),
             Some(zoom_spec(ZOOM_BLUR_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert_eq!(BLUR_SAMPLE_COUNT, 16);
         assert_eq!(RADIAL_BLUR_ANGLE_MAX, 360.0);
         assert_eq!(ZOOM_BLUR_AMOUNT_MAX, 1.0);
@@ -9476,7 +9651,7 @@ mod tests {
         assert_eq!(bulge_spec(0.5).mode_id(), 33);
         assert_eq!(twist_spec(30.0).label(), "Twist");
         assert_eq!(twist_spec(30.0).mode_id(), 34);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(33),
             Some(bulge_spec(BULGE_DEFAULT_AMOUNT))
@@ -9485,7 +9660,7 @@ mod tests {
             EffectSpec::from_mode_id(34),
             Some(twist_spec(TWIST_DEFAULT_ANGLE))
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert_eq!(BULGE_AMOUNT_MAX, 1.0);
         assert_eq!(TWIST_ANGLE_MAX, 360.0);
         // Sanitizing.
@@ -9744,7 +9919,7 @@ mod tests {
         assert_eq!(median_spec(2).label(), "Median Blur");
         assert_eq!(bw_spec(1.0, 1.0, 1.0).mode_id(), 35);
         assert_eq!(median_spec(1).mode_id(), 36);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(35),
             Some(bw_spec(
@@ -9757,7 +9932,7 @@ mod tests {
             EffectSpec::from_mode_id(36),
             Some(median_spec(MEDIAN_BLUR_DEFAULT_RADIUS))
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert_eq!(BLACK_AND_WHITE_WEIGHT_MAX, 2.0);
         assert_eq!(MEDIAN_BLUR_MIN_RADIUS, 1);
         assert_eq!(MEDIAN_BLUR_MAX_RADIUS, 5);
@@ -10050,7 +10225,7 @@ mod tests {
         assert_eq!(surface_spec(2, 32).mode_id(), 37);
         assert_eq!(red_eye_spec(1.0).label(), "Red Eye Removal");
         assert_eq!(red_eye_spec(1.0).mode_id(), 38);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(37),
             Some(surface_spec(
@@ -10062,7 +10237,7 @@ mod tests {
             EffectSpec::from_mode_id(38),
             Some(red_eye_spec(RED_EYE_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         assert_eq!(SURFACE_BLUR_MIN_RADIUS, 1);
         assert_eq!(SURFACE_BLUR_MAX_RADIUS, 5);
         assert_eq!(SURFACE_BLUR_DEFAULT_RADIUS, 2);
@@ -10403,7 +10578,7 @@ mod tests {
         assert_eq!(fragment_spec(8, 8.0, 0.0).mode_id(), 39);
         assert_eq!(tile_spec(40, 8.0, 30.0).label(), "Tile");
         assert_eq!(tile_spec(40, 8.0, 30.0).mode_id(), 40);
-        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(EffectSpec::COUNT, 43);
         assert_eq!(
             EffectSpec::from_mode_id(39),
             Some(fragment_spec(
@@ -10420,7 +10595,7 @@ mod tests {
                 TILE_DEFAULT_ROTATION
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(41), None);
+        assert_eq!(EffectSpec::from_mode_id(43), None);
         // Sanitizing.
         assert_eq!(sanitize_fragment_blur_count(0), 2);
         assert_eq!(sanitize_fragment_blur_count(1), 2);
@@ -10674,5 +10849,264 @@ mod tests {
             apply_effect(&input, &tile_spec(40, 8.0, 30.0)),
             tile(&input, 40, 8.0, 30.0)
         );
+    }
+    // -----------------------------------------------------------------------
+    // Color Balance and Highlights & Shadows
+    // -----------------------------------------------------------------------
+
+    fn balance_spec(cyan_red: f32, magenta_green: f32, yellow_blue: f32) -> EffectSpec {
+        EffectSpec::ColorBalance {
+            cyan_red,
+            magenta_green,
+            yellow_blue,
+        }
+    }
+
+    fn highlights_spec(highlights: f32, shadows: f32) -> EffectSpec {
+        EffectSpec::HighlightsShadows {
+            highlights,
+            shadows,
+        }
+    }
+
+    #[test]
+    fn color_balance_metadata_mode_and_serde() {
+        assert_eq!(balance_spec(0.1, 0.2, -0.3).label(), "Color Balance");
+        assert_eq!(balance_spec(0.1, 0.2, -0.3).mode_id(), 41);
+        assert_eq!(highlights_spec(0.1, -0.2).label(), "Highlights & Shadows");
+        assert_eq!(highlights_spec(0.1, -0.2).mode_id(), 42);
+        assert_eq!(EffectSpec::COUNT, 43);
+        assert_eq!(
+            EffectSpec::from_mode_id(41),
+            Some(balance_spec(0.0, 0.0, 0.0))
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(42),
+            Some(highlights_spec(0.0, 0.0))
+        );
+        assert_eq!(EffectSpec::from_mode_id(43), None);
+        // Sanitizing: [-1, 1], NaN -> 0 (both effects).
+        assert_eq!(
+            balance_spec(f32::NAN, 5.0, -5.0).sanitized(),
+            balance_spec(0.0, 1.0, -1.0)
+        );
+        assert_eq!(
+            highlights_spec(f32::NAN, f32::NAN).sanitized(),
+            highlights_spec(0.0, 0.0)
+        );
+        // Identity: all components zero (NaN -> 0 is identity too).
+        assert!(balance_spec(0.0, 0.0, 0.0).is_identity());
+        assert!(balance_spec(f32::NAN, 0.0, 0.0).is_identity());
+        assert!(!balance_spec(0.0, 0.1, 0.0).is_identity());
+        assert!(highlights_spec(0.0, 0.0).is_identity());
+        assert!(highlights_spec(f32::NAN, f32::NAN).is_identity());
+        assert!(!highlights_spec(0.1, 0.0).is_identity());
+        // Serde.
+        assert_eq!(
+            serde_json::to_string(&balance_spec(0.5, -0.25, 0.75)).unwrap(),
+            "{\"color_balance\":{\"cyan_red\":0.5,\"magenta_green\":-0.25,\"yellow_blue\":0.75}}"
+        );
+        assert_eq!(
+            serde_json::to_string(&highlights_spec(0.5, -0.25)).unwrap(),
+            "{\"highlights_shadows\":{\"highlights\":0.5,\"shadows\":-0.25}}"
+        );
+        let json = serde_json::to_string(&balance_spec(0.5, -0.25, 0.75)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>(&json).unwrap(),
+            balance_spec(0.5, -0.25, 0.75)
+        );
+        // Pointwise helpers agree with apply_effect_pixel.
+        let pixel = Rgba8::new(200, 100, 50, 77);
+        let one = Surface::from_pixels(1, 1, vec![pixel]).unwrap();
+        assert_eq!(
+            apply_effect_pixel(pixel, &balance_spec(0.5, -0.25, 0.75)),
+            color_balance(&one, 0.5, -0.25, 0.75)
+                .get(Point::new(0, 0))
+                .unwrap()
+        );
+        assert_eq!(
+            apply_effect_pixel(pixel, &highlights_spec(0.5, -0.25)),
+            highlights_shadows(&one, 0.5, -0.25)
+                .get(Point::new(0, 0))
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn color_balance_adds_per_channel_offsets() {
+        // Black + full positive components: +0.2 per channel -> 51.
+        let black = Surface::new(3, 2, Rgba8::BLACK);
+        let red = color_balance(&black, 1.0, 0.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!((red.r, red.g, red.b), (51, 0, 0));
+        let green = color_balance(&black, 0.0, 1.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!((green.r, green.g, green.b), (0, 51, 0));
+        let blue = color_balance(&black, 0.0, 0.0, 1.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!((blue.r, blue.g, blue.b), (0, 0, 51));
+        // Mid grey 128 -> 179 / 77 for +1 / -1.
+        let grey = Surface::new(2, 2, Rgba8::opaque(128, 128, 128));
+        let brighter = color_balance(&grey, 1.0, 1.0, 1.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!((brighter.r, brighter.g, brighter.b), (179, 179, 179));
+        let darker = color_balance(&grey, -1.0, -1.0, -1.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!((darker.r, darker.g, darker.b), (77, 77, 77));
+        // Clamping: white + positive stays white, black - negative stays black.
+        let white = Surface::new(2, 2, Rgba8::WHITE);
+        let out = color_balance(&white, 1.0, 1.0, 1.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!(out, Rgba8::WHITE);
+        let out = color_balance(&black, -1.0, -1.0, -1.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!(out, Rgba8::BLACK);
+        // Alpha preserved, identity byte-exact.
+        let pattern = oil_surface(6, 4, 19);
+        let out = apply_effect(&pattern, &balance_spec(0.5, -0.25, 0.75));
+        for (src, dst) in pattern.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+        }
+        assert_eq!(
+            apply_effect(&pattern, &balance_spec(0.0, 0.0, 0.0)),
+            pattern
+        );
+        // Clamps and NaN.
+        assert_eq!(
+            color_balance(&pattern, 9.0, 0.0, 0.0),
+            color_balance(&pattern, 1.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            apply_effect(&pattern, &balance_spec(f32::NAN, f32::NAN, f32::NAN)),
+            pattern
+        );
+        // 1x1 and 0 sizes.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        assert_eq!(
+            apply_effect(&single, &balance_spec(0.5, 0.5, 0.5)),
+            color_balance(&single, 0.5, 0.5, 0.5)
+        );
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = color_balance(&empty, 0.5, 0.5, 0.5);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+    }
+
+    #[test]
+    fn highlights_shadows_use_rec601_luma() {
+        // Black: shadows lift by +0.5 -> 128; highlights barely affect it.
+        let black = Surface::from_pixels(1, 1, vec![Rgba8::BLACK]).unwrap();
+        let lifted = highlights_shadows(&black, 0.0, 1.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!((lifted.r, lifted.g, lifted.b), (128, 128, 128));
+        let untouched = highlights_shadows(&black, 1.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!(untouched, Rgba8::BLACK);
+        // White: highlights darken by -0.5 -> 128; shadows leave it alone.
+        let white = Surface::from_pixels(1, 1, vec![Rgba8::WHITE]).unwrap();
+        let darker = highlights_shadows(&white, 1.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!((darker.r, darker.g, darker.b), (128, 128, 128));
+        let untouched = highlights_shadows(&white, 0.0, 1.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!(untouched, Rgba8::WHITE);
+        // Mid grey: luma 0.50196 -> shadows +1 gives ~160, highlights +1 ~96.
+        let grey = Surface::from_pixels(1, 1, vec![Rgba8::opaque(128, 128, 128)]).unwrap();
+        let lifted = highlights_shadows(&grey, 0.0, 1.0)
+            .get(Point::new(0, 0))
+            .unwrap()
+            .r;
+        let damped = highlights_shadows(&grey, 1.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap()
+            .r;
+        assert!((159..=161).contains(&lifted), "shadows grey {lifted}");
+        assert!((95..=97).contains(&damped), "highlights grey {damped}");
+        // The delta is applied uniformly to R/G/B (preserves the channel ratios
+        // only additively).
+        let colour = Surface::from_pixels(1, 1, vec![Rgba8::opaque(200, 100, 50)]).unwrap();
+        let out = highlights_shadows(&colour, 0.0, 1.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!(out.r.wrapping_sub(200), out.g.wrapping_sub(100));
+        assert_eq!(out.g.wrapping_sub(100), out.b.wrapping_sub(50));
+        // Alpha preserved, identity byte-exact, clamps and NaN.
+        let pattern = oil_surface(6, 4, 23);
+        let out = apply_effect(&pattern, &highlights_spec(0.5, -0.25));
+        for (src, dst) in pattern.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+        }
+        assert_eq!(apply_effect(&pattern, &highlights_spec(0.0, 0.0)), pattern);
+        assert_eq!(
+            apply_effect(&pattern, &highlights_spec(f32::NAN, f32::NAN)),
+            pattern
+        );
+        assert_eq!(
+            highlights_shadows(&pattern, 9.0, 0.0),
+            highlights_shadows(&pattern, 1.0, 0.0)
+        );
+        // 1x1 and 0 sizes.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        assert_eq!(
+            apply_effect(&single, &highlights_spec(0.5, 0.5)),
+            highlights_shadows(&single, 0.5, 0.5)
+        );
+        for (w, h) in [(0, 0), (0, 2), (2, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = highlights_shadows(&empty, 0.5, -0.5);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+    }
+
+    #[test]
+    fn highlights_shadows_scale_with_luma_non_linearly() {
+        // Grayscale ramp 0, 64, 128, 192, 255: shadows lift dark tones more than
+        // bright ones; highlights dampen bright tones more than dark ones.
+        let ramp = Surface::from_pixels(
+            5,
+            1,
+            [0u8, 64, 128, 192, 255]
+                .into_iter()
+                .map(|value| Rgba8::opaque(value, value, value))
+                .collect(),
+        )
+        .unwrap();
+        let lifted = highlights_shadows(&ramp, 0.0, 1.0);
+        let diffs: Vec<i32> = lifted
+            .pixels()
+            .iter()
+            .enumerate()
+            .map(|(index, pixel)| i32::from(pixel.r) - i32::from([0u8, 64, 128, 192, 255][index]))
+            .collect();
+        assert!(diffs[0] > diffs[1] && diffs[1] > diffs[2], "{diffs:?}");
+        assert!(diffs[2] > 0);
+        assert!(diffs[4] < 5, "bright is barely lifted: {diffs:?}");
+        let damped = highlights_shadows(&ramp, 1.0, 0.0);
+        let diffs: Vec<i32> = damped
+            .pixels()
+            .iter()
+            .enumerate()
+            .map(|(index, pixel)| i32::from(pixel.r) - i32::from([0u8, 64, 128, 192, 255][index]))
+            .collect();
+        assert!(diffs[3] < diffs[2] && diffs[2] < diffs[1], "{diffs:?}");
+        assert!(diffs[3] < 0);
+        assert!(diffs[0] == 0, "black is not damped: {diffs:?}");
+        // Combined parameters partially cancel on mid tones.
+        let combined = highlights_shadows(&ramp, 1.0, 1.0);
+        assert_eq!(combined.size(), ramp.size());
     }
 }

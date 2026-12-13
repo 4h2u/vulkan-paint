@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 41);
+    assert_eq!(EffectSpec::COUNT, 43);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -85,7 +85,9 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Surface Blur",
             "Red Eye Removal",
             "Fragment Blur",
-            "Tile"
+            "Tile",
+            "Color Balance",
+            "Highlights & Shadows"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -518,6 +520,40 @@ fn effect_spec_identity_and_metadata_are_stable() {
         }
         .is_identity()
     );
+    // ColorBalance/HighlightsShadows are identities when all components are 0
+    // (their effects also treat NaN as 0 via the signed clamp, but the raw
+    // parameter-level identity check compares exact 0.0 values). Both preserve
+    // alpha byte-identically.
+    assert!(
+        EffectSpec::ColorBalance {
+            cyan_red: 0.0,
+            magenta_green: 0.0,
+            yellow_blue: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::ColorBalance {
+            cyan_red: 0.01,
+            magenta_green: 0.0,
+            yellow_blue: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        EffectSpec::HighlightsShadows {
+            highlights: 0.0,
+            shadows: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::HighlightsShadows {
+            highlights: 0.0,
+            shadows: -0.01
+        }
+        .is_identity()
+    );
     // FragmentBlur is an identity exactly at distance <= 0; Tile exactly at
     // intensity 0 (NaN sanitizes to 8, which is not an identity). Both sample
     // or average RGBA (compose exception), so they are not alpha-byte-identical.
@@ -936,6 +972,21 @@ fn effect_spec_serialisation_schema_is_stable() {
                 rotation_degrees: 30.0,
             },
             "{\"tile\":{\"tile_size\":40,\"intensity\":8.0,\"rotation_degrees\":30.0}}",
+        ),
+        (
+            EffectSpec::ColorBalance {
+                cyan_red: 0.5,
+                magenta_green: -0.5,
+                yellow_blue: 1.0,
+            },
+            "{\"color_balance\":{\"cyan_red\":0.5,\"magenta_green\":-0.5,\"yellow_blue\":1.0}}",
+        ),
+        (
+            EffectSpec::HighlightsShadows {
+                highlights: -0.5,
+                shadows: 0.5,
+            },
+            "{\"highlights_shadows\":{\"highlights\":-0.5,\"shadows\":0.5}}",
         ),
     ];
     for (spec, expected) in cases {

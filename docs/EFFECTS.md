@@ -299,3 +299,13 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   `dx/dy=I·sin(...)`, nearest+Bias+clamp, RGBA; intensity 0 Identity;
   GPU **0 LSB**
 - UI: „Fragment…“, „Kacheln…“ mit EffectPreview
+
+## Color Balance / Highlights & Shadows (v1.45)
+
+- **ColorBalance** `{ cyan_red, magenta_green, yellow_blue }`, mode 41:
+  je −1…1 (NaN→0), `r+=0.2·cr`, `g+=0.2·mg`, `b+=0.2·yb`, clamp;
+  Alpha byte-identisch; Identity alle 0; GPU ≤1 LSB
+- **HighlightsShadows** `{ highlights, shadows }`, mode 42: je −1…1,
+  Rec.601-Luma, `delta = shadows·0.5·(1−luma)² − highlights·0.5·luma²`,
+  `c+delta` clamp; Alpha byte-identisch; Identity 0/0; GPU ≤1 LSB
+- UI: „Farbbalance…“, „Lichter & Schatten…“ mit EffectPreview

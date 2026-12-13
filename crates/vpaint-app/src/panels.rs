@@ -656,6 +656,23 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .add_enabled(has_active, egui::Button::new("Farbbalance…"))
+                        .clicked()
+                    {
+                        self.open_color_balance_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(
+                            has_active,
+                            egui::Button::new("Lichter & Schatten…"),
+                        )
+                        .clicked()
+                    {
+                        self.open_highlights_shadows_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
                         .add_enabled(has_active, egui::Button::new("Pixelieren…"))
                         .clicked()
                     {
