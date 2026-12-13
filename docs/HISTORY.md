@@ -35,3 +35,14 @@ Bild: <Aktion>, Einfügen, Import.
 - App 102 Tests (Labels + Navigation)
 - QA 12 Tests (`tests/qa/tests/history_labels.rs`)
 - Gesamt: 497 Workspace + 415 QA, 32 Headless-Vulkan-Tests
+
+## Speicherlimit (v1.34)
+
+- `History::set_memory_limit(bytes)`; 0 = unbegrenzt
+- `memory_usage()`/`snapshot_bytes()`: Schätzung rekursiv über Layer-Surfaces,
+  Selection-Maske, Namen/Pfade/Metadaten
+- `record` evictet älteste Undo-Einträge, bis Count- **und** Byte-Limit gehalten
+  sind; mindestens der neueste bleibt
+- Redo zählt in die Nutzung, wird aber erst durch neuen Record verworfen
+- Settings: **Undo-Speicher 64–8192 MiB** (Default 1024); Verlauf-Panel zeigt
+  „x.x MiB / y.y MiB“ bzw. „/ unbegrenzt“

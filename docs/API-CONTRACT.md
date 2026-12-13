@@ -674,3 +674,21 @@ pub fn recolor_line(... same ..., from: Point, to: Point) -> Option<Rect>;
   matcht nur exakte Farbe
 - UI: Tool „Farbe ersetzen“; erster Klick auf die aktive Ebene setzt die
   Ziel-Farbe, Drag ersetzt; Toleranz-Slider 0–255; Selection/Undo/GPU dirty
+
+## History-Speicherlimit (v1.34)
+
+```rust
+impl History {
+    pub fn set_memory_limit(&mut self, bytes: u64); // 0 = unbegrenzt
+    pub fn memory_usage(&self) -> u64;
+    pub fn snapshot_bytes(&self) -> u64; // nur Diagnose
+}
+```
+
+- `DocumentSnapshot`-Größe: rekursiv Layer-Surfaces (`len*4`) + Selection-Maske +
+  Strings/Pfade/Metadaten (Schätzung, dokumentiert).
+- `record` evictet älteste Undo-Einträge, bis Count- **und** Speicherlimit
+  eingehalten sind; mindestens der neueste bleibt.
+- Settings: `undo_memory_mb` (Default 1024, 64..=8192), History-Panel zeigt
+  aktuellen Speicherverbrauch.
+- Tests: Bytes-Schätzung, Eviction, Limit 0, min. 1, Settings-Roundtrip.

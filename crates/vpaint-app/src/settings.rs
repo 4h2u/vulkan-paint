@@ -35,6 +35,11 @@ pub(crate) const MIN_GRID_SIZE: u32 = 4;
 pub(crate) const MAX_GRID_SIZE: u32 = 256;
 /// Default für die Lineale.
 pub(crate) const DEFAULT_SHOW_RULERS: bool = true;
+/// Default-Speicherlimit der History in MiB.
+pub(crate) const DEFAULT_UNDO_MEMORY_MB: u32 = 1024;
+/// Grenzen des History-Speicherlimits (MiB).
+pub(crate) const MIN_UNDO_MEMORY_MB: u32 = 64;
+pub(crate) const MAX_UNDO_MEMORY_MB: u32 = 8192;
 
 const MIN_BRUSH_RADIUS: f32 = 1.0;
 const MAX_BRUSH_RADIUS: f32 = 128.0;
@@ -69,6 +74,8 @@ pub(crate) struct PersistedSettings {
     pub(crate) grid_size: u32,
     /// Lineale oben/links anzeigen.
     pub(crate) show_rulers: bool,
+    /// Speicherlimit der History in MiB (64..=8192).
+    pub(crate) undo_memory_mb: u32,
     /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
     pub(crate) recent_files: Vec<PathBuf>,
     /// Zuletzt geöffnete/gespeicherte Datei (informativ/MRU-Fallback).
@@ -93,6 +100,7 @@ impl Default for PersistedSettings {
             show_grid: DEFAULT_SHOW_GRID,
             grid_size: DEFAULT_GRID_SIZE,
             show_rulers: DEFAULT_SHOW_RULERS,
+            undo_memory_mb: DEFAULT_UNDO_MEMORY_MB,
             recent_files: Vec::new(),
             last_path: None,
         }
@@ -130,6 +138,9 @@ impl PersistedSettings {
         self.undo_limit = self.undo_limit.clamp(MIN_UNDO_LIMIT, MAX_UNDO_LIMIT);
         self.checker_size = self.checker_size.clamp(MIN_CHECKER_SIZE, MAX_CHECKER_SIZE);
         self.grid_size = self.grid_size.clamp(MIN_GRID_SIZE, MAX_GRID_SIZE);
+        self.undo_memory_mb = self
+            .undo_memory_mb
+            .clamp(MIN_UNDO_MEMORY_MB, MAX_UNDO_MEMORY_MB);
         let mut cleaned: Vec<PathBuf> = Vec::with_capacity(self.recent_files.len());
         for path in self.recent_files {
             if path.as_os_str().is_empty() {
@@ -293,6 +304,7 @@ mod tests {
         assert!(!settings.show_grid);
         assert_eq!(settings.grid_size, DEFAULT_GRID_SIZE);
         assert!(settings.show_rulers);
+        assert_eq!(settings.undo_memory_mb, DEFAULT_UNDO_MEMORY_MB);
         assert_eq!(settings.recent_files.len(), 0);
         assert!(settings.last_path.is_none());
         assert!(settings.brush_radius > 0.0);
@@ -313,6 +325,7 @@ mod tests {
             show_grid: true,
             grid_size: 64,
             show_rulers: false,
+            undo_memory_mb: 2048,
             brush_radius: 12.5,
             brush_hardness: 0.25,
             brush_opacity: 0.5,
@@ -334,6 +347,7 @@ mod tests {
         assert!(loaded.show_grid);
         assert_eq!(loaded.grid_size, 64);
         assert!(!loaded.show_rulers);
+        assert_eq!(loaded.undo_memory_mb, 2048);
         assert_eq!(loaded.brush_radius, 12.5);
         assert_eq!(loaded.shape_style, ShapeStyle::Outline);
         assert_eq!(loaded.recent_files.len(), 2);
@@ -440,6 +454,26 @@ mod tests {
         assert!(!defaults.show_grid);
         assert!(defaults.show_rulers);
         assert_eq!(defaults.grid_size, DEFAULT_GRID_SIZE);
+    }
+
+    #[test]
+    fn undo_memory_limit_clamps() {
+        let settings = PersistedSettings {
+            undo_memory_mb: 0,
+            ..PersistedSettings::default()
+        }
+        .sanitized();
+        assert_eq!(settings.undo_memory_mb, MIN_UNDO_MEMORY_MB);
+        let settings = PersistedSettings {
+            undo_memory_mb: 99_999,
+            ..PersistedSettings::default()
+        }
+        .sanitized();
+        assert_eq!(settings.undo_memory_mb, MAX_UNDO_MEMORY_MB);
+        assert_eq!(
+            PersistedSettings::default().undo_memory_mb,
+            DEFAULT_UNDO_MEMORY_MB
+        );
     }
 
     #[test]

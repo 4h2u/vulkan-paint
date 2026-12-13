@@ -961,6 +961,16 @@ impl super::app::EditorApp {
                 self.redo();
             }
         });
+        ui.label(
+            egui::RichText::new(format!(
+                "Speicher: {}",
+                crate::app::history_memory_text(
+                    self.history.memory_usage(),
+                    self.history.memory_limit(),
+                )
+            ))
+            .monospace(),
+        );
         if !self.history.can_undo() && !self.history.can_redo() {
             ui.label("(kein Verlauf)");
             return;
@@ -1612,6 +1622,19 @@ impl super::app::EditorApp {
                         self.history.set_limit(self.undo_limit);
                     }
                 });
+                ui.horizontal(|ui| {
+                    ui.label("Undo-Speicher:");
+                    let mut memory = self.undo_memory_mb.clamp(64, 8192);
+                    if ui
+                        .add(egui::Slider::new(&mut memory, 64..=8192).text("MiB"))
+                        .changed()
+                    {
+                        self.undo_memory_mb = memory;
+                        self.history.set_memory_limit(
+                            crate::app::undo_memory_limit_bytes(memory),
+                        );
+                    }
+                });
                 ui.separator();
                 ui.checkbox(
                     &mut self.checkerboard,
@@ -1655,6 +1678,7 @@ impl super::app::EditorApp {
                             show_grid,
                             grid_size,
                             show_rulers,
+                            undo_memory_mb,
                         ) = crate::app::reset_settings_values();
                         self.undo_limit = limit;
                         self.checkerboard = checkerboard;
@@ -1662,7 +1686,11 @@ impl super::app::EditorApp {
                         self.show_grid = show_grid;
                         self.grid_size = grid_size;
                         self.show_rulers = show_rulers;
+                        self.undo_memory_mb = undo_memory_mb;
                         self.history.set_limit(limit);
+                        self.history.set_memory_limit(
+                            crate::app::undo_memory_limit_bytes(undo_memory_mb),
+                        );
                     }
                     if ui.button("OK").clicked() {
                         ok = true;

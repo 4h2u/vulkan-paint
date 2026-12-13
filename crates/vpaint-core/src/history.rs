@@ -1,4 +1,4 @@
-use crate::document::{Document, DocumentSnapshot};
+use crate::document::{Document, DocumentSnapshot, snapshot_bytes};
 
 /// Default label for [`History::record`] entries.
 pub const DEFAULT_HISTORY_LABEL: &str = "Änderung";
@@ -16,12 +16,14 @@ struct Entry {
 /// other during undo/redo, so duplicate states are preserved and redo always
 /// replays the exact states that undoing produced. Labels move together with
 /// their snapshots: an action keeps its label on the undo stack and on the redo
-/// stack.
+/// stack. The optional memory limit bounds the estimated snackhot bytes of both
+/// stacks; a limit of `0` means unlimited.
 #[derive(Clone, Debug)]
 pub struct History {
     undo: Vec<Entry>,
     redo: Vec<Entry>,
     limit: usize,
+    memory_limit: u64,
 }
 
 impl Default for History {
@@ -36,6 +38,7 @@ impl History {
             undo: Vec::new(),
             redo: Vec::new(),
             limit: limit.max(1),
+            memory_limit: 0,
         }
     }
 
@@ -123,6 +126,34 @@ impl History {
         self.trim_undo();
     }
 
+    /// Current estimated byte usage of both stacks (`0` for an empty history).
+    pub fn memory_usage(&self) -> u64 {
+        self.undo
+            .iter()
+            .chain(self.redo.iter())
+            .map(|entry| snapshot_bytes(&entry.snapshot))
+            .sum()
+    }
+
+    /// Recompute the byte usage of all stored snapshots (diagnostic only; same
+    /// value as [`History::memory_usage`]).
+    pub fn snapshot_bytes(&self) -> u64 {
+        self.memory_usage()
+    }
+
+    /// Byte limit for both stacks; `0` means unlimited.
+    pub fn memory_limit(&self) -> u64 {
+        self.memory_limit
+    }
+
+    /// Set the estimated byte limit (`0` = unlimited) and trim the oldest undo
+    /// entries immediately. At least the newest undo entry is always kept, even
+    /// if it alone exceeds the limit.
+    pub fn set_memory_limit(&mut self, bytes: u64) {
+        self.memory_limit = bytes;
+        self.trim_undo();
+    }
+
     pub fn undo_len(&self) -> usize {
         self.undo.len()
     }
@@ -132,9 +163,17 @@ impl History {
     }
 
     fn trim_undo(&mut self) {
+        // Count limit first (the newest entry is always kept because `limit >= 1`).
         if self.undo.len() > self.limit {
             let excess = self.undo.len() - self.limit;
             self.undo.drain(..excess);
+        }
+        // Then the byte limit: evict the oldest undo entries while the estimated
+        // usage of both stacks stays above the limit, but always keep at least one.
+        if self.memory_limit > 0 {
+            while self.undo.len() > 1 && self.memory_usage() > self.memory_limit {
+                self.undo.remove(0);
+            }
         }
     }
 }
@@ -142,7 +181,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Document, color::Rgba8, geom::Point};
+    use crate::{Document, color::Rgba8, geom::Point, selection::Selection, surface::Surface};
 
     fn solid(doc: &mut Document, color: Rgba8) {
         doc.active_layer_mut().surface.fill(color);
@@ -388,5 +427,239 @@ mod tests {
         let mut h = History::default();
         h.set_limit(0);
         assert_eq!(h.limit(), 1);
+    }
+    // -----------------------------------------------------------------------
+    // Memory limit
+    // -----------------------------------------------------------------------
+
+    /// Snapshot bytes of a fresh `Document::new(width, height)` with the default
+    /// "Background" layer and the "Untitled" document name.
+    fn fresh_snapshot_bytes(width: u32, height: u32) -> u64 {
+        crate::document::SNAPSHOT_OVERHEAD_BYTES
+            + "Untitled".len() as u64
+            + 8
+            + crate::document::LAYER_OVERHEAD_BYTES
+            + "Background".len() as u64
+            + u64::from(width) * u64::from(height) * 4
+    }
+
+    #[test]
+    fn snapshot_bytes_counts_layers_surfaces_strings_and_selection() {
+        let mut doc = Document::new(4, 4);
+        assert_eq!(snapshot_bytes(&doc.snapshot()), fresh_snapshot_bytes(4, 4));
+        assert_eq!(snapshot_bytes(&doc.snapshot()), 346);
+
+        // Bigger surfaces add exactly `pixels * 4` bytes.
+        let big = Document::new(8, 8);
+        assert_eq!(snapshot_bytes(&big.snapshot()), fresh_snapshot_bytes(8, 8));
+        assert_eq!(
+            snapshot_bytes(&big.snapshot()) - snapshot_bytes(&doc.snapshot()),
+            (8 * 8 - 4 * 4) * 4
+        );
+
+        // Extra layers add their overhead + name + surface bytes.
+        doc.add_layer("Second");
+        let expected = fresh_snapshot_bytes(4, 4)
+            + crate::document::LAYER_OVERHEAD_BYTES
+            + "Second".len() as u64
+            + 4 * 4 * 4;
+        assert_eq!(snapshot_bytes(&doc.snapshot()), expected);
+
+        // Selections add the fixed overhead plus one byte per mask pixel.
+        doc.set_selection(Some(Selection::full(4, 4)));
+        assert_eq!(
+            snapshot_bytes(&doc.snapshot()),
+            expected + crate::document::SELECTION_OVERHEAD_BYTES + 16
+        );
+
+        // The document name is counted (delta, independent of the base shape).
+        let before_name = snapshot_bytes(&doc.snapshot());
+        doc.name = "Ein längerer Name".into();
+        assert_eq!(
+            snapshot_bytes(&doc.snapshot()) - before_name,
+            "Ein längerer Name".len() as u64 - "Untitled".len() as u64
+        );
+
+        // Group children are counted recursively.
+        let mut grouped = Document::new(4, 4);
+        let before_group = snapshot_bytes(&grouped.snapshot());
+        let group = grouped.add_group("Group");
+        let after_group = snapshot_bytes(&grouped.snapshot());
+        let group_bytes = crate::document::LAYER_OVERHEAD_BYTES + "Group".len() as u64 + 4 * 4 * 4;
+        assert_eq!(after_group - before_group, group_bytes);
+        grouped.add_layer_to_group(group, "Child").unwrap();
+        let child_bytes = crate::document::LAYER_OVERHEAD_BYTES + "Child".len() as u64 + 4 * 4 * 4;
+        // The active path grows from `[group]` to `[group, child]` (+8 bytes).
+        assert_eq!(
+            snapshot_bytes(&grouped.snapshot()) - after_group,
+            child_bytes + 8
+        );
+
+        // Empty surfaces are handled without panicking.
+        let empty = Document::from_surface(Surface::transparent(0, 0), "empty");
+        let bytes = snapshot_bytes(&empty.snapshot());
+        assert_eq!(
+            bytes,
+            crate::document::SNAPSHOT_OVERHEAD_BYTES
+                + "empty".len() as u64
+                + 8
+                + crate::document::LAYER_OVERHEAD_BYTES
+                + "Background".len() as u64
+        );
+    }
+
+    #[test]
+    fn history_memory_usage_matches_snapshot_bytes() {
+        let mut doc = Document::new(1, 1);
+        let mut h = History::new(8);
+        assert_eq!(h.memory_usage(), 0);
+        assert_eq!(h.snapshot_bytes(), 0);
+        let first = doc.snapshot();
+        h.record_labeled(first.clone(), "A");
+        assert_eq!(h.memory_usage(), snapshot_bytes(&first));
+        assert_eq!(h.snapshot_bytes(), h.memory_usage());
+
+        solid(&mut doc, Rgba8::BLACK);
+        let second = doc.snapshot();
+        h.record_labeled(second.clone(), "B");
+        assert_eq!(
+            h.memory_usage(),
+            snapshot_bytes(&first) + snapshot_bytes(&second)
+        );
+        assert_eq!(h.snapshot_bytes(), h.memory_usage());
+
+        // Undo moves the entry to the redo stack (which still counts).
+        let current = doc.snapshot();
+        let previous = h.undo(&doc).unwrap();
+        doc.restore(previous);
+        assert_eq!(
+            h.memory_usage(),
+            snapshot_bytes(&first) + snapshot_bytes(&current)
+        );
+        assert_eq!(h.snapshot_bytes(), h.memory_usage());
+
+        // A new record clears the redo stack and its memory.
+        let third = doc.snapshot();
+        h.record_labeled(third.clone(), "C");
+        assert_eq!(
+            h.memory_usage(),
+            snapshot_bytes(&first) + snapshot_bytes(&third)
+        );
+        assert_eq!(h.snapshot_bytes(), h.memory_usage());
+    }
+
+    #[test]
+    fn record_evicts_oldest_entries_until_the_memory_limit_holds() {
+        let mut doc = Document::new(1, 1);
+        let mut h = History::new(64);
+        let bytes = fresh_snapshot_bytes(1, 1);
+        assert_eq!(bytes, 286);
+        // Two entries fit (572 <= 600), three do not.
+        h.set_memory_limit(600);
+        for label in ["A", "B", "C"] {
+            h.record_labeled(doc.snapshot(), label);
+            solid(&mut doc, Rgba8::BLACK);
+        }
+        assert_eq!(h.undo_len(), 2, "oldest entry evicted");
+        assert_eq!(labels(h.undo_labels()), vec!["C", "B"]);
+        assert!(h.memory_usage() <= 600, "usage {} <= 600", h.memory_usage());
+        assert!(h.can_undo());
+        assert_eq!(h.memory_limit(), 600);
+
+        // The kept entries still undo correctly.
+        doc.restore(h.undo(&doc).unwrap());
+        assert_eq!(h.undo_label(), Some("B"));
+        doc.restore(h.undo(&doc).unwrap());
+        assert!(!h.can_undo());
+        assert_eq!(h.redo_len(), 2);
+    }
+
+    #[test]
+    fn memory_limit_always_keeps_the_newest_entry() {
+        let doc = Document::new(1, 1);
+        let mut h = History::new(64);
+        // A limit far below one snapshot must still keep the newest entry.
+        h.set_memory_limit(1);
+        h.record_labeled(doc.snapshot(), "A");
+        h.record_labeled(doc.snapshot(), "B");
+        h.record_labeled(doc.snapshot(), "C");
+        assert_eq!(h.undo_len(), 1);
+        assert_eq!(labels(h.undo_labels()), vec!["C"]);
+        assert!(h.memory_usage() > 1, "single snapshot exceeds the limit");
+        assert!(h.can_undo());
+        assert!(h.undo(&doc).is_some());
+    }
+
+    #[test]
+    fn memory_limit_zero_is_unlimited() {
+        let doc = Document::new(1, 1);
+        let mut h = History::new(64);
+        assert_eq!(h.memory_limit(), 0, "default is unlimited");
+        for label in ["A", "B", "C", "D", "E"] {
+            h.record_labeled(doc.snapshot(), label);
+        }
+        assert_eq!(h.undo_len(), 5);
+        h.set_memory_limit(0);
+        assert_eq!(h.undo_len(), 5, "0 keeps everything");
+        let before = h.memory_usage();
+        h.set_memory_limit(0);
+        assert_eq!(h.memory_usage(), before);
+    }
+
+    #[test]
+    fn set_memory_limit_trims_immediately_and_count_stays_independent() {
+        let doc = Document::new(1, 1);
+        let mut h = History::new(64);
+        for label in ["A", "B", "C"] {
+            h.record_labeled(doc.snapshot(), label);
+        }
+        assert_eq!(h.undo_len(), 3);
+        h.set_memory_limit(600);
+        assert_eq!(h.undo_len(), 2, "trimmed on set_memory_limit");
+        assert_eq!(labels(h.undo_labels()), vec!["C", "B"]);
+        // Raising the limit does not restore evicted entries.
+        h.set_memory_limit(10_000);
+        assert_eq!(h.undo_len(), 2);
+
+        // Count and memory limits both apply; the stricter one wins.
+        let mut h = History::new(4);
+        h.set_memory_limit(600);
+        for label in ["A", "B", "C", "D"] {
+            h.record_labeled(doc.snapshot(), label);
+        }
+        assert!(h.undo_len() <= 4);
+        assert!(h.memory_usage() <= 600);
+        h.set_limit(2);
+        assert_eq!(h.undo_len(), 2);
+        assert_eq!(labels(h.undo_labels()), vec!["D", "C"]);
+        h.set_memory_limit(0);
+        h.record_labeled(doc.snapshot(), "E");
+        assert_eq!(h.undo_len(), 2, "count limit still applies");
+        assert_eq!(labels(h.undo_labels()), vec!["E", "D"]);
+    }
+
+    #[test]
+    fn memory_eviction_preserves_redo_and_labels() {
+        let mut doc = Document::new(1, 1);
+        let mut h = History::new(64);
+        h.record_labeled(doc.snapshot(), "A");
+        solid(&mut doc, Rgba8::BLACK);
+        h.record_labeled(doc.snapshot(), "B");
+        solid(&mut doc, Rgba8::WHITE);
+        // Undo: B moves to the redo stack.
+        doc.restore(h.undo(&doc).unwrap());
+        assert_eq!(h.redo_label(), Some("B"));
+        // A third record clears redo; a tight memory limit trims the older undo.
+        h.set_memory_limit(600);
+        h.record_labeled(doc.snapshot(), "C");
+        assert!(!h.can_redo());
+        assert_eq!(h.redo_label(), None);
+        assert_eq!(labels(h.undo_labels()), vec!["C", "A"]);
+        // Undo/redo still work with the surviving labels.
+        doc.restore(h.undo(&doc).unwrap());
+        assert_eq!(h.undo_label(), Some("A"));
+        doc.restore(h.redo(&doc).unwrap());
+        assert_eq!(h.undo_label(), Some("C"));
+        assert_eq!(h.snapshot_bytes(), h.memory_usage());
     }
 }

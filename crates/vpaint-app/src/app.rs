@@ -849,8 +849,9 @@ pub(crate) fn checker_screen_cell_size(checker_size: u32, zoom: f32) -> f32 {
 pub(crate) const RULER_THICKNESS: f32 = 18.0;
 
 /// Settings-Dialog-Resetwerte:
-/// (Undo-Limit, Checkerboard, Zellgröße, Grid an, Rasterweite, Lineale an).
-pub(crate) fn reset_settings_values() -> (usize, bool, u32, bool, u32, bool) {
+/// (Undo-Limit, Checkerboard, Zellgröße, Grid an, Rasterweite, Lineale an,
+/// Undo-Speicher MiB).
+pub(crate) fn reset_settings_values() -> (usize, bool, u32, bool, u32, bool, u32) {
     (
         crate::settings::DEFAULT_UNDO_LIMIT,
         crate::settings::DEFAULT_CHECKERBOARD,
@@ -858,7 +859,31 @@ pub(crate) fn reset_settings_values() -> (usize, bool, u32, bool, u32, bool) {
         crate::settings::DEFAULT_SHOW_GRID,
         crate::settings::DEFAULT_GRID_SIZE,
         crate::settings::DEFAULT_SHOW_RULERS,
+        crate::settings::DEFAULT_UNDO_MEMORY_MB,
     )
+}
+
+/// Undo-Speicherlimit in Bytes (MiB-Wert geklemmt auf 64..=8192).
+pub(crate) fn undo_memory_limit_bytes(mb: u32) -> u64 {
+    u64::from(mb.clamp(
+        crate::settings::MIN_UNDO_MEMORY_MB,
+        crate::settings::MAX_UNDO_MEMORY_MB,
+    )) * 1024
+        * 1024
+}
+
+/// Formatiert Bytes als MiB mit einer Nachkommastelle ("3.5 MiB").
+pub(crate) fn format_mib(bytes: u64) -> String {
+    format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+}
+
+/// Text fürs Verlauf-Panel: "3.5 / 1024 MiB" (Limit 0 = unbegrenzt).
+pub(crate) fn history_memory_text(used_bytes: u64, limit_bytes: u64) -> String {
+    if limit_bytes == 0 {
+        format!("{} / unbegrenzt", format_mib(used_bytes))
+    } else {
+        format!("{} / {}", format_mib(used_bytes), format_mib(limit_bytes))
+    }
 }
 
 /// Dokumentpositionen der Rasterlinien (Vielfache von `grid_size`) im Bereich
@@ -1015,6 +1040,8 @@ pub(crate) struct EditorApp {
     pub(crate) show_grid: bool,
     pub(crate) grid_size: u32,
     pub(crate) show_rulers: bool,
+    /// Speicherlimit der History in MiB.
+    pub(crate) undo_memory_mb: u32,
     /// 2×2-Schachbrett-Textur (Repeat) hinter transparenten Pixeln.
     pub(crate) checker_texture: egui::TextureHandle,
     /// Thumbnail-Cache pro Layer-ID (Refresh nur bei Dokumentänderungen).
@@ -1216,9 +1243,11 @@ impl EditorApp {
         ctx: &egui::Context,
     ) -> Self {
         let color_hex_input = crate::color_ui::format_hex(settings.color());
+        let mut history = History::new(settings.undo_limit.max(1));
+        history.set_memory_limit(undo_memory_limit_bytes(settings.undo_memory_mb));
         Self {
             doc,
-            history: History::new(settings.undo_limit.max(1)),
+            history,
             gpu,
             texture_id,
             tool: Tool::Brush,
@@ -1250,6 +1279,7 @@ impl EditorApp {
             show_grid: settings.show_grid,
             grid_size: settings.grid_size,
             show_rulers: settings.show_rulers,
+            undo_memory_mb: settings.undo_memory_mb,
             checker_texture: checkerboard_texture(ctx),
             layer_thumbnails: crate::thumbs::ThumbnailCache::default(),
             show_pdf_dialog: false,
@@ -1386,6 +1416,7 @@ impl EditorApp {
             show_grid: self.show_grid,
             grid_size: self.grid_size,
             show_rulers: self.show_rulers,
+            undo_memory_mb: self.undo_memory_mb,
             brush_radius: self.brush.radius,
             brush_hardness: self.brush.hardness,
             brush_opacity: self.brush.opacity,
@@ -2434,7 +2465,7 @@ mod tests {
         assert_eq!(checker_screen_cell_size(999, 1.0), 128.0);
 
         // Reset-Werte entsprechen den Settings-Defaults.
-        let (limit, checkerboard, checker_size, show_grid, grid_size, show_rulers) =
+        let (limit, checkerboard, checker_size, show_grid, grid_size, show_rulers, undo_memory_mb) =
             reset_settings_values();
         assert_eq!(limit, crate::settings::DEFAULT_UNDO_LIMIT);
         assert_eq!(checkerboard, crate::settings::DEFAULT_CHECKERBOARD);
@@ -2442,6 +2473,7 @@ mod tests {
         assert_eq!(show_grid, crate::settings::DEFAULT_SHOW_GRID);
         assert_eq!(grid_size, crate::settings::DEFAULT_GRID_SIZE);
         assert_eq!(show_rulers, crate::settings::DEFAULT_SHOW_RULERS);
+        assert_eq!(undo_memory_mb, crate::settings::DEFAULT_UNDO_MEMORY_MB);
 
         // Undo-Limit wird headless auf die History angewendet.
         let history = History::new(limit);
@@ -2667,5 +2699,41 @@ mod tests {
         assert!(can_paint_bitmap_layer(doc.layers(), &[2, 0]));
         assert!(!can_paint_bitmap_layer(doc.layers(), &[2]));
         assert_eq!(DEFAULT_RECOLOR_TOLERANCE, 24);
+    }
+    #[test]
+    fn undo_memory_settings_and_formatting() {
+        // MiB -> Bytes mit Clamp 64..=8192.
+        assert_eq!(undo_memory_limit_bytes(1024), 1024 * 1024 * 1024);
+        assert_eq!(
+            undo_memory_limit_bytes(1),
+            undo_memory_limit_bytes(crate::settings::MIN_UNDO_MEMORY_MB)
+        );
+        assert_eq!(
+            undo_memory_limit_bytes(99_999),
+            undo_memory_limit_bytes(crate::settings::MAX_UNDO_MEMORY_MB)
+        );
+
+        // Formatierung/Anzeige.
+        assert_eq!(format_mib(0), "0.0 MiB");
+        assert_eq!(format_mib(1536 * 1024), "1.5 MiB");
+        assert_eq!(
+            history_memory_text(0, undo_memory_limit_bytes(1024)),
+            "0.0 MiB / 1024.0 MiB"
+        );
+        assert_eq!(history_memory_text(0, 0), "0.0 MiB / unbegrenzt");
+
+        // Startanwendung: Default-Limit und leerer Verbrauch.
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        assert_eq!(app.undo_memory_mb, crate::settings::DEFAULT_UNDO_MEMORY_MB);
+        assert_eq!(app.history.memory_usage(), 0);
+        assert_eq!(
+            app.history.memory_limit(),
+            undo_memory_limit_bytes(crate::settings::DEFAULT_UNDO_MEMORY_MB)
+        );
+        app.record_before_labeled("Test");
+        assert!(
+            app.history.memory_usage() > 0,
+            "History muss nach einem Eintrag Speicher melden"
+        );
     }
 }

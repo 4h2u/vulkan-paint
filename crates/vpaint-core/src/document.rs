@@ -405,6 +405,43 @@ pub struct DocumentSnapshot {
     pub dpi_y: f32,
 }
 
+/// Fixed overhead estimate for one [`DocumentSnapshot`] (metadata, vectors,
+/// struct headers). Documented approximation used by the history memory limit.
+pub const SNAPSHOT_OVERHEAD_BYTES: u64 = 128;
+/// Fixed overhead estimate for one [`Layer`] (metadata and struct header).
+pub const LAYER_OVERHEAD_BYTES: u64 = 128;
+/// Fixed overhead estimate for one [`Selection`] mask (its struct header).
+pub const SELECTION_OVERHEAD_BYTES: u64 = 64;
+
+/// Estimated heap size of a [`DocumentSnapshot`] in bytes.
+///
+/// The estimate is deterministic and intentionally shallow: it counts
+/// [`SNAPSHOT_OVERHEAD_BYTES`] + the document name + `8` bytes per
+/// `active_path` entry + every layer recursively + the selection mask bytes.
+///
+/// Per layer: [`LAYER_OVERHEAD_BYTES`] + layer name length + `pixels * 4` bytes
+/// of surface + all group children recursively. A present selection adds
+/// [`SELECTION_OVERHEAD_BYTES`] + `width * height` mask bytes. Allocator
+/// bookkeeping, `Vec` spare capacity and string capacities are not modelled.
+pub fn snapshot_bytes(snapshot: &DocumentSnapshot) -> u64 {
+    let mut bytes = SNAPSHOT_OVERHEAD_BYTES
+        + snapshot.name.len() as u64
+        + snapshot.active_path.len() as u64 * 8;
+    bytes += snapshot.layers.iter().map(layer_bytes).sum::<u64>();
+    if let Some(selection) = &snapshot.selection {
+        bytes +=
+            SELECTION_OVERHEAD_BYTES + u64::from(selection.width()) * u64::from(selection.height());
+    }
+    bytes
+}
+
+fn layer_bytes(layer: &Layer) -> u64 {
+    LAYER_OVERHEAD_BYTES
+        + layer.name.len() as u64
+        + layer.surface.as_bytes().len() as u64
+        + layer.children.iter().map(layer_bytes).sum::<u64>()
+}
+
 impl Document {
     pub fn new(width: u32, height: u32) -> Self {
         let width = width.max(1);

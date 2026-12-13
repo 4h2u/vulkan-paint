@@ -32,8 +32,9 @@ pub use brush::{
 pub use clone_stamp::{clone_line, clone_stamp};
 pub use color::Rgba8;
 pub use document::{
-    CanvasAnchor, DPI_DEFAULT, DPI_MAX, DPI_MIN, Document, DocumentSnapshot, MAX_IMAGE_DIMENSION,
-    rotated_canvas_size, sanitize_dpi,
+    CanvasAnchor, DPI_DEFAULT, DPI_MAX, DPI_MIN, Document, DocumentSnapshot, LAYER_OVERHEAD_BYTES,
+    MAX_IMAGE_DIMENSION, SELECTION_OVERHEAD_BYTES, SNAPSHOT_OVERHEAD_BYTES, rotated_canvas_size,
+    sanitize_dpi, snapshot_bytes,
 };
 pub use effects::{
     AUTO_LEVEL_MIN_SPAN, CURVE_KNOTS, CURVES_IDENTITY, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX,
@@ -186,6 +187,14 @@ mod api_contract {
         let _: fn(&History) -> bool = History::can_redo;
         let _: fn(&mut History, DocumentSnapshot, &str) =
             |history, snapshot, label| history.record_labeled(snapshot, label);
+        let _: fn(&mut History, u64) = History::set_memory_limit;
+        let _: fn(&History) -> u64 = History::memory_usage;
+        let _: fn(&History) -> u64 = History::snapshot_bytes;
+        let _: fn(&History) -> u64 = History::memory_limit;
+        let _: fn(&DocumentSnapshot) -> u64 = crate::snapshot_bytes;
+        assert_eq!(crate::SNAPSHOT_OVERHEAD_BYTES, 128);
+        assert_eq!(crate::LAYER_OVERHEAD_BYTES, 128);
+        assert_eq!(crate::SELECTION_OVERHEAD_BYTES, 64);
         let _: fn(&History) -> Option<&str> = History::undo_label;
         let _: fn(&History) -> Option<&str> = History::redo_label;
         let _: fn(&History) -> usize = |history| history.undo_labels().count();

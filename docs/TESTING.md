@@ -77,6 +77,7 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 |---|---|---|
 | `tests/core_blend_layers.rs` | `blend_over`-Referenz für alle 14 `BlendMode`s inkl. Transparenz-/Alpha-Regeln, Layer-Operationen (add/remove/move/duplicate/flatten), Composite-Reihenfolge/Opacity/Visibility, Snapshot-Tiefe, Serde-Schema der BlendModes | 20 |
 | `tests/blend_modes_extra.rs` | Sechs neue BlendModes (ColorBurn/ColorDodge/Reflect/Glow/Negation/Xor): Katalog 14/`COUNT`/IDs 0…13/`from_shader_id(14)=None`/Labels+Display; Serde snake_case aller 14 + unbekannter Name; unabhängige `blend_channel`-Referenz über 8×8-Wertegrid je Modus, Grenzfälle (Burn s=0→0, Dodge/Reflect s=1→1, Glow b=1→1, Negation/Xor symmetrisch/Clamp, NaN/Inf); Alpha-/Opacity-Vertrag aller 14 (transparenter Backdrop/Basis, α-Formel, 8-Bit-Wrapper==f32); Projekt-Roundtrip aller 14 inkl. On-Disk-`blend_mode`-Namen + Gruppen; UI-ComboBox-Quelle (`ALL`, eindeutige Labels) | 7 |
+| `tests/history_memory.rs` | History-Speicherlimit: unabhängige Größen-Schätzung (`snapshot_bytes` = 128 + Name + 8·Pfad + Σ Layer(128+Name+Surface+rekursive Kinder) + Auswahl(64+w·h)), Referenzwerte 286 B (1×1) / 346 B (4×4), Deltas für Name/Layer/Auswahl/Gruppenkind/Pfad +8; `memory_usage==snapshot_bytes`; Count-/Byte-Eviction (600-B-Limit: 3×286 → 2 bleiben, Labels neueste zuerst, `memory_usage<=Limit`), Limit 1 → min. 1 Eintrag (über Limit, undo-bar), `set_memory_limit` trimmt sofort/Anheben bringt nichts/0=unbegrenzt, Count+Byte unabhängig, Redo zählt in Usage und wird nur durch neuen `record` gelöscht, Labels/Undo/Redo-Semantik erhalten; Settings-Clamp 64…8192 MiB (Default 1024) und UI-Text „x.x MiB / Limit“ bzw. „/ unbegrenzt“ | 9 |
 | `tests/recolor_tool.rs` | Recolor-Tool (16): Tool-Metadaten (`COUNT=16`, ALL, Label/Shortcut R/serde, `is_paint`, eindeutige Shortcuts/Labels; Blend/Effekt-Counts unverändert); `recolor_matches` = max. Per-Kanal-Distanz über **R,G,B,A** ≤ Tolerance (0 = exakt inkl. Alpha, 1/2/5/255-Grenzen, Symmetrie); Stamp: Treffer→RGB-Lerp Richtung Zielfarbe, **Alpha unverändert**, Dirty-Rect exakt nur geänderte Pixel, Tolerance-0 nur exakte Farbe (+1-Kanal/Alpha bleiben), Tolerance 2 zieht Nachbarn mit; Selection (Rect/Fractional-128) + Falloff/Opacity-0.5-Lerp, Opacity 0/kein Treffer → None; Line: Endpunkte, kontinuierlich, überspringt Non-Matches, dicker Band; leere/0-Größen/Clipping → None ohne Panik | 7 |
 | `tests/pdn_import.rs` | PDN via `jflib-img-pdn` (QA baut Fixtures unabhängig mit `img_pdn::encode`): Import 1/2/3 Ebenen (Reihenfolge bottom-up, BGRA→RGBA/Alpha exakt), Namen (UTF-8)/Opacity (u8/255)/Visible/**alle 14 PDNB-Blendmodes**/DPI (inch, cm→×2.54, pixel→96)/ICC (sRGB-Identität ≤1 LSB, korruptes Profil → Pixel unverändert); Export-Roundtrip 1/2/3 Ebenen inkl. Metadaten/DPI/Pixel, Gruppen werden via `render_layers()` gerendert; `save_project(.pdn)`-Routing, `save_image`-Export-Ablehnung, `load_image`/`load_project`-Routing; atomarer Overwrite ohne Temp-Dateien; korrupte Dateien → `PdnDecode` (negativer jflib-Code), fehlende → `ReadFile`, sparse >1 GiB → `PdnTooLarge`, 16385 px → `DimensionTooLarge`; NUL-Namen saniert | 10 |
 | `tests/layer_properties_info.rs` | Layer Properties/Bild-Info: Namens-Sanitizing (Trim, Leer/Whitespace/NBSP→None, 128 **Zeichen** inkl. Multibyte, innere Spaces erhalten), Dialog-Defaults (leerer Pfad/Name, sichtbar, 100 %, Normal) und `from_layer`-Kopie; Apply aller vier Felder als **ein** History-Snapshot + Undo/Redo atomar, unveränderte Werte/leerer Name = No-Op; Opacity-Clamp 0…1, NaN→1 (Layer ignoriert NaN); Gruppen: Eigenschaften nur am Gruppenknoten (Kinder unverändert), Kind-Pfad editierbar, Gruppen-Metadaten-Projektroundtrip; Bild-Info read-only: Maße/Auflösung/Ebenen (Top-Level+gesamt)/Aktiver Pfad/Auswahl (keine/leer/rect)/GPU-Backend, DPI-/Pfad-Formatierung, Doc wird nicht mutiert | 8 |
@@ -134,7 +135,7 @@ Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **599 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **608 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -196,7 +197,7 @@ Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export)
 , `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127`
 (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133`
 (Ebenen-Thumbnails), `task-136` (AVIF-Export), `task-139` (Text-Formatierung), `task-142` (Move Selected Pixels), `task-145` (Farbwahl HSV/Hex/Palette)
-, `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale), `task-158` (Linux-Packaging) und `task-163` (DPI), `task-167` (ICC-Farbmanagement), `task-171` (weitere Blend-Modi), `task-174` (PDN3-Import), `task-177` (Layer-Properties/Bildinfo), `task-182` (vier Farb-/Ton-Effekte), `task-185` (PDN-Mehr-Ebenen), `task-190` (Auto Level), `task-195` (Vignette), `task-199` (PDN via jflib), `task-203` (Recolor) und den
+, `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale), `task-158` (Linux-Packaging) und `task-163` (DPI), `task-167` (ICC-Farbmanagement), `task-171` (weitere Blend-Modi), `task-174` (PDN3-Import), `task-177` (Layer-Properties/Bildinfo), `task-182` (vier Farb-/Ton-Effekte), `task-185` (PDN-Mehr-Ebenen), `task-190` (Auto Level), `task-195` (Vignette), `task-199` (PDN via jflib), `task-203` (Recolor), `task-207` (History-Speicherlimit) und den
 Integrationslauf (`task-14`).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
@@ -209,8 +210,8 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **688 Tests grün, 0 rot** — `vpaint-app` 155 (2 Recolor-UI-/History-Tests, 3 PDN-Routing-/Dialog-Tests, 2 Vignette-Parameter-/NoOp-/Preview-Tests, 3 Auto-Level-History-/NoOp-/Preview-Tests, 4 Farb-/Ton-Parameter-/NoOp-Tests, 2 Layer-Properties-Tests, 4 DPI-Dialog-/History-Tests, 2 Grid-/Lineal-Tests, 2 Partial-Upload-Rect-Tests, 7 Farbwahl-Tests, 7 Lift/Move-Tests, 17 Text-Formatierungs-Tests, 5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-color` 8 (lcms2-Anbindung), `vpaint-core` 352 (inkl. 9 Recolor-, 7 DPI-, 4 Blend-Modus-, 6 Farb-/Ton-Effekt-, 5 Auto-Level-, 5 Vignette- und API-Contract-Test), `vpaint-gpu` 49 (4 Blend-Modus-, 2 Farb-/Ton-, 1 Auto-Level- und 1 Vignette-Paritätstest, 6 Gruppen-, 5 Layer-Cache-, 5 Dirty-Rect-Tests), `vpaint-io` 123 (Formate inkl. PDN-jflib/PNG-iCCP/Projekt-DPI/JXL/AVIF-Tools/PDF/DDS) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **599 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
+| `cargo test --workspace --no-fail-fast` | **697 Tests grün, 0 rot** — `vpaint-app` 157 (2 Undo-Speicher-Settings-/UI-Tests, 2 Recolor-UI-/History-Tests, 3 PDN-Routing-/Dialog-Tests, 2 Vignette-Parameter-/NoOp-/Preview-Tests, 3 Auto-Level-History-/NoOp-/Preview-Tests, 4 Farb-/Ton-Parameter-/NoOp-Tests, 2 Layer-Properties-Tests, 4 DPI-Dialog-/History-Tests, 2 Grid-/Lineal-Tests, 2 Partial-Upload-Rect-Tests, 7 Farbwahl-Tests, 7 Lift/Move-Tests, 17 Text-Formatierungs-Tests, 5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-color` 8 (lcms2-Anbindung), `vpaint-core` 359 (inkl. 7 History-Speicher-, 9 Recolor-, 7 DPI-, 4 Blend-Modus-, 6 Farb-/Ton-Effekt-, 5 Auto-Level-, 5 Vignette- und API-Contract-Test), `vpaint-gpu` 49 (4 Blend-Modus-, 2 Farb-/Ton-, 1 Auto-Level- und 1 Vignette-Paritätstest, 6 Gruppen-, 5 Layer-Cache-, 5 Dirty-Rect-Tests), `vpaint-io` 123 (Formate inkl. PDN-jflib/PNG-iCCP/Projekt-DPI/JXL/AVIF-Tools/PDF/DDS) + 1 Doc-Test |
+| QA-Suite `tests/qa` | **608 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **49/49 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -922,6 +923,21 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     Spacing `radius*spacing`, Non-Match-Pixel werden übersprungen, from==to
     einmal). Recolor ist ein Paint-Tool (`is_paint`, nicht Selection/Shape/Text),
     serde `"recolor"`; `Tool::COUNT` ist damit **16**.
+
+85. **History-Speicherlimit.** Zusätzlich zum Count-Limit kann `History` ein
+    Byte-Budget halten (`set_memory_limit(bytes)`, `0` = unbegrenzt, Default 0;
+    `memory_limit()`/`memory_usage()`/`snapshot_bytes()`). Die Schätzung ist
+    deterministisch und flach: `128 + name.len() + 8·active_path.len() +
+    Σ Layer(128 + name.len() + surface.as_bytes().len() + Kinder rekursiv) +
+    Auswahl(64 + width*height)`; `Document::new(1,1)` = 286 B, `new(4,4)` = 346 B.
+    `record`/`set_memory_limit` entfernen älteste **Undo**-Einträge, bis Count-
+    und Byte-Limit halten, lassen aber immer mindestens einen Eintrag stehen
+    (auch wenn er allein das Limit übersteigt); `set_memory_limit` trimmt sofort,
+    Anheben bringt nichts zurück. Redo-Einträge zählen in `memory_usage`, werden
+    aber nur durch einen neuen `record` gelöscht (der Redo ohnehin leert).
+    Labels/Undo/Redo bleiben unverändert. Die App klemmt den MiB-Wert der
+    Einstellung auf 64…8192 (Default 1024), setzt das Limit beim Start und zeigt
+    im Verlauf-Panel „x.x MiB / Limit“ bzw. „/ unbegrenzt“.
 
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
@@ -1635,6 +1651,24 @@ werden übersprungen); leere/geclippte/0-große Eingaben → `None`.
 | Grenzen: leere Surface-Varianten, Dab komplett außerhalb, Eck-Clipping (Dirty-Rect innerhalb der Surface), keine Panik | `tests/recolor_tool.rs` | grün |
 | UI: Tool-Mapping/Sampling/Enabled, Strich ersetzt nur Ziel-Farbe als **ein** History-Schritt | `cargo test -p vpaint-app` (`recolor_tool_mapping_sampling_and_enabled`, `recolor_stroke_replaces_target_only_and_is_one_history_step`) | 2 App-Tests grün |
 
+## History-Speicherlimit (task-207)
+
+`History` kann zusätzlich zum Count-Limit ein Byte-Limit halten
+(`set_memory_limit`, `0` = unbegrenzt, Default 0). Die Größe eines Snapshots
+wird deterministisch geschätzt: `128 + name.len() + 8·active_path.len() +
+Σ Layer(128 + name.len() + surface.as_bytes().len() + Kinder rekursiv) +
+Auswahl(64 + width*height)`. Eviction entfernt älteste **Undo**-Einträge, bis
+Count- und Byte-Limit halten, lässt aber immer mindestens einen Eintrag stehen;
+Redo-Einträge zählen in `memory_usage`, werden aber nur durch einen neuen
+`record` gelöscht (der Redo ohnehin leert). Labels/Undo/Redo bleiben unverändert.
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Größen-Schätzung: Konstanten 128/128/64, Referenz 286 B (1×1) und 346 B (4×4); Deltas für Dokumentname (+1 B/Zeichen), zusätzliche Ebene (128+Name+Surface), Auswahl (64+w·h), Gruppenkind rekursiv, `active_path`-Eintrag (+8); `memory_usage==snapshot_bytes` | `tests/history_memory.rs` | grün |
+| Byte-Eviction: 3×286 B bei 600-B-Limit → 2 bleiben (`["C","B"]`, Usage 572 ≤ 600); Limit 1 → genau 1 Eintrag (286 > Limit, undo-bar); Trims sofort; Anheben bringt nichts zurück; 0 = unbegrenzt; Count- und Byte-Limit unabhängig/ kombiniert | `tests/history_memory.rs` | grün |
+| Redo: zählt in `memory_usage`, wird beim Trimmen nicht gelöscht (nur Undo, min. 1), neuer `record` leert Redo; Labels/Undo/Redo-Semantik (Pixel-Restore) bleiben unter Limits erhalten | `tests/history_memory.rs` | grün |
+| Settings/UI: Default 1024 MiB, Clamp 64…8192 MiB (`undo_memory_limit_bytes`), Anzeige-Format „x.x MiB / y.y MiB“ bzw. „/ unbegrenzt“, frisches History mit Default-Limit und Usage 0 | `tests/history_memory.rs` + `cargo test -p vpaint-app` (`undo_memory_settings_and_formatting`, `undo_memory_limit_clamps`) | grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -1663,6 +1697,7 @@ QA nachverifiziert):
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
 | Vier Farb-/Ton-Effekte (task-179/180) | QA musste Metadaten/Alpha-Tests auf 23 Modes aktualisieren (`effect_spec_identity…`, GPU-Alpha-Test: InvertAlpha invertiert α absichtlich). **API-Befund behoben:** neue Effekt-Helfer fehlten crate-root; core-dev ergänzte die Re-Exports + Compile-Time-Guard, QA importiert wieder `vpaint_core::…`; keine Produktdefekte in Formeln/GPU | `tests/effects_cpu.rs`, `tests/effects_gpu.rs`, `tests/effects_extra_cpu.rs` | **grün** (QA 581, gpu 47) |
 | Layer Properties/Bild-Info (task-176) | QA deckte keinen Defekt auf: Namens-Sanitizing, ein History-Schritt mit atomarem Undo, Gruppen-Isolation, Opacity-Clamp/NaN und read-only Bild-Info-Felder korrekt | – | **grün ohne Befund**; 8 neue Contract-Tests |
+| History-Speicherlimit (task-205/206) | QA deckte keinen Defekt auf: Größenformel/Referenzwerte, Count-/Byte-Eviction, min. 1 Eintrag, Limit 0, Redo-Zählung, Labels/Undo/Redo und Settings-Clamp/UI-Format korrekt | – | **grün ohne Befund**; 9 neue History-Speicher-Tests |
 | Recolor-Tool (task-201/202) | Stale QA-Assertions `Tool::COUNT == 15` in `clone_stamp_tool.rs` und `layer_transform.rs` auf **16** aktualisiert (übrige Checks nutzen `ALL.len()==COUNT`); keine Produktdefekte in Match/Tolerance/Falloff/Selection/Alpha/Line gefunden | – | **grün**; 7 neue Recolor-Tests, QA 599 |
 | PDN via jflib (task-197/198/199) | QA-PDN-Tests von Hand-Byteformat auf `img_pdn::encode`-Fixtures/neue Semantik umgestellt (10 statt 12 Tests: Metadaten/14 Blends/DPI/ICC/Roundtrip/Routing/Fehler); keine Produktdefekte gefunden | `tests/pdn_import.rs`, `tests/qa/Cargo.toml` (jflib-Dev-Deps) | **grün** (QA 592) |
 | Vignette (task-192/193/194) | QA-Metadaten auf `COUNT=25`/Label/ID 24/Serde/Identity aktualisiert, stale `from_mode_id(24)==None` in `effects_auto_level.rs` auf COUNT-basiert umgestellt; keine Produktdefekte in Formel/GPU-Parität/UI-No-Op | `tests/effects_cpu.rs`, `tests/effects_auto_level.rs`, `tests/effects_vignette.rs`, `tests/effects_gpu.rs` | **grün** (QA 594, gpu 49) |
