@@ -772,6 +772,30 @@ impl super::app::EditorApp {
                         } else {
                             ui.add_space(20.0);
                         }
+                        // Thumbnail (max. 40 px Box, Aspect erhalten) vor Checkbox/Name.
+                        const THUMB_BOX: f32 = 40.0;
+                        if let Some(texture) = self.layer_thumbnails.get(row.id) {
+                            let size = texture.size();
+                            let (width, height) = (size[0] as f32, size[1] as f32);
+                            let scale = (THUMB_BOX / width.max(height)).min(1.0);
+                            let display =
+                                egui::vec2((width * scale).max(1.0), (height * scale).max(1.0));
+                            ui.add(egui::Image::new((texture.id(), display)))
+                                .on_hover_text("Ebenen-Vorschau");
+                        } else {
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(THUMB_BOX, THUMB_BOX),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter()
+                                .rect_filled(rect, 2.0, egui::Color32::from_gray(54));
+                            ui.painter().rect_stroke(
+                                rect,
+                                2.0,
+                                egui::Stroke::new(1.0_f32, egui::Color32::from_gray(90)),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
                         let mut visible = row.visible;
                         if ui
                             .checkbox(&mut visible, "")

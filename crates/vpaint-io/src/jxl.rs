@@ -311,13 +311,24 @@ mod tests {
     /// Write an executable shell script used as a fake converter tool.
     #[cfg(unix)]
     fn tool_script(dir: &TestDir, name: &str, body: &str) -> String {
+        use std::io::Write as _;
         use std::os::unix::fs::PermissionsExt;
 
         let path = dir.file(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write tool script");
+        // Write and fsync with an explicit handle, then drop it before chmod/exec:
+        // a write handle that is still open makes execve fail with ETXTBSY.
+        {
+            let mut file = fs::File::create(&path).expect("create tool script");
+            file.write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
+                .expect("write tool script");
+            file.sync_all().expect("sync tool script");
+        }
         let mut permissions = fs::metadata(&path).expect("metadata").permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(&path, permissions).expect("chmod");
+        // Best effort: touch the file once more so the kernel has fully released
+        // the write-open before the first exec attempt.
+        drop(fs::File::open(&path).expect("reopen tool script"));
         path.display().to_string()
     }
 
@@ -327,6 +338,86 @@ mod tests {
             || (bytes.len() >= 12
                 && bytes[4..8] == *b"JXL "
                 && bytes[8..12] == [0x0d, 0x0a, 0x87, 0x0a])
+    }
+
+    /// Whether an error is the transient `ETXTBSY`/`ExecutableFileBusy` spawn
+    /// failure that can occur right after writing an executable file.
+    #[cfg(unix)]
+    fn is_etxtbsy(error: &anyhow::Error) -> bool {
+        matches!(
+            error.downcast_ref::<IoError>(),
+            Some(IoError::ExternalToolFailed { status, stderr, .. })
+                if status == "could not be started"
+                    && (stderr.contains("Text file busy") || stderr.contains("os error 26"))
+        )
+    }
+
+    /// Retry a test operation while a freshly written fake tool is still briefly
+    /// reported as busy (`ETXTBSY`). Only tests retry; the production path stays a
+    /// single spawn.
+    #[cfg(unix)]
+    fn retry_busy<T>(mut operation: impl FnMut() -> anyhow::Result<T>) -> anyhow::Result<T> {
+        const MAX_ATTEMPTS: u32 = 10;
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            match operation() {
+                Ok(value) => return Ok(value),
+                Err(error) if is_etxtbsy(&error) && attempt < MAX_ATTEMPTS => {
+                    std::thread::sleep(std::time::Duration::from_millis(5 * u64::from(attempt)));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn busy_error_detection() {
+        let busy = std::io::Error::from_raw_os_error(26);
+        assert_eq!(
+            busy.kind(),
+            std::io::ErrorKind::ExecutableFileBusy,
+            "ETXTBSY maps to ExecutableFileBusy"
+        );
+        let error = anyhow::Error::from(IoError::ExternalToolFailed {
+            tool: "tool".to_owned(),
+            path: PathBuf::from("out.jxl"),
+            status: "could not be started".to_owned(),
+            stderr: busy.to_string(),
+        });
+        assert!(is_etxtbsy(&error), "stderr: {error}");
+
+        let other = anyhow::Error::from(IoError::ExternalToolNotFound {
+            tool: "tool".to_owned(),
+            source: std::io::Error::from(std::io::ErrorKind::NotFound),
+        });
+        assert!(!is_etxtbsy(&other));
+    }
+
+    /// Regression test for the QA flake: an executable that is still open for
+    /// writing fails with `ETXTBSY` on the first spawn attempts; the test helper
+    /// must retry until it succeeds.
+    #[cfg(unix)]
+    #[test]
+    fn test_retry_helper_recovers_from_etxtbsy() {
+        let dir = TestDir::new("jxl-etxtbsy");
+        let script = tool_script(&dir, "busy.sh", "echo ok");
+
+        // Hold a write handle while the command starts; execve reports ETXTBSY
+        // until the handle is closed.
+        let writer = fs::OpenOptions::new()
+            .write(true)
+            .open(&script)
+            .expect("open script for writing");
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            drop(writer);
+        });
+
+        retry_busy(|| run_tool(&script, &[], Path::new("busy.sh")).map_err(anyhow::Error::from))
+            .expect("retry helper must recover from ETXTBSY");
+        releaser.join().expect("join releaser");
     }
 
     #[test]
@@ -382,7 +473,8 @@ mod tests {
         let target = work.file("out.jxl");
         let tools = injected_tools(DJXL, &cjxl);
 
-        let error = save_jxl_with(&pixel_document("x"), &target, &tools).expect_err("must fail");
+        let error = retry_busy(|| save_jxl_with(&pixel_document("x"), &target, &tools))
+            .expect_err("must fail");
         match io_error(error) {
             IoError::ExternalToolFailed {
                 tool,
@@ -409,7 +501,8 @@ mod tests {
         let target = work.file("out.jxl");
         let tools = injected_tools(DJXL, &cjxl);
 
-        let error = save_jxl_with(&pixel_document("x"), &target, &tools).expect_err("must fail");
+        let error = retry_busy(|| save_jxl_with(&pixel_document("x"), &target, &tools))
+            .expect_err("must fail");
         assert!(
             matches!(io_error(error), IoError::ExternalToolOutputMissing { .. }),
             "expected missing output error"
@@ -428,7 +521,7 @@ mod tests {
         let tools = injected_tools(DJXL, &cjxl);
         let doc = pixel_document("export");
 
-        save_jxl_with(&doc, &target, &tools).expect("export");
+        retry_busy(|| save_jxl_with(&doc, &target, &tools)).expect("export");
         let encoded = fs::read(&target).expect("read target");
         // The fake encoder copies the temporary PNG, so the payload must be the
         // exact PNG the crate encoded for the composite.
@@ -437,7 +530,7 @@ mod tests {
         assert_dir_entries(&work, &["out.jxl"]);
 
         // Overwrite works and leaves a single target file behind.
-        save_jxl_with(&doc, &target, &tools).expect("overwrite");
+        retry_busy(|| save_jxl_with(&doc, &target, &tools)).expect("overwrite");
         assert_dir_entries(&work, &["out.jxl"]);
     }
 
@@ -452,7 +545,7 @@ mod tests {
         fs::write(&source, png_bytes(&expected.composite())).expect("write fake jxl");
         let tools = injected_tools(&djxl, CJXL);
 
-        let loaded = load_jxl_with(&source, &tools).expect("import");
+        let loaded = retry_busy(|| load_jxl_with(&source, &tools)).expect("import");
         assert_eq!((loaded.width(), loaded.height()), (4, 3));
         assert_eq!(loaded.name, "source");
         assert_eq!(loaded.layers()[0].surface, expected.layers()[0].surface);

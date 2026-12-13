@@ -432,3 +432,12 @@ Schachbrett.
 - Fehlt das Tool (`djxl`/`cjxl`), klare `IoError`-Meldung; andere Formate
   unabhängig davon.
 - Keine externen Tools für PNG/JPEG/...; JXL ist optional (libjxl-tools).
+
+## Layer-Thumbnails (UI-only, v1.14)
+
+- Ebenen-Panel zeigt pro Zeile ein Thumbnail der Layer-Surface (bei Gruppen das
+  synthetische `render_layers()`-Composite).
+- Thumbnail max. 48×48 px, Seitenverhältnis erhalten, bilinear skaliert.
+- Cache pro `LayerId` in `egui::TextureHandle`; Refresh nur bei `gpu_dirty`
+  (bzw. nach Laden/Neuem Dokument); veraltete IDs werden entfernt.
+- `LayerTreeRow` erhält die `LayerId` für die Zuordnung.

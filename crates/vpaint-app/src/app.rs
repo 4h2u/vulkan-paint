@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use vpaint_core::{
-    CanvasAnchor, Document, DocumentSnapshot, EffectSpec, GradientKind, History, Layer, Point,
-    Rgba8, SelectionCombineMode, ShapeStyle, Surface, Tool,
+    CanvasAnchor, Document, DocumentSnapshot, EffectSpec, GradientKind, History, Layer, LayerId,
+    Point, Rgba8, SelectionCombineMode, ShapeStyle, Surface, Tool,
     brush::{BrushKind, BrushSettings},
     surface::ResampleFilter,
 };
@@ -229,6 +229,8 @@ impl ResizeDialogState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LayerTreeRow {
     pub(crate) path: Vec<usize>,
+    /// Stabile Layer-ID (auch für Gruppen-Kinder) für den Thumbnail-Cache.
+    pub(crate) id: LayerId,
     pub(crate) depth: u8,
     pub(crate) name: String,
     pub(crate) is_group: bool,
@@ -252,6 +254,7 @@ pub(crate) fn layer_tree_rows(
         let collapsed = collapsed_groups.contains(&top);
         rows.push(LayerTreeRow {
             path: vec![top],
+            id: layer.id,
             depth: 0,
             name: layer.name.clone(),
             is_group: layer.is_group(),
@@ -265,6 +268,7 @@ pub(crate) fn layer_tree_rows(
                 let child_layer = &layer.children()[child];
                 rows.push(LayerTreeRow {
                     path: vec![top, child],
+                    id: child_layer.id,
                     depth: 1,
                     name: child_layer.name.clone(),
                     is_group: false,
@@ -773,6 +777,8 @@ pub(crate) struct EditorApp {
     pub(crate) checker_size: u32,
     /// 2×2-Schachbrett-Textur (Repeat) hinter transparenten Pixeln.
     pub(crate) checker_texture: egui::TextureHandle,
+    /// Thumbnail-Cache pro Layer-ID (Refresh nur bei Dokumentänderungen).
+    pub(crate) layer_thumbnails: crate::thumbs::ThumbnailCache,
     /// PDF-Export: Seitenformat, Rand (pt), gewählter Zielpfad und Dialog.
     pub(crate) show_pdf_dialog: bool,
     pub(crate) pdf_page: vpaint_io::PdfPageSize,
@@ -947,6 +953,7 @@ impl EditorApp {
             checkerboard: settings.checkerboard,
             checker_size: settings.checker_size,
             checker_texture: checkerboard_texture(&cc.egui_ctx),
+            layer_thumbnails: crate::thumbs::ThumbnailCache::default(),
             show_pdf_dialog: false,
             pdf_page: vpaint_io::PdfPageSize::A4,
             pdf_margin: DEFAULT_PDF_MARGIN_PT,
@@ -1158,6 +1165,11 @@ impl EditorApp {
         self.layer_transform_angle = 0.0;
         self.layer_transform_scale = 1.0;
         self.show_layer_transform_dialog = true;
+    }
+
+    /// Erneuert die Ebenen-Thumbnails (nur bei Dokumentänderungen aufrufen).
+    pub(crate) fn refresh_layer_thumbnails(&mut self, ctx: &egui::Context) {
+        crate::thumbs::refresh_thumbnail_cache(ctx, &self.doc, &mut self.layer_thumbnails);
     }
 
     /// Öffnet den Text-Dialog an einer Canvas-Position (Klick mit T).
@@ -1460,6 +1472,9 @@ impl eframe::App for EditorApp {
         // vorherigen Frame sind jetzt sichtbar.
         let dirty = std::mem::take(&mut self.gpu_dirty);
         self.texture_id = self.gpu.texture(ctx, dirty, &self.doc);
+        if dirty {
+            self.refresh_layer_thumbnails(ctx);
+        }
 
         self.menu_bar(ctx);
         self.toolbar(ctx);
@@ -1570,17 +1585,22 @@ mod tests {
         let rows = layer_tree_rows(&doc, &BTreeSet::new());
         assert_eq!(rows.len(), 5);
         assert_eq!(rows[0].path, vec![2]);
+        assert_eq!(rows[0].id, doc.layers()[2].id, "Gruppen-ID");
         assert!(rows[0].is_group);
         assert_eq!(rows[0].depth, 0);
         assert_eq!(rows[0].child_count, 2);
         assert_eq!(rows[0].name, "Gruppe");
         assert_eq!(rows[1].path, vec![2, 1]);
+        assert_eq!(rows[1].id, doc.layers()[2].children()[1].id);
         assert_eq!(rows[1].depth, 1);
         assert_eq!(rows[1].name, "Kind B");
         assert_eq!(rows[2].path, vec![2, 0]);
+        assert_eq!(rows[2].id, doc.layers()[2].children()[0].id);
         assert!(rows[2].selected);
         assert_eq!(rows[3].path, vec![1]);
+        assert_eq!(rows[3].id, doc.layers()[1].id);
         assert_eq!(rows[4].path, vec![0]);
+        assert_eq!(rows[4].id, doc.layers()[0].id);
         assert!(!rows[0].selected);
 
         // Eingeklappte Gruppe blendet die Kinder aus.

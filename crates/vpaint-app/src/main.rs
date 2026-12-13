@@ -17,6 +17,7 @@ mod preview;
 mod selection_ui;
 mod settings;
 mod text;
+mod thumbs;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
