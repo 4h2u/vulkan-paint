@@ -1864,3 +1864,297 @@ fn hue_saturation_gpu_matches_cpu() {
         pixel.to_array()
     );
 }
+
+/// Deterministic multi-colour surface for the layer-cache tests.
+fn cached_layer_surface(width: u32, height: u32, seed: u8) -> Surface {
+    let mut surface = Surface::new(width, height, Rgba8::TRANSPARENT);
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let value = (x * 17 + y * 23 + i32::from(seed) * 41) % 256;
+            surface.set(
+                Point::new(x, y),
+                Rgba8::new(
+                    value as u8,
+                    (255 - value) as u8,
+                    ((x * 7 + y * 11) % 256) as u8,
+                    ((x * 13 + y * 19 + 64) % 256) as u8,
+                ),
+            );
+        }
+    }
+    surface
+}
+
+fn cached_document(width: u32, height: u32, layer_count: u8) -> Document {
+    let mut doc = Document::new(width, height);
+    doc.active_layer_mut().surface = cached_layer_surface(width, height, 1);
+    for index in 1..layer_count {
+        let layer = doc.add_layer(format!("Layer {index}"));
+        doc.layers_mut()[layer].surface = cached_layer_surface(width, height, index + 1);
+        doc.layers_mut()[layer].opacity = 0.8;
+        doc.layers_mut()[layer].blend_mode = BlendMode::Normal;
+    }
+    doc
+}
+
+#[test]
+fn layer_cache_skips_unchanged_uploads() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let doc = cached_document(16, 12, 2);
+
+    engine.composite(&doc);
+    assert_eq!(
+        engine.last_layer_uploads(),
+        2,
+        "erster Composite laedt 2 Layer"
+    );
+    assert_eq!(engine.cached_layer_count(), 2);
+    let first = engine.read_display_rgba();
+
+    engine.composite(&doc);
+    assert_eq!(
+        engine.last_layer_uploads(),
+        0,
+        "identischer Composite darf nichts hochladen"
+    );
+    assert_eq!(engine.cached_layer_count(), 2);
+    let second = engine.read_display_rgba();
+    assert_eq!(first, second, "Rendering muss bit-identisch bleiben");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Cache-Treffer");
+}
+
+#[test]
+fn layer_cache_uploads_only_changed_layers() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut doc = cached_document(16, 12, 2);
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 2);
+
+    // Change exactly one pixel of layer 0 -> one upload.
+    assert!(
+        doc.layers_mut()[0]
+            .surface
+            .set(Point::new(3, 4), Rgba8::opaque(255, 0, 255))
+    );
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 1, "nur ein Layer geaendert");
+    assert_eq!(engine.cached_layer_count(), 2);
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "ein Layer geaendert");
+
+    // Change both layers -> two uploads.
+    assert!(
+        doc.layers_mut()[0]
+            .surface
+            .set(Point::new(0, 0), Rgba8::opaque(1, 2, 3))
+    );
+    assert!(
+        doc.layers_mut()[1]
+            .surface
+            .set(Point::new(15, 11), Rgba8::opaque(4, 5, 6))
+    );
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 2);
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "beide Layer geaendert");
+}
+
+#[test]
+fn layer_cache_prunes_removed_and_caches_added_layers() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut doc = cached_document(8, 6, 2);
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 2);
+    assert_eq!(engine.cached_layer_count(), 2);
+
+    // Add a layer -> exactly the new layer is uploaded.
+    let added = doc.add_layer("Neu");
+    doc.layers_mut()[added].surface = cached_layer_surface(8, 6, 7);
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 1);
+    assert_eq!(engine.cached_layer_count(), 3);
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Layer hinzugefuegt");
+
+    // Remove a layer -> no upload, the removed id is pruned from the cache.
+    assert!(doc.remove_layer(1));
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 0);
+    assert_eq!(
+        engine.cached_layer_count(),
+        2,
+        "entfernter Layer wird gepruned"
+    );
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Layer entfernt");
+
+    // Hidden layers stay cached, so toggling visibility does not re-upload.
+    doc.layers_mut()[0].visible = false;
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 0);
+    assert_eq!(
+        engine.cached_layer_count(),
+        2,
+        "versteckter Layer bleibt im Cache"
+    );
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Layer versteckt");
+    doc.layers_mut()[0].visible = true;
+    engine.composite(&doc);
+    assert_eq!(
+        engine.last_layer_uploads(),
+        0,
+        "Wieder-Einblenden ohne Upload"
+    );
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Layer wieder sichtbar");
+}
+
+#[test]
+fn layer_cache_clears_on_size_change() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut doc = cached_document(8, 6, 2);
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 2);
+    assert_eq!(engine.cached_layer_count(), 2);
+
+    doc.resize_canvas(11, 9, Point::new(0, 0));
+    engine.composite(&doc);
+    assert_eq!(
+        engine.last_layer_uploads(),
+        2,
+        "Groessenwechsel muss den Cache leeren"
+    );
+    assert_eq!(engine.cached_layer_count(), 2);
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Groessenwechsel");
+
+    // Shrink back: cache is cleared again, rendering still correct.
+    doc.resize_canvas(4, 3, Point::new(0, 0));
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 2);
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Verkleinern");
+}
+
+#[test]
+fn layer_cache_reuses_composited_group_textures() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let doc = grouped_document();
+    engine.composite(&doc);
+    assert_eq!(
+        engine.last_layer_uploads(),
+        2,
+        "Background + synthetischer Gruppen-Layer"
+    );
+    assert_eq!(engine.cached_layer_count(), 2, "Hintergrund + Gruppe");
+
+    // `render_layers()` recomposites the group on the CPU each call, but the
+    // bytes are unchanged, so the GPU texture is reused.
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 0);
+    assert_eq!(engine.cached_layer_count(), 2);
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Gruppen-Cache");
+
+    // Changing a child invalidates only the synthetic group layer.
+    let mut changed = doc.clone();
+    changed.layers_mut()[1].children[0].surface =
+        cached_layer_surface(changed.width(), changed.height(), 9);
+    engine.composite(&changed);
+    assert_eq!(engine.last_layer_uploads(), 1);
+}
+
+#[test]
+fn layer_cache_performance_evidence() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    // (size, layers, frames)
+    for (size, layers, frames) in [(128u32, 4u8, 30u32), (512, 3, 10)] {
+        let mut doc = cached_document(size, size, layers);
+        // Warm up (textures, pipelines, caches).
+        engine.composite(&doc);
+
+        let start = std::time::Instant::now();
+        for _ in 0..frames {
+            engine.composite(&doc);
+            assert_eq!(engine.last_layer_uploads(), 0);
+        }
+        let unchanged = start.elapsed();
+
+        let start = std::time::Instant::now();
+        for frame in 0..frames {
+            // Touch exactly one pixel per frame -> one forced upload per frame.
+            doc.layers_mut()[0].surface.set(
+                Point::new((frame % size) as i32, 0),
+                Rgba8::opaque((frame * 7) as u8, 1, 2),
+            );
+            engine.composite(&doc);
+            assert_eq!(engine.last_layer_uploads(), 1);
+        }
+        let changed = start.elapsed();
+
+        let upload_bytes = u64::from(size) * u64::from(size) * 4;
+        eprintln!(
+            "PERF layer cache: {}x{} {} layers, {} frames: unchanged={:?} ({:.1} us/frame), 1-upload({} MiB/frame)={:?} ({:.1} us/frame)",
+            size,
+            size,
+            layers,
+            frames,
+            unchanged,
+            unchanged.as_secs_f64() * 1e6 / f64::from(frames),
+            upload_bytes / (1024 * 1024),
+            changed,
+            changed.as_secs_f64() * 1e6 / f64::from(frames),
+        );
+    }
+}
+
+#[test]
+fn layer_cache_performance_all_layers_changed() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    const SIZE: u32 = 256;
+    const LAYERS: u8 = 16;
+    const FRAMES: u32 = 15;
+    let mut doc = cached_document(SIZE, SIZE, LAYERS);
+    engine.composite(&doc);
+
+    let start = std::time::Instant::now();
+    for _ in 0..FRAMES {
+        engine.composite(&doc);
+        assert_eq!(engine.last_layer_uploads(), 0);
+    }
+    let unchanged = start.elapsed();
+
+    let start = std::time::Instant::now();
+    for frame in 0..FRAMES {
+        for index in 0..LAYERS as usize {
+            doc.layers_mut()[index].surface.set(
+                Point::new((frame % SIZE) as i32, index as i32),
+                Rgba8::opaque((frame * 7) as u8, index as u8, 3),
+            );
+        }
+        engine.composite(&doc);
+        assert_eq!(engine.last_layer_uploads(), LAYERS as usize);
+    }
+    let all_changed = start.elapsed();
+
+    let bytes_per_frame = u64::from(SIZE) * u64::from(SIZE) * 4 * u64::from(LAYERS);
+    eprintln!(
+        "PERF layer cache all-changed: {}x{} {} layers, {} frames: unchanged={:?} ({:.1} us/frame, 0 uploads), all-changed={:?} ({:.1} us/frame, {} uploads = {} KiB/frame)",
+        SIZE,
+        SIZE,
+        LAYERS,
+        FRAMES,
+        unchanged,
+        unchanged.as_secs_f64() * 1e6 / f64::from(FRAMES),
+        all_changed,
+        all_changed.as_secs_f64() * 1e6 / f64::from(FRAMES),
+        LAYERS,
+        bytes_per_frame / 1024,
+    );
+}

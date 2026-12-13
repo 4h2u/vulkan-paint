@@ -478,3 +478,15 @@ Schachbrett.
 - HSV↔RGB-Referenz: H in Grad, S/V 0..1; Grau hat H=0.
 - Primär- und Sekundärfarbe nutzen denselben Picker; Palette setzt Primär,
   Rechtsklick/Modifier setzt Sekundär.
+
+## GPU-Layer-Cache (Performance, v1.19)
+
+`GpuEngine::composite` cached Layer-Texturen pro `LayerId` + Inhalts-Signatur
+(FNV-1a über die Surface-Bytes) für `doc.render_layers()`:
+- unveränderte Layer werden nicht erneut hochgeladen,
+- geänderte Layer (neue Signatur/Größe) werden neu hochgeladen,
+- entfernte Layer-IDs werden aus dem Cache entfernt,
+- Dokumentgrößenwechsel leert den Cache,
+- Ergebnis/Rendering bleibt bit-identisch zur bisherigen Komposition.
+`GpuEngine::last_layer_uploads()` liefert die Upload-Zahl des letzten
+`composite`-Aufrufs (für Tests/Metriken).

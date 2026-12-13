@@ -7,6 +7,7 @@
 //! accumulator into the display texture, which egui/eframe samples directly.
 //! All textures are re-created when the document size changes.
 
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
@@ -271,6 +272,28 @@ impl GpuTexture {
     }
 }
 
+/// Cached GPU texture of one layer surface.
+struct CachedLayerTexture {
+    /// FNV-1a signature of the uploaded `Surface` bytes.
+    signature: u64,
+    width: u32,
+    height: u32,
+    texture: GpuTexture,
+}
+
+/// FNV-1a (64 bit) over the raw RGBA8 surface bytes; used to detect whether a
+/// layer texture needs to be re-uploaded.
+fn layer_signature(surface: &Surface) -> u64 {
+    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut hash = FNV_OFFSET_BASIS;
+    for byte in surface.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
 /// GPU compositor for one eframe/egui `wgpu` device.
 ///
 /// Created from the `Arc<wgpu::Device>`/`Arc<wgpu::Queue>` that eframe's
@@ -305,7 +328,11 @@ pub struct GpuEngine {
     uniform_buffer: wgpu::Buffer,
     uniform_capacity: usize,
     ping: Option<[GpuTexture; 2]>,
-    layer_textures: Vec<GpuTexture>,
+    /// Layer textures keyed by layer id, with an FNV-1a signature of the
+    /// uploaded surface bytes so unchanged layers are not re-uploaded.
+    layer_cache: HashMap<u64, CachedLayerTexture>,
+    /// Number of layer textures uploaded during the last `composite` call.
+    last_layer_uploads: usize,
     display: GpuTexture,
     size: (u32, u32),
     max_dimension: u32,
@@ -834,7 +861,8 @@ impl GpuEngine {
             uniform_buffer,
             uniform_capacity: 1,
             ping: None,
-            layer_textures: Vec::new(),
+            layer_cache: HashMap::new(),
+            last_layer_uploads: 0,
             display,
             size: (1, 1),
             max_dimension,
@@ -864,6 +892,19 @@ impl GpuEngine {
     /// Size of the last successfully composited document (initially `1x1`).
     pub fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    /// Number of layer textures that were uploaded during the last
+    /// [`Self::composite`] call. `0` means the whole composite was served from
+    /// the layer texture cache.
+    pub fn last_layer_uploads(&self) -> usize {
+        self.last_layer_uploads
+    }
+
+    /// Number of layer textures currently held by the cache (all layers of the
+    /// last rendered document, including hidden ones).
+    pub fn cached_layer_count(&self) -> usize {
+        self.layer_cache.len()
     }
 
     /// Human-readable backend/adapter description, e.g. for the status bar.
@@ -1733,14 +1774,42 @@ impl GpuEngine {
             })
             .collect();
 
+        // Cache invalidation: a canvas resize invalidates every cached layer
+        // texture (the textures are re-created at the new size below).
+        let size_changed = self.size != (width, height) || self.display.size() != (width, height);
+        if size_changed {
+            self.layer_cache.clear();
+        }
         self.ensure_resources(width, height, visible.len());
 
-        // Upload the layer surfaces as raw RGBA8 bytes: the layer textures use
-        // `Rgba8Unorm` (not `*Srgb`) so the shader receives the stored encoded
-        // values exactly like the CPU reference does.
-        for (slot, layer) in visible.iter().enumerate() {
+        // Upload only changed layer surfaces as raw RGBA8 bytes: the layer
+        // textures use `Rgba8Unorm` (not `*Srgb`) so the shader receives the
+        // stored encoded values exactly like the CPU reference does. The FNV-1a
+        // signature over the surface bytes skips unchanged layers entirely.
+        self.last_layer_uploads = 0;
+        for layer in &visible {
+            let signature = layer_signature(&layer.surface);
+            let needs_upload = match self.layer_cache.get(&layer.id) {
+                Some(cached) => {
+                    cached.signature != signature
+                        || cached.width != width
+                        || cached.height != height
+                }
+                None => true,
+            };
+            if !needs_upload {
+                continue;
+            }
+            let texture = GpuTexture::new(
+                &self.device,
+                "vpaint layer",
+                width,
+                height,
+                wgpu::TextureFormat::Rgba8Unorm,
+                LAYER_USAGE,
+            );
             self.queue.write_texture(
-                self.layer_textures[slot].texture.as_image_copy(),
+                texture.texture.as_image_copy(),
                 layer.surface.as_bytes(),
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
@@ -1753,7 +1822,22 @@ impl GpuEngine {
                     depth_or_array_layers: 1,
                 },
             );
+            self.layer_cache.insert(
+                layer.id,
+                CachedLayerTexture {
+                    signature,
+                    width,
+                    height,
+                    texture,
+                },
+            );
+            self.last_layer_uploads += 1;
         }
+
+        // Prune layers that no longer exist in the document. Hidden layers stay
+        // cached so toggling visibility does not force a re-upload.
+        let current_ids: HashSet<u64> = render_layers.iter().map(|layer| layer.id).collect();
+        self.layer_cache.retain(|id, _| current_ids.contains(id));
 
         let ping = self
             .ping
@@ -1796,7 +1880,10 @@ impl GpuEngine {
         let mut dst = 1usize;
         for slot in 0..pass_count {
             let layer_view = if slot < visible.len() {
-                &self.layer_textures[slot].view
+                let cached = self.layer_cache.get(&visible[slot].id).ok_or_else(|| {
+                    GpuError::Resource(format!("Layer-Textur {} fehlt im Cache", visible[slot].id))
+                })?;
+                &cached.texture.view
             } else {
                 // Only used by the clear pass; the shader returns early there.
                 &ping[0].view
@@ -1861,8 +1948,9 @@ impl GpuEngine {
         Ok(())
     }
 
-    /// Re-creates textures when the document size, the visible layer count or
-    /// the uniform buffer capacity changed.
+    /// Re-creates the ping-pong/display textures when the document size changed
+    /// and grows the per-layer uniform buffer as needed. Layer textures live in
+    /// [`Self::layer_cache`] and are managed by `composite_inner`.
     fn ensure_resources(&mut self, width: u32, height: u32, layer_count: usize) {
         if self.size != (width, height) || self.display.size() != (width, height) {
             self.ping = Some([
@@ -1883,7 +1971,6 @@ impl GpuEngine {
                     ACCUMULATOR_USAGE,
                 ),
             ]);
-            self.layer_textures.clear();
             self.display = GpuTexture::new(
                 &self.device,
                 "vpaint display (Rgba8UnormSrgb)",
@@ -1912,23 +1999,6 @@ impl GpuEngine {
                     ACCUMULATOR_USAGE,
                 ),
             ]);
-            self.layer_textures.clear();
-        }
-
-        if self.layer_textures.len() != layer_count {
-            self.layer_textures.clear();
-            self.layer_textures.reserve(layer_count);
-            for slot in 0..layer_count {
-                let label = format!("vpaint layer {slot}");
-                self.layer_textures.push(GpuTexture::new(
-                    &self.device,
-                    &label,
-                    width,
-                    height,
-                    wgpu::TextureFormat::Rgba8Unorm,
-                    LAYER_USAGE,
-                ));
-            }
         }
 
         let needed_capacity = layer_count.max(1);
