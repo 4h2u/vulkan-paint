@@ -70,6 +70,40 @@ impl EditorApp {
             );
         }
 
+        // Dokumentraster: zoom-skaliert, an der Bild-Origin verankert und auf
+        // die sichtbare Bildfläche geclippt.
+        if self.show_grid && image_rect.intersects(rect) {
+            let screen_step = self.grid_size.max(1) as f32 * self.zoom;
+            if screen_step >= 3.0 {
+                let clip = image_rect.intersect(rect);
+                if clip.width() > 0.0 && clip.height() > 0.0 {
+                    let grid_painter = painter.with_clip_rect(clip);
+                    let stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(70));
+                    let start_doc_x =
+                        ((clip.left() - image_rect.left()) / self.zoom).floor() as i32;
+                    let end_doc_x = ((clip.right() - image_rect.left()) / self.zoom).ceil() as i32;
+                    for doc_x in crate::app::grid_lines_doc(start_doc_x, end_doc_x, self.grid_size)
+                    {
+                        let x = image_rect.left() + doc_x as f32 * self.zoom;
+                        grid_painter.line_segment(
+                            [egui::pos2(x, clip.top()), egui::pos2(x, clip.bottom())],
+                            stroke,
+                        );
+                    }
+                    let start_doc_y = ((clip.top() - image_rect.top()) / self.zoom).floor() as i32;
+                    let end_doc_y = ((clip.bottom() - image_rect.top()) / self.zoom).ceil() as i32;
+                    for doc_y in crate::app::grid_lines_doc(start_doc_y, end_doc_y, self.grid_size)
+                    {
+                        let y = image_rect.top() + doc_y as f32 * self.zoom;
+                        grid_painter.line_segment(
+                            [egui::pos2(clip.left(), y), egui::pos2(clip.right(), y)],
+                            stroke,
+                        );
+                    }
+                }
+            }
+        }
+
         // Aktive Auswahl als gelbe Kontur.
         if let Some(bounds) = self
             .doc
@@ -230,6 +264,120 @@ impl EditorApp {
                 egui::FontId::proportional(24.0),
                 egui::Color32::WHITE,
             );
+        }
+
+        self.draw_rulers(painter, rect, image_rect);
+    }
+
+    /// Zeichnet die 18-px-Lineale oben/links samt Ticks, Labels und Mausmarker.
+    fn draw_rulers(&self, painter: &egui::Painter, rect: egui::Rect, image_rect: egui::Rect) {
+        if !self.show_rulers {
+            return;
+        }
+        let thickness = crate::app::RULER_THICKNESS;
+        if rect.width() <= thickness || rect.height() <= thickness {
+            return;
+        }
+        let background = egui::Color32::from_rgba_unmultiplied(24, 26, 30, 235);
+        let border = egui::Color32::from_gray(70);
+        let tick_color = egui::Color32::from_gray(170);
+        let label_color = egui::Color32::from_gray(205);
+        let font = egui::FontId::monospace(9.0);
+
+        let top_band = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), thickness));
+        let left_band = egui::Rect::from_min_size(
+            egui::pos2(rect.left(), rect.top() + thickness),
+            egui::vec2(thickness, rect.height() - thickness),
+        );
+        painter.rect_filled(top_band, 0.0, background);
+        painter.rect_filled(left_band, 0.0, background);
+        painter.line_segment(
+            [
+                egui::pos2(top_band.left(), top_band.bottom()),
+                egui::pos2(top_band.right(), top_band.bottom()),
+            ],
+            egui::Stroke::new(1.0_f32, border),
+        );
+        painter.line_segment(
+            [
+                egui::pos2(left_band.left(), left_band.top()),
+                egui::pos2(left_band.left(), left_band.bottom()),
+            ],
+            egui::Stroke::new(1.0_f32, border),
+        );
+
+        let step = crate::app::ruler_step_doc(self.zoom, 50.0);
+        let top_painter = painter.with_clip_rect(top_band);
+        let start_doc_x = ((rect.left() - image_rect.left()) / self.zoom).floor() as i32;
+        let end_doc_x = ((rect.right() - image_rect.left()) / self.zoom).ceil() as i32;
+        for doc_x in crate::app::ruler_ticks(start_doc_x, end_doc_x, step) {
+            let x = image_rect.left() + doc_x as f32 * self.zoom;
+            if x < rect.left() || x > rect.right() {
+                continue;
+            }
+            top_painter.line_segment(
+                [
+                    egui::pos2(x, top_band.bottom() - 6.0),
+                    egui::pos2(x, top_band.bottom()),
+                ],
+                egui::Stroke::new(1.0_f32, tick_color),
+            );
+            top_painter.text(
+                egui::pos2(x + 2.0, top_band.top() + 1.0),
+                egui::Align2::LEFT_TOP,
+                crate::app::ruler_label(doc_x),
+                font.clone(),
+                label_color,
+            );
+        }
+
+        let left_painter = painter.with_clip_rect(left_band);
+        let start_doc_y = ((rect.top() - image_rect.top()) / self.zoom).floor() as i32;
+        let end_doc_y = ((rect.bottom() - image_rect.top()) / self.zoom).ceil() as i32;
+        for doc_y in crate::app::ruler_ticks(start_doc_y, end_doc_y, step) {
+            let y = image_rect.top() + doc_y as f32 * self.zoom;
+            if y < left_band.top() || y > left_band.bottom() {
+                continue;
+            }
+            left_painter.line_segment(
+                [
+                    egui::pos2(left_band.right() - 6.0, y),
+                    egui::pos2(left_band.right(), y),
+                ],
+                egui::Stroke::new(1.0_f32, tick_color),
+            );
+            left_painter.text(
+                egui::pos2(left_band.left() + 1.0, y + 1.0),
+                egui::Align2::LEFT_TOP,
+                crate::app::ruler_label(doc_y),
+                font.clone(),
+                label_color,
+            );
+        }
+
+        // Mauspositions-Marker auf beiden Linealen.
+        if let Some(cursor) = self.cursor_doc {
+            let marker = egui::Color32::from_rgb(255, 190, 60);
+            let x = image_rect.left() + cursor.x as f32 * self.zoom;
+            if x >= rect.left() && x <= rect.right() {
+                painter.line_segment(
+                    [
+                        egui::pos2(x, top_band.top()),
+                        egui::pos2(x, top_band.bottom()),
+                    ],
+                    egui::Stroke::new(1.0_f32, marker),
+                );
+            }
+            let y = image_rect.top() + cursor.y as f32 * self.zoom;
+            if y >= left_band.top() && y <= left_band.bottom() {
+                painter.line_segment(
+                    [
+                        egui::pos2(left_band.left(), y),
+                        egui::pos2(left_band.right(), y),
+                    ],
+                    egui::Stroke::new(1.0_f32, marker),
+                );
+            }
         }
     }
 

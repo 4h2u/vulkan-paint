@@ -55,7 +55,9 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   (Undo-Limit, Checkerboard), **MRU** (max. 10) und **Clipboard** Copy/Cut/Paste
   (Ctrl+C/X/V)
 - **Farbwahl** mit HSV-Slidern, Hex-Feld und 24-Farben-Palette für Primär/Sekundär
-- 1106 automatisierte Tests (588 Workspace + 518 QA), Clippy/Fmt clean
+- **Canvas-Overlays:** optionales Dokumentraster, Lineale mit Ticks/Labels und
+  Mauspositions-Marker
+- 1115 automatisierte Tests (590 Workspace + 525 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -136,7 +138,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **588 Workspace-Tests + 518 QA-Tests grün**, 45 Headless-Vulkan-Tests,
+Aktuell: **590 Workspace-Tests + 525 QA-Tests grün**, 45 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

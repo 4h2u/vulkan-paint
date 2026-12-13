@@ -1400,6 +1400,16 @@ impl super::app::EditorApp {
                     "Die Zellgröße skaliert mit dem Zoom; der Außenbereich des Canvas bleibt unverändert.",
                 );
                 ui.separator();
+                ui.checkbox(&mut self.show_grid, "Dokumentraster anzeigen");
+                ui.add_enabled(
+                    self.show_grid,
+                    egui::Slider::new(&mut self.grid_size, 4..=256).text("Rasterweite"),
+                );
+                ui.label(
+                    "Rasterlinien im Dokumentraster (skaliert mit dem Zoom, an der Bild-Origin verankert).",
+                );
+                ui.checkbox(&mut self.show_rulers, "Lineale oben/links anzeigen");
+                ui.separator();
                 ui.label("GPU-Backend:");
                 ui.label(egui::RichText::new(self.gpu.backend.clone()).monospace());
                 if let Some(error) = &self.gpu.error {
@@ -1413,11 +1423,20 @@ impl super::app::EditorApp {
                 }
                 ui.horizontal(|ui| {
                     if ui.button("Zurücksetzen").clicked() {
-                        let (limit, checkerboard, checker_size) =
-                            crate::app::reset_settings_values();
+                        let (
+                            limit,
+                            checkerboard,
+                            checker_size,
+                            show_grid,
+                            grid_size,
+                            show_rulers,
+                        ) = crate::app::reset_settings_values();
                         self.undo_limit = limit;
                         self.checkerboard = checkerboard;
                         self.checker_size = checker_size;
+                        self.show_grid = show_grid;
+                        self.grid_size = grid_size;
+                        self.show_rulers = show_rulers;
                         self.history.set_limit(limit);
                     }
                     if ui.button("OK").clicked() {

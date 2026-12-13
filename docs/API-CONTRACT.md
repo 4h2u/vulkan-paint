@@ -506,3 +506,13 @@ GpuEngine::composite_with_partial(&mut self, doc: &Document, partial: Option<Par
 - `GpuEngine::last_upload_bytes()` für Tests/Metriken.
 - UI: Pinsel-/Radierer-/Kopierstempel-Segmente liefern dirty Rects; alle anderen
   Mutationen setzen `partial=None`.
+
+## Grid und Lineale (UI-only, v1.21)
+
+- `PersistedSettings`: `show_grid: bool` (Default false), `grid_size: u32`
+  (Default 32, clamp 4..=256), `show_rulers: bool` (Default true).
+- Grid: Linien im Dokumentraster (`grid_size` px, zoom-skaliert), an der
+  Dokument-Origin verankert, auf die Bildfläche geclippt, halbtransparent.
+- Lineale: 18-px-Bänder oben/links im Canvas, Ticks in Dokumentpixeln,
+  Labels alle `50 * 10^k` px (zoomabhängig), Mauspositions-Marker.
+- Einstellungen-Dialog erweitert; Canvas-Zeichnung unabhängig von Bilddaten.

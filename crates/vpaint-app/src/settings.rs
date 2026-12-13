@@ -26,6 +26,15 @@ pub(crate) const DEFAULT_CHECKER_SIZE: u32 = 8;
 /// Grenzen der Schachbrett-Zellgröße.
 pub(crate) const MIN_CHECKER_SIZE: u32 = 4;
 pub(crate) const MAX_CHECKER_SIZE: u32 = 64;
+/// Default für das Dokumentraster.
+pub(crate) const DEFAULT_SHOW_GRID: bool = false;
+/// Default-Rasterweite in Dokumentpixeln.
+pub(crate) const DEFAULT_GRID_SIZE: u32 = 32;
+/// Grenzen der Rasterweite.
+pub(crate) const MIN_GRID_SIZE: u32 = 4;
+pub(crate) const MAX_GRID_SIZE: u32 = 256;
+/// Default für die Lineale.
+pub(crate) const DEFAULT_SHOW_RULERS: bool = true;
 
 const MIN_BRUSH_RADIUS: f32 = 1.0;
 const MAX_BRUSH_RADIUS: f32 = 128.0;
@@ -54,6 +63,12 @@ pub(crate) struct PersistedSettings {
     pub(crate) checkerboard: bool,
     /// Zellgröße des Schachbretts (4..=64).
     pub(crate) checker_size: u32,
+    /// Dokumentraster anzeigen.
+    pub(crate) show_grid: bool,
+    /// Rasterweite in Dokumentpixeln (4..=256).
+    pub(crate) grid_size: u32,
+    /// Lineale oben/links anzeigen.
+    pub(crate) show_rulers: bool,
     /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
     pub(crate) recent_files: Vec<PathBuf>,
     /// Zuletzt geöffnete/gespeicherte Datei (informativ/MRU-Fallback).
@@ -75,6 +90,9 @@ impl Default for PersistedSettings {
             undo_limit: DEFAULT_UNDO_LIMIT,
             checkerboard: DEFAULT_CHECKERBOARD,
             checker_size: DEFAULT_CHECKER_SIZE,
+            show_grid: DEFAULT_SHOW_GRID,
+            grid_size: DEFAULT_GRID_SIZE,
+            show_rulers: DEFAULT_SHOW_RULERS,
             recent_files: Vec::new(),
             last_path: None,
         }
@@ -111,6 +129,7 @@ impl PersistedSettings {
         );
         self.undo_limit = self.undo_limit.clamp(MIN_UNDO_LIMIT, MAX_UNDO_LIMIT);
         self.checker_size = self.checker_size.clamp(MIN_CHECKER_SIZE, MAX_CHECKER_SIZE);
+        self.grid_size = self.grid_size.clamp(MIN_GRID_SIZE, MAX_GRID_SIZE);
         let mut cleaned: Vec<PathBuf> = Vec::with_capacity(self.recent_files.len());
         for path in self.recent_files {
             if path.as_os_str().is_empty() {
@@ -271,6 +290,9 @@ mod tests {
         assert_eq!(settings.undo_limit, DEFAULT_UNDO_LIMIT);
         assert!(settings.checkerboard);
         assert_eq!(settings.checker_size, DEFAULT_CHECKER_SIZE);
+        assert!(!settings.show_grid);
+        assert_eq!(settings.grid_size, DEFAULT_GRID_SIZE);
+        assert!(settings.show_rulers);
         assert_eq!(settings.recent_files.len(), 0);
         assert!(settings.last_path.is_none());
         assert!(settings.brush_radius > 0.0);
@@ -288,6 +310,9 @@ mod tests {
             undo_limit: 32,
             checkerboard: false,
             checker_size: 16,
+            show_grid: true,
+            grid_size: 64,
+            show_rulers: false,
             brush_radius: 12.5,
             brush_hardness: 0.25,
             brush_opacity: 0.5,
@@ -306,6 +331,9 @@ mod tests {
         assert_eq!(loaded.undo_limit, 32);
         assert!(!loaded.checkerboard);
         assert_eq!(loaded.checker_size, 16);
+        assert!(loaded.show_grid);
+        assert_eq!(loaded.grid_size, 64);
+        assert!(!loaded.show_rulers);
         assert_eq!(loaded.brush_radius, 12.5);
         assert_eq!(loaded.shape_style, ShapeStyle::Outline);
         assert_eq!(loaded.recent_files.len(), 2);
@@ -392,6 +420,26 @@ mod tests {
         .sanitized();
         assert_eq!(settings.undo_limit, MAX_UNDO_LIMIT);
         assert_eq!(settings.checker_size, MAX_CHECKER_SIZE);
+    }
+
+    #[test]
+    fn grid_settings_clamp() {
+        let settings = PersistedSettings {
+            grid_size: 0,
+            ..PersistedSettings::default()
+        }
+        .sanitized();
+        assert_eq!(settings.grid_size, MIN_GRID_SIZE);
+        let settings = PersistedSettings {
+            grid_size: 10_000,
+            ..PersistedSettings::default()
+        }
+        .sanitized();
+        assert_eq!(settings.grid_size, MAX_GRID_SIZE);
+        let defaults = PersistedSettings::default();
+        assert!(!defaults.show_grid);
+        assert!(defaults.show_rulers);
+        assert_eq!(defaults.grid_size, DEFAULT_GRID_SIZE);
     }
 
     #[test]

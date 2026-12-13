@@ -683,13 +683,70 @@ pub(crate) fn checker_screen_cell_size(checker_size: u32, zoom: f32) -> f32 {
     (checker_size.clamp(1, 128) as f32 * zoom.clamp(0.01, 64.0)).max(0.5)
 }
 
-/// Settings-Dialog-Resetwerte: (Undo-Limit, Checkerboard, Zellgröße).
-pub(crate) fn reset_settings_values() -> (usize, bool, u32) {
+/// Dicke der Lineal-Bänder in Bildschirmpixeln.
+pub(crate) const RULER_THICKNESS: f32 = 18.0;
+
+/// Settings-Dialog-Resetwerte:
+/// (Undo-Limit, Checkerboard, Zellgröße, Grid an, Rasterweite, Lineale an).
+pub(crate) fn reset_settings_values() -> (usize, bool, u32, bool, u32, bool) {
     (
         crate::settings::DEFAULT_UNDO_LIMIT,
         crate::settings::DEFAULT_CHECKERBOARD,
         crate::settings::DEFAULT_CHECKER_SIZE,
+        crate::settings::DEFAULT_SHOW_GRID,
+        crate::settings::DEFAULT_GRID_SIZE,
+        crate::settings::DEFAULT_SHOW_RULERS,
     )
+}
+
+/// Dokumentpositionen der Rasterlinien (Vielfache von `grid_size`) im Bereich
+/// `start_doc..=end_doc`; begrenzt, damit extreme Zoomstufen nicht endlos laufen.
+pub(crate) fn grid_lines_doc(start_doc: i32, end_doc: i32, grid_size: u32) -> Vec<i32> {
+    let step = grid_size.max(1) as i32;
+    let start = start_doc.min(end_doc);
+    let end = start_doc.max(end_doc);
+    let first = start.div_euclid(step) * step;
+    let mut lines = Vec::new();
+    let mut value = first;
+    while value <= end && lines.len() < 4096 {
+        if value >= start {
+            lines.push(value);
+        }
+        value = value.saturating_add(step);
+    }
+    lines
+}
+
+/// „Schöne“ Lineal-Schrittweite in Dokumentpixeln, so dass zwischen zwei
+/// beschrifteten Ticks mindestens `min_px` Bildschirmpixel liegen.
+pub(crate) fn ruler_step_doc(zoom: f32, min_px: f32) -> u32 {
+    const STEPS: [u32; 14] = [
+        1, 2, 5, 10, 20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000,
+    ];
+    let zoom = if zoom.is_finite() {
+        zoom.max(0.01)
+    } else {
+        1.0
+    };
+    let min_px = if min_px.is_finite() {
+        min_px.max(1.0)
+    } else {
+        50.0
+    };
+    STEPS
+        .into_iter()
+        .find(|step| *step as f32 * zoom >= min_px)
+        .unwrap_or(*STEPS.last().unwrap_or(&20_000))
+}
+
+/// Ticks (Dokumentkoordinaten) im sichtbaren Bereich für die Lineale.
+pub(crate) fn ruler_ticks(start_doc: i32, end_doc: i32, step: u32) -> Vec<i32> {
+    grid_lines_doc(start_doc, end_doc, step)
+}
+
+/// Label eines Lineal-Ticks (Dokumentpixel).
+pub(crate) fn ruler_label(value: i32) -> String {
+    value.to_string()
 }
 
 // ------------------------------------------------------------ Kurven-Graph
@@ -792,6 +849,10 @@ pub(crate) struct EditorApp {
     pub(crate) undo_limit: usize,
     pub(crate) checkerboard: bool,
     pub(crate) checker_size: u32,
+    /// Dokumentraster und Lineale.
+    pub(crate) show_grid: bool,
+    pub(crate) grid_size: u32,
+    pub(crate) show_rulers: bool,
     /// 2×2-Schachbrett-Textur (Repeat) hinter transparenten Pixeln.
     pub(crate) checker_texture: egui::TextureHandle,
     /// Thumbnail-Cache pro Layer-ID (Refresh nur bei Dokumentänderungen).
@@ -1004,6 +1065,9 @@ impl EditorApp {
             undo_limit: settings.undo_limit,
             checkerboard: settings.checkerboard,
             checker_size: settings.checker_size,
+            show_grid: settings.show_grid,
+            grid_size: settings.grid_size,
+            show_rulers: settings.show_rulers,
             checker_texture: checkerboard_texture(ctx),
             layer_thumbnails: crate::thumbs::ThumbnailCache::default(),
             show_pdf_dialog: false,
@@ -1121,6 +1185,9 @@ impl EditorApp {
             undo_limit: self.undo_limit,
             checkerboard: self.checkerboard,
             checker_size: self.checker_size,
+            show_grid: self.show_grid,
+            grid_size: self.grid_size,
+            show_rulers: self.show_rulers,
             brush_radius: self.brush.radius,
             brush_hardness: self.brush.hardness,
             brush_opacity: self.brush.opacity,
@@ -2130,10 +2197,14 @@ mod tests {
         assert_eq!(checker_screen_cell_size(999, 1.0), 128.0);
 
         // Reset-Werte entsprechen den Settings-Defaults.
-        let (limit, checkerboard, checker_size) = reset_settings_values();
+        let (limit, checkerboard, checker_size, show_grid, grid_size, show_rulers) =
+            reset_settings_values();
         assert_eq!(limit, crate::settings::DEFAULT_UNDO_LIMIT);
         assert_eq!(checkerboard, crate::settings::DEFAULT_CHECKERBOARD);
         assert_eq!(checker_size, crate::settings::DEFAULT_CHECKER_SIZE);
+        assert_eq!(show_grid, crate::settings::DEFAULT_SHOW_GRID);
+        assert_eq!(grid_size, crate::settings::DEFAULT_GRID_SIZE);
+        assert_eq!(show_rulers, crate::settings::DEFAULT_SHOW_RULERS);
 
         // Undo-Limit wird headless auf die History angewendet.
         let history = History::new(limit);
@@ -2206,5 +2277,29 @@ mod tests {
             app.gpu_partial_upload.is_none(),
             "Gruppen-Kind deaktiviert partielle Uploads"
         );
+    }
+    #[test]
+    fn grid_and_ruler_helpers() {
+        // Rasterlinien: Vielfache von grid_size, inklusive Bereichsgrenzen.
+        assert_eq!(grid_lines_doc(0, 100, 32), vec![0, 32, 64, 96]);
+        assert_eq!(grid_lines_doc(-40, -1, 32), vec![-32]);
+        assert_eq!(grid_lines_doc(5, 10, 4), vec![8]);
+        assert_eq!(grid_lines_doc(0, 0, 32), vec![0]);
+        // Extrem viele Linien werden begrenzt (kein Endlos-Loop).
+        assert!(grid_lines_doc(0, 1_000_000, 1).len() <= 4096);
+
+        // Lineal-Schrittweite: mindestens 50 Bildschirmpixel pro Tick.
+        assert_eq!(ruler_step_doc(1.0, 50.0), 50);
+        assert_eq!(ruler_step_doc(4.0, 50.0), 20);
+        assert_eq!(ruler_step_doc(0.5, 50.0), 100);
+        assert_eq!(ruler_step_doc(f32::NAN, 50.0), 50);
+        assert_eq!(ruler_step_doc(1.0, f32::NAN), 50);
+
+        // Ticks/Labels im sichtbaren Bereich.
+        assert_eq!(ruler_ticks(0, 120, 50), vec![0, 50, 100]);
+        assert!(ruler_ticks(120, 0, 50).contains(&50));
+        assert_eq!(ruler_label(1280), "1280");
+        assert_eq!(ruler_label(-32), "-32");
+        assert_eq!(RULER_THICKNESS, 18.0);
     }
 }
