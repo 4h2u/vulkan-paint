@@ -1,8 +1,8 @@
 // Neighborhood effects for Vulkan Paint: Pixelate (mode 7), EdgeDetect (mode 8),
 // Sharpen (11), Emboss (12), OilPaint (15), MotionBlur (16),
 // PencilSketch (17), InkSketch (25), Outline mask dilation (28),
-// SharpenLaplacian (29), DirectionalEmboss (30), RadialBlur (31) and
-// ZoomBlur (32).
+// SharpenLaplacian (29), DirectionalEmboss (30), RadialBlur (31),
+// ZoomBlur (32), Bulge (33) and Twist (34).
 //
 // Unlike the pointwise effects (effect.wgsl) these need to read neighbouring
 // pixels, so they run as their own compute pass with an input texture. Both
@@ -402,6 +402,66 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let mean = sum / 16.0;
         out = mean.rgb;
         out_alpha = mean.a;
+    } else if (params.mode == 33u) {
+        // Bulge/pinch: inverse radial mapping with r_src = r^(1/(1+amount)).
+        // The exponent is CPU-precomputed; `amount == -1` maps everything
+        // inside the corner circle to the centre (handled like the CPU).
+        let size = vec2<f32>(textureDimensions(src_tex));
+        let centre = (size - vec2<f32>(1.0)) / 2.0;
+        let half_diag = sqrt(centre.x * centre.x + centre.y * centre.y);
+        if (half_diag <= 0.0) {
+            out = load_rgb(center);
+        } else {
+            let vector_x = f32(center.x) - centre.x;
+            let vector_y = f32(center.y) - centre.y;
+            let distance = sqrt(vector_x * vector_x + vector_y * vector_y);
+            let radius = distance / half_diag;
+            var factor = 1.0;
+            if (distance > 0.0) {
+                var source_radius = 0.0;
+                if (params.direction.x <= -1.0) {
+                    // Compare `distance < half_diag` instead of `radius < 1`:
+                    // the GPU division may round `distance/half_diag` down to
+                    // 0.99999994 at the exact corners, while the CPU (correctly
+                    // rounded division) gets exactly 1.0 there.
+                    // WGSL select(false_value, true_value, condition).
+                    source_radius = select(1.0, 0.0, distance < half_diag);
+                } else {
+                    source_radius = pow(radius, params.strength);
+                }
+                factor = source_radius / radius;
+            }
+            let sampled = nearest_sample(vec2<f32>(
+                centre.x + vector_x * factor,
+                centre.y + vector_y * factor,
+            ));
+            out = sampled.rgb;
+            out_alpha = sampled.a;
+        }
+    } else if (params.mode == 34u) {
+        // Twist: rotate each pixel by angle*(1 - r) at the same radius. The
+        // angle in radians is CPU-computed; nearest sampling uses the shared
+        // bias and clamping.
+        let size = vec2<f32>(textureDimensions(src_tex));
+        let centre = (size - vec2<f32>(1.0)) / 2.0;
+        let half_diag = sqrt(centre.x * centre.x + centre.y * centre.y);
+        if (half_diag <= 0.0) {
+            out = load_rgb(center);
+        } else {
+            let vector_x = f32(center.x) - centre.x;
+            let vector_y = f32(center.y) - centre.y;
+            let distance = sqrt(vector_x * vector_x + vector_y * vector_y);
+            let radius = clamp(distance / half_diag, 0.0, 1.0);
+            let delta = params.strength * (1.0 - radius);
+            let sine = sin(delta);
+            let cosine = cos(delta);
+            let sampled = nearest_sample(vec2<f32>(
+                centre.x + vector_x * cosine - vector_y * sine,
+                centre.y + vector_x * sine + vector_y * cosine,
+            ));
+            out = sampled.rgb;
+            out_alpha = sampled.a;
+        }
     } else {
         // Unknown mode: leave the source pixels unchanged.
         out = load_rgb(center);

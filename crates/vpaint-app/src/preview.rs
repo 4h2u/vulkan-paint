@@ -716,4 +716,38 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn bulge_and_twist_previews_match_cpu_reference() {
+        let base = gradient_surface(300, 120);
+        let small = {
+            let (w, h) = preview_dimensions(base.width(), base.height());
+            base.resampled(w, h, ResampleFilter::Bilinear)
+        };
+
+        for spec in [
+            EffectSpec::Bulge { amount: 0.6 },
+            EffectSpec::Twist {
+                angle_degrees: 45.0,
+            },
+        ] {
+            let preview = build_preview(&base, None, &spec).expect("preview");
+            assert_eq!(
+                preview,
+                apply_effect(&small, &spec),
+                "preview mismatch for {spec:?}"
+            );
+        }
+
+        // Neutrale Parameter -> reine Downscale-Basis.
+        for spec in [
+            EffectSpec::Bulge { amount: 0.0 },
+            EffectSpec::Twist { angle_degrees: 0.0 },
+        ] {
+            assert_eq!(
+                build_preview(&base, None, &spec).expect("preview"),
+                small,
+                "neutral preview for {spec:?}"
+            );
+        }
+    }
 }

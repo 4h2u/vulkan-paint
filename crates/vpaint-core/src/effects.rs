@@ -194,6 +194,17 @@
 //!   `t = k/15` (`v = pixel - centre`), nearest neighbour (clamped), averaged
 //!   over R, G, B and A. `amount` in `[0, 1]` (NaN -> 0.1); `amount == 0` is a
 //!   byte-exact identity.
+//! * `Bulge { amount }`: distortion around the centre `((w-1)/2, (h-1)/2)`.
+//!   With `half_diag` the centre-to-corner distance, `r = dist / half_diag`
+//!   (corner radius 1) and `r_src = r^(1/(1+amount))` the inverse mapping samples
+//!   `centre + v * (r_src/r)` with the nearest neighbour (`NEAREST_SAMPLE_BIAS`,
+//!   clamped); the sampled RGBA (alpha included) is written. `amount` in
+//!   `[-1, 1]` (NaN -> 0); `amount == 0` is a byte-exact identity.
+//! * `Twist { angle_degrees }`: rotate each pixel by
+//!   `angle * (1 - r)` around the same centre at the same radius (nearest
+//!   neighbour with `NEAREST_SAMPLE_BIAS`, clamped; sampled RGBA including
+//!   alpha). `angle` in `[-360, 360]` (NaN -> 30); `angle == 0` is a byte-exact
+//!   identity.
 
 use serde::{Deserialize, Serialize};
 
@@ -284,6 +295,15 @@ pub const TEMPERATURE_TINT_MAX: f32 = 1.0;
 /// Minimum channel span for [`EffectSpec::AutoLevel`] to stretch a channel
 /// (`1/255`): a channel with a smaller range is copied unchanged.
 pub const AUTO_LEVEL_MIN_SPAN: f32 = 1.0 / 255.0;
+
+/// Largest absolute [`EffectSpec::Bulge`] amount.
+pub const BULGE_AMOUNT_MAX: f32 = 1.0;
+/// Default [`EffectSpec::Bulge`] amount.
+pub const BULGE_DEFAULT_AMOUNT: f32 = 0.5;
+/// Largest absolute [`EffectSpec::Twist`] angle in degrees.
+pub const TWIST_ANGLE_MAX: f32 = 360.0;
+/// Default [`EffectSpec::Twist`] angle in degrees.
+pub const TWIST_DEFAULT_ANGLE: f32 = 30.0;
 
 /// Number of samples used by [`EffectSpec::RadialBlur`] and
 /// [`EffectSpec::ZoomBlur`].
@@ -1190,6 +1210,120 @@ pub fn zoom_blur(input: &Surface, amount: f32) -> Surface {
     out
 }
 
+/// Clamp a [`EffectSpec::Bulge`] amount into `[-1, 1]`; NaN -> `0`.
+pub fn sanitize_bulge_amount(amount: f32) -> f32 {
+    clamp_range_or(amount, -BULGE_AMOUNT_MAX, BULGE_AMOUNT_MAX, 0.0)
+}
+
+/// Clamp a [`EffectSpec::Twist`] angle into `[-360, 360]` degrees; NaN -> `30`.
+pub fn sanitize_twist_angle(angle_degrees: f32) -> f32 {
+    clamp_range_or(
+        angle_degrees,
+        -TWIST_ANGLE_MAX,
+        TWIST_ANGLE_MAX,
+        TWIST_DEFAULT_ANGLE,
+    )
+}
+
+/// Distortion centre and centre-to-corner distance of a surface (in pixel
+/// coordinates; the corner is exactly `r = 1`).
+fn distortion_geometry(surface: &Surface) -> (f32, f32, f32) {
+    let centre_x = (surface.width() as f32 - 1.0) / 2.0;
+    let centre_y = (surface.height() as f32 - 1.0) / 2.0;
+    (
+        centre_x,
+        centre_y,
+        (centre_x * centre_x + centre_y * centre_y).sqrt(),
+    )
+}
+
+/// Bulge/pinch distortion; the sampled RGBA (including alpha) is written.
+///
+/// Centre `((w-1)/2, (h-1)/2)`, `r = dist / half_diag` (corner radius 1) and
+/// `r_src = r^(1/(1+amount))`; the inverse mapping samples
+/// `centre + v * (r_src/r)` with the nearest neighbour
+/// ([`NEAREST_SAMPLE_BIAS`], clamped). `amount` clamps to `[-1, 1]` (NaN -> 0);
+/// `amount == 0` returns a byte-exact clone. `amount == -1` maps everything
+/// inside the corner circle to the centre (`r_src = 0`).
+pub fn bulge(input: &Surface, amount: f32) -> Surface {
+    let amount = sanitize_bulge_amount(amount);
+    let mut out = input.clone();
+    if input.is_empty() || amount == 0.0 {
+        return out;
+    }
+    let width = input.width();
+    let height = input.height();
+    let (centre_x, centre_y, half_diag) = distortion_geometry(input);
+    if half_diag <= 0.0 {
+        return out;
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let vector_x = x as f32 - centre_x;
+            let vector_y = y as f32 - centre_y;
+            let distance = (vector_x * vector_x + vector_y * vector_y).sqrt();
+            let radius = distance / half_diag;
+            let factor = if distance <= 0.0 {
+                1.0
+            } else {
+                // Compare in distance space: `distance / half_diag` can round to
+                // exactly 1.0 for a pixel just inside the corner circle, while
+                // the mathematically equivalent `distance < half_diag` keeps the
+                // corner/interior split identical to the GPU (which compares the
+                // distances too).
+                let source_radius = if amount <= -1.0 {
+                    if distance < half_diag { 0.0 } else { 1.0 }
+                } else {
+                    radius.powf(1.0 / (1.0 + amount))
+                };
+                source_radius / radius
+            };
+            let sample_x = centre_x + vector_x * factor;
+            let sample_y = centre_y + vector_y * factor;
+            let position = y as usize * width as usize + x as usize;
+            out.pixels_mut()[position] = sample_nearest_clamped(input, sample_x, sample_y);
+        }
+    }
+    out
+}
+
+/// Twist distortion around the centre; the sampled RGBA (including alpha) is
+/// written.
+///
+/// Each pixel is rotated by `angle * (1 - r)` around the centre at the same
+/// radius (`r = dist / half_diag`); the nearest neighbour with
+/// [`NEAREST_SAMPLE_BIAS`] and clamping is sampled. `angle` clamps to
+/// `[-360, 360]` degrees (NaN -> 30); `angle == 0` returns a byte-exact clone.
+pub fn twist(input: &Surface, angle_degrees: f32) -> Surface {
+    let angle_degrees = sanitize_twist_angle(angle_degrees);
+    let mut out = input.clone();
+    if input.is_empty() || angle_degrees == 0.0 {
+        return out;
+    }
+    let width = input.width();
+    let height = input.height();
+    let (centre_x, centre_y, half_diag) = distortion_geometry(input);
+    if half_diag <= 0.0 {
+        return out;
+    }
+    let angle = angle_degrees.to_radians();
+    for y in 0..height {
+        for x in 0..width {
+            let vector_x = x as f32 - centre_x;
+            let vector_y = y as f32 - centre_y;
+            let distance = (vector_x * vector_x + vector_y * vector_y).sqrt();
+            let radius = (distance / half_diag).clamp(0.0, 1.0);
+            let delta = angle * (1.0 - radius);
+            let (sin, cos) = delta.sin_cos();
+            let sample_x = centre_x + vector_x * cos - vector_y * sin;
+            let sample_y = centre_y + vector_x * sin + vector_y * cos;
+            let position = y as usize * width as usize + x as usize;
+            out.pixels_mut()[position] = sample_nearest_clamped(input, sample_x, sample_y);
+        }
+    }
+    out
+}
+
 /// Clamp a [`EffectSpec::DropShadow`] offset into `[-4096, 4096]`.
 pub fn sanitize_drop_shadow_offset(offset: i32) -> i32 {
     offset.clamp(-DROP_SHADOW_MAX_OFFSET, DROP_SHADOW_MAX_OFFSET)
@@ -2057,6 +2191,14 @@ pub enum EffectSpec {
     ZoomBlur {
         amount: f32,
     },
+    /// Bulge/pinch distortion; `amount` in `[-1, 1]`.
+    Bulge {
+        amount: f32,
+    },
+    /// Twist distortion; `angle_degrees` in `[-360, 360]`.
+    Twist {
+        angle_degrees: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -2073,7 +2215,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 35] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -2174,6 +2316,12 @@ impl EffectSpec {
         Self::ZoomBlur {
             amount: ZOOM_BLUR_DEFAULT_AMOUNT,
         },
+        Self::Bulge {
+            amount: BULGE_DEFAULT_AMOUNT,
+        },
+        Self::Twist {
+            angle_degrees: TWIST_DEFAULT_ANGLE,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -2185,7 +2333,8 @@ impl EffectSpec {
     /// 16 MotionBlur, 17 PencilSketch, 18 HueSaturation, 19 Exposure,
     /// 20 TemperatureTint, 21 Desaturate, 22 InvertAlpha, 23 AutoLevel,
     /// 24 Vignette, 25 InkSketch, 26 Clouds, 27 DropShadow, 28 Outline,
-    /// 29 SharpenLaplacian, 30 DirectionalEmboss, 31 RadialBlur, 32 ZoomBlur.
+    /// 29 SharpenLaplacian, 30 DirectionalEmboss, 31 RadialBlur, 32 ZoomBlur,
+    /// 33 Bulge, 34 Twist.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -2221,6 +2370,8 @@ impl EffectSpec {
             Self::DirectionalEmboss { .. } => 30,
             Self::RadialBlur { .. } => 31,
             Self::ZoomBlur { .. } => 32,
+            Self::Bulge { .. } => 33,
+            Self::Twist { .. } => 34,
         }
     }
 
@@ -2327,6 +2478,12 @@ impl EffectSpec {
             32 => Some(Self::ZoomBlur {
                 amount: ZOOM_BLUR_DEFAULT_AMOUNT,
             }),
+            33 => Some(Self::Bulge {
+                amount: BULGE_DEFAULT_AMOUNT,
+            }),
+            34 => Some(Self::Twist {
+                angle_degrees: TWIST_DEFAULT_ANGLE,
+            }),
             _ => None,
         }
     }
@@ -2366,6 +2523,8 @@ impl EffectSpec {
             Self::DirectionalEmboss { .. } => "Emboss (Directional)",
             Self::RadialBlur { .. } => "Radial Blur",
             Self::ZoomBlur { .. } => "Zoom Blur",
+            Self::Bulge { .. } => "Bulge",
+            Self::Twist { .. } => "Twist",
         }
     }
 
@@ -2458,6 +2617,12 @@ impl EffectSpec {
             },
             Self::ZoomBlur { amount } => Self::ZoomBlur {
                 amount: sanitize_zoom_blur_amount(amount),
+            },
+            Self::Bulge { amount } => Self::Bulge {
+                amount: sanitize_bulge_amount(amount),
+            },
+            Self::Twist { angle_degrees } => Self::Twist {
+                angle_degrees: sanitize_twist_angle(angle_degrees),
             },
             Self::Levels {
                 black,
@@ -2562,6 +2727,8 @@ impl EffectSpec {
             Self::DirectionalEmboss { .. } => false,
             Self::RadialBlur { angle_degrees } => angle_degrees <= 0.0,
             Self::ZoomBlur { amount } => amount <= 0.0,
+            Self::Bulge { amount } => amount == 0.0,
+            Self::Twist { angle_degrees } => angle_degrees == 0.0,
             _ => false,
         }
     }
@@ -2794,9 +2961,11 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         // Laplacian sharpen / directional emboss need neighbours: not pointwise.
         EffectSpec::SharpenLaplacian { .. } => (r, g, b),
         EffectSpec::DirectionalEmboss { .. } => (r, g, b),
-        // Radial/zoom blur sample the whole surface: not pointwise.
+        // Radial/zoom/bulge/twist sample the whole surface: not pointwise.
         EffectSpec::RadialBlur { .. } => (r, g, b),
         EffectSpec::ZoomBlur { .. } => (r, g, b),
+        EffectSpec::Bulge { .. } => (r, g, b),
+        EffectSpec::Twist { .. } => (r, g, b),
         EffectSpec::HueSaturation {
             hue,
             saturation,
@@ -2884,6 +3053,8 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
             return radial_blur(input, angle_degrees);
         }
         EffectSpec::ZoomBlur { amount } => return zoom_blur(input, amount),
+        EffectSpec::Bulge { amount } => return bulge(input, amount),
+        EffectSpec::Twist { angle_degrees } => return twist(input, angle_degrees),
         _ => {}
     }
     let mut out = input.clone();
@@ -3015,7 +3186,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -3203,6 +3374,10 @@ mod tests {
                 angle_degrees: 30.0,
             },
             EffectSpec::ZoomBlur { amount: 0.4 },
+            EffectSpec::Bulge { amount: -0.25 },
+            EffectSpec::Twist {
+                angle_degrees: -45.0,
+            },
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -5020,12 +5195,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -5192,7 +5367,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -5216,7 +5391,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -5671,12 +5846,12 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -5926,7 +6101,7 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -5940,7 +6115,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -6346,12 +6521,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -6664,7 +6839,7 @@ mod tests {
             "Radial Blur"
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -6683,7 +6858,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -7081,9 +7256,9 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -7265,7 +7440,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -7273,7 +7448,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -7460,12 +7635,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -7557,7 +7732,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -7677,7 +7852,7 @@ mod tests {
             "Drop Shadow"
         );
         assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         let defaults = EffectSpec::DropShadow {
             offset_x: DROP_SHADOW_DEFAULT_OFFSET,
             offset_y: DROP_SHADOW_DEFAULT_OFFSET,
@@ -7686,7 +7861,7 @@ mod tests {
             color: Rgba8::BLACK,
         };
         assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
         assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
 
         // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
@@ -7913,12 +8088,12 @@ mod tests {
     fn outline_metadata_mode_and_serde() {
         assert_eq!(outline_spec(3, Rgba8::BLACK).label(), "Outline");
         assert_eq!(outline_spec(3, Rgba8::BLACK).mode_id(), 28);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(
             EffectSpec::from_mode_id(28),
             Some(outline_spec(OUTLINE_DEFAULT_WIDTH, Rgba8::BLACK))
         );
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
         assert_eq!(OUTLINE_MIN_WIDTH, 1);
         assert_eq!(OUTLINE_MAX_WIDTH, 64);
         assert_eq!(OUTLINE_DEFAULT_WIDTH, 3);
@@ -8096,12 +8271,12 @@ mod tests {
     fn laplacian_sharpen_metadata_mode_and_serde() {
         assert_eq!(laplacian_spec(1.0).label(), "Sharpen (Laplacian)");
         assert_eq!(laplacian_spec(1.0).mode_id(), 29);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(
             EffectSpec::from_mode_id(29),
             Some(laplacian_spec(LAPLACIAN_SHARPEN_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
         assert_eq!(LAPLACIAN_SHARPEN_AMOUNT_MAX, 10.0);
         // Sanitizing: [0,10], NaN -> 0.
         assert_eq!(sanitize_laplacian_sharpen_amount(f32::NAN), 0.0);
@@ -8205,7 +8380,7 @@ mod tests {
     fn directional_emboss_metadata_mode_and_serde() {
         assert_eq!(directional_spec(45.0, 1.0).label(), "Emboss (Directional)");
         assert_eq!(directional_spec(45.0, 1.0).mode_id(), 30);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(
             EffectSpec::from_mode_id(30),
             Some(directional_spec(
@@ -8213,7 +8388,7 @@ mod tests {
                 DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
         assert_eq!(DIRECTIONAL_EMBOSS_ANGLE_MAX, 360.0);
         assert_eq!(DIRECTIONAL_EMBOSS_STRENGTH_MAX, 10.0);
         // Sanitizing: angle [0,360] NaN->45; strength [0,10] NaN->1.
@@ -8397,7 +8572,7 @@ mod tests {
         assert_eq!(radial_spec(15.0).mode_id(), 31);
         assert_eq!(zoom_spec(0.1).label(), "Zoom Blur");
         assert_eq!(zoom_spec(0.1).mode_id(), 32);
-        assert_eq!(EffectSpec::COUNT, 33);
+        assert_eq!(EffectSpec::COUNT, 35);
         assert_eq!(
             EffectSpec::from_mode_id(31),
             Some(radial_spec(RADIAL_BLUR_DEFAULT_ANGLE))
@@ -8406,7 +8581,7 @@ mod tests {
             EffectSpec::from_mode_id(32),
             Some(zoom_spec(ZOOM_BLUR_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(33), None);
+        assert_eq!(EffectSpec::from_mode_id(35), None);
         assert_eq!(BLUR_SAMPLE_COUNT, 16);
         assert_eq!(RADIAL_BLUR_ANGLE_MAX, 360.0);
         assert_eq!(ZOOM_BLUR_AMOUNT_MAX, 1.0);
@@ -8613,6 +8788,293 @@ mod tests {
         assert_eq!(
             apply_effect(&input, &zoom_spec(0.3)),
             zoom_blur(&input, 0.3)
+        );
+    }
+    // -----------------------------------------------------------------------
+    // Bulge and Twist
+    // -----------------------------------------------------------------------
+
+    fn bulge_spec(amount: f32) -> EffectSpec {
+        EffectSpec::Bulge { amount }
+    }
+
+    fn twist_spec(angle_degrees: f32) -> EffectSpec {
+        EffectSpec::Twist { angle_degrees }
+    }
+
+    /// f32 mirror of the distortion samplers (same centre/radius/rounding) used
+    /// to validate the indexing and per-pixel mapping independently of the
+    /// public helpers' loops.
+    fn reference_distortion(input: &Surface, sample: impl Fn(f32, f32) -> (f32, f32)) -> Surface {
+        let width = input.width();
+        let height = input.height();
+        let mut out = input.clone();
+        for y in 0..height {
+            for x in 0..width {
+                let (sx, sy) = sample(x as f32, y as f32);
+                out.set(
+                    Point::new(x as i32, y as i32),
+                    sample_nearest_clamped(input, sx, sy),
+                );
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn bulge_twist_metadata_modes_and_serde() {
+        assert_eq!(bulge_spec(0.5).label(), "Bulge");
+        assert_eq!(bulge_spec(0.5).mode_id(), 33);
+        assert_eq!(twist_spec(30.0).label(), "Twist");
+        assert_eq!(twist_spec(30.0).mode_id(), 34);
+        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(
+            EffectSpec::from_mode_id(33),
+            Some(bulge_spec(BULGE_DEFAULT_AMOUNT))
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(34),
+            Some(twist_spec(TWIST_DEFAULT_ANGLE))
+        );
+        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(BULGE_AMOUNT_MAX, 1.0);
+        assert_eq!(TWIST_ANGLE_MAX, 360.0);
+        // Sanitizing.
+        assert_eq!(sanitize_bulge_amount(f32::NAN), 0.0);
+        assert_eq!(sanitize_bulge_amount(-100.0), -1.0);
+        assert_eq!(sanitize_bulge_amount(100.0), 1.0);
+        assert_eq!(sanitize_twist_angle(f32::NAN), 30.0);
+        assert_eq!(sanitize_twist_angle(-1000.0), -360.0);
+        assert_eq!(sanitize_twist_angle(1000.0), 360.0);
+        // Identity: only a zero parameter.
+        assert!(bulge_spec(0.0).is_identity());
+        assert!(!bulge_spec(0.1).is_identity());
+        assert!(!bulge_spec(-0.1).is_identity());
+        assert!(bulge_spec(f32::NAN).is_identity(), "NaN -> 0");
+        assert!(twist_spec(0.0).is_identity());
+        assert!(!twist_spec(30.0).is_identity());
+        assert!(!twist_spec(f32::NAN).is_identity(), "NaN -> 30");
+        // Serde.
+        assert_eq!(
+            serde_json::to_string(&bulge_spec(0.4)).unwrap(),
+            "{\"bulge\":{\"amount\":0.4}}"
+        );
+        assert_eq!(
+            serde_json::to_string(&twist_spec(-45.0)).unwrap(),
+            "{\"twist\":{\"angle_degrees\":-45.0}}"
+        );
+        let json = serde_json::to_string(&bulge_spec(0.4)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>(&json).unwrap(),
+            bulge_spec(0.4)
+        );
+        // Not pointwise.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &bulge_spec(0.4)),
+            pixel(1, 2, 3, 4)
+        );
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &twist_spec(45.0)),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn bulge_twist_identity_is_byte_exact() {
+        let pattern = oil_surface(7, 5, 55);
+        for spec in [
+            bulge_spec(0.0),
+            bulge_spec(-0.0),
+            twist_spec(0.0),
+            twist_spec(-0.0),
+        ] {
+            assert!(spec.is_identity(), "{spec:?}");
+            assert_eq!(apply_effect(&pattern, &spec), pattern);
+        }
+        assert_eq!(apply_effect(&pattern, &bulge_spec(f32::NAN)), pattern);
+        assert_eq!(
+            apply_effect(&pattern, &twist_spec(f32::NAN)),
+            twist(&pattern, 30.0)
+        );
+    }
+
+    #[test]
+    fn bulge_twist_flat_and_centre_pixels() {
+        // Flat images stay flat, regardless of the distortion.
+        for color in [
+            Rgba8::WHITE,
+            Rgba8::opaque(64, 128, 192),
+            Rgba8::TRANSPARENT,
+        ] {
+            let flat = Surface::new(5, 4, color);
+            assert_eq!(bulge(&flat, 1.0), flat);
+            assert_eq!(bulge(&flat, -1.0), flat);
+            assert_eq!(twist(&flat, 360.0), flat);
+        }
+        // The centre pixel never moves (its radius vector is zero).
+        let mut pattern = oil_surface(9, 9, 5);
+        let centre = Point::new(4, 4);
+        pattern.set(centre, Rgba8::opaque(1, 2, 3));
+        assert_eq!(
+            bulge(&pattern, 0.8).get(centre).unwrap(),
+            Rgba8::opaque(1, 2, 3)
+        );
+        assert_eq!(
+            bulge(&pattern, -0.8).get(centre).unwrap(),
+            Rgba8::opaque(1, 2, 3)
+        );
+        assert_eq!(
+            twist(&pattern, 180.0).get(centre).unwrap(),
+            Rgba8::opaque(1, 2, 3)
+        );
+        // 1x1 and empty surfaces are safe.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        assert_eq!(bulge(&single, 1.0), single);
+        assert_eq!(twist(&single, 360.0), single);
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            for surface in [bulge(&empty, 0.5), twist(&empty, 90.0)] {
+                assert_eq!(surface.size(), empty.size());
+                assert!(surface.pixels().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn bulge_minus_one_collapses_the_interior_to_the_centre() {
+        // 5x5: centre red, everything else blue. amount -1 maps every pixel with
+        // r < 1 to the centre (r_src = 0); only the four corners (r == 1) keep
+        // their own sample.
+        let mut surface = Surface::new(5, 5, Rgba8::BLUE);
+        surface
+            .set(Point::new(2, 2), Rgba8::RED)
+            .then_some(())
+            .unwrap();
+        let out = bulge(&surface, -1.0);
+        for y in 0..5 {
+            for x in 0..5 {
+                let is_corner = (x == 0 || x == 4) && (y == 0 || y == 4);
+                let pixel = out.get(Point::new(x, y)).unwrap();
+                if is_corner {
+                    assert_eq!(pixel, Rgba8::BLUE, "corner ({x},{y}) keeps its sample");
+                } else {
+                    assert_eq!(pixel, Rgba8::RED, "interior ({x},{y}) samples centre");
+                }
+            }
+        }
+        // Alpha follows the sampled pixel: the centre colour is opaque red.
+        assert_eq!(out.get(Point::new(2, 2)).unwrap().a, 255);
+        // A corner with a different alpha keeps its own sampled alpha.
+        let mut alpha_surface = Surface::transparent(5, 5);
+        alpha_surface
+            .set(Point::new(2, 2), Rgba8::new(10, 20, 30, 128))
+            .then_some(())
+            .unwrap();
+        alpha_surface
+            .set(Point::new(0, 0), Rgba8::new(200, 100, 50, 255))
+            .then_some(())
+            .unwrap();
+        let out = bulge(&alpha_surface, -1.0);
+        assert_eq!(
+            out.get(Point::new(1, 1)).unwrap(),
+            Rgba8::new(10, 20, 30, 128)
+        );
+        assert_eq!(
+            out.get(Point::new(0, 0)).unwrap(),
+            Rgba8::new(200, 100, 50, 255)
+        );
+    }
+
+    #[test]
+    fn bulge_and_twist_samples_match_an_independent_mirror() {
+        let input = oil_surface(6, 5, 73);
+        let width = input.width() as f32;
+        let height = input.height() as f32;
+        let cx = (width - 1.0) / 2.0;
+        let cy = (height - 1.0) / 2.0;
+        let half_diag = (cx * cx + cy * cy).sqrt();
+
+        for amount in [-1.0f32, -0.5, -0.2, 0.3, 0.7, 1.0] {
+            let actual = bulge(&input, amount);
+            let reference = reference_distortion(&input, |x, y| {
+                let vx = x - cx;
+                let vy = y - cy;
+                let distance = (vx * vx + vy * vy).sqrt();
+                let radius = distance / half_diag;
+                let factor = if distance <= 0.0 {
+                    1.0
+                } else {
+                    let source_radius = if amount <= -1.0 {
+                        if radius < 1.0 { 0.0 } else { 1.0 }
+                    } else {
+                        radius.powf(1.0 / (1.0 + amount))
+                    };
+                    source_radius / radius
+                };
+                (cx + vx * factor, cy + vy * factor)
+            });
+            for (index, (left, right)) in actual.pixels().iter().zip(reference.pixels()).enumerate()
+            {
+                assert_eq!(left, right, "bulge amount {amount} pixel {index}");
+            }
+        }
+
+        for angle_degrees in [-360.0f32, -120.0, -45.0, 30.0, 90.0, 180.0, 360.0] {
+            let actual = twist(&input, angle_degrees);
+            let angle = angle_degrees.to_radians();
+            let reference = reference_distortion(&input, |x, y| {
+                let vx = x - cx;
+                let vy = y - cy;
+                let distance = (vx * vx + vy * vy).sqrt();
+                let radius = (distance / half_diag).clamp(0.0, 1.0);
+                let delta = angle * (1.0 - radius);
+                let (sin, cos) = delta.sin_cos();
+                (cx + vx * cos - vy * sin, cy + vx * sin + vy * cos)
+            });
+            for (index, (left, right)) in actual.pixels().iter().zip(reference.pixels()).enumerate()
+            {
+                assert_eq!(left, right, "twist {angle_degrees} pixel {index}");
+            }
+        }
+    }
+
+    #[test]
+    fn bulge_twist_clamp_determinism_and_corners() {
+        let input = oil_surface(7, 5, 111);
+        // Deterministic and parameter dependent.
+        assert_eq!(bulge(&input, 0.5), bulge(&input, 0.5));
+        assert_ne!(bulge(&input, 0.5), bulge(&input, 0.3));
+        assert_eq!(twist(&input, 30.0), twist(&input, 30.0));
+        assert_ne!(twist(&input, 30.0), twist(&input, 60.0));
+        // Clamping.
+        assert_eq!(bulge(&input, 99.0), bulge(&input, 1.0));
+        assert_eq!(bulge(&input, -99.0), bulge(&input, -1.0));
+        assert_eq!(twist(&input, 9999.0), twist(&input, 360.0));
+        assert_eq!(twist(&input, -9999.0), twist(&input, -360.0));
+        assert_eq!(bulge(&input, f32::NAN), input);
+        assert_eq!(twist(&input, f32::NAN), twist(&input, 30.0));
+        // At the four corners r == 1, so the twist leaves them unchanged.
+        let twisted = twist(&input, 120.0);
+        for (x, y) in [(0, 0), (6, 0), (0, 4), (6, 4)] {
+            assert_eq!(
+                twisted.get(Point::new(x, y)),
+                input.get(Point::new(x, y)),
+                "corner ({x},{y}) has r == 1"
+            );
+        }
+        // Every pixel of the output is a valid sample (no out-of-range panic
+        // even for extreme parameters) and the dimensions stay the same.
+        for (amount, angle) in [(1.0f32, 360.0f32), (-1.0, -360.0), (0.99, 179.0)] {
+            let bulged = bulge(&input, amount);
+            let twisted = twist(&input, angle);
+            assert_eq!(bulged.size(), input.size());
+            assert_eq!(twisted.size(), input.size());
+        }
+        // apply_effect dispatch matches the helpers.
+        assert_eq!(apply_effect(&input, &bulge_spec(0.4)), bulge(&input, 0.4));
+        assert_eq!(
+            apply_effect(&input, &twist_spec(-30.0)),
+            twist(&input, -30.0)
         );
     }
 }

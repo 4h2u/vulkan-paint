@@ -594,6 +594,20 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .add_enabled(has_active, egui::Button::new("Ausbeulen…"))
+                        .clicked()
+                    {
+                        self.open_bulge_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Verdrehen…"))
+                        .clicked()
+                    {
+                        self.open_twist_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
                         .add_enabled(has_active, egui::Button::new("Pixelieren…"))
                         .clicked()
                     {

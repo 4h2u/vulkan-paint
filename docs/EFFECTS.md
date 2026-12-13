@@ -254,3 +254,15 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - `NEAREST_SAMPLE_BIAS = 1e-4` für deterministische Sample-Wahl
 - Alpha wird gemittelt → Compose-Exception
 - UI: „Radialer Weichzeichner…“, „Zoom-Weichzeichner…“ mit EffectPreview
+
+## Bulge / Twist (v1.40)
+
+- **Bulge** `{ amount }`, mode 33: invers-radiale Abbildung um die Mitte,
+  `r = dist/half_diag`, `r_src = r^(1/(1+amount))`, nearest+Bias+clamp,
+  RGBA inkl. Alpha; amount −1..1 (NaN→0), Identity 0; GPU **0 LSB**
+- **Twist** `{ angle_degrees }`, mode 34: `θ_src = θ + angle·(1−r)`,
+  gleicher Radius, nearest+Bias+clamp, RGBA inkl. Alpha; angle −360..360
+  (NaN→30), Identity 0; GPU **0 LSB**
+- `amount == −1`-Sonderfall (Ecken selbst, Innen Zentrum) CPU/GPU mit
+  `distance < half_diag`-Vergleich stabilisiert
+- UI: „Ausbeulen…“, „Verdrehen…“ mit EffectPreview

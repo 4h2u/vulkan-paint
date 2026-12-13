@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 33);
+    assert_eq!(EffectSpec::COUNT, 35);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -77,7 +77,9 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Sharpen (Laplacian)",
             "Emboss (Directional)",
             "Radial Blur",
-            "Zoom Blur"
+            "Zoom Blur",
+            "Bulge",
+            "Twist"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -510,6 +512,25 @@ fn effect_spec_identity_and_metadata_are_stable() {
         }
         .is_identity()
     );
+    // Bulge is an identity exactly at amount 0 (NaN sanitizes to 0); Twist
+    // exactly at angle 0 (NaN sanitizes to 30, not an identity). Both sample
+    // RGBA (compose exception), so they are not alpha-byte-identical.
+    assert!(EffectSpec::Bulge { amount: 0.0 }.is_identity());
+    assert!(EffectSpec::Bulge { amount: f32::NAN }.is_identity());
+    assert!(!EffectSpec::Bulge { amount: 0.01 }.is_identity());
+    assert!(EffectSpec::Twist { angle_degrees: 0.0 }.is_identity());
+    assert!(
+        !EffectSpec::Twist {
+            angle_degrees: f32::NAN
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::Twist {
+            angle_degrees: 0.01
+        }
+        .is_identity()
+    );
     // RadialBlur/ZoomBlur are identities exactly at angle/amount <= 0; both
     // average alpha (compose exception) and are therefore not in the
     // byte-identical alpha list.
@@ -760,6 +781,16 @@ fn effect_spec_serialisation_schema_is_stable() {
         (
             EffectSpec::ZoomBlur { amount: 0.25 },
             "{\"zoom_blur\":{\"amount\":0.25}}",
+        ),
+        (
+            EffectSpec::Bulge { amount: 0.5 },
+            "{\"bulge\":{\"amount\":0.5}}",
+        ),
+        (
+            EffectSpec::Twist {
+                angle_degrees: 120.0,
+            },
+            "{\"twist\":{\"angle_degrees\":120.0}}",
         ),
     ];
     for (spec, expected) in cases {

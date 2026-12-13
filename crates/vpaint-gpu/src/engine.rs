@@ -1377,6 +1377,51 @@ impl GpuEngine {
                     rotation,
                 );
             }
+            EffectSpec::Bulge { amount } => {
+                if amount == 0.0 {
+                    return Ok(input.clone());
+                }
+                // `r_src = r^(1/(1+amount))`: precompute the exponent so the
+                // shader does not depend on its own fdiv rounding. `amount` is
+                // passed too, for the `amount == -1` special case.
+                let exponent = if amount <= -1.0 {
+                    0.0
+                } else {
+                    1.0 / (1.0 + amount)
+                };
+                return self.run_neighborhood(
+                    input,
+                    target,
+                    NeighborhoodParams {
+                        mode,
+                        block_size: 0,
+                        strength: exponent,
+                        _padding: 0,
+                        direction: [amount, 0.0],
+                        _padding2: [0.0, 0.0],
+                    },
+                    [0.0; 32],
+                );
+            }
+            EffectSpec::Twist { angle_degrees } => {
+                if angle_degrees == 0.0 {
+                    return Ok(input.clone());
+                }
+                let angle = angle_degrees.to_radians();
+                return self.run_neighborhood(
+                    input,
+                    target,
+                    NeighborhoodParams {
+                        mode,
+                        block_size: 0,
+                        strength: angle,
+                        _padding: 0,
+                        direction: [0.0, 0.0],
+                        _padding2: [0.0, 0.0],
+                    },
+                    [0.0; 32],
+                );
+            }
             _ => {}
         }
 

@@ -2343,6 +2343,178 @@ fn gpu_radial_and_zoom_blur_match_cpu_and_average_alpha() {
 }
 
 #[test]
+fn gpu_bulge_and_twist_match_cpu() {
+    let Some(mut engine) = headless_engine("bulge-twist") else {
+        return;
+    };
+    let bulge_specs = [
+        EffectSpec::Bulge { amount: -2.0 },
+        EffectSpec::Bulge { amount: -1.0 },
+        EffectSpec::Bulge { amount: -0.5 },
+        EffectSpec::Bulge { amount: 0.0 },
+        EffectSpec::Bulge { amount: 0.5 },
+        EffectSpec::Bulge { amount: 1.0 },
+        EffectSpec::Bulge { amount: 2.0 },
+        EffectSpec::Bulge { amount: f32::NAN },
+        EffectSpec::Bulge {
+            amount: f32::INFINITY,
+        },
+        EffectSpec::Bulge {
+            amount: f32::NEG_INFINITY,
+        },
+    ];
+    let twist_specs = [
+        EffectSpec::Twist {
+            angle_degrees: -720.0,
+        },
+        EffectSpec::Twist {
+            angle_degrees: -360.0,
+        },
+        EffectSpec::Twist {
+            angle_degrees: -120.0,
+        },
+        EffectSpec::Twist {
+            angle_degrees: -30.0,
+        },
+        EffectSpec::Twist { angle_degrees: 0.0 },
+        EffectSpec::Twist {
+            angle_degrees: 30.0,
+        },
+        EffectSpec::Twist {
+            angle_degrees: 90.0,
+        },
+        EffectSpec::Twist {
+            angle_degrees: 120.0,
+        },
+        EffectSpec::Twist {
+            angle_degrees: 180.0,
+        },
+        EffectSpec::Twist {
+            angle_degrees: 360.0,
+        },
+        EffectSpec::Twist {
+            angle_degrees: 720.0,
+        },
+        EffectSpec::Twist {
+            angle_degrees: f32::NAN,
+        },
+        EffectSpec::Twist {
+            angle_degrees: f32::INFINITY,
+        },
+        EffectSpec::Twist {
+            angle_degrees: f32::NEG_INFINITY,
+        },
+    ];
+    for (width, height) in [(1u32, 1u32), (3, 2), (5, 5), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in bulge_specs.iter().chain(twist_specs.iter()) {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_eq!(gpu.size(), cpu.size(), "{spec:?} size");
+            for (index, (cpu_pixel, gpu_pixel)) in cpu.pixels().iter().zip(gpu.pixels()).enumerate()
+            {
+                for channel in 0..3 {
+                    assert_eq!(
+                        cpu_pixel.to_array()[channel],
+                        gpu_pixel.to_array()[channel],
+                        "{spec:?} RGB pixel {index} channel {channel}: GPU {:?} CPU {:?}",
+                        gpu_pixel,
+                        cpu_pixel
+                    );
+                }
+                // Alpha is sampled RGBA; allow at most 2 LSB (documented margin).
+                assert!(
+                    cpu_pixel.a.abs_diff(gpu_pixel.a) <= 2,
+                    "{spec:?} alpha pixel {index}: GPU {} CPU {}",
+                    gpu_pixel.a,
+                    cpu_pixel.a
+                );
+            }
+        }
+    }
+
+    // Flat images are byte-exact; identities (amount/angle 0) are byte-exact.
+    for (width, height) in [(1u32, 1u32), (7, 5), (8, 4)] {
+        let flat = Surface::new(width, height, Rgba8::new(64, 100, 200, 77));
+        for spec in [
+            EffectSpec::Bulge { amount: 0.5 },
+            EffectSpec::Bulge { amount: -1.0 },
+            EffectSpec::Twist {
+                angle_degrees: 120.0,
+            },
+        ] {
+            assert_eq!(
+                engine
+                    .apply_effect(&flat, &spec)
+                    .expect("gpu flat distortion"),
+                flat,
+                "{width}x{height} {spec:?}"
+            );
+        }
+    }
+    let gradient = gradient_surface(9, 7);
+    for spec in [
+        EffectSpec::Bulge { amount: 0.0 },
+        EffectSpec::Twist { angle_degrees: 0.0 },
+    ] {
+        assert_eq!(
+            engine
+                .apply_effect(&gradient, &spec)
+                .expect("gpu identity distortion"),
+            gradient,
+            "{spec:?} identity"
+        );
+    }
+    // 5x5 red centre/blue background: Bulge -1 leaves only the corners blue.
+    let mut image = Surface::new(5, 5, Rgba8::BLUE);
+    image.set(vpaint_core::Point::new(2, 2), Rgba8::RED);
+    let gpu = engine
+        .apply_effect(&image, &EffectSpec::Bulge { amount: -1.0 })
+        .expect("gpu bulge -1");
+    for y in 0..5 {
+        for x in 0..5 {
+            let corner = (x == 0 || x == 4) && (y == 0 || y == 4);
+            let expected = if corner { Rgba8::BLUE } else { Rgba8::RED };
+            assert_eq!(
+                gpu.get(vpaint_core::Point::new(x, y)),
+                Some(expected),
+                "bulge -1 at ({x},{y})"
+            );
+        }
+    }
+    // Twist 120°: corners (r=1) are unchanged and the centre stays red.
+    let gpu = engine
+        .apply_effect(
+            &image,
+            &EffectSpec::Twist {
+                angle_degrees: 120.0,
+            },
+        )
+        .expect("gpu twist");
+    assert_eq!(gpu.get(vpaint_core::Point::new(2, 2)), Some(Rgba8::RED));
+    for (x, y) in [(0, 0), (4, 0), (0, 4), (4, 4)] {
+        assert_eq!(
+            gpu.get(vpaint_core::Point::new(x, y)),
+            Some(Rgba8::BLUE),
+            "twist corner ({x},{y})"
+        );
+    }
+    // Determinism.
+    let spec = EffectSpec::Twist {
+        angle_degrees: 45.0,
+    };
+    assert_eq!(
+        engine
+            .apply_effect(&gradient, &spec)
+            .expect("gpu twist repeat"),
+        engine.apply_effect(&gradient, &spec).expect("gpu twist"),
+        "twist must be deterministic"
+    );
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -2387,10 +2559,13 @@ fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
                 );
             } else if matches!(
                 spec,
-                EffectSpec::RadialBlur { .. } | EffectSpec::ZoomBlur { .. }
+                EffectSpec::RadialBlur { .. }
+                    | EffectSpec::ZoomBlur { .. }
+                    | EffectSpec::Bulge { .. }
+                    | EffectSpec::Twist { .. }
             ) {
-                // Radial/Zoom blur average RGBA over 16 nearest samples; the GPU
-                // alpha may differ by up to 2 LSB from the CPU mean.
+                // Radial/Zoom average RGBA over 16 samples; Bulge/Twist sample RGBA
+                // from other positions. Alpha may change/differ by up to 2 LSB.
                 let cpu = apply_effect(&surface, &spec);
                 assert!(
                     result.a.abs_diff(cpu.pixels()[index].a) <= 2,

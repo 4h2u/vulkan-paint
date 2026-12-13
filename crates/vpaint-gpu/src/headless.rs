@@ -512,8 +512,12 @@ fn apply_effect_preserves_alpha_and_input() {
                         "{spec:?}: Alpha von Pixel {index} wurde kleiner"
                     );
                 }
-                // RadialBlur/ZoomBlur average the alpha channel.
-                EffectSpec::RadialBlur { .. } | EffectSpec::ZoomBlur { .. } => {}
+                // RadialBlur/ZoomBlur average the alpha channel;
+                // Bulge/Twist sample the RGBA of the distorted position.
+                EffectSpec::RadialBlur { .. }
+                | EffectSpec::ZoomBlur { .. }
+                | EffectSpec::Bulge { .. }
+                | EffectSpec::Twist { .. } => {}
                 _ => {
                     assert_eq!(
                         out_pixel.a, input_pixel.a,
@@ -789,7 +793,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_thirty_three_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_thirty_five_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -4148,6 +4152,250 @@ fn radial_and_zoom_blur_gpu_match_cpu() {
             (i16::from(pixel.r) - i16::from(expected)).abs() <= 2,
             "Zoom-Rampe x={x}: {} erwartet ~{expected}",
             pixel.r
+        );
+    }
+}
+
+#[test]
+fn bulge_and_twist_gpu_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5)] {
+        surfaces.push((
+            format!("{width}x{height}"),
+            effect_surface_of(width, height),
+        ));
+    }
+    let mut alpha_surface = Surface::new(17, 9, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(("alpha".to_string(), alpha_surface));
+    surfaces.push((
+        "flat".to_string(),
+        Surface::new(11, 6, Rgba8::new(200, 100, 50, 128)),
+    ));
+
+    let bulge_amounts = [
+        0.0f32,
+        -0.25,
+        0.25,
+        -0.5,
+        0.5,
+        -0.75,
+        0.75,
+        -1.0,
+        1.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -2.0,
+        2.0,
+    ];
+    let twist_angles = [
+        0.0f32,
+        -30.0,
+        30.0,
+        -90.0,
+        90.0,
+        -180.0,
+        180.0,
+        -270.0,
+        270.0,
+        -360.0,
+        360.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        720.0,
+        -400.0,
+    ];
+    for (_name, surface) in &surfaces {
+        for amount in bulge_amounts {
+            let spec = EffectSpec::Bulge { amount };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+        for angle_degrees in twist_angles {
+            let spec = EffectSpec::Twist { angle_degrees };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+    }
+
+    // amount 0 / angle 0 are byte-exact identities.
+    let source = effect_surface_of(13, 7);
+    for spec in [
+        EffectSpec::Bulge { amount: 0.0 },
+        EffectSpec::Twist { angle_degrees: 0.0 },
+    ] {
+        let out = engine
+            .apply_effect(&source, &spec)
+            .expect("GPU distortion identity");
+        assert_eq!(
+            out.pixels(),
+            source.pixels(),
+            "{spec:?} muss Identitaet sein"
+        );
+    }
+    // Flat surfaces sample the same RGBA everywhere: unchanged.
+    let flat = Surface::new(11, 6, Rgba8::new(200, 100, 50, 128));
+    for spec in [
+        EffectSpec::Bulge { amount: 0.75 },
+        EffectSpec::Bulge { amount: -1.0 },
+        EffectSpec::Twist {
+            angle_degrees: 180.0,
+        },
+    ] {
+        let out = engine
+            .apply_effect(&flat, &spec)
+            .expect("GPU distortion flat");
+        assert_eq!(
+            out.pixels(),
+            flat.pixels(),
+            "{spec:?}: Flatbild unveraendert"
+        );
+    }
+    // 1x1 surfaces have a zero half-diagonal: byte-exact copy.
+    let single = Surface::new(1, 1, Rgba8::new(10, 20, 30, 42));
+    for spec in [
+        EffectSpec::Bulge { amount: 1.0 },
+        EffectSpec::Twist {
+            angle_degrees: 90.0,
+        },
+    ] {
+        let out = engine
+            .apply_effect(&single, &spec)
+            .expect("GPU distortion 1x1");
+        assert_eq!(
+            out.pixels()[0].to_array(),
+            [10, 20, 30, 42],
+            "{spec:?}: 1x1"
+        );
+    }
+    // The centre pixel has a zero vector: unchanged for both effects.
+    let mut centre_doc = effect_surface_of(31, 21);
+    centre_doc.set(Point::new(15, 10), Rgba8::new(1, 2, 3, 4));
+    for spec in [
+        EffectSpec::Bulge { amount: 0.6 },
+        EffectSpec::Twist {
+            angle_degrees: 120.0,
+        },
+    ] {
+        let out = engine
+            .apply_effect(&centre_doc, &spec)
+            .expect("GPU distortion centre");
+        assert_eq!(
+            out.get(Point::new(15, 10)).unwrap(),
+            centre_doc.get(Point::new(15, 10)).unwrap(),
+            "{spec:?}: Zentrum unveraendert"
+        );
+    }
+    // The sampled RGBA includes alpha, so a varying-alpha image changes.
+    for spec in [
+        EffectSpec::Bulge { amount: 0.5 },
+        EffectSpec::Twist {
+            angle_degrees: 60.0,
+        },
+    ] {
+        let out = engine
+            .apply_effect(&surfaces[4].1, &spec)
+            .expect("GPU distortion alpha");
+        assert!(
+            out.pixels()
+                .iter()
+                .zip(surfaces[4].1.pixels())
+                .any(|(out_pixel, input_pixel)| out_pixel.a != input_pixel.a),
+            "{spec:?}: Alpha wird mitgesamt"
+        );
+    }
+}
+
+#[test]
+fn bulge_twist_reference_values() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    // 5x5: centre red, everything else blue.
+    let mut surface = Surface::new(5, 5, Rgba8::opaque(0, 0, 255));
+    surface.set(Point::new(2, 2), Rgba8::opaque(255, 0, 0));
+
+    // Bulge amount -1: every non-corner pixel samples the centre (red), the
+    // corners (r == 1) sample themselves (blue).
+    let out = engine
+        .apply_effect(&surface, &EffectSpec::Bulge { amount: -1.0 })
+        .expect("GPU bulge -1");
+    for y in 0..5 {
+        for x in 0..5 {
+            let pixel = out.get(Point::new(x, y)).unwrap();
+            let is_corner = (x == 0 || x == 4) && (y == 0 || y == 4);
+            if is_corner {
+                assert_eq!(
+                    (pixel.r, pixel.g, pixel.b),
+                    (0, 0, 255),
+                    "Ecke ({x},{y}) muss blau bleiben"
+                );
+            } else {
+                assert_eq!(
+                    (pixel.r, pixel.g, pixel.b),
+                    (255, 0, 0),
+                    "Pixel ({x},{y}) sampelt das Zentrum"
+                );
+            }
+        }
+    }
+
+    // Twist 120 degrees leaves the corners (r == 1 -> delta 0) and the centre
+    // untouched.
+    let out = engine
+        .apply_effect(
+            &surface,
+            &EffectSpec::Twist {
+                angle_degrees: 120.0,
+            },
+        )
+        .expect("GPU twist 120");
+    for (x, y) in [(0, 0), (0, 4), (4, 0), (4, 4)] {
+        let pixel = out.get(Point::new(x, y)).unwrap();
+        assert_eq!(
+            (pixel.r, pixel.g, pixel.b),
+            (0, 0, 255),
+            "Twist-Ecke ({x},{y})"
+        );
+    }
+    let centre = out.get(Point::new(2, 2)).unwrap();
+    assert_eq!((centre.r, centre.g, centre.b), (255, 0, 0), "Twist-Zentrum");
+
+    // Bulge +0.5 and Twist 30 sample the RGBA including alpha.
+    let mut alpha_surface = Surface::new(9, 5, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 11) as u8,
+            (index * 23) as u8,
+            (index * 7) as u8,
+            (index * 17) as u8,
+        );
+    }
+    for spec in [
+        EffectSpec::Bulge { amount: 0.5 },
+        EffectSpec::Twist {
+            angle_degrees: 30.0,
+        },
+    ] {
+        let out = engine
+            .apply_effect(&alpha_surface, &spec)
+            .expect("GPU distortion alpha");
+        assert!(
+            out.pixels()
+                .iter()
+                .zip(alpha_surface.pixels())
+                .any(|(out_pixel, input_pixel)| out_pixel.a != input_pixel.a),
+            "{spec:?}: Alpha wird mitgesamt"
         );
     }
 }

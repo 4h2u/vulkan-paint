@@ -759,3 +759,19 @@ Zwei Sampling-Effekte (Mode-IDs 31/32, `COUNT = 33`), 16 Samples:
 - Alpha wird gemittelt (Compose-Exception); GPU/CPU ≤2 LSB.
 - UI: „Radialer Weichzeichner…“ (Winkel), „Zoom-Weichzeichner…“ (Stärke)
   mit EffectPreview.
+
+## Bulge / Twist (v1.40)
+
+Zwei Distortion-Sampling-Effekte (Mode-IDs 33/34, `COUNT = 35`):
+
+- `Bulge { amount: f32 }` — amount −1..=1 (NaN→0), Identity 0;
+  Zentrum `((w−1)/2,(h−1)/2)`, normierter Radius `r = dist / half_diag`
+  (Eckradius 1); inverse Abbildung `r_src = r^(1/(1+amount))`,
+  Sample `c + v·(r_src/r)`, nearest + `NEAREST_SAMPLE_BIAS`, clamp; RGBA
+  des Samples (Alpha mit).
+- `Twist { angle_degrees: f32 }` — angle −360..=360 (NaN→30), Identity 0;
+  Quellwinkel `θ_src = θ + angle·(1−r)`; Sample bei gleichem Radius,
+  nearest+Bias, clamp; RGBA des Samples.
+- GPU/CPU ≤2 LSB; Alpha-Compose-Exception (wird mitgesamt).
+- UI: „Ausbeulen…“ (Stärke −1..1), „Verdrehen…“ (Winkel −360..360)
+  mit EffectPreview.

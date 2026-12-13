@@ -8,12 +8,12 @@
 
 use eframe::egui;
 use vpaint_core::effects::{
-    CLOUDS_DEFAULT_SCALE as CORE_CLOUDS_DEFAULT_SCALE, CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE,
-    DIRECTIONAL_EMBOSS_ANGLE_MAX, DIRECTIONAL_EMBOSS_DEFAULT_ANGLE,
-    DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH, DIRECTIONAL_EMBOSS_STRENGTH_MAX,
-    DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY, DROP_SHADOW_DEFAULT_RADIUS,
-    DROP_SHADOW_MAX_OFFSET, EXPOSURE_AMOUNT_MAX, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX,
-    GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
+    BULGE_AMOUNT_MAX, BULGE_DEFAULT_AMOUNT, CLOUDS_DEFAULT_SCALE as CORE_CLOUDS_DEFAULT_SCALE,
+    CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE, DIRECTIONAL_EMBOSS_ANGLE_MAX,
+    DIRECTIONAL_EMBOSS_DEFAULT_ANGLE, DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH,
+    DIRECTIONAL_EMBOSS_STRENGTH_MAX, DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY,
+    DROP_SHADOW_DEFAULT_RADIUS, DROP_SHADOW_MAX_OFFSET, EXPOSURE_AMOUNT_MAX,
+    GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
     INK_SKETCH_DEFAULT_STRENGTH as CORE_INK_SKETCH_DEFAULT_STRENGTH, LAPLACIAN_SHARPEN_AMOUNT_MAX,
     LAPLACIAN_SHARPEN_DEFAULT_AMOUNT, MAX_GAUSSIAN_RADIUS,
     MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
@@ -23,12 +23,14 @@ use vpaint_core::effects::{
     OUTLINE_MAX_WIDTH, OUTLINE_MIN_WIDTH, PENCIL_SKETCH_DEFAULT_STRENGTH,
     PENCIL_SKETCH_STRENGTH_MAX, RADIAL_BLUR_ANGLE_MAX,
     RADIAL_BLUR_DEFAULT_ANGLE as CORE_RADIAL_BLUR_DEFAULT_ANGLE, TEMPERATURE_TINT_MAX,
-    VIGNETTE_DEFAULT_AMOUNT, VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS,
-    ZOOM_BLUR_AMOUNT_MAX, ZOOM_BLUR_DEFAULT_AMOUNT as CORE_ZOOM_BLUR_DEFAULT_AMOUNT,
+    TWIST_ANGLE_MAX, TWIST_DEFAULT_ANGLE as CORE_TWIST_DEFAULT_ANGLE, VIGNETTE_DEFAULT_AMOUNT,
+    VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX,
+    ZOOM_BLUR_DEFAULT_AMOUNT as CORE_ZOOM_BLUR_DEFAULT_AMOUNT, sanitize_bulge_amount,
     sanitize_clouds_scale, sanitize_directional_emboss_angle, sanitize_directional_emboss_strength,
     sanitize_gaussian_radius, sanitize_ink_sketch_strength, sanitize_laplacian_sharpen_amount,
     sanitize_noise_amount, sanitize_outline_width, sanitize_radial_blur_angle,
-    sanitize_vignette_amount, sanitize_vignette_radius, sanitize_zoom_blur_amount,
+    sanitize_twist_angle, sanitize_vignette_amount, sanitize_vignette_radius,
+    sanitize_zoom_blur_amount,
 };
 use vpaint_core::{
     EffectSpec, Rgba8, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -1066,6 +1068,80 @@ impl ZoomBlurParams {
     }
 }
 
+/// Ausbeulen: Stärkebereich (−1..=1).
+pub(crate) const BULGE_AMOUNT_RANGE: std::ops::RangeInclusive<f32> =
+    -BULGE_AMOUNT_MAX..=BULGE_AMOUNT_MAX;
+
+/// Parameter „Ausbeulen“ (0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BulgeParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for BulgeParams {
+    fn default() -> Self {
+        Self {
+            amount: BULGE_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl BulgeParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_bulge_amount(self.amount),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount.abs() < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Bulge {
+            amount: self.sanitized().amount,
+        }
+    }
+}
+
+/// Verdrehen: Winkelbereich (−360..=360).
+pub(crate) const TWIST_ANGLE_RANGE: std::ops::RangeInclusive<f32> =
+    -TWIST_ANGLE_MAX..=TWIST_ANGLE_MAX;
+/// Default-Winkel des Verdrehens (NaN-Fallback des Cores).
+pub(crate) const TWIST_DEFAULT_ANGLE: f32 = CORE_TWIST_DEFAULT_ANGLE;
+
+/// Parameter „Verdrehen“ (0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TwistParams {
+    pub(crate) angle_degrees: f32,
+}
+
+impl Default for TwistParams {
+    fn default() -> Self {
+        Self {
+            angle_degrees: TWIST_DEFAULT_ANGLE,
+        }
+    }
+}
+
+impl TwistParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            angle_degrees: sanitize_twist_angle(self.angle_degrees),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().angle_degrees.abs() < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Twist {
+            angle_degrees: self.sanitized().angle_degrees,
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -1153,6 +1229,8 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         EffectSpec::Outline { color, .. } => color.a == 0,
         EffectSpec::RadialBlur { angle_degrees } => *angle_degrees < 1e-6,
         EffectSpec::ZoomBlur { amount } => *amount < 1e-6,
+        EffectSpec::Bulge { amount } => amount.abs() < 1e-6,
+        EffectSpec::Twist { angle_degrees } => angle_degrees.abs() < 1e-6,
         other => other.is_identity(),
     }
 }
@@ -1355,6 +1433,16 @@ impl EditorApp {
         self.show_zoom_blur_dialog = true;
     }
 
+    pub(crate) fn open_bulge_dialog(&mut self) {
+        self.bulge_params = BulgeParams::default();
+        self.show_bulge_dialog = true;
+    }
+
+    pub(crate) fn open_twist_dialog(&mut self) {
+        self.twist_params = TwistParams::default();
+        self.show_twist_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -1436,6 +1524,12 @@ impl EditorApp {
         }
         if self.show_zoom_blur_dialog {
             self.show_zoom_blur_window(ctx);
+        }
+        if self.show_bulge_dialog {
+            self.show_bulge_window(ctx);
+        }
+        if self.show_twist_dialog {
+            self.show_twist_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -3376,6 +3470,132 @@ impl EditorApp {
             self.show_zoom_blur_dialog = false;
         }
     }
+
+    /// Ausbeulen (Stärke −1..=1).
+    fn show_bulge_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Ausbeulen")
+            .id(egui::Id::new("vpaint_effect_bulge_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.bulge_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.bulge_params.amount, BULGE_AMOUNT_RANGE)
+                        .text("Stärke")
+                        .step_by(0.01)
+                        .fixed_decimals(2),
+                );
+                if self.bulge_params.is_noop() {
+                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Inverse radiale Abbildung um das Zentrum (Eckradius 1); RGBA des Samples inkl. Alpha.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.bulge_params = BulgeParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_bulge_dialog = false;
+            self.apply_effect_to_active_layer(self.bulge_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_bulge_dialog = false;
+        }
+    }
+
+    /// Verdrehen (Winkel −360..=360).
+    fn show_twist_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Verdrehen")
+            .id(egui::Id::new("vpaint_effect_twist_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.twist_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.twist_params.angle_degrees,
+                        TWIST_ANGLE_RANGE,
+                    )
+                    .text("Winkel")
+                    .suffix("°")
+                    .step_by(1.0)
+                    .fixed_decimals(0),
+                );
+                if self.twist_params.is_noop() {
+                    ui.label("Winkel 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Quellwinkel θ + Winkel·(1−r): innen stärker verdreht, außen unverändert; RGBA inkl. Alpha.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.twist_params = TwistParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_twist_dialog = false;
+            self.apply_effect_to_active_layer(self.twist_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_twist_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -4399,6 +4619,69 @@ mod tests {
         match spec {
             EffectSpec::ZoomBlur { amount } => assert_eq!(amount, 0.5),
             other => panic!("expected ZoomBlur, got {other:?}"),
+        }
+    }
+    #[test]
+    fn bulge_and_twist_params_clamp_and_noop() {
+        // Ausbeulen: Default 0.5, NaN -> 0, Clamp −1..=1, 0 = NoOp.
+        let defaults = BulgeParams::default();
+        assert_eq!(defaults.amount, BULGE_DEFAULT_AMOUNT);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        assert_eq!(BulgeParams { amount: f32::NAN }.sanitized().amount, 0.0);
+        assert_eq!(
+            BulgeParams { amount: 99.0 }.sanitized().amount,
+            *BULGE_AMOUNT_RANGE.end()
+        );
+        assert_eq!(
+            BulgeParams { amount: -99.0 }.sanitized().amount,
+            *BULGE_AMOUNT_RANGE.start()
+        );
+        assert!(BulgeParams { amount: 0.0 }.is_noop());
+        assert!(effect_is_noop(&BulgeParams { amount: 0.0 }.into_spec()));
+        let spec = BulgeParams { amount: -0.5 }.into_spec();
+        match spec {
+            EffectSpec::Bulge { amount } => assert_eq!(amount, -0.5),
+            other => panic!("expected Bulge, got {other:?}"),
+        }
+
+        // Verdrehen: Default 30°, NaN -> 30, Clamp −360..=360, 0 = NoOp.
+        let defaults = TwistParams::default();
+        assert_eq!(defaults.angle_degrees, TWIST_DEFAULT_ANGLE);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        assert_eq!(
+            TwistParams {
+                angle_degrees: f32::NAN
+            }
+            .sanitized()
+            .angle_degrees,
+            TWIST_DEFAULT_ANGLE
+        );
+        assert_eq!(
+            TwistParams {
+                angle_degrees: 999.0
+            }
+            .sanitized()
+            .angle_degrees,
+            *TWIST_ANGLE_RANGE.end()
+        );
+        assert_eq!(
+            TwistParams {
+                angle_degrees: -999.0
+            }
+            .sanitized()
+            .angle_degrees,
+            *TWIST_ANGLE_RANGE.start()
+        );
+        assert!(TwistParams { angle_degrees: 0.0 }.is_noop());
+        let spec = TwistParams {
+            angle_degrees: -90.0,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::Twist { angle_degrees } => assert_eq!(angle_degrees, -90.0),
+            other => panic!("expected Twist, got {other:?}"),
         }
     }
 }

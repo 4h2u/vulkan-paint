@@ -16,12 +16,12 @@ use vpaint_core::{
 use crate::{
     actions,
     effects::{
-        BlurParams, BrightnessContrastParams, CloudsParams, CurvesParams, DesaturateParams,
-        DropShadowParams, EdgeDetectParams, EmbossParams, ExposureParams, GlowParams,
-        HueSaturationParams, InkSketchParams, LevelsParams, MotionBlurParams, NoiseParams,
-        OilPaintParams, OutlineParams, PencilSketchParams, PixelateParams, PosterizeParams,
-        RadialBlurParams, SharpenParams, TemperatureTintParams, ThresholdParams, VignetteParams,
-        ZoomBlurParams,
+        BlurParams, BrightnessContrastParams, BulgeParams, CloudsParams, CurvesParams,
+        DesaturateParams, DropShadowParams, EdgeDetectParams, EmbossParams, ExposureParams,
+        GlowParams, HueSaturationParams, InkSketchParams, LevelsParams, MotionBlurParams,
+        NoiseParams, OilPaintParams, OutlineParams, PencilSketchParams, PixelateParams,
+        PosterizeParams, RadialBlurParams, SharpenParams, TemperatureTintParams, ThresholdParams,
+        TwistParams, VignetteParams, ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -1174,6 +1174,11 @@ pub(crate) struct EditorApp {
     pub(crate) radial_blur_params: RadialBlurParams,
     pub(crate) show_zoom_blur_dialog: bool,
     pub(crate) zoom_blur_params: ZoomBlurParams,
+    /// Ausbeulen/Verdrehen (Effekte-Menü).
+    pub(crate) show_bulge_dialog: bool,
+    pub(crate) bulge_params: BulgeParams,
+    pub(crate) show_twist_dialog: bool,
+    pub(crate) twist_params: TwistParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1391,6 +1396,10 @@ impl EditorApp {
             radial_blur_params: RadialBlurParams::default(),
             show_zoom_blur_dialog: false,
             zoom_blur_params: ZoomBlurParams::default(),
+            show_bulge_dialog: false,
+            bulge_params: BulgeParams::default(),
+            show_twist_dialog: false,
+            twist_params: TwistParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -1675,6 +1684,8 @@ impl EditorApp {
             || self.show_outline_dialog
             || self.show_radial_blur_dialog
             || self.show_zoom_blur_dialog
+            || self.show_bulge_dialog
+            || self.show_twist_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -1713,6 +1724,8 @@ impl EditorApp {
             self.show_outline_dialog = false;
             self.show_radial_blur_dialog = false;
             self.show_zoom_blur_dialog = false;
+            self.show_bulge_dialog = false;
+            self.show_twist_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;
