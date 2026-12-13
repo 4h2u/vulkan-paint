@@ -1190,3 +1190,15 @@ Zwei Effekte (Mode 48/49, `COUNT = 50`):
   `dist/flatpak`, klare Fehler, keine Downloads.
 - Tests: JSON-Schema-Felder, finish-args, App-ID/command, metainfo XML,
   Script-Syntax/Help/fehlende Tools, kein Shell-Risiko.
+
+## Tab-Navigation + Save All (v1.68)
+
+- **Ctrl+Tab / Ctrl+PgDn**: nächster Tab (Wrap); **Ctrl+Shift+Tab /
+  Ctrl+Shift+PgUp**: vorheriger.
+- **Ctrl+1..8**: Tab 1..8; **Ctrl+9**: letzter Tab.
+- **Ctrl+Alt+S / Datei→„Alle speichern“**: speichert alle Tabs mit Pfad und
+  Dirty-Flag; unbenannte Tabs werden übersprungen und im Status gezählt;
+  Fehler pro Tab sammeln, kein Abbruch.
+- Tab-Leiste bleibt; Status „Tab n/m: Name“.
+- Tests: next/prev wrap, number keys, index bounds, Save-All nur Pfad+Dirty,
+  Fehlerpfade, keine History-Änderung.

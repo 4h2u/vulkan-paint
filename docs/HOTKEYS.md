@@ -44,6 +44,18 @@
 - **Farbe/Pinsel:** X (Primär/Sekundär tauschen), `[`/`]` Pinselbreite
 - **Einstellungen:** Alt+X
 
+## Tabs / Dateien
+
+| Taste | Aktion |
+|---|---|
+| Ctrl+Tab / Ctrl+PgDn | nächster Tab |
+| Ctrl+Shift+Tab / Ctrl+Shift+PgUp | vorheriger Tab |
+| Ctrl+1…8 | Tab 1…8 |
+| Ctrl+9 | letzter Tab |
+| Ctrl+Alt+S | Alle speichern |
+| Ctrl+W | Tab schließen |
+| Ctrl+Q | beenden |
+
 ## Panels (F5–F8)
 
 | Taste | Aktion |

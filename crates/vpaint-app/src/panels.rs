@@ -71,6 +71,16 @@ impl super::app::EditorApp {
                         self.save_as_dialog();
                         ui.close_menu();
                     }
+                    if ui
+                        .add_enabled(
+                            self.any_dirty_session(),
+                            egui::Button::new("Alle speichern    Ctrl+Alt+S"),
+                        )
+                        .clicked()
+                    {
+                        self.save_all();
+                        ui.close_menu();
+                    }
                     if ui.button("Als Bild exportieren…").clicked() {
                         self.export_dialog();
                         ui.close_menu();
@@ -854,6 +864,18 @@ impl super::app::EditorApp {
                                 self.toggle_panel(panel);
                             }
                         }
+                    }
+                    ui.separator();
+                    if ui.button("Nächster Tab    Ctrl+Tab").clicked() {
+                        self.select_next_tab();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button("Vorheriger Tab    Ctrl+Shift+Tab")
+                        .clicked()
+                    {
+                        self.select_previous_tab();
+                        ui.close_menu();
                     }
                     ui.separator();
                     if ui.button("Vergrößern    +").clicked() {

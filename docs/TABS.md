@@ -21,3 +21,14 @@
   Ziel-Session geladen; GPU wird neu komponiert, `fit_pending` gesetzt
 - History/Undo bleibt pro Tab getrennt
 - Live-Effektvorschau/Dialoge werden beim Tab-Wechsel verworfen
+
+## Navigation & Save All (v1.68)
+
+- Ctrl+Tab / Ctrl+PgDn: nächster Tab (Wrap)
+- Ctrl+Shift+Tab / Ctrl+Shift+PgUp: vorheriger
+- Ctrl+1…8: Tab 1…8, Ctrl+9: letzter
+- Ctrl+Alt+S / Datei → Alle speichern:
+  - speichert alle Tabs mit Pfad und Dirty-Flag
+  - unbenannte Tabs werden gezählt übersprungen
+  - Fehler werden gesammelt, kein Abbruch
+  - keine Undo-Schritte

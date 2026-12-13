@@ -48,6 +48,17 @@ pub(crate) fn is_project_path(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("vpaint"))
 }
 
+/// Schreibt ein Dokument je nach Endung als Projekt/PDN/Bild (atomar in vpaint-io).
+pub(crate) fn write_document_to(doc: &Document, path: &Path) -> anyhow::Result<()> {
+    if is_project_path(path) {
+        vpaint_io::save_project(doc, path)
+    } else if is_pdn_path(path) {
+        vpaint_io::save_pdn(doc, path)
+    } else {
+        vpaint_io::save_image(doc, path)
+    }
+}
+
 /// `true` für Paint.NET-Container (`.pdn`, case-insensitiv).
 pub(crate) fn is_pdn_path(path: &Path) -> bool {
     path.extension()
@@ -2282,14 +2293,60 @@ impl EditorApp {
         }
     }
 
-    pub(crate) fn save_to(&mut self, path: &Path) {
-        let result = if is_project_path(path) {
-            vpaint_io::save_project(&self.doc, path)
-        } else if is_pdn_path(path) {
-            vpaint_io::save_pdn(&self.doc, path)
+    /// Speichert alle Tabs mit Pfad und ungespeicherten Änderungen.
+    ///
+    /// Unbenannte Tabs werden übersprungen und gezählt; Fehler werden
+    /// gesammelt, ohne den Vorgang abzubrechen. Keine History-Änderung.
+    pub(crate) fn save_all(&mut self) {
+        self.stash_active_session();
+        let mut saved = 0usize;
+        let mut skipped = 0usize;
+        let mut failed = 0usize;
+        let mut errors: Vec<String> = Vec::new();
+        let mut recently_saved: Vec<PathBuf> = Vec::new();
+        for index in 0..self.sessions.len() {
+            if !self.sessions[index].dirty {
+                continue;
+            }
+            let Some(path) = self.sessions[index].path.clone() else {
+                skipped += 1;
+                continue;
+            };
+            match write_document_to(&self.sessions[index].doc, &path) {
+                Ok(()) => {
+                    let session = &mut self.sessions[index];
+                    session.dirty = false;
+                    if let Some(stem) = path.file_stem() {
+                        let name = stem.to_string_lossy().into_owned();
+                        session.doc.name = name.clone();
+                        session.name = name;
+                    }
+                    saved += 1;
+                    recently_saved.push(path);
+                }
+                Err(err) => {
+                    failed += 1;
+                    errors.push(format!("{}: {err:#}", path.display()));
+                }
+            }
+        }
+        // Aktive Arbeitsfelder aus der (ggf. aktualisierten) Session laden.
+        self.load_active_session();
+        for path in &recently_saved {
+            self.remember_recent(path);
+        }
+        self.status = format!(
+            "Alle speichern: {saved} gespeichert, {skipped} unbenannt übersprungen, {failed} Fehler"
+        );
+        self.error = if errors.is_empty() {
+            None
         } else {
-            vpaint_io::save_image(&self.doc, path)
+            Some(format!("Alle speichern: {}", errors.join("; ")))
         };
+    }
+
+    pub(crate) fn save_to(&mut self, path: &Path) {
+        let result = write_document_to(&self.doc, path);
         match result {
             Ok(()) => {
                 self.path = Some(path.to_path_buf());

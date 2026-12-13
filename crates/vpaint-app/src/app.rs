@@ -2549,6 +2549,27 @@ impl EditorApp {
                 open: cmd && !shift && key(egui::Key::O),
                 new: cmd && !shift && key(egui::Key::N),
                 close_tab: ctrl && !shift && key(egui::Key::W),
+                next_tab: ctrl && !shift && (key(egui::Key::Tab) || key(egui::Key::PageDown)),
+                previous_tab: ctrl && shift && (key(egui::Key::Tab) || key(egui::Key::PageUp)),
+                tab_number: if ctrl && !alt && !shift {
+                    [
+                        (egui::Key::Num1, 1),
+                        (egui::Key::Num2, 2),
+                        (egui::Key::Num3, 3),
+                        (egui::Key::Num4, 4),
+                        (egui::Key::Num5, 5),
+                        (egui::Key::Num6, 6),
+                        (egui::Key::Num7, 7),
+                        (egui::Key::Num8, 8),
+                        (egui::Key::Num9, 9),
+                    ]
+                    .into_iter()
+                    .find(|(candidate, _)| key(*candidate))
+                    .map(|(_, number)| number)
+                } else {
+                    None
+                },
+                save_all: ctrl && alt && key(egui::Key::S),
                 quit: ctrl && !shift && key(egui::Key::Q),
                 delete: !cmd && !ctrl && !alt && !shift && key(egui::Key::Delete),
                 delete_layer: cmd && shift && key(egui::Key::Delete),
@@ -2642,6 +2663,18 @@ impl EditorApp {
         }
         if shortcut.close_tab {
             self.close_session(self.active_session);
+        }
+        if shortcut.next_tab {
+            self.select_next_tab();
+        }
+        if shortcut.previous_tab {
+            self.select_previous_tab();
+        }
+        if let Some(number) = shortcut.tab_number {
+            self.select_tab_number(number);
+        }
+        if shortcut.save_all {
+            self.save_all();
         }
         if shortcut.quit {
             self.request_quit(ctx);
@@ -2941,6 +2974,38 @@ impl EditorApp {
         self.load_active_session();
     }
 
+    /// Ctrl+Tab/Ctrl+PgDn: nächster Tab (Wrap-around).
+    pub(crate) fn select_next_tab(&mut self) {
+        let count = self.sessions.len();
+        if count > 1 {
+            self.switch_session((self.active_session + 1) % count);
+        }
+    }
+
+    /// Ctrl+Shift+Tab/Ctrl+Shift+PgUp: vorheriger Tab (Wrap-around).
+    pub(crate) fn select_previous_tab(&mut self) {
+        let count = self.sessions.len();
+        if count > 1 {
+            self.switch_session((self.active_session + count - 1) % count);
+        }
+    }
+
+    /// Ctrl+1..8 wählt den Tab (1-basiert); Ctrl+9 wählt den letzten Tab.
+    pub(crate) fn select_tab_number(&mut self, number: usize) {
+        let count = self.sessions.len();
+        if count == 0 || number == 0 {
+            return;
+        }
+        let index = if number >= 9 {
+            count - 1
+        } else {
+            (number - 1).min(count - 1)
+        };
+        if index != self.active_session {
+            self.switch_session(index);
+        }
+    }
+
     /// `true`, wenn die aktive Session ein unbenutztes leeres Dokument ist.
     pub(crate) fn active_session_is_unused_empty(&self) -> bool {
         self.path.is_none()
@@ -3111,6 +3176,11 @@ pub(crate) const PAINTNET_MENU_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+S", "Speichern"),
     ("Ctrl+Shift+S", "Speichern unter"),
     ("Ctrl+W", "Tab schließen"),
+    ("Ctrl+Tab / Ctrl+PgDn", "Nächster Tab"),
+    ("Ctrl+Shift+Tab / Ctrl+Shift+PgUp", "Vorheriger Tab"),
+    ("Ctrl+1..8", "Tab 1–8"),
+    ("Ctrl+9", "Letzter Tab"),
+    ("Ctrl+Alt+S", "Alle Tabs speichern"),
     ("Ctrl+Q", "Beenden"),
     ("Ctrl+Z", "Rückgängig"),
     ("Ctrl+Y", "Wiederholen"),
@@ -3180,6 +3250,10 @@ struct Shortcuts {
     new: bool,
     quit: bool,
     close_tab: bool,
+    next_tab: bool,
+    previous_tab: bool,
+    tab_number: Option<usize>,
+    save_all: bool,
     delete: bool,
     delete_layer: bool,
     fill_selection_primary: bool,
@@ -4569,6 +4643,12 @@ mod tests {
         assert_eq!(action("Ctrl+Alt+Shift+PgDn"), Some("Ebene ganz nach unten"));
         assert_eq!(action("Ctrl+Shift+Delete"), Some("Ebene löschen"));
         assert_eq!(action("Ctrl+W"), Some("Tab schließen"));
+        assert_eq!(action("Ctrl+Tab / Ctrl+PgDn"), Some("Nächster Tab"));
+        assert_eq!(
+            action("Ctrl+Shift+Tab / Ctrl+Shift+PgUp"),
+            Some("Vorheriger Tab")
+        );
+        assert_eq!(action("Ctrl+Alt+S"), Some("Alle Tabs speichern"));
         assert_eq!(action("Ctrl+Q"), Some("Beenden"));
 
         // Zoom-Fenster-Helfer.
@@ -4850,5 +4930,104 @@ mod tests {
         }
         .sanitized();
         assert_eq!(trimmed.family, "Liberation Sans");
+    }
+    #[test]
+    fn tab_navigation_wraps_and_selects_by_number() {
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        app.record_before_labeled("A");
+        app.new_empty_tab();
+        app.record_before_labeled("B");
+        app.new_empty_tab();
+        assert_eq!(app.sessions.len(), 3);
+        assert_eq!(app.active_session, 2);
+
+        // Ctrl+Tab: Wrap zu Tab 0.
+        app.select_next_tab();
+        assert_eq!(app.active_session, 0);
+        // Ctrl+Shift+Tab: Wrap zum letzten Tab.
+        app.select_previous_tab();
+        assert_eq!(app.active_session, 2);
+        // Ctrl+1..8 (1-basiert) und Ctrl+9 (letzter).
+        app.select_tab_number(1);
+        assert_eq!(app.active_session, 0);
+        app.select_tab_number(2);
+        assert_eq!(app.active_session, 1);
+        app.select_tab_number(9);
+        assert_eq!(app.active_session, 2);
+        app.select_tab_number(99);
+        assert_eq!(app.active_session, 2);
+        app.select_tab_number(0);
+        assert_eq!(app.active_session, 2);
+
+        // Ein einziger Tab: keine Änderung, kein Panik.
+        let mut single = EditorApp::test_new(Document::new(4, 4));
+        single.select_next_tab();
+        single.select_previous_tab();
+        assert_eq!(single.active_session, 0);
+    }
+
+    #[test]
+    fn save_all_saves_pathed_dirty_tabs_and_collects_errors() {
+        let dir = std::env::temp_dir().join(format!("vpaint-save-all-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let good_path = dir.join("gut.vpaint");
+        let bad_path = dir.join("fehlt").join("kaputt.vpaint");
+
+        let mut app = EditorApp::test_new(Document::new(3, 3));
+        app.open_document_in_tab(
+            Document::new(3, 3),
+            Some(good_path.clone()),
+            "gut".to_owned(),
+        );
+        app.dirty = true;
+        app.new_empty_tab();
+        app.dirty = true; // unbenannter, ungespeicherter Tab
+        app.open_document_in_tab(
+            Document::new(3, 3),
+            Some(bad_path.clone()),
+            "bad".to_owned(),
+        );
+        app.dirty = true;
+        app.record_before_labeled("C");
+        let history_before = app.history.undo_len();
+
+        app.save_all();
+        assert!(good_path.is_file(), "Tab mit Pfad muss gespeichert werden");
+        assert!(!app.sessions[0].dirty);
+        assert_eq!(app.sessions[0].name, "gut");
+        assert!(
+            app.sessions[1].dirty,
+            "unbenannter Tab bleibt ungespeichert"
+        );
+        assert!(app.sessions[2].dirty, "fehlgeschlagener Tab bleibt dirty");
+        assert!(app.status.contains("1 gespeichert"), "{}", app.status);
+        assert!(app.status.contains("1 unbenannt"));
+        assert!(app.status.contains("1 Fehler"));
+        assert!(app.error.is_some());
+        assert!(
+            app.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("kaputt.vpaint")
+        );
+        assert_eq!(
+            app.history.undo_len(),
+            history_before,
+            "keine History-Änderung"
+        );
+        assert_eq!(app.active_session, 2);
+
+        // Alles sauber: 0/0/0.
+        app.dirty = false;
+        for session in &mut app.sessions {
+            session.dirty = false;
+        }
+        app.save_all();
+        assert!(app.status.contains("0 gespeichert"));
+        assert!(app.status.contains("0 unbenannt"));
+        assert!(app.status.contains("0 Fehler"));
+        assert!(app.error.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
