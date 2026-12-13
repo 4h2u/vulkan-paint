@@ -571,3 +571,17 @@ pub fn srgb_profile_bytes() -> Option<Vec<u8>>; // lcms2-generiert, für Tests/E
 - **Xor**: `b + s - 2·b·s`
 - `ALL`/`COUNT` = 14, Labels/serde stabil, GPU `blend.wgsl` IDs 8..13
 - CPU/GPU-Parität wie bisher (Toleranz ≤2, Alpha exakt)
+
+## PDN3-Import (v1.26)
+
+`.pdn` (Paint.NET 3-Container) wird als **Ein-Ebenen-Bild** importiert:
+- Magic `PDN3`, 3-Byte-Little-Endian-Länge, XML-Header
+  (`pdnImage width height layers savedWithVersion`) + Binärpayload.
+- Payload: aufeinanderfolgende **GZip-Chunks** (flate2), deren dekomprimierte
+  Bytes konkateniert die BGRA-Pixeldaten der Surface ergeben.
+- Validierung: Dimensionen-/Bufferlimits, XML-Attribute, GZip-CRC/EOF.
+- `layers > 1` → `IoError::PdnLayeredUnsupported` (keine Layer-Metadaten im
+  Container ohne BinaryFormatter-Parser); 1 Layer wird vollständig geladen.
+- Routing in `load_image` per Endung `.pdn`; Export bleibt `.vpaint`.
+- Tests: synthetische PDN (1 Chunk/mehrere Chunks, BGRA→RGBA, Alpha),
+  Multi-Layer-Ablehnung, kaputte Magic/XML/GZip/Länge.

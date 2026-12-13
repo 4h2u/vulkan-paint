@@ -14,6 +14,8 @@
 //!   handled by the optional `avif` module through the external `avifenc` tool.
 //! * JPEG XL (`.jxl`) is handled by the optional `jxl` module through the
 //!   external `djxl`/`cjxl` tools; no other format depends on them.
+//! * Paint.NET 3 (`.pdn`) is routed by file extension to the single-layer PDN3
+//!   importer ([`crate::load_pdn`]); `.pdn` export is not supported.
 //!
 //! Import always yields a single-layer [`Document`] with straight-alpha RGBA8
 //! pixels. A PNG `iCCP` ICC profile is converted to sRGB on a best-effort basis
@@ -44,6 +46,7 @@ use crate::avif;
 use crate::error::IoError;
 use crate::jxl;
 use crate::limits::{MAX_DECODED_BYTES, surface_bytes, validate_dimensions};
+use crate::pdn;
 
 /// JPEG quality used by [`save_image`].
 const JPEG_QUALITY: u8 = 90;
@@ -109,10 +112,14 @@ enum OutputFormat {
 ///
 /// DXT-compressed DDS files are decoded by `image`; the uncompressed BGRA files
 /// written by [`save_image`] are read by a small built-in fallback reader.
-/// `.jxl` files are converted with the external `djxl` tool (see the `jxl` module).
+/// `.jxl` files are converted with the external `djxl` tool (see the `jxl` module)
+/// and `.pdn` files go through [`crate::load_pdn`].
 pub fn load_image(path: &Path) -> anyhow::Result<Document> {
     if jxl::is_jxl_path(path) {
         return jxl::load_jxl(path);
+    }
+    if pdn::is_pdn_path(path) {
+        return pdn::load_pdn(path);
     }
     match load_image_with_image_crate(path) {
         Ok(document) => Ok(document),

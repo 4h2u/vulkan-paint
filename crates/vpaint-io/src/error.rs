@@ -260,6 +260,40 @@ pub enum IoError {
         max: u64,
     },
 
+    /// A PDN file is larger than the import limit.
+    #[error("PDN file `{path:?}` is {bytes} bytes, the limit is {max} bytes")]
+    PdnTooLarge {
+        /// Offending path.
+        path: PathBuf,
+        /// File size in bytes.
+        bytes: u64,
+        /// Configured limit in bytes.
+        max: u64,
+    },
+
+    /// The PDN container is malformed (magic, XML header, dimensions).
+    #[error("invalid PDN file: {detail}")]
+    PdnFormat {
+        /// What exactly is wrong.
+        detail: String,
+    },
+
+    /// The gzip-compressed PDN pixel data is corrupt, truncated or incomplete.
+    #[error("PDN pixel data cannot be decoded: {detail}")]
+    PdnPixels {
+        /// Gzip/decompression diagnostics.
+        detail: String,
+    },
+
+    /// Multi-layer PDN files are not supported by the single-layer importer.
+    #[error(
+        "layered PDN files are not supported ({layers} layers; only single-layer PDN3 can be imported)"
+    )]
+    PdnLayeredUnsupported {
+        /// Number of layers declared by the PDN XML header.
+        layers: u32,
+    },
+
     /// The decoded data does not form a valid document.
     #[error("invalid document: {reason}")]
     InvalidDocument {

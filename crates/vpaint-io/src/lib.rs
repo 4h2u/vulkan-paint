@@ -7,6 +7,8 @@
 //!   JPEG, WebP, BMP, TGA, TIFF, QOI, DDS and (default `avif` feature) AVIF;
 //!   export writes PNG, JPEG, WebP, BMP, TGA, TIFF, QOI and uncompressed DDS.
 //!   AVIF is import-only (no enabled encoder) and is rejected by `save_image`.
+//! - [`load_pdn`]: single-layer Paint.NET 3 (`.pdn`) import; `.pdn` is also
+//!   routed through [`load_image`] by file extension.
 //! - [`save_pdf`]: single-page PDF 1.4 export of the composite (A4, Letter or
 //!   image-sized page, RGB over white, `FlateDecode` image XObject).
 //! - JPEG XL (`.jxl`) is optional and uses the external `djxl`/`cjxl` programs
@@ -32,6 +34,7 @@
 //! | DDS | yes (DXT via `image`; uncompressed BGRA via built-in fallback) | yes (uncompressed 32-bit BGRA) |
 //! | AVIF | yes via `image`/avif-native if the default `avif` feature is enabled (system libdav1d) | yes via external `avifenc` at q90 (alpha q100) |
 //! | JXL | yes via external `djxl` (optional, libjxl-tools) | yes via external `cjxl` at quality 90 |
+//! | PDN (Paint.NET 3) | yes via [`load_pdn`] (single-layer only; multi-layer is rejected) | no (export is `.vpaint`/raster formats) |
 //!
 //! PNG files with an embedded `iCCP` ICC profile are converted to sRGB on import
 //! through the optional system liblcms2 (`vpaint_color`). If the library or the
@@ -65,6 +68,7 @@ mod image_io;
 mod jxl;
 mod limits;
 mod pdf;
+mod pdn;
 mod png_icc;
 mod project;
 #[cfg(test)]
@@ -74,4 +78,5 @@ pub use error::IoError;
 pub use image_io::{load_image, save_image};
 pub use limits::{MAX_DECODED_BYTES, MAX_IMAGE_DIMENSION, MAX_PROJECT_FILE_BYTES};
 pub use pdf::{MAX_PDF_PAGE_POINTS, PdfOptions, PdfPageSize, save_pdf};
+pub use pdn::load_pdn;
 pub use project::{PROJECT_FILE_VERSION, PROJECT_FILE_VERSION_V1, load_project, save_project};
