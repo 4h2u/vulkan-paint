@@ -14,25 +14,112 @@ use vpaint_core::{
     geom::Point,
 };
 
-/// Eingebettete Schrift (DejaVu Sans, 759 KiB).
-const FONT_BYTES: &[u8] = include_bytes!("../../../assets/DejaVuSans.ttf");
+/// Eingebettete Schriften (DejaVu Sans, Regular/Bold/Oblique/BoldOblique).
+const FONT_REGULAR: &[u8] = include_bytes!("../../../assets/DejaVuSans.ttf");
+const FONT_BOLD: &[u8] = include_bytes!("../../../assets/DejaVuSans-Bold.ttf");
+const FONT_OBLIQUE: &[u8] = include_bytes!("../../../assets/DejaVuSans-Oblique.ttf");
+const FONT_BOLD_OBLIQUE: &[u8] = include_bytes!("../../../assets/DejaVuSans-BoldOblique.ttf");
+const FONT_BYTES: [&[u8]; 4] = [FONT_REGULAR, FONT_BOLD, FONT_OBLIQUE, FONT_BOLD_OBLIQUE];
+
+/// Schriftstil des Text-Werkzeugs (Regular/Bold/Oblique/BoldOblique).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TextStyle {
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
+}
+
+impl TextStyle {
+    pub(crate) fn label(self) -> &'static str {
+        match (self.bold, self.italic) {
+            (false, false) => "Regular",
+            (true, false) => "Fett",
+            (false, true) => "Kursiv",
+            (true, true) => "Fett+Kursiv",
+        }
+    }
+}
+
+/// Horizontale Ausrichtung mehrzeiligen Texts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+impl TextAlign {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Left => "Links",
+            Self::Center => "Zentriert",
+            Self::Right => "Rechts",
+        }
+    }
+}
+
+fn style_slot(style: TextStyle) -> usize {
+    match (style.bold, style.italic) {
+        (false, false) => 0,
+        (true, false) => 1,
+        (false, true) => 2,
+        (true, true) => 3,
+    }
+}
+
+/// Fallback: gewünschte Schrift, sonst Regular, sonst keine.
+fn select_slot(style: TextStyle, available: [bool; 4]) -> Option<usize> {
+    let slot = style_slot(style);
+    if available[slot] {
+        Some(slot)
+    } else if available[0] {
+        Some(0)
+    } else {
+        None
+    }
+}
+
+fn static_font(slot: usize) -> Option<&'static fontdue::Font> {
+    static FONTS: OnceLock<[Option<fontdue::Font>; 4]> = OnceLock::new();
+    let fonts = FONTS.get_or_init(|| {
+        FONT_BYTES
+            .map(|bytes| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok())
+    });
+    fonts.get(slot).and_then(|font| font.as_ref())
+}
+
+fn font_for_style(style: TextStyle) -> Option<&'static fontdue::Font> {
+    let available = std::array::from_fn(|slot| static_font(slot).is_some());
+    select_slot(style, available).and_then(static_font)
+}
 
 /// Kleinste/große unterstützte Schriftgröße in Pixeln.
 pub(crate) const MIN_TEXT_SIZE: f32 = 4.0;
 pub(crate) const MAX_TEXT_SIZE: f32 = 512.0;
 
-/// Lädt die eingebettete Schrift einmalig.
-fn font() -> Option<&'static fontdue::Font> {
-    static FONT: OnceLock<Option<fontdue::Font>> = OnceLock::new();
-    FONT.get_or_init(|| {
-        fontdue::Font::from_bytes(FONT_BYTES, fontdue::FontSettings::default()).ok()
-    })
-    .as_ref()
+/// `true`, wenn die eingebettete Regular-Schrift geladen werden konnte.
+pub(crate) fn font_loaded() -> bool {
+    font_for_style(TextStyle::default()).is_some()
 }
 
-/// `true`, wenn die eingebettete Schrift geladen werden konnte.
-pub(crate) fn font_loaded() -> bool {
-    font().is_some()
+/// `true`, wenn alle vier eingebetteten Varianten geladen werden konnten.
+pub(crate) fn fonts_loaded() -> bool {
+    (0..4).all(|slot| static_font(slot).is_some())
+}
+
+/// Horizontale Verschiebung einer Zeile innerhalb der Layout-Box.
+///
+/// Negative Werte (Zeile breiter als die Box) werden auf 0 geklemmt.
+pub(crate) fn line_align_offset(align: TextAlign, box_width: f32, line_width: f32) -> f32 {
+    if !box_width.is_finite() || box_width <= 0.0 || !line_width.is_finite() {
+        return 0.0;
+    }
+    let offset = match align {
+        TextAlign::Left => 0.0,
+        TextAlign::Center => (box_width - line_width) * 0.5,
+        TextAlign::Right => box_width - line_width,
+    };
+    offset.max(0.0)
 }
 
 /// Ein Zeichen mit Position relativ zum Zeilenanfang (in Pixeln).
@@ -95,8 +182,13 @@ fn glyph_run_width(glyphs: &[PlacedGlyph]) -> f32 {
 /// Leerer Text ergibt keine Zeilen; leere Absätze (`\n\n`) ergeben leere
 /// Zeilen, damit die Zeilenhöhe erhalten bleibt. Ein einzelnes Wort, das
 /// breiter als `max_width` ist, wird zeichenweise umbrochen.
-pub(crate) fn layout_text(text: &str, size: f32, max_width: f32) -> Vec<TextLine> {
-    let Some(font) = font() else {
+pub(crate) fn layout_text(
+    text: &str,
+    size: f32,
+    max_width: f32,
+    style: TextStyle,
+) -> Vec<TextLine> {
+    let Some(font) = font_for_style(style) else {
         return Vec::new();
     };
     if text.is_empty() {
@@ -197,8 +289,10 @@ pub(crate) fn render_text(
     position: Point,
     size: f32,
     color: Rgba8,
+    style: TextStyle,
+    align: TextAlign,
 ) -> bool {
-    let Some(font) = font() else {
+    let Some(font) = font_for_style(style) else {
         return false;
     };
     if text.is_empty() || color.a == 0 || surface.width() == 0 || surface.height() == 0 {
@@ -206,18 +300,19 @@ pub(crate) fn render_text(
     }
     let size = clamp_size(size);
     let available_width = (surface.width() as i32 - position.x).max(1) as f32;
-    let lines = layout_text(text, size, available_width);
+    let lines = layout_text(text, size, available_width, style);
     let (new_line_size, ascent) = line_height(font, size);
     let mut painted = 0usize;
     let mut baseline = position.y as f32 + ascent;
 
     for line in lines {
+        let align_offset = line_align_offset(align, available_width, line.width);
         for glyph in &line.glyphs {
             let (metrics, bitmap) = font.rasterize(glyph.character, size);
             if metrics.width == 0 || metrics.height == 0 {
                 continue;
             }
-            let glyph_left = position.x as f32 + glyph.x + metrics.xmin as f32;
+            let glyph_left = position.x as f32 + align_offset + glyph.x + metrics.xmin as f32;
             let glyph_top = baseline - (metrics.height as f32 + metrics.ymin as f32);
             for (index, coverage) in bitmap.iter().enumerate() {
                 if *coverage == 0 {
@@ -263,7 +358,7 @@ mod tests {
 
     #[test]
     fn layout_hard_newlines_and_widths() {
-        let lines = layout_text("Hallo\nWelt", 16.0, 1000.0);
+        let lines = layout_text("Hallo\nWelt", 16.0, 1000.0, TextStyle::default());
         assert_eq!(lines.len(), 2);
         assert!(lines[0].width > 0.0);
         assert!(lines[1].width > 0.0);
@@ -276,13 +371,13 @@ mod tests {
 
     #[test]
     fn layout_empty_text_has_no_lines() {
-        assert!(layout_text("", 16.0, 100.0).is_empty());
+        assert!(layout_text("", 16.0, 100.0, TextStyle::default()).is_empty());
     }
 
     #[test]
     fn layout_wraps_words_at_max_width() {
         let text = "Wort Wort Wort Wort Wort";
-        let lines = layout_text(text, 16.0, 40.0);
+        let lines = layout_text(text, 16.0, 40.0, TextStyle::default());
         assert!(lines.len() > 1, "expected wrapping, got {lines:?}");
         for line in &lines {
             assert!(
@@ -294,7 +389,7 @@ mod tests {
 
     #[test]
     fn layout_breaks_overlong_word_characterwise() {
-        let lines = layout_text("AAAAAAAAAAAA", 16.0, 12.0);
+        let lines = layout_text("AAAAAAAAAAAA", 16.0, 12.0, TextStyle::default());
         assert!(lines.len() > 1, "expected character wrapping");
         assert!(lines.iter().all(|line| line.width > 0.0));
     }
@@ -311,6 +406,8 @@ mod tests {
             Point::new(0, 0),
             24.0,
             Rgba8::WHITE,
+            TextStyle::default(),
+            TextAlign::Left,
         );
         assert!(painted, "text must paint at least one pixel");
         assert_ne!(surface, original);
@@ -342,7 +439,9 @@ mod tests {
             "",
             Point::new(0, 0),
             16.0,
-            Rgba8::WHITE
+            Rgba8::WHITE,
+            TextStyle::default(),
+            TextAlign::Left
         ));
         assert!(!render_text(
             &mut surface,
@@ -350,7 +449,9 @@ mod tests {
             "A",
             Point::new(1000, 1000),
             16.0,
-            Rgba8::WHITE
+            Rgba8::WHITE,
+            TextStyle::default(),
+            TextAlign::Left
         ));
         assert_eq!(surface, original);
     }
@@ -365,7 +466,9 @@ mod tests {
             "XXXX",
             Point::new(6, -4),
             32.0,
-            Rgba8::WHITE
+            Rgba8::WHITE,
+            TextStyle::default(),
+            TextAlign::Left
         ));
     }
 
@@ -379,8 +482,197 @@ mod tests {
             "A",
             Point::new(0, 0),
             24.0,
-            Rgba8::WHITE.with_alpha(0)
+            Rgba8::WHITE.with_alpha(0),
+            TextStyle::default(),
+            TextAlign::Left
         ));
         assert_eq!(surface, original);
+    }
+    #[test]
+    fn all_font_variants_load_and_fallback_to_regular() {
+        assert!(fonts_loaded(), "alle vier DejaVu-Varianten müssen laden");
+        let styles = [
+            TextStyle::default(),
+            TextStyle {
+                bold: true,
+                italic: false,
+            },
+            TextStyle {
+                bold: false,
+                italic: true,
+            },
+            TextStyle {
+                bold: true,
+                italic: true,
+            },
+        ];
+        let mut slots = Vec::new();
+        for style in styles {
+            assert!(font_for_style(style).is_some(), "font for {style:?}");
+            slots.push(style_slot(style));
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        assert_eq!(slots.len(), 4, "vier unterschiedliche Font-Slots");
+
+        // Fallback auf Regular, wenn die gewünschte Variante nicht lädt.
+        assert_eq!(
+            select_slot(
+                TextStyle {
+                    bold: true,
+                    italic: true
+                },
+                [true, true, true, true]
+            ),
+            Some(3)
+        );
+        assert_eq!(
+            select_slot(
+                TextStyle {
+                    bold: true,
+                    italic: true
+                },
+                [true, false, false, false]
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            select_slot(
+                TextStyle {
+                    bold: true,
+                    italic: true
+                },
+                [false, false, false, false]
+            ),
+            None
+        );
+        assert_eq!(
+            TextStyle {
+                bold: true,
+                italic: true
+            }
+            .label(),
+            "Fett+Kursiv"
+        );
+    }
+
+    #[test]
+    fn alignment_offsets_per_line() {
+        assert_eq!(line_align_offset(TextAlign::Left, 100.0, 40.0), 0.0);
+        assert!((line_align_offset(TextAlign::Center, 100.0, 40.0) - 30.0).abs() < 1e-6);
+        assert!((line_align_offset(TextAlign::Right, 100.0, 40.0) - 60.0).abs() < 1e-6);
+        // Zeile breiter als Box und unendliche/0-Box -> kein negativer Offset.
+        assert_eq!(line_align_offset(TextAlign::Center, 10.0, 40.0), 0.0);
+        assert_eq!(
+            line_align_offset(TextAlign::Right, f32::INFINITY, 40.0),
+            0.0
+        );
+        assert_eq!(line_align_offset(TextAlign::Right, 0.0, 40.0), 0.0);
+        assert_eq!(TextAlign::Center.label(), "Zentriert");
+    }
+
+    #[test]
+    fn bold_layout_is_wider_and_all_styles_render() {
+        let regular = layout_text("MMMM", 32.0, 1000.0, TextStyle::default());
+        let bold = layout_text(
+            "MMMM",
+            32.0,
+            1000.0,
+            TextStyle {
+                bold: true,
+                italic: false,
+            },
+        );
+        assert!(
+            bold[0].width > regular[0].width,
+            "fette Schrift muss breiter sein"
+        );
+
+        for style in [
+            TextStyle::default(),
+            TextStyle {
+                bold: true,
+                italic: false,
+            },
+            TextStyle {
+                bold: false,
+                italic: true,
+            },
+            TextStyle {
+                bold: true,
+                italic: true,
+            },
+        ] {
+            let mut surface = Surface::new(64, 64, Rgba8::BLACK);
+            assert!(
+                render_text(
+                    &mut surface,
+                    None,
+                    "Aa",
+                    Point::new(2, 2),
+                    24.0,
+                    Rgba8::WHITE,
+                    style,
+                    TextAlign::Left
+                ),
+                "Stil {style:?} muss malen"
+            );
+        }
+    }
+
+    #[test]
+    fn alignment_moves_rendered_text() {
+        fn first_ink_x(surface: &Surface) -> i32 {
+            for x in 0..surface.width() as i32 {
+                for y in 0..surface.height() as i32 {
+                    if surface.get(Point::new(x, y)) != Some(Rgba8::BLACK) {
+                        return x;
+                    }
+                }
+            }
+            surface.width() as i32
+        }
+
+        let mut left = Surface::new(120, 40, Rgba8::BLACK);
+        let mut right = Surface::new(120, 40, Rgba8::BLACK);
+        assert!(render_text(
+            &mut left,
+            None,
+            "AA",
+            Point::new(0, 0),
+            24.0,
+            Rgba8::WHITE,
+            TextStyle::default(),
+            TextAlign::Left
+        ));
+        assert!(render_text(
+            &mut right,
+            None,
+            "AA",
+            Point::new(0, 0),
+            24.0,
+            Rgba8::WHITE,
+            TextStyle::default(),
+            TextAlign::Right
+        ));
+        assert!(
+            first_ink_x(&right) > first_ink_x(&left),
+            "rechts ausgerichteter Text muss weiter rechts beginnen"
+        );
+    }
+    #[test]
+    fn render_on_zero_sized_surface_is_noop() {
+        let mut surface = Surface::new(0, 0, Rgba8::BLACK);
+        assert!(!render_text(
+            &mut surface,
+            None,
+            "A",
+            Point::new(0, 0),
+            16.0,
+            Rgba8::WHITE,
+            TextStyle::default(),
+            TextAlign::Center
+        ));
+        assert!(layout_text("", 16.0, 100.0, TextStyle::default()).is_empty());
     }
 }

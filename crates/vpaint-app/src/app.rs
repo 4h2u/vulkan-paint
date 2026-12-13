@@ -126,6 +126,9 @@ pub(crate) struct TextParams {
     pub(crate) text: String,
     pub(crate) size: f32,
     pub(crate) color: Rgba8,
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
+    pub(crate) align: crate::text::TextAlign,
 }
 
 impl Default for TextParams {
@@ -134,6 +137,9 @@ impl Default for TextParams {
             text: String::new(),
             size: 32.0,
             color: Rgba8::WHITE,
+            bold: false,
+            italic: false,
+            align: crate::text::TextAlign::Left,
         }
     }
 }
@@ -151,6 +157,9 @@ impl TextParams {
             text: self.text.clone(),
             size,
             color: self.color,
+            bold: self.bold,
+            italic: self.italic,
+            align: self.align,
         }
     }
 }
@@ -1718,6 +1727,7 @@ mod tests {
             text: "Hallo\nWelt".to_owned(),
             size: f32::NAN,
             color: Rgba8::opaque(10, 20, 30),
+            ..TextParams::default()
         };
         let clean = params.sanitized();
         assert_eq!(clean.size, 32.0);

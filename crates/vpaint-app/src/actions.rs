@@ -540,6 +540,11 @@ impl EditorApp {
                 position,
                 params.size,
                 params.color,
+                crate::text::TextStyle {
+                    bold: params.bold,
+                    italic: params.italic,
+                },
+                params.align,
             )
         };
         if painted {

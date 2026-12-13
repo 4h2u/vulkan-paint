@@ -1,1 +1,2 @@
 DejaVuSans.ttf — DejaVu Fonts, Bitstream Vera/DejaVu license. See https://dejavu-fonts.github.io/License.html
+DejaVuSans-Bold.ttf, DejaVuSans-Oblique.ttf, DejaVuSans-BoldOblique.ttf — DejaVu Fonts, Bitstream Vera/DejaVu license.

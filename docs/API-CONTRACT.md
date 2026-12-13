@@ -449,3 +449,12 @@ Schachbrett.
 - Import bleibt über `image`/`avif-native` (DDS/AVIF-Decode).
 - Fehlt `avifenc`, klare `IoError`-Meldung (analog JXL); andere Formate unberührt.
 - Alpha verlustfrei (qalpha 100), RGB q90-Toleranzen.
+
+## Text-Formatierung (UI-only, v1.16)
+
+- `TextStyle { bold: bool, italic: bool }` wählt zwischen eingebetteten
+  DejaVuSans-Regular/Bold/Oblique/BoldOblique (`assets/`).
+- `TextAlign { Left, Center, Right }`; mehrzeiliges Layout richtet jede Zeile an
+  der Textposition aus; Zeilenabstand aus Font-Metriken.
+- `TextParams` erhält `bold`, `italic`, `align`; Dialog-Checkboxen + Ausrichtung.
+- Rendering weiterhin Glyph-Coverage × Selection × Alpha, blend_over.

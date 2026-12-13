@@ -30,7 +30,8 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 - **Kopierstempel (S):** Alt+Klick Quelle, Snapshot ohne Feedback, Selection/Undo
 - **Auswahl:** Select All (Ctrl+A), Invertieren (Ctrl+I), Deselect (Esc);
   **Copy Merged** (Ctrl+Shift+C) aus dem Composite
-- **Text (T):** fontdue/DejaVu Sans, mehrzeilig, Wortumbruch, Größe/Farbe, Selection-Clipping
+- **Text (T):** fontdue/DejaVu Sans, mehrzeilig, Wortumbruch, Größe/Farbe,
+  **Fett/Kursiv**, Ausrichtung links/zentriert/rechts, Selection-Clipping
 - Undo/Redo mit 64 Snapshots (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y) und
   **Verlauf-Panel** mit Labels, Undo-/Redo-Listen und Sprung zu Zuständen
 - **GPU-Effekte:** Invert, Grayscale, Brightness/Contrast, Sepia, Gauß-Blur,
@@ -48,7 +49,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 - **Settings-Persistenz** (XDG JSON, atomar), **Einstellungen-Dialog**
   (Undo-Limit, Checkerboard), **MRU** (max. 10) und **Clipboard** Copy/Cut/Paste
   (Ctrl+C/X/V)
-- 1035 automatisierte Tests (555 Workspace + 480 QA), Clippy/Fmt clean
+- 1044 automatisierte Tests (560 Workspace + 484 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -129,7 +130,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **555 Workspace-Tests + 480 QA-Tests grün**, 33 Headless-Vulkan-Tests,
+Aktuell: **560 Workspace-Tests + 484 QA-Tests grün**, 33 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

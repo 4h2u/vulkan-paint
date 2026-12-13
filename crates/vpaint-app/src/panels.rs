@@ -1992,6 +1992,34 @@ impl super::app::EditorApp {
                     }
                 });
 
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.text_params.bold, "Fett");
+                    ui.checkbox(&mut self.text_params.italic, "Kursiv");
+                    ui.separator();
+                    ui.label("Ausrichtung:");
+                    for align in [
+                        crate::text::TextAlign::Left,
+                        crate::text::TextAlign::Center,
+                        crate::text::TextAlign::Right,
+                    ] {
+                        ui.radio_value(&mut self.text_params.align, align, align.label());
+                    }
+                });
+                if !crate::text::fonts_loaded() {
+                    ui.label(
+                        "Hinweis: nicht alle eingebetteten Schriftvarianten geladen — Fallback ist Regular.",
+                    );
+                }
+                ui.label(format!(
+                    "Stil: {} · Ausrichtung: {}",
+                    crate::text::TextStyle {
+                        bold: self.text_params.bold,
+                        italic: self.text_params.italic,
+                    }
+                    .label(),
+                    self.text_params.align.label()
+                ));
+
                 if self.doc.selection().is_some() {
                     ui.label("Auswahl aktiv: der Text wird maskiert gestempelt.");
                 } else {

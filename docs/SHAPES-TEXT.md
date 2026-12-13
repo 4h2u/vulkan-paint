@@ -49,3 +49,13 @@ paint_line_shape(surface, selection, from, to, color, width)
 - UI: `text.rs`, Canvas/Actions/Panels (52 Tests)
 - QA: `tests/shapes_tools.rs` (22 Tests) + Workspace-Lauf
 - Gesamt: 328 Workspace + 240 QA, 21 Headless-Vulkan-Tests
+
+## Text-Formatierung (v1.16)
+
+- Eingebettete DejaVu-Varianten: Regular, **Bold**, **Oblique**, **BoldOblique**
+- `TextStyle { bold, italic }` mit Fallback auf Regular
+- `TextAlign { Left, Center, Right }`: jede Zeile wird an der Textposition
+  ausgerichtet; Zeilenabstand aus Font-Metriken
+- Dialog: Checkboxen Fett/Kursiv + Ausrichtung; Wort-/Zeichenumbruch bleibt
+- Rendering: Glyph-Coverage × Selection × Alpha, `blend_over`, Clipping
+- Tests: App 17 Text-Tests; QA prüft sfnt-Struktur/Hashes der Font-Assets
