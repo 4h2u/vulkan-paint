@@ -9,13 +9,14 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool),
 `task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow),
 `task-83` (neue Bildformate), `task-87` (Clone Stamp), `task-92`
-(Oil Paint/Kuwahara) und den Integrationslauf (`task-14`).
+(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren) und den
+Integrationslauf (`task-14`).
 
 ## Testebenen
 
 | Ebene | Ort | Inhalt |
 |---|---|---|
-| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text/Effekt-Vorschau (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io, inkl. TGA/TIFF/QOI/DDS/AVIF), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
+| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text/Effekt-Vorschau/Import-als-Ebene (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io, inkl. TGA/TIFF/QOI/DDS/AVIF), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
 | Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Gradient/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation + Fill, aktive-Ebene-Rotation/Flip, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
 | Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
@@ -48,7 +49,7 @@ geprüft (siehe unten).
 | Nur ein Crate | `cargo test -p vpaint-core` / `-p vpaint-io` / `-p vpaint-gpu` |
 | QA-Integrationstests (Core+IO+Effekte+GPU) | `cargo test --manifest-path tests/qa/Cargo.toml --target-dir target --no-fail-fast` |
 | Nur GPU-Effekt-Parität (headless Vulkan) | `cargo test --manifest-path tests/qa/Cargo.toml --target-dir target --test effects_gpu -- --nocapture` |
-| App-private Logik (headless) | `cargo test -p vpaint-app settings` / `… clipboard` / `… recent` / `… text` / `… preview` / `… curves` |
+| App-private Logik (headless) | `cargo test -p vpaint-app settings` / `… clipboard` / `… recent` / `… text` / `… preview` / `… curves` / `… import` |
 | Format prüfen | `cargo fmt --all -- --check` |
 | QA-Paket formatieren | `cargo fmt --manifest-path tests/qa/Cargo.toml` |
 | Clippy | `cargo clippy --workspace --all-targets -- -D warnings` |
@@ -97,6 +98,7 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/glow_tool.rs` | Glow: unabhängige Blur+Screen-Referenz (Größen/Radien/Intensitäten inkl. NaN/Inf), Literal-Referenz 51-Grau (r5/i1=92, i2=133), Screen-Tonkurve, Identity/Grenzen/NaN-Intensität, Alpha, Impuls-Halo, Maskierung, Undo, UI-NoOp | 10 |
 | `tests/image_formats.rs` | Neue Bildformate: TGA/TIFF/QOI-Roundtrip pixel-/alpha-exakt, import-only DDS/AVIF-Fixtures, DDS/AVIF-Export abgelehnt, Content-Detection vs. TGA-Endung, Case-Insensitivity, korrupt/fehlend/Oversize → `IoError`/`DimensionTooLarge`, PNG/WebP/BMP/JPEG-Regression, Projekt-PNG unverändert | 17 |
 | `tests/clone_stamp_tool.rs` | Clone Stamp: Offset-Mapping/kein Feedback, unabhängige Dab-Referenz (Radien/Härte/Opacity/Selections/Offsets), Falloff/Opacity, Selection, Source-Alpha, Line-Stamps/Degenerate/OOB, dirty Rect exakt, Extremkoordinaten, Tool COUNT 15/Shortcut S, Undo/leere History-Schritte, UI-Offset-State | 13 |
+| `tests/import_layer_contract.rs` | Import als Ebene: Zentrierung/Clipping gegen dokumentierte Offset-Regel (Größen inkl. überdimensioniert/0), ungerade Deltas (Top-Left-Rundung), Einfügen über aktiver Top-Level-Ebene (0/1/2, letzter), Gruppen-Kind aktiv → über Gruppe + Gruppe intakt, Aktivierung, Undo, Namensregeln (Stem/Fallback), Fehlerpfad ohne Doc-Mutation, UI-Entry-Vertrag | 9 |
 | `tests/oil_paint_tool.rs` | Oil Paint/Kuwahara: unabhängige Referenz (r=clamp 1..8, vier (r+1)²-Quadranten inkl. Zentrum/edge-repeat, Rec.601-Luma-Populationsvarianz, Epsilon-Tie-Break TL→TR→BL→BR, RGB-Mittel), Parity über Größen 1x1…12x7 × brush 0…10, Flatbild byte-exakt, Impuls 9x9 r2 Zentrum=28, 1×N TL-Sieg, brush-Clamp 0→1/9+→8, Alpha byte-identisch, Maskierung, Undo, Serde/Mode 15/COUNT | 9 |
 
 Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
@@ -104,7 +106,7 @@ Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **359 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **368 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -160,8 +162,8 @@ sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (E
 (Layer-Gruppen), `task-59` (Settings/MRU/Clipboard), `task-63`
 (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool) und
 `task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow) und
-`task-83` (neue Bildformate), `task-87` (Clone Stamp) und `task-92`
-(Oil Paint/Kuwahara).
+`task-83` (neue Bildformate), `task-87` (Clone Stamp), `task-92`
+(Oil Paint/Kuwahara) und `task-95` (Bild als Ebene importieren).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -173,8 +175,8 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **458 Tests grün, 0 rot** — `vpaint-app` 90 (9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 1 Clone-State-Test), `vpaint-core` 280, `vpaint-gpu` 30 (6 Gruppen-Tests), `vpaint-io` 57 (neue Formate inkl. DDS/AVIF-Fixtures) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **359 grün, 0 rot** (davon 19 GPU-vs-CPU-Paritätstests auf Vulkan: 12 Effekt-Testgruppen inkl. Oil Paint, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
+| `cargo test --workspace --no-fail-fast` | **462 Tests grün, 0 rot** — `vpaint-app` 94 (9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-core` 280, `vpaint-gpu` 30 (6 Gruppen-Tests), `vpaint-io` 57 (neue Formate inkl. DDS/AVIF-Fixtures) + 1 Doc-Test |
+| QA-Suite `tests/qa` | **368 grün, 0 rot** (davon 19 GPU-vs-CPU-Paritätstests auf Vulkan: 12 Effekt-Testgruppen inkl. Oil Paint, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **30/30 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -552,6 +554,19 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     quantisiert am Ende; QA/GPU messen max. 1 LSB auf allen Pad-/Kanten-/Impuls-
     Größen, Flatbilder sind byte-exakt, Alpha byte-identisch.
 
+50. **Import als Ebene platziert zentriert und clippt auf die Dokumentgröße.**
+    Die Quelle wird auf eine transparente Surface der Dokumentgröße gesetzt,
+    Offset = `(Dokument − Quelle)/2` per Rust-Integerdivision (bei ungeraden
+    Deltas bleibt der größere Rand rechts/unten); Pixel außerhalb werden
+    abgeschnitten, bestehende Ebenen bleiben unverändert. Der Ebenenname ist der
+    getrimmte Dateistamm, Fallback „Importiert“.
+51. **Import-Einfügung und UI.** Die neue Bitmap-Ebene wird als Top-Level direkt
+    über der aktiven Top-Level-Ebene eingefügt (bei aktivem Gruppen-Kind über der
+    Gruppe), wird selbst aktiv und ist per Undo rückgängig zu machen. Fehler beim
+    Laden führen zu Status/Fehlertext, nie zu einer Dokumentmutation. Der
+    Datei-Menü-Eintrag „Als Ebene importieren…“ ist immer aktiv; `Ctrl+O` auf
+    einem Bild routet im Datei-Öffnen-Dialog in den Als-Ebene-Import.
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -802,6 +817,21 @@ RGB-Mittel; Alpha bleibt byte-identisch. Oil Paint ist **nie** eine Identität
 | **GPU-vs-CPU ≤1 LSB**: brush 0/1…8/100 auf 1x1/3x2/13x7/70x5 (Pad-Grenzen), Impuls und Flachbild (flach byte-exakt), Epsilon-Tie-Break bei 1×N; Alpha exakt | `tests/effects_gpu.rs` | **30/30 GPU-Tests grün** auf RADV PHOENIX (Mesa 26.3.1), gemessen max. 1 LSB |
 | UI-nah: `OilPaintParams`-Clamp, Oil-Paint-Vorschau == CPU-Referenz | `cargo test -p vpaint-app oil` | 2 App-Tests grün |
 
+## Bild als Ebene importieren (task-95)
+
+Die Editor-Helfer (`centered_surface`, `insert_imported_layer`,
+`import_layer_name`, `import_layer_from_path`) liegen in der Bin-Crate
+`vpaint-app`; `cargo test -p vpaint-app import` prüft sie direkt. Die QA-Suite
+pinnt den Vertrag zusätzlich über die öffentlichen Core-/IO-APIs.
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Zentrierung über die dokumentierte Offset-Regel `(Dokument − Quelle)/2` (Rust-Integerdivision, Top-Left-Rundung bei ungeraden Deltas), transparente Auffüllung, Pixel byte-exakt | `tests/import_layer_contract.rs` | grün |
+| Überdimensionierte Quellen werden auf Dokumentgröße geclippt (nur der zentrale Bereich sichtbar, außen transparent), nie größer als das Dokument | `tests/import_layer_contract.rs` | grün |
+| Einfügen als Top-Level direkt über der aktiven Top-Level-Ebene (Position 0/1/2 und letzter), neue Ebene aktiv, bestehende Reihenfolge/Pixel unverändert; Gruppen-Kind aktiv → Einfügen über der Gruppe, Gruppe + Kind intakt | `tests/import_layer_contract.rs` | grün |
+| Undo stellt Ebenenzahl/Reihenfolge/Pixel wieder her; Fehlerpfad (fehlende/korrupte Datei) mutiert das Dokument nicht; Namensregeln (Dateistamm, `.PNG`, doppelte Endungen, leer/`.`/`..` → „Importiert“) | `tests/import_layer_contract.rs` | grün |
+| UI-nah: Datei-Menü-Eintrag „Als Ebene importieren…“ ist immer aktiv (nur die MRU-Liste ist gegated) und öffnet den Import-Dialog; Helfer-Tests im App-Crate laufen headless | `cargo test -p vpaint-app import` | 4 App-Tests grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -829,6 +859,7 @@ QA nachverifiziert):
 | Glow (task-77/78/79) | QA deckte keinen Core-Defekt auf; ein rotes QA-Testdetail (`intensity 0.001` „must change pixels“) war eine **zu strenge Erwartung** (≤0.255 LSB, rundet immer auf 0) — von core-dev bestätigt, Test auf sichtbare Intensität umgestellt | – | **grün**; 10 Glow-CPU-Tests + 1 GPU-Paritätstest (bit-exakt 0), `EffectSpec::COUNT=15`/Label/Mode 14 nachgezogen |
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
 | Oil Paint (task-89/90/91) | QA deckte keinen Defekt auf: CPU == unabhängige Kuwahara-Referenz (Quadranten/Varianz/Epsilon-Tie-Break), Flatbild byte-exakt, Impuls 28, 1×N-TL-Sieg, GPU ≤1 LSB gemessen | – | **grün ohne Befund**; 9 CPU-Tests + 1 GPU-Paritätstest; COUNT-Pin in `effects_cpu.rs` auf `EffectSpec::ALL.len()` umgestellt (weniger Pflege bei neuen Effekten) |
+| Import als Ebene (task-94) | QA deckte keinen Defekt auf; ein QA-Namensdetail dokumentiert: `Path::file_stem` von `/tmp/` ist `tmp` (nicht Fallback) — Fallback greift nur bei leerem/`.`/`..`-Pfad, so wie im App-Helfer | – | **grün ohne Befund**; 9 Contract-Tests + 4 App-Tests |
 | Clone Stamp (task-85/86) | QA deckte keinen Core-Defekt auf; ein QA-Testdetail („beide Line-Endpunkte immer exakt = Quelle“) war zu streng: bei OOB-Source bleibt der Endpunkt bewusst unangetastet, und überlappende Folge-Dabs addieren partielle Coverage. Test präzisiert (OOB-Skip + dirty-Rect + Referenzvergleich). | – | **grün**; 13 neue Clone-Stamp-Tests |
 
 ## Test-Metriken und Logs

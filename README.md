@@ -23,6 +23,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   und optionaler Füllfarbe
 - **Layer-Transformationen:** aktive Bitmap-Ebene 90°/180°/frei drehen,
   horizontal/vertikal spiegeln (Dokumentgröße bleibt, Undo)
+- **Bild als Ebene importieren** (Datei-Menü oder Ctrl+Drag&Drop), zentriert/geclippt
 - **Formen:** Rechteck (U), Ellipse (O), Linie (L), Filled/Outline + Konturbreite
 - **Farbverlauf (G):** Linear/Radial, Primär→Sekundärfarbe, Live-Vorschau, Selection
 - **Kopierstempel (S):** Alt+Klick Quelle, Snapshot ohne Feedback, Selection/Undo
@@ -40,7 +41,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Eigenschaften-Panel, Color-Picker, Brush-Settings, Drag&Drop
 - **Settings-Persistenz** (XDG JSON, atomar), **MRU** (max. 10) und
   **Clipboard** Copy/Cut/Paste (Ctrl+C/X/V)
-- 817 automatisierte Tests (458 Workspace + 359 QA), Clippy/Fmt clean
+- 830 automatisierte Tests (462 Workspace + 368 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -121,7 +122,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **458 Workspace-Tests + 359 QA-Tests grün**, 30 Headless-Vulkan-Tests,
+Aktuell: **462 Workspace-Tests + 368 QA-Tests grün**, 30 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

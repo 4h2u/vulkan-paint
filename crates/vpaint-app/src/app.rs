@@ -34,6 +34,7 @@ pub(crate) enum FileDialog {
     Open,
     SaveAs,
     Export,
+    ImportLayer,
 }
 
 impl FileDialog {
@@ -42,6 +43,7 @@ impl FileDialog {
             Self::Open => "Datei öffnen",
             Self::SaveAs => "Speichern unter",
             Self::Export => "Als Bild exportieren",
+            Self::ImportLayer => "Bild als Ebene importieren",
         }
     }
 
@@ -52,6 +54,9 @@ impl FileDialog {
                 ".vpaint speichert das Projekt (Layer), andere Endungen exportieren ein Bild (Enter = speichern)"
             }
             Self::Export => "Zielpfad für ein Bild, Standardendung .png (Enter = exportieren)",
+            Self::ImportLayer => {
+                "Pfad zu einem Bild (.png/.jpg/.jpeg/.webp/.bmp/.gif), das als neue Ebene oben eingefügt wird (Enter = importieren)"
+            }
         }
     }
 }
@@ -1159,8 +1164,10 @@ impl EditorApp {
 
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        let import_as_layer = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
         if let Some(file) = dropped.into_iter().next() {
             match file.path {
+                Some(path) if import_as_layer => self.import_layer_from_path(&path),
                 Some(path) => self.request_open(path),
                 None => {
                     self.status = format!(

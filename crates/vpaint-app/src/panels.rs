@@ -58,6 +58,10 @@ impl super::app::EditorApp {
                             ui.close_menu();
                         }
                     });
+                    if ui.button("Als Ebene importieren…").clicked() {
+                        self.open_dialog(FileDialog::ImportLayer);
+                        ui.close_menu();
+                    }
                     ui.separator();
                     if ui.button("Speichern    Ctrl+S").clicked() {
                         self.save_current();

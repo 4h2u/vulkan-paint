@@ -113,3 +113,13 @@ Transparent/Weiß/Aktuelle Farbe.
 
 UI: **Ebene → Ebene transformieren** (90° CW/CCW, 180°, H/V spiegeln), aktiv
 nur für Bitmap-Ebenen/-Kinder; Gruppen-Auswahl deaktiviert das Untermenü.
+
+## Bild als Ebene importieren (v1.4)
+
+- **Datei → Als Ebene importieren…** (Pfad-Dialog)
+- **Drag&Drop mit Ctrl/Cmd** = als Ebene importieren; ohne Modifier Dokument öffnen
+- Ablauf: `vpaint_io::load_image` → Composite → auf Dokumentgröße **zentriert**
+  und außen **geclippt** → neue Top-Level-Bitmap-Ebene über der aktiven Ebene
+  (bzw. über der aktiven Gruppe), Name = Dateistamm
+- Neue Ebene wird aktiv; Undo/History, `gpu_dirty`, Status mit Originalmaßen
+- Fehler (fehlende/korrupte Datei) als Status, Dokument bleibt unverändert

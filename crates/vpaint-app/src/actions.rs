@@ -78,6 +78,57 @@ fn clamp_stroke_width(width: f32) -> f32 {
     }
 }
 
+/// Ebenen-Name für einen Bild-Import: Dateistamm, sonst "Importiert".
+pub(crate) fn import_layer_name(path: &Path) -> String {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().trim().to_owned())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| "Importiert".to_owned())
+}
+
+/// Zentriert `source` auf eine neue Surface der Dokumentgröße; außerhalb der
+/// Dokumentgrenzen wird abgeschnitten (transparent aufgefüllt).
+pub(crate) fn centered_surface(source: &Surface, width: u32, height: u32) -> Surface {
+    let mut out = Surface::transparent(width, height);
+    if source.width() == 0 || source.height() == 0 || width == 0 || height == 0 {
+        return out;
+    }
+    let offset_x = (i64::from(width) - i64::from(source.width())) / 2;
+    let offset_y = (i64::from(height) - i64::from(source.height())) / 2;
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let source_x = i64::from(x) - offset_x;
+            let source_y = i64::from(y) - offset_y;
+            if source_x >= 0
+                && source_y >= 0
+                && source_x < i64::from(source.width())
+                && source_y < i64::from(source.height())
+                && let Some(pixel) = source.get(Point::new(source_x as i32, source_y as i32))
+            {
+                out.set(Point::new(x, y), pixel);
+            }
+        }
+    }
+    out
+}
+
+/// Fügt eine importierte Bitmap-Ebene als Top-Level direkt über der aktiven
+/// Top-Level-Ebene ein (bei Gruppen-/Kind-Auswahl über der Gruppe) und macht
+/// sie aktiv. Liefert den Index der neuen Ebene.
+pub(crate) fn insert_imported_layer(doc: &mut Document, surface: Surface, name: String) -> usize {
+    let active_top = doc.active_path().first().copied().unwrap_or(0);
+    let appended = doc.add_layer(name);
+    let target = (active_top + 1).min(appended);
+    if target != appended {
+        doc.move_layer(appended, target);
+    }
+    if let Some(layer) = doc.layers_mut().get_mut(target) {
+        layer.surface = surface;
+    }
+    doc.set_active_index(target);
+    target
+}
+
 impl EditorApp {
     // ------------------------------------------------------------ History
 
@@ -1357,6 +1408,37 @@ impl EditorApp {
         }
     }
 
+    /// Lädt ein Bild und fügt es als neue Top-Level-Ebene ein (zentriert,
+    /// auf Dokumentgröße geclippt). Fehler landen als Status, nie als Panic.
+    pub(crate) fn import_layer_from_path(&mut self, path: &Path) {
+        match vpaint_io::load_image(path) {
+            Ok(loaded) => {
+                let source = loaded.composite();
+                let (source_width, source_height) = (source.width(), source.height());
+                let surface = centered_surface(&source, self.doc.width(), self.doc.height());
+                let name = import_layer_name(path);
+                self.record_before();
+                let index = insert_imported_layer(&mut self.doc, surface, name.clone());
+                self.doc.set_active_index(index);
+                self.dirty = true;
+                self.gpu_dirty = true;
+                self.error = None;
+                self.status = format!(
+                    "Als Ebene importiert: {name} ({source_width}×{source_height} → {}×{})",
+                    self.doc.width(),
+                    self.doc.height()
+                );
+            }
+            Err(err) => {
+                self.status = "Import als Ebene fehlgeschlagen.".to_owned();
+                self.error = Some(format!(
+                    "Import als Ebene fehlgeschlagen ({}): {err:#}",
+                    path.display()
+                ));
+            }
+        }
+    }
+
     pub(crate) fn open_dialog(&mut self, kind: FileDialog) {
         self.path_input = match kind {
             FileDialog::Open => self
@@ -1366,6 +1448,12 @@ impl EditorApp {
                 .unwrap_or_default(),
             FileDialog::SaveAs => self.default_save_path(),
             FileDialog::Export => self.default_export_path(),
+            FileDialog::ImportLayer => self
+                .path
+                .as_ref()
+                .and_then(|p| p.parent())
+                .map(|dir| dir.join("").display().to_string())
+                .unwrap_or_default(),
         };
         self.dialog = Some(kind);
     }
@@ -1420,6 +1508,9 @@ impl EditorApp {
                     path.set_extension("png");
                 }
                 self.export_to(&path);
+            }
+            FileDialog::ImportLayer => {
+                self.import_layer_from_path(&path);
             }
         }
     }
@@ -1543,5 +1634,111 @@ mod tests {
         let b = Point::new(9, 2);
         assert_eq!(shape_line(a, b), Some((a, b)));
         assert!(shape_line(a, a).is_none());
+    }
+    fn temp_import_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("vpaint-import-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn import_layer_centers_and_keeps_pixels() {
+        // Quellbild 4x2 mit eindeutigen Pixeln als PNG speichern.
+        let mut source = Document::new(4, 2);
+        source.layers_mut()[0].surface = Surface::transparent(4, 2);
+        for y in 0..2 {
+            for x in 0..4 {
+                source.layers_mut()[0].surface.set(
+                    Point::new(x, y),
+                    Rgba8::opaque((x * 10) as u8, (y * 20) as u8, 7),
+                );
+            }
+        }
+        let dir = temp_import_dir("center");
+        let path = dir.join("quelle.png");
+        vpaint_io::save_image(&source, &path).expect("save png");
+        let loaded = vpaint_io::load_image(&path).expect("load png");
+        assert_eq!((loaded.width(), loaded.height()), (4, 2));
+
+        let surface = centered_surface(&loaded.composite(), 8, 6);
+        assert_eq!((surface.width(), surface.height()), (8, 6));
+        // Offset (8-4)/2=2, (6-2)/2=2 -> Quelle beginnt bei (2,2).
+        assert_eq!(surface.get(Point::new(0, 0)), Some(Rgba8::TRANSPARENT));
+        assert_eq!(surface.get(Point::new(2, 2)), Some(Rgba8::opaque(0, 0, 7)));
+        assert_eq!(
+            surface.get(Point::new(5, 3)),
+            Some(Rgba8::opaque(30, 20, 7))
+        );
+
+        // Einfügen als Top-Level-Ebene über der aktiven, inklusive Undo.
+        let mut target = Document::new(8, 6);
+        let before = target.snapshot();
+        let name = import_layer_name(&path);
+        assert_eq!(name, "quelle");
+        let index = insert_imported_layer(&mut target, surface, name.clone());
+        assert_eq!(target.layers().len(), 2);
+        assert_eq!(target.active_index(), index);
+        assert_eq!(target.layers()[index].name, name);
+        assert!(!target.layers()[index].is_group());
+        let mut history = vpaint_core::History::new(16);
+        history.record(before);
+        let restored = history.undo(&target).expect("undo snapshot");
+        target.restore(restored);
+        assert_eq!(target.layers().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_layer_clips_oversized_images() {
+        let mut source = Surface::transparent(10, 8);
+        source.set(Point::new(0, 0), Rgba8::opaque(1, 2, 3));
+        source.set(Point::new(9, 7), Rgba8::opaque(4, 5, 6));
+        // Ziel 4x4: Offset (-3,-2) -> nur der mittlere Quellbereich ist sichtbar.
+        let clipped = centered_surface(&source, 4, 4);
+        assert_eq!((clipped.width(), clipped.height()), (4, 4));
+        assert_eq!(clipped.get(Point::new(0, 0)), Some(Rgba8::TRANSPARENT));
+        assert_eq!(clipped.get(Point::new(3, 3)), Some(Rgba8::TRANSPARENT));
+        // Zentraler Quellpixel (4,3) landet bei Ziel (1,1).
+        source.set(Point::new(4, 3), Rgba8::opaque(9, 9, 9));
+        let clipped = centered_surface(&source, 4, 4);
+        assert_eq!(clipped.get(Point::new(1, 1)), Some(Rgba8::opaque(9, 9, 9)));
+    }
+
+    #[test]
+    fn import_layer_inserts_above_active_top_level() {
+        let mut doc = Document::new(4, 4);
+        doc.add_layer("Unten");
+        doc.add_layer("Oben");
+        doc.set_active_index(0);
+        let index = insert_imported_layer(&mut doc, Surface::transparent(4, 4), "Mitte".to_owned());
+        assert_eq!(index, 1);
+        let names: Vec<&str> = doc.layers().iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["Background", "Mitte", "Unten", "Oben"],
+            "neue Ebene muss direkt über der aktiven Top-Level-Ebene liegen"
+        );
+
+        // Kind einer Gruppe aktiv -> Einfügen als Top-Level über der Gruppe.
+        let group_index = doc.add_group("Gruppe");
+        assert!(doc.add_layer_to_group(group_index, "Kind").is_some());
+        assert!(doc.set_active_path(&[group_index, 0]));
+        let index =
+            insert_imported_layer(&mut doc, Surface::transparent(4, 4), "Import".to_owned());
+        assert_eq!(index, doc.layers().len() - 1);
+        assert_eq!(doc.active_path(), &[index]);
+    }
+
+    #[test]
+    fn import_layer_errors_and_names() {
+        let missing =
+            std::env::temp_dir().join(format!("vpaint-missing-{}.png", std::process::id()));
+        assert!(vpaint_io::load_image(&missing).is_err());
+        assert_eq!(
+            import_layer_name(std::path::Path::new("/tmp/Urlaub.PNG")),
+            "Urlaub"
+        );
+        assert_eq!(import_layer_name(std::path::Path::new("")), "Importiert");
     }
 }
