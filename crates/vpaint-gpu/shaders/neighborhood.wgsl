@@ -462,6 +462,48 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             out = sampled.rgb;
             out_alpha = sampled.a;
         }
+    } else if (params.mode == 36u) {
+        // MedianBlur: per-channel u8 median over a (2r+1)^2 square window with
+        // edge-repeat sampling. The histogram of the 256 possible byte values
+        // finds the median exactly like sorting on the CPU; the loop order does
+        // not matter for the median.
+        let radius = i32(params.block_size);
+        let window_len = (2u * u32(max(radius, 1)) + 1u) * (2u * u32(max(radius, 1)) + 1u);
+        let middle = window_len / 2u;
+        var medians: array<u32, 3>;
+        for (var channel = 0u; channel < 3u; channel = channel + 1u) {
+            // Local histogram; zero it explicitly (the backend may reuse the
+            // local storage across the channel loop iterations).
+            var histogram: array<u32, 256>;
+            for (var slot = 0u; slot < 256u; slot = slot + 1u) {
+                histogram[slot] = 0u;
+            }
+            for (var dy = -radius; dy <= radius; dy = dy + 1) {
+                for (var dx = -radius; dx <= radius; dx = dx + 1) {
+                    let p = clamp(center + vec2<i32>(dx, dy), vec2<i32>(0), max_coord);
+                    let raw = textureLoad(src_tex, p, 0);
+                    var channel_value = raw.r;
+                    if (channel == 1u) {
+                        channel_value = raw.g;
+                    } else if (channel == 2u) {
+                        channel_value = raw.b;
+                    }
+                    let byte = u32(round(clamp(channel_value, 0.0, 1.0) * 255.0));
+                    histogram[byte] = histogram[byte] + 1u;
+                }
+            }
+            var cumulative = 0u;
+            var median = 0u;
+            for (var value = 0u; value < 256u; value = value + 1u) {
+                cumulative = cumulative + histogram[value];
+                if (cumulative > middle) {
+                    median = value;
+                    break;
+                }
+            }
+            medians[channel] = median;
+        }
+        out = vec3<f32>(f32(medians[0]), f32(medians[1]), f32(medians[2])) / 255.0;
     } else {
         // Unknown mode: leave the source pixels unchanged.
         out = load_rgb(center);

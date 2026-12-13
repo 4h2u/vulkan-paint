@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 35);
+    assert_eq!(EffectSpec::COUNT, 37);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -79,7 +79,9 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Radial Blur",
             "Zoom Blur",
             "Bulge",
-            "Twist"
+            "Twist",
+            "Black & White",
+            "Median Blur"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -512,6 +514,27 @@ fn effect_spec_identity_and_metadata_are_stable() {
         }
         .is_identity()
     );
+    // BlackAndWhite and MedianBlur are never parameter-level identities (both
+    // are data-dependent; even a grey image is rewritten by B&W). Both preserve
+    // alpha byte-identically.
+    assert!(
+        !EffectSpec::BlackAndWhite {
+            red: 0.299,
+            green: 0.587,
+            blue: 0.114,
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::BlackAndWhite {
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+        }
+        .is_identity()
+    );
+    assert!(!EffectSpec::MedianBlur { radius: 1 }.is_identity());
+    assert!(!EffectSpec::MedianBlur { radius: 2 }.is_identity());
     // Bulge is an identity exactly at amount 0 (NaN sanitizes to 0); Twist
     // exactly at angle 0 (NaN sanitizes to 30, not an identity). Both sample
     // RGBA (compose exception), so they are not alpha-byte-identical.
@@ -791,6 +814,18 @@ fn effect_spec_serialisation_schema_is_stable() {
                 angle_degrees: 120.0,
             },
             "{\"twist\":{\"angle_degrees\":120.0}}",
+        ),
+        (
+            EffectSpec::BlackAndWhite {
+                red: 0.299,
+                green: 0.587,
+                blue: 0.114,
+            },
+            "{\"black_and_white\":{\"red\":0.299,\"green\":0.587,\"blue\":0.114}}",
+        ),
+        (
+            EffectSpec::MedianBlur { radius: 2 },
+            "{\"median_blur\":{\"radius\":2}}",
         ),
     ];
     for (spec, expected) in cases {

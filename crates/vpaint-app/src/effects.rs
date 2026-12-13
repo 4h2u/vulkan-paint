@@ -8,6 +8,9 @@
 
 use eframe::egui;
 use vpaint_core::effects::{
+    BLACK_AND_WHITE_DEFAULT_BLUE as CORE_BLACK_AND_WHITE_DEFAULT_BLUE,
+    BLACK_AND_WHITE_DEFAULT_GREEN as CORE_BLACK_AND_WHITE_DEFAULT_GREEN,
+    BLACK_AND_WHITE_DEFAULT_RED as CORE_BLACK_AND_WHITE_DEFAULT_RED, BLACK_AND_WHITE_WEIGHT_MAX,
     BULGE_AMOUNT_MAX, BULGE_DEFAULT_AMOUNT, CLOUDS_DEFAULT_SCALE as CORE_CLOUDS_DEFAULT_SCALE,
     CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE, DIRECTIONAL_EMBOSS_ANGLE_MAX,
     DIRECTIONAL_EMBOSS_DEFAULT_ANGLE, DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH,
@@ -15,7 +18,8 @@ use vpaint_core::effects::{
     DROP_SHADOW_DEFAULT_RADIUS, DROP_SHADOW_MAX_OFFSET, EXPOSURE_AMOUNT_MAX,
     GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
     INK_SKETCH_DEFAULT_STRENGTH as CORE_INK_SKETCH_DEFAULT_STRENGTH, LAPLACIAN_SHARPEN_AMOUNT_MAX,
-    LAPLACIAN_SHARPEN_DEFAULT_AMOUNT, MAX_GAUSSIAN_RADIUS,
+    LAPLACIAN_SHARPEN_DEFAULT_AMOUNT, MAX_GAUSSIAN_RADIUS, MEDIAN_BLUR_DEFAULT_RADIUS,
+    MEDIAN_BLUR_MAX_RADIUS, MEDIAN_BLUR_MIN_RADIUS,
     MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
     MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
     NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
@@ -25,12 +29,12 @@ use vpaint_core::effects::{
     RADIAL_BLUR_DEFAULT_ANGLE as CORE_RADIAL_BLUR_DEFAULT_ANGLE, TEMPERATURE_TINT_MAX,
     TWIST_ANGLE_MAX, TWIST_DEFAULT_ANGLE as CORE_TWIST_DEFAULT_ANGLE, VIGNETTE_DEFAULT_AMOUNT,
     VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX,
-    ZOOM_BLUR_DEFAULT_AMOUNT as CORE_ZOOM_BLUR_DEFAULT_AMOUNT, sanitize_bulge_amount,
-    sanitize_clouds_scale, sanitize_directional_emboss_angle, sanitize_directional_emboss_strength,
-    sanitize_gaussian_radius, sanitize_ink_sketch_strength, sanitize_laplacian_sharpen_amount,
-    sanitize_noise_amount, sanitize_outline_width, sanitize_radial_blur_angle,
-    sanitize_twist_angle, sanitize_vignette_amount, sanitize_vignette_radius,
-    sanitize_zoom_blur_amount,
+    ZOOM_BLUR_DEFAULT_AMOUNT as CORE_ZOOM_BLUR_DEFAULT_AMOUNT, sanitize_black_and_white_weight,
+    sanitize_bulge_amount, sanitize_clouds_scale, sanitize_directional_emboss_angle,
+    sanitize_directional_emboss_strength, sanitize_gaussian_radius, sanitize_ink_sketch_strength,
+    sanitize_laplacian_sharpen_amount, sanitize_median_blur_radius, sanitize_noise_amount,
+    sanitize_outline_width, sanitize_radial_blur_angle, sanitize_twist_angle,
+    sanitize_vignette_amount, sanitize_vignette_radius, sanitize_zoom_blur_amount,
 };
 use vpaint_core::{
     EffectSpec, Rgba8, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -1142,6 +1146,85 @@ impl TwistParams {
     }
 }
 
+/// Gewichtsbereich für Schwarzweiß (0..=2).
+pub(crate) const BLACK_AND_WHITE_WEIGHT_RANGE: std::ops::RangeInclusive<f32> =
+    0.0..=BLACK_AND_WHITE_WEIGHT_MAX;
+/// Rec.601-Defaults für die RGB-Gewichte.
+pub(crate) const BLACK_AND_WHITE_DEFAULT_RED: f32 = CORE_BLACK_AND_WHITE_DEFAULT_RED;
+pub(crate) const BLACK_AND_WHITE_DEFAULT_GREEN: f32 = CORE_BLACK_AND_WHITE_DEFAULT_GREEN;
+pub(crate) const BLACK_AND_WHITE_DEFAULT_BLUE: f32 = CORE_BLACK_AND_WHITE_DEFAULT_BLUE;
+
+/// Parameter des Schwarzweiß-Dialogs (RGB-Gewichte).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BlackAndWhiteParams {
+    pub(crate) red: f32,
+    pub(crate) green: f32,
+    pub(crate) blue: f32,
+}
+
+impl Default for BlackAndWhiteParams {
+    fn default() -> Self {
+        Self {
+            red: BLACK_AND_WHITE_DEFAULT_RED,
+            green: BLACK_AND_WHITE_DEFAULT_GREEN,
+            blue: BLACK_AND_WHITE_DEFAULT_BLUE,
+        }
+    }
+}
+
+impl BlackAndWhiteParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            red: sanitize_black_and_white_weight(self.red, BLACK_AND_WHITE_DEFAULT_RED),
+            green: sanitize_black_and_white_weight(self.green, BLACK_AND_WHITE_DEFAULT_GREEN),
+            blue: sanitize_black_and_white_weight(self.blue, BLACK_AND_WHITE_DEFAULT_BLUE),
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::BlackAndWhite {
+            red: params.red,
+            green: params.green,
+            blue: params.blue,
+        }
+    }
+}
+
+/// Median-Radiusbereich (1..=5).
+pub(crate) const MEDIAN_RADIUS_RANGE: std::ops::RangeInclusive<u32> =
+    MEDIAN_BLUR_MIN_RADIUS..=MEDIAN_BLUR_MAX_RADIUS;
+/// Default-Radius des Median-Filters.
+pub(crate) const MEDIAN_DEFAULT_RADIUS: u32 = MEDIAN_BLUR_DEFAULT_RADIUS;
+
+/// Parameter des Median-Dialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MedianBlurParams {
+    pub(crate) radius: u32,
+}
+
+impl Default for MedianBlurParams {
+    fn default() -> Self {
+        Self {
+            radius: MEDIAN_DEFAULT_RADIUS,
+        }
+    }
+}
+
+impl MedianBlurParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            radius: sanitize_median_blur_radius(self.radius),
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::MedianBlur {
+            radius: self.sanitized().radius,
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -1443,6 +1526,16 @@ impl EditorApp {
         self.show_twist_dialog = true;
     }
 
+    pub(crate) fn open_black_and_white_dialog(&mut self) {
+        self.black_and_white_params = BlackAndWhiteParams::default();
+        self.show_black_and_white_dialog = true;
+    }
+
+    pub(crate) fn open_median_dialog(&mut self) {
+        self.median_params = MedianBlurParams::default();
+        self.show_median_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -1530,6 +1623,12 @@ impl EditorApp {
         }
         if self.show_twist_dialog {
             self.show_twist_window(ctx);
+        }
+        if self.show_black_and_white_dialog {
+            self.show_black_and_white_window(ctx);
+        }
+        if self.show_median_dialog {
+            self.show_median_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -3596,6 +3695,139 @@ impl EditorApp {
             self.show_twist_dialog = false;
         }
     }
+
+    /// Schwarzweiß mit frei wählbaren RGB-Gewichten (0..=2).
+    fn show_black_and_white_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Schwarzweiß")
+            .id(egui::Id::new("vpaint_effect_black_and_white_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.black_and_white_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.black_and_white_params.red,
+                        BLACK_AND_WHITE_WEIGHT_RANGE,
+                    )
+                    .text("Rot-Gewicht")
+                    .step_by(0.01)
+                    .fixed_decimals(3),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.black_and_white_params.green,
+                        BLACK_AND_WHITE_WEIGHT_RANGE,
+                    )
+                    .text("Grün-Gewicht")
+                    .step_by(0.01)
+                    .fixed_decimals(3),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.black_and_white_params.blue,
+                        BLACK_AND_WHITE_WEIGHT_RANGE,
+                    )
+                    .text("Blau-Gewicht")
+                    .step_by(0.01)
+                    .fixed_decimals(3),
+                );
+                ui.label(
+                    "RGB wird zur gewichteten Luma (Summe normiert); Alpha bleibt byte-identisch. Nie ein No-Op.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.black_and_white_params = BlackAndWhiteParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_black_and_white_dialog = false;
+            self.apply_effect_to_active_layer(self.black_and_white_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_black_and_white_dialog = false;
+        }
+    }
+
+    /// Median-Filter (Radius 1..=5).
+    fn show_median_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Median")
+            .id(egui::Id::new("vpaint_effect_median_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.median_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.median_params.radius, MEDIAN_RADIUS_RANGE)
+                        .text("Radius"),
+                );
+                ui.label(
+                    "Per-Kanal-Median über ein quadratisches Fenster (2r+1)²; Alpha bleibt byte-identisch. Nie ein No-Op.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.median_params = MedianBlurParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_median_dialog = false;
+            self.apply_effect_to_active_layer(self.median_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_median_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -4682,6 +4914,66 @@ mod tests {
         match spec {
             EffectSpec::Twist { angle_degrees } => assert_eq!(angle_degrees, -90.0),
             other => panic!("expected Twist, got {other:?}"),
+        }
+    }
+    #[test]
+    fn black_and_white_and_median_params() {
+        // Schwarzweiß: Rec.601-Defaults, NaN -> Defaults, Clamp 0..=2, nie NoOp.
+        let defaults = BlackAndWhiteParams::default();
+        assert_eq!(defaults.red, BLACK_AND_WHITE_DEFAULT_RED);
+        assert_eq!(defaults.green, BLACK_AND_WHITE_DEFAULT_GREEN);
+        assert_eq!(defaults.blue, BLACK_AND_WHITE_DEFAULT_BLUE);
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        let nan = BlackAndWhiteParams {
+            red: f32::NAN,
+            green: f32::NAN,
+            blue: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(nan.red, BLACK_AND_WHITE_DEFAULT_RED);
+        assert_eq!(nan.green, BLACK_AND_WHITE_DEFAULT_GREEN);
+        assert_eq!(nan.blue, BLACK_AND_WHITE_DEFAULT_BLUE);
+        let clamped = BlackAndWhiteParams {
+            red: -1.0,
+            green: 99.0,
+            blue: 0.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.red, 0.0);
+        assert_eq!(clamped.green, *BLACK_AND_WHITE_WEIGHT_RANGE.end());
+        assert_eq!(clamped.blue, 0.0);
+        // Selbst alle Gewichte 0 ist kein NoOp (Rec.601-Fallback im Core).
+        assert!(!effect_is_noop(&clamped.into_spec()));
+        let spec = BlackAndWhiteParams {
+            red: 0.5,
+            green: 1.0,
+            blue: 0.25,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::BlackAndWhite { red, green, blue } => {
+                assert_eq!(red, 0.5);
+                assert_eq!(green, 1.0);
+                assert_eq!(blue, 0.25);
+            }
+            other => panic!("expected BlackAndWhite, got {other:?}"),
+        }
+
+        // Median: Default 2, Clamp 1..=5 (0 -> 1), nie NoOp.
+        assert_eq!(MedianBlurParams::default().radius, MEDIAN_DEFAULT_RADIUS);
+        assert_eq!(
+            MedianBlurParams { radius: 0 }.sanitized().radius,
+            *MEDIAN_RADIUS_RANGE.start()
+        );
+        assert_eq!(
+            MedianBlurParams { radius: 99 }.sanitized().radius,
+            *MEDIAN_RADIUS_RANGE.end()
+        );
+        assert!(!effect_is_noop(&MedianBlurParams { radius: 1 }.into_spec()));
+        let spec = MedianBlurParams { radius: 4 }.into_spec();
+        match spec {
+            EffectSpec::MedianBlur { radius } => assert_eq!(radius, 4),
+            other => panic!("expected MedianBlur, got {other:?}"),
         }
     }
 }

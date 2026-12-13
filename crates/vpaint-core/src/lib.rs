@@ -37,9 +37,10 @@ pub use document::{
     sanitize_dpi, snapshot_bytes,
 };
 pub use effects::{
-    AUTO_LEVEL_MIN_SPAN, BLUR_SAMPLE_COUNT, BULGE_AMOUNT_MAX, BULGE_DEFAULT_AMOUNT,
-    CLOUDS_DEFAULT_SCALE, CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE, CLOUDS_OCTAVES, CURVE_KNOTS,
-    CURVES_IDENTITY, DIRECTIONAL_EMBOSS_ANGLE_MAX, DIRECTIONAL_EMBOSS_DEFAULT_ANGLE,
+    AUTO_LEVEL_MIN_SPAN, BLACK_AND_WHITE_DEFAULT_BLUE, BLACK_AND_WHITE_DEFAULT_GREEN,
+    BLACK_AND_WHITE_DEFAULT_RED, BLACK_AND_WHITE_WEIGHT_MAX, BLUR_SAMPLE_COUNT, BULGE_AMOUNT_MAX,
+    BULGE_DEFAULT_AMOUNT, CLOUDS_DEFAULT_SCALE, CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE, CLOUDS_OCTAVES,
+    CURVE_KNOTS, CURVES_IDENTITY, DIRECTIONAL_EMBOSS_ANGLE_MAX, DIRECTIONAL_EMBOSS_DEFAULT_ANGLE,
     DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH, DIRECTIONAL_EMBOSS_STRENGTH_MAX,
     DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY, DROP_SHADOW_DEFAULT_RADIUS,
     DROP_SHADOW_MAX_OFFSET, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX, EMBOSS_AMOUNT_MAX,
@@ -47,6 +48,7 @@ pub use effects::{
     GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT, INK_SKETCH_DEFAULT_STRENGTH,
     LAPLACIAN_SHARPEN_AMOUNT_MAX, LAPLACIAN_SHARPEN_DEFAULT_AMOUNT, LEVELS_GAMMA_MAX,
     LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN, LUMA_RED, MAX_GAUSSIAN_RADIUS,
+    MEDIAN_BLUR_DEFAULT_RADIUS, MEDIAN_BLUR_MAX_RADIUS, MEDIAN_BLUR_MIN_RADIUS,
     MOTION_BLUR_DEFAULT_ANGLE, MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
     NEAREST_SAMPLE_BIAS, NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, OIL_PAINT_DEFAULT_BRUSH_SIZE,
     OIL_PAINT_MAX_BRUSH_SIZE, OIL_PAINT_MIN_BRUSH_SIZE, OIL_PAINT_VARIANCE_EPSILON,
@@ -56,24 +58,25 @@ pub use effects::{
     SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT, TEMPERATURE_TINT_MAX, THRESHOLD_LEVEL_DEFAULT,
     TWIST_ANGLE_MAX, TWIST_DEFAULT_ANGLE, VIGNETTE_DEFAULT_AMOUNT, VIGNETTE_DEFAULT_RADIUS,
     ZOOM_BLUR_AMOUNT_MAX, ZOOM_BLUR_DEFAULT_AMOUNT, apply_effect, apply_effect_pixel, apply_masked,
-    auto_level, auto_level_channel_stats, bulge, clamp_unit_signed, clouds, clouds_hash,
-    clouds_value, curve_channel, curves_lut, desaturate, directional_emboss, drop_shadow,
-    edge_detect, emboss, exposure, gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma,
-    glow, hsl_to_rgb, hue_saturation, ink_sketch, invert_alpha, levels_channel, levels_lut, luma,
-    motion_blur, noise, noise_hash, noise_unit, oil_paint, outline, pencil_sketch, pixelate,
-    posterize_channel, posterize_lut, radial_blur, rgb_to_hsl, sanitize_bulge_amount,
-    sanitize_clouds_scale, sanitize_desaturate_amount, sanitize_directional_emboss_angle,
+    auto_level, auto_level_channel_stats, black_and_white, bulge, clamp_unit_signed, clouds,
+    clouds_hash, clouds_value, curve_channel, curves_lut, desaturate, directional_emboss,
+    drop_shadow, edge_detect, emboss, exposure, gaussian_blur, gaussian_kernel, gaussian_radius,
+    gaussian_sigma, glow, hsl_to_rgb, hue_saturation, ink_sketch, invert_alpha, levels_channel,
+    levels_lut, luma, median_blur, motion_blur, noise, noise_hash, noise_unit, oil_paint, outline,
+    pencil_sketch, pixelate, posterize_channel, posterize_lut, radial_blur, rgb_to_hsl,
+    sanitize_black_and_white_weight, sanitize_bulge_amount, sanitize_clouds_scale,
+    sanitize_desaturate_amount, sanitize_directional_emboss_angle,
     sanitize_directional_emboss_strength, sanitize_drop_shadow_offset,
     sanitize_drop_shadow_opacity, sanitize_edge_strength, sanitize_emboss_amount,
     sanitize_exposure_amount, sanitize_gaussian_radius, sanitize_glow_intensity, sanitize_hue,
     sanitize_ink_sketch_strength, sanitize_laplacian_sharpen_amount, sanitize_levels,
-    sanitize_motion_blur_angle, sanitize_motion_blur_distance, sanitize_noise_amount,
-    sanitize_oil_brush_size, sanitize_outline_width, sanitize_pencil_sketch_strength,
-    sanitize_pixelate_size, sanitize_posterize_levels, sanitize_radial_blur_angle,
-    sanitize_sharpen_amount, sanitize_temperature_tint, sanitize_threshold_level,
-    sanitize_twist_angle, sanitize_vignette_amount, sanitize_vignette_radius,
-    sanitize_zoom_blur_amount, sharpen, sharpen_laplacian, temperature_tint, threshold_luma, twist,
-    vignette, vignette_factor, zoom_blur,
+    sanitize_median_blur_radius, sanitize_motion_blur_angle, sanitize_motion_blur_distance,
+    sanitize_noise_amount, sanitize_oil_brush_size, sanitize_outline_width,
+    sanitize_pencil_sketch_strength, sanitize_pixelate_size, sanitize_posterize_levels,
+    sanitize_radial_blur_angle, sanitize_sharpen_amount, sanitize_temperature_tint,
+    sanitize_threshold_level, sanitize_twist_angle, sanitize_vignette_amount,
+    sanitize_vignette_radius, sanitize_zoom_blur_amount, sharpen, sharpen_laplacian,
+    temperature_tint, threshold_luma, twist, vignette, vignette_factor, zoom_blur,
 };
 pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
@@ -217,7 +220,30 @@ mod api_contract {
                 angle_degrees: 30.0
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        let _: fn(&Surface, f32, f32, f32) -> Surface = crate::black_and_white;
+        let _: fn(&Surface, u32) -> Surface = crate::median_blur;
+        let _: fn(f32, f32) -> f32 = crate::sanitize_black_and_white_weight;
+        let _: fn(u32) -> u32 = crate::sanitize_median_blur_radius;
+        assert_eq!(crate::BLACK_AND_WHITE_WEIGHT_MAX, 2.0);
+        assert_eq!(crate::BLACK_AND_WHITE_DEFAULT_RED, 0.299);
+        assert_eq!(crate::BLACK_AND_WHITE_DEFAULT_GREEN, 0.587);
+        assert_eq!(crate::BLACK_AND_WHITE_DEFAULT_BLUE, 0.114);
+        assert_eq!(crate::MEDIAN_BLUR_MIN_RADIUS, 1);
+        assert_eq!(crate::MEDIAN_BLUR_MAX_RADIUS, 5);
+        assert_eq!(crate::MEDIAN_BLUR_DEFAULT_RADIUS, 2);
+        assert_eq!(
+            EffectSpec::from_mode_id(35),
+            Some(EffectSpec::BlackAndWhite {
+                red: 0.299,
+                green: 0.587,
+                blue: 0.114
+            })
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(36),
+            Some(EffectSpec::MedianBlur { radius: 2 })
+        );
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
         let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
@@ -332,7 +358,30 @@ mod api_contract {
                 angle_degrees: 30.0
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        let _: fn(&Surface, f32, f32, f32) -> Surface = crate::black_and_white;
+        let _: fn(&Surface, u32) -> Surface = crate::median_blur;
+        let _: fn(f32, f32) -> f32 = crate::sanitize_black_and_white_weight;
+        let _: fn(u32) -> u32 = crate::sanitize_median_blur_radius;
+        assert_eq!(crate::BLACK_AND_WHITE_WEIGHT_MAX, 2.0);
+        assert_eq!(crate::BLACK_AND_WHITE_DEFAULT_RED, 0.299);
+        assert_eq!(crate::BLACK_AND_WHITE_DEFAULT_GREEN, 0.587);
+        assert_eq!(crate::BLACK_AND_WHITE_DEFAULT_BLUE, 0.114);
+        assert_eq!(crate::MEDIAN_BLUR_MIN_RADIUS, 1);
+        assert_eq!(crate::MEDIAN_BLUR_MAX_RADIUS, 5);
+        assert_eq!(crate::MEDIAN_BLUR_DEFAULT_RADIUS, 2);
+        assert_eq!(
+            EffectSpec::from_mode_id(35),
+            Some(EffectSpec::BlackAndWhite {
+                red: 0.299,
+                green: 0.587,
+                blue: 0.114
+            })
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(36),
+            Some(EffectSpec::MedianBlur { radius: 2 })
+        );
+        assert_eq!(EffectSpec::from_mode_id(37), None);
     }
 
     /// Compile-time check that every signature promised by
@@ -597,7 +646,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 14);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

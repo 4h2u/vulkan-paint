@@ -608,6 +608,20 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .add_enabled(has_active, egui::Button::new("Schwarzweiß…"))
+                        .clicked()
+                    {
+                        self.open_black_and_white_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Median…"))
+                        .clicked()
+                    {
+                        self.open_median_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
                         .add_enabled(has_active, egui::Button::new("Pixelieren…"))
                         .clicked()
                     {

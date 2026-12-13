@@ -793,7 +793,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_thirty_five_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_thirty_seven_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -4398,4 +4398,171 @@ fn bulge_twist_reference_values() {
             "{spec:?}: Alpha wird mitgesamt"
         );
     }
+}
+
+#[test]
+fn black_and_white_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push(effect_surface_of(width, height));
+    }
+    let mut alpha_surface = Surface::new(13, 5, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(alpha_surface);
+
+    let weights = [
+        (0.299f32, 0.587f32, 0.114f32),
+        (1.0, 0.0, 0.0),
+        (0.0, 1.0, 0.0),
+        (0.0, 0.0, 1.0),
+        (2.0, 1.0, 1.0),
+        (0.0, 0.0, 0.0),
+        (f32::NAN, f32::NAN, f32::NAN),
+        (f32::INFINITY, f32::NEG_INFINITY, f32::NAN),
+        (2.0, 2.0, 2.0),
+        (-1.0, 3.0, 0.5),
+        (0.5, 0.5, 0.5),
+    ];
+    for surface in &surfaces {
+        for (red, green, blue) in weights {
+            let spec = EffectSpec::BlackAndWhite { red, green, blue };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+    }
+
+    // Reference values (core) on a (200,100,50) pixel with alpha 77.
+    let reference = Surface::new(1, 1, Rgba8::new(200, 100, 50, 77));
+    for (red, green, blue, expected) in [
+        (0.299f32, 0.587f32, 0.114f32, 124u8),
+        (1.0, 0.0, 0.0, 200),
+        (2.0, 1.0, 1.0, 138),
+        (0.0, 0.0, 0.0, 124),
+    ] {
+        let out = engine
+            .apply_effect(&reference, &EffectSpec::BlackAndWhite { red, green, blue })
+            .expect("GPU black and white reference");
+        let pixel = out.pixels()[0];
+        assert!(
+            (i16::from(pixel.r) - i16::from(expected)).abs() <= 1,
+            "Gewichte ({red},{green},{blue}): {} erwartet {expected}",
+            pixel.r
+        );
+        assert_eq!(pixel.r, pixel.g, "RGB muss grau sein");
+        assert_eq!(pixel.r, pixel.b, "RGB muss grau sein");
+        assert_eq!(pixel.a, 77, "Alpha unveraendert");
+    }
+    // Grey 128 stays 128 with the default Rec.601 weights.
+    let grey = Surface::new(3, 2, Rgba8::opaque(128, 128, 128));
+    let out = engine
+        .apply_effect(
+            &grey,
+            &EffectSpec::BlackAndWhite {
+                red: 0.299,
+                green: 0.587,
+                blue: 0.114,
+            },
+        )
+        .expect("GPU black and white grey");
+    assert!(out.pixels().iter().all(|pixel| pixel.r == 128));
+}
+
+#[test]
+fn median_blur_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push(effect_surface_of(width, height));
+    }
+    let mut alpha_surface = Surface::new(13, 5, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(alpha_surface);
+
+    for surface in &surfaces {
+        for radius in [0u32, 1, 2, 3, 4, 5, 9, 100] {
+            let spec = EffectSpec::MedianBlur { radius };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+    }
+
+    // Radius clamps: 0 == 1 and 100 == 5.
+    let source = effect_surface_of(13, 7);
+    let clamp_pairs = [(0u32, 1u32), (100, 5)];
+    for (low, high) in clamp_pairs {
+        let low_out = engine
+            .apply_effect(&source, &EffectSpec::MedianBlur { radius: low })
+            .expect("GPU median blur clamp low");
+        let high_out = engine
+            .apply_effect(&source, &EffectSpec::MedianBlur { radius: high })
+            .expect("GPU median blur clamp high");
+        assert_eq!(
+            low_out.pixels(),
+            high_out.pixels(),
+            "Radius {low} muss wie {high} sein"
+        );
+    }
+
+    // Flat images are byte-exact; 1x1 is unchanged.
+    let flat = Surface::new(9, 4, Rgba8::new(200, 100, 50, 128));
+    let out = engine
+        .apply_effect(&flat, &EffectSpec::MedianBlur { radius: 3 })
+        .expect("GPU median blur flat");
+    assert_eq!(out.pixels(), flat.pixels(), "Flatbild byte-exakt");
+    let single = Surface::new(1, 1, Rgba8::new(10, 20, 30, 42));
+    let out = engine
+        .apply_effect(&single, &EffectSpec::MedianBlur { radius: 5 })
+        .expect("GPU median blur 1x1");
+    assert_eq!(out.pixels()[0].to_array(), [10, 20, 30, 42]);
+
+    // A single white impulse on black disappears for radius 1..3.
+    let mut impulse = Surface::new(5, 5, Rgba8::BLACK);
+    impulse.set(Point::new(2, 2), Rgba8::WHITE);
+    for radius in [1u32, 2, 3] {
+        let out = engine
+            .apply_effect(&impulse, &EffectSpec::MedianBlur { radius })
+            .expect("GPU median blur impulse");
+        assert!(
+            out.pixels()
+                .iter()
+                .all(|pixel| (pixel.r, pixel.g, pixel.b) == (0, 0, 0)),
+            "Radius {radius}: Impuls muss verschwinden"
+        );
+    }
+
+    // 3x1 reference: R=[0,255,0], G=[255,0,0], B=[10,20,30], radius 1.
+    let mut three = Surface::new(3, 1, Rgba8::TRANSPARENT);
+    three.set(Point::new(0, 0), Rgba8::new(0, 255, 10, 11));
+    three.set(Point::new(1, 0), Rgba8::new(255, 0, 20, 22));
+    three.set(Point::new(2, 0), Rgba8::new(0, 0, 30, 33));
+    let out = engine
+        .apply_effect(&three, &EffectSpec::MedianBlur { radius: 1 })
+        .expect("GPU median blur three");
+    let left = out.get(Point::new(0, 0)).unwrap();
+    let centre = out.get(Point::new(1, 0)).unwrap();
+    assert_eq!((left.r, left.g, left.b), (0, 255, 10), "links (0,255,10)");
+    assert_eq!(
+        (centre.r, centre.g, centre.b),
+        (0, 0, 20),
+        "Zentrum (0,0,20)"
+    );
+    assert_eq!(left.a, 11);
+    assert_eq!(centre.a, 22);
 }

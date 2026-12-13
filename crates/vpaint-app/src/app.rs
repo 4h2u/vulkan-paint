@@ -16,12 +16,12 @@ use vpaint_core::{
 use crate::{
     actions,
     effects::{
-        BlurParams, BrightnessContrastParams, BulgeParams, CloudsParams, CurvesParams,
-        DesaturateParams, DropShadowParams, EdgeDetectParams, EmbossParams, ExposureParams,
-        GlowParams, HueSaturationParams, InkSketchParams, LevelsParams, MotionBlurParams,
-        NoiseParams, OilPaintParams, OutlineParams, PencilSketchParams, PixelateParams,
-        PosterizeParams, RadialBlurParams, SharpenParams, TemperatureTintParams, ThresholdParams,
-        TwistParams, VignetteParams, ZoomBlurParams,
+        BlackAndWhiteParams, BlurParams, BrightnessContrastParams, BulgeParams, CloudsParams,
+        CurvesParams, DesaturateParams, DropShadowParams, EdgeDetectParams, EmbossParams,
+        ExposureParams, GlowParams, HueSaturationParams, InkSketchParams, LevelsParams,
+        MedianBlurParams, MotionBlurParams, NoiseParams, OilPaintParams, OutlineParams,
+        PencilSketchParams, PixelateParams, PosterizeParams, RadialBlurParams, SharpenParams,
+        TemperatureTintParams, ThresholdParams, TwistParams, VignetteParams, ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -1179,6 +1179,11 @@ pub(crate) struct EditorApp {
     pub(crate) bulge_params: BulgeParams,
     pub(crate) show_twist_dialog: bool,
     pub(crate) twist_params: TwistParams,
+    /// Schwarzweiß/Median (Effekte-Menü).
+    pub(crate) show_black_and_white_dialog: bool,
+    pub(crate) black_and_white_params: BlackAndWhiteParams,
+    pub(crate) show_median_dialog: bool,
+    pub(crate) median_params: MedianBlurParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1400,6 +1405,10 @@ impl EditorApp {
             bulge_params: BulgeParams::default(),
             show_twist_dialog: false,
             twist_params: TwistParams::default(),
+            show_black_and_white_dialog: false,
+            black_and_white_params: BlackAndWhiteParams::default(),
+            show_median_dialog: false,
+            median_params: MedianBlurParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -1686,6 +1695,8 @@ impl EditorApp {
             || self.show_zoom_blur_dialog
             || self.show_bulge_dialog
             || self.show_twist_dialog
+            || self.show_black_and_white_dialog
+            || self.show_median_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -1726,6 +1737,8 @@ impl EditorApp {
             self.show_zoom_blur_dialog = false;
             self.show_bulge_dialog = false;
             self.show_twist_dialog = false;
+            self.show_black_and_white_dialog = false;
+            self.show_median_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;

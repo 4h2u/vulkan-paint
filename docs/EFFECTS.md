@@ -266,3 +266,13 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - `amount == −1`-Sonderfall (Ecken selbst, Innen Zentrum) CPU/GPU mit
   `distance < half_diag`-Vergleich stabilisiert
 - UI: „Ausbeulen…“, „Verdrehen…“ mit EffectPreview
+
+## Black & White / Median Blur (v1.41)
+
+- **BlackAndWhite** `{ red, green, blue }`, mode 35: Gewichte 0–2
+  (NaN→Rec.601), `v = (R·red+G·green+B·blue)/sum` (sum≈0 → Rec.601),
+  RGB=v; Alpha byte-identisch; nie Identity; GPU **0 LSB**
+- **MedianBlur** `{ radius }`, mode 36: Radius 1–5, quadratisches Fenster
+  `(2r+1)²`, Per-Kanal-u8-Median, edge-repeat; Alpha byte-identisch;
+  nie Identity; GPU **0 LSB** (Histogramm pro Kanal neu genullt)
+- UI: „Schwarzweiß…“, „Median…“ mit EffectPreview

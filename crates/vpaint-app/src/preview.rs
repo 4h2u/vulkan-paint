@@ -750,4 +750,33 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn black_and_white_and_median_previews_match_cpu_reference() {
+        let base = gradient_surface(300, 120);
+        let small = {
+            let (w, h) = preview_dimensions(base.width(), base.height());
+            base.resampled(w, h, ResampleFilter::Bilinear)
+        };
+
+        for spec in [
+            EffectSpec::BlackAndWhite {
+                red: 0.299,
+                green: 0.587,
+                blue: 0.114,
+            },
+            EffectSpec::MedianBlur { radius: 2 },
+        ] {
+            let preview = build_preview(&base, None, &spec).expect("preview");
+            assert_eq!(
+                preview,
+                apply_effect(&small, &spec),
+                "preview mismatch for {spec:?}"
+            );
+            // Beide Effekte sind nie Identity und lassen Alpha unverändert.
+            assert_ne!(preview, small, "effect must change pixels for {spec:?}");
+            for (before, after) in small.pixels().iter().zip(preview.pixels().iter()) {
+                assert_eq!(before.a, after.a, "alpha must stay exact");
+            }
+        }
+    }
 }

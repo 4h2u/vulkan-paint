@@ -775,3 +775,16 @@ Zwei Distortion-Sampling-Effekte (Mode-IDs 33/34, `COUNT = 35`):
 - GPU/CPU ≤2 LSB; Alpha-Compose-Exception (wird mitgesamt).
 - UI: „Ausbeulen…“ (Stärke −1..1), „Verdrehen…“ (Winkel −360..360)
   mit EffectPreview.
+
+## Black & White / Median Blur (v1.41)
+
+Zwei Effekte (Mode-IDs 35/36, `COUNT = 37`):
+
+- `BlackAndWhite { red: f32, green: f32, blue: f32 }` — Gewichte 0..=2,
+  NaN→0.299/0.587/0.114; `sum = r+g+b`; `v = (R·red + G·green + B·blue)/sum`
+  (sum<=eps → Rec.601), clamp; RGB=v, Alpha exakt; nie Identity.
+- `MedianBlur { radius: u32 }` — radius 1..=5 (0→1, >5→5); quadratisches
+  Fenster `(2r+1)²`, Per-Kanal-Median (u8-Sortierung), edge-repeat, Alpha exakt;
+  nie Identity.
+- GPU Neighborhood; CPU/GPU ≤2 LSB; UI „Schwarzweiß…“ (RGB-Gewichte),
+  „Median…“ (Radius) mit Preview.

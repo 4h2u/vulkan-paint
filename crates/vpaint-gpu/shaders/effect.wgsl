@@ -400,6 +400,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Clouds: deterministic greyscale value-noise fBm from the pixel index.
         let value = clouds_value(u32(coord.x), u32(coord.y), params.p0, params.seed);
         out = vec3<f32>(value, value, value);
+    } else if (params.mode == 35u) {
+        // Black & White: weighted RGB -> grey. The CPU pre-resolves the weights
+        // and their sum (including the epsilon fallback to Rec.601), p0..p2 are
+        // the weights and p3 the sum.
+        let rgb = vec3<f32>(
+            exact_channel(c.r),
+            exact_channel(c.g),
+            exact_channel(c.b),
+        );
+        let value = clamp(
+            (rgb.r * params.p0 + rgb.g * params.p1 + rgb.b * params.p2) / params.p3,
+            0.0,
+            1.0,
+        );
+        out = vec3<f32>(value, value, value);
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
         // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so

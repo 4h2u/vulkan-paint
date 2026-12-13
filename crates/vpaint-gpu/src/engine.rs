@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 
 use vpaint_core::{
+    BLACK_AND_WHITE_DEFAULT_BLUE, BLACK_AND_WHITE_DEFAULT_GREEN, BLACK_AND_WHITE_DEFAULT_RED,
     Document, EffectSpec, Layer, LayerId, MAX_GAUSSIAN_RADIUS, Rect, Rgba8, Surface,
     auto_level_channel_stats, curves_lut, gaussian_kernel, levels_lut, posterize_lut,
 };
@@ -198,6 +199,25 @@ impl EffectParams {
             EffectSpec::Clouds { scale, seed } => {
                 params.p0 = scale;
                 params.seed = seed;
+            }
+            EffectSpec::BlackAndWhite { red, green, blue } => {
+                // Resolve the weights and their sum on the CPU, including the
+                // `sum <= f32::EPSILON` fallback to the Rec.601 defaults, so the
+                // shader only evaluates the weighted grey value.
+                let mut weights = [red, green, blue];
+                let mut sum = weights[0] + weights[1] + weights[2];
+                if sum <= f32::EPSILON {
+                    weights = [
+                        BLACK_AND_WHITE_DEFAULT_RED,
+                        BLACK_AND_WHITE_DEFAULT_GREEN,
+                        BLACK_AND_WHITE_DEFAULT_BLUE,
+                    ];
+                    sum = weights[0] + weights[1] + weights[2];
+                }
+                params.p0 = weights[0];
+                params.p1 = weights[1];
+                params.p2 = weights[2];
+                params.p3 = sum;
             }
             _ => {}
         };
@@ -1420,6 +1440,16 @@ impl GpuEngine {
                         _padding2: [0.0, 0.0],
                     },
                     [0.0; 32],
+                );
+            }
+            EffectSpec::MedianBlur { radius } => {
+                return self.apply_neighborhood_effect(
+                    input,
+                    target,
+                    mode,
+                    radius,
+                    0.0,
+                    [0.0, 0.0],
                 );
             }
             _ => {}

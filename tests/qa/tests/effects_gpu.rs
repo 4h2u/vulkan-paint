@@ -2515,6 +2515,153 @@ fn gpu_bulge_and_twist_match_cpu() {
 }
 
 #[test]
+fn gpu_black_and_white_and_median_blur_match_cpu() {
+    let Some(mut engine) = headless_engine("bw-median") else {
+        return;
+    };
+    let bw_specs = [
+        EffectSpec::BlackAndWhite {
+            red: 0.299,
+            green: 0.587,
+            blue: 0.114,
+        },
+        EffectSpec::BlackAndWhite {
+            red: 1.0,
+            green: 0.0,
+            blue: 0.0,
+        },
+        EffectSpec::BlackAndWhite {
+            red: 0.0,
+            green: 1.0,
+            blue: 0.0,
+        },
+        EffectSpec::BlackAndWhite {
+            red: 0.0,
+            green: 0.0,
+            blue: 1.0,
+        },
+        EffectSpec::BlackAndWhite {
+            red: 2.0,
+            green: 1.0,
+            blue: 1.0,
+        },
+        EffectSpec::BlackAndWhite {
+            red: 0.25,
+            green: 0.5,
+            blue: 0.25,
+        },
+        // Degenerate weights -> Rec.601 fallback.
+        EffectSpec::BlackAndWhite {
+            red: 0.0,
+            green: 0.0,
+            blue: 0.0,
+        },
+        // Non-finite / out-of-range weights sanitize to defaults/clamps.
+        EffectSpec::BlackAndWhite {
+            red: f32::NAN,
+            green: f32::NAN,
+            blue: f32::NAN,
+        },
+        EffectSpec::BlackAndWhite {
+            red: -1.0,
+            green: 5.0,
+            blue: f32::INFINITY,
+        },
+    ];
+    let median_specs = [
+        EffectSpec::MedianBlur { radius: 0 },
+        EffectSpec::MedianBlur { radius: 1 },
+        EffectSpec::MedianBlur { radius: 2 },
+        EffectSpec::MedianBlur { radius: 3 },
+        EffectSpec::MedianBlur { radius: 5 },
+        EffectSpec::MedianBlur { radius: 6 },
+        EffectSpec::MedianBlur { radius: 100 },
+    ];
+    for (width, height) in [(1u32, 1u32), (3, 2), (5, 5), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in bw_specs.iter().chain(median_specs.iter()) {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            // Measured bit-exact (0 LSB): B&W weight math and the u8 median.
+            assert_effect_parity(&gpu, &cpu, 0, &format!("{width}x{height} {spec:?}"));
+            for (index, (source, result)) in surface.pixels().iter().zip(gpu.pixels()).enumerate() {
+                assert_eq!(
+                    source.a, result.a,
+                    "{spec:?}: alpha at pixel {index} must be byte-identical"
+                );
+            }
+        }
+    }
+
+    // B&W reference values on (200,100,50).
+    let image = Surface::new(3, 2, Rgba8::new(200, 100, 50, 77));
+    for (red, green, blue, expected) in [
+        (0.299f32, 0.587f32, 0.114f32, 124u8),
+        (1.0, 0.0, 0.0, 200),
+        (2.0, 1.0, 1.0, 138),
+        (0.0, 0.0, 0.0, 124),
+    ] {
+        let gpu = engine
+            .apply_effect(&image, &EffectSpec::BlackAndWhite { red, green, blue })
+            .expect("gpu bw reference");
+        for pixel in gpu.pixels() {
+            assert_eq!((pixel.r, pixel.g, pixel.b), (expected, expected, expected));
+            assert_eq!(pixel.a, 77);
+        }
+    }
+    // Grey stays grey.
+    let grey = Surface::new(4, 4, Rgba8::new(128, 128, 128, 255));
+    let gpu = engine
+        .apply_effect(
+            &grey,
+            &EffectSpec::BlackAndWhite {
+                red: 1.0,
+                green: 0.0,
+                blue: 0.0,
+            },
+        )
+        .expect("gpu bw grey");
+    assert!(gpu.pixels().iter().all(|pixel| pixel.r == 128));
+
+    // Median: flat images are byte-exact; radius 0 == radius 1.
+    let flat = Surface::new(7, 5, Rgba8::new(64, 100, 200, 77));
+    for radius in [0u32, 1, 2, 5] {
+        assert_eq!(
+            engine
+                .apply_effect(&flat, &EffectSpec::MedianBlur { radius })
+                .expect("gpu median flat"),
+            flat,
+            "flat median radius {radius}"
+        );
+    }
+    let gradient = gradient_surface(9, 7);
+    assert_eq!(
+        engine
+            .apply_effect(&gradient, &EffectSpec::MedianBlur { radius: 0 })
+            .expect("gpu median radius 0"),
+        engine
+            .apply_effect(&gradient, &EffectSpec::MedianBlur { radius: 1 })
+            .expect("gpu median radius 1")
+    );
+    // Single white impulse on 5x5 black stays completely black.
+    for radius in [1u32, 2, 3] {
+        let mut impulse = Surface::new(5, 5, Rgba8::BLACK);
+        impulse.set(vpaint_core::Point::new(2, 2), Rgba8::WHITE);
+        let gpu = engine
+            .apply_effect(&impulse, &EffectSpec::MedianBlur { radius })
+            .expect("gpu median impulse");
+        assert!(
+            gpu.pixels()
+                .iter()
+                .all(|pixel| pixel.to_array() == [0, 0, 0, 255]),
+            "impulse radius {radius} must be black"
+        );
+    }
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;

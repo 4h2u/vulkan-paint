@@ -205,6 +205,14 @@
 //!   neighbour with `NEAREST_SAMPLE_BIAS`, clamped; sampled RGBA including
 //!   alpha). `angle` in `[-360, 360]` (NaN -> 30); `angle == 0` is a byte-exact
 //!   identity.
+//! * `BlackAndWhite { red, green, blue }`: RGB weights in `[0, 2]` (NaN ->
+//!   `0.299/0.587/0.114`); `sum = red+green+blue`, `v = (R*red + G*green +
+//!   B*blue) / sum` (a `sum <= f32::EPSILON` falls back to the standard Rec.601
+//!   weights), clamped, written to R, G and B; alpha byte-identical. Never a
+//!   parameter-level identity.
+//! * `MedianBlur { radius }`: per-channel median over a `(2r+1)^2` square window
+//!   with edge-repeat (u8 sorting; odd window size); alpha byte-identical.
+//!   `radius` clamps to `[1, 5]` (0 -> 1); never an identity.
 
 use serde::{Deserialize, Serialize};
 
@@ -295,6 +303,21 @@ pub const TEMPERATURE_TINT_MAX: f32 = 1.0;
 /// Minimum channel span for [`EffectSpec::AutoLevel`] to stretch a channel
 /// (`1/255`): a channel with a smaller range is copied unchanged.
 pub const AUTO_LEVEL_MIN_SPAN: f32 = 1.0 / 255.0;
+
+/// Largest accepted [`EffectSpec::BlackAndWhite`] weight.
+pub const BLACK_AND_WHITE_WEIGHT_MAX: f32 = 2.0;
+/// Default red weight of [`EffectSpec::BlackAndWhite`] (Rec.601).
+pub const BLACK_AND_WHITE_DEFAULT_RED: f32 = 0.299;
+/// Default green weight of [`EffectSpec::BlackAndWhite`] (Rec.601).
+pub const BLACK_AND_WHITE_DEFAULT_GREEN: f32 = 0.587;
+/// Default blue weight of [`EffectSpec::BlackAndWhite`] (Rec.601).
+pub const BLACK_AND_WHITE_DEFAULT_BLUE: f32 = 0.114;
+/// Smallest accepted [`EffectSpec::MedianBlur`] radius.
+pub const MEDIAN_BLUR_MIN_RADIUS: u32 = 1;
+/// Largest accepted [`EffectSpec::MedianBlur`] radius.
+pub const MEDIAN_BLUR_MAX_RADIUS: u32 = 5;
+/// Default [`EffectSpec::MedianBlur`] radius.
+pub const MEDIAN_BLUR_DEFAULT_RADIUS: u32 = 2;
 
 /// Largest absolute [`EffectSpec::Bulge`] amount.
 pub const BULGE_AMOUNT_MAX: f32 = 1.0;
@@ -1324,6 +1347,100 @@ pub fn twist(input: &Surface, angle_degrees: f32) -> Surface {
     out
 }
 
+/// Clamp a [`EffectSpec::BlackAndWhite`] weight into `[0, 2]`; NaN -> `default`.
+pub fn sanitize_black_and_white_weight(weight: f32, default: f32) -> f32 {
+    clamp_range_or(weight, 0.0, BLACK_AND_WHITE_WEIGHT_MAX, default)
+}
+
+/// Clamp a [`EffectSpec::MedianBlur`] radius into `[1, 5]` (0 -> 1).
+pub fn sanitize_median_blur_radius(radius: u32) -> u32 {
+    radius.clamp(MEDIAN_BLUR_MIN_RADIUS, MEDIAN_BLUR_MAX_RADIUS)
+}
+
+/// Weighted black & white conversion; alpha is copied byte-identically.
+///
+/// Weights are clamped to `[0, 2]` (NaN -> `0.299`/`0.587`/`0.114`);
+/// `sum = red + green + blue` and `v = (R*red + G*green + B*blue) / sum`,
+/// clamped to `[0, 1]` and written to R, G and B. A `sum <= f32::EPSILON`
+/// (e.g. all weights zero) falls back to the standard Rec.601 weights.
+pub fn black_and_white(input: &Surface, red: f32, green: f32, blue: f32) -> Surface {
+    let red = sanitize_black_and_white_weight(red, BLACK_AND_WHITE_DEFAULT_RED);
+    let green = sanitize_black_and_white_weight(green, BLACK_AND_WHITE_DEFAULT_GREEN);
+    let blue = sanitize_black_and_white_weight(blue, BLACK_AND_WHITE_DEFAULT_BLUE);
+    let mut sum = red + green + blue;
+    let (red, green, blue) = if sum <= f32::EPSILON {
+        // Degenerate weights: fall back to Rec.601.
+        (
+            BLACK_AND_WHITE_DEFAULT_RED,
+            BLACK_AND_WHITE_DEFAULT_GREEN,
+            BLACK_AND_WHITE_DEFAULT_BLUE,
+        )
+    } else {
+        (red, green, blue)
+    };
+    sum = red + green + blue;
+    let mut out = input.clone();
+    for (index, pixel) in input.pixels().iter().enumerate() {
+        let [r, g, b, _] = pixel.to_f32();
+        let value = ((r * red + g * green + b * blue) / sum).clamp(0.0, 1.0);
+        out.pixels_mut()[index] =
+            Rgba8::from_f32([value, value, value, f32::from(pixel.a) / 255.0]).with_alpha(pixel.a);
+    }
+    out
+}
+
+/// Per-channel median filter with a `(2*radius+1)^2` square window and
+/// edge-repeat sampling; alpha is copied byte-identically.
+///
+/// `radius` clamps to `[1, 5]` (0 -> 1); the odd window size makes the median
+/// the middle element of the sorted per-channel `u8` values.
+pub fn median_blur(input: &Surface, radius: u32) -> Surface {
+    let radius = sanitize_median_blur_radius(radius);
+    let mut out = input.clone();
+    if input.is_empty() {
+        return out;
+    }
+    let width = input.width() as i64;
+    let height = input.height() as i64;
+    let reach = i64::from(radius);
+    let mut window_red: Vec<u8> = Vec::new();
+    let mut window_green: Vec<u8> = Vec::new();
+    let mut window_blue: Vec<u8> = Vec::new();
+    let window_len = ((2 * reach + 1) * (2 * reach + 1)) as usize;
+    window_red.reserve(window_len);
+    window_green.reserve(window_len);
+    window_blue.reserve(window_len);
+    for y in 0..height {
+        for x in 0..width {
+            window_red.clear();
+            window_green.clear();
+            window_blue.clear();
+            for dy in -reach..=reach {
+                let sample_y = (y + dy).clamp(0, height - 1) as usize;
+                for dx in -reach..=reach {
+                    let sample_x = (x + dx).clamp(0, width - 1) as usize;
+                    let pixel = input.pixels()[sample_y * width as usize + sample_x];
+                    window_red.push(pixel.r);
+                    window_green.push(pixel.g);
+                    window_blue.push(pixel.b);
+                }
+            }
+            window_red.sort_unstable();
+            window_green.sort_unstable();
+            window_blue.sort_unstable();
+            let middle = window_red.len() / 2;
+            let index = y as usize * width as usize + x as usize;
+            out.pixels_mut()[index] = Rgba8::new(
+                window_red[middle],
+                window_green[middle],
+                window_blue[middle],
+                input.pixels()[index].a,
+            );
+        }
+    }
+    out
+}
+
 /// Clamp a [`EffectSpec::DropShadow`] offset into `[-4096, 4096]`.
 pub fn sanitize_drop_shadow_offset(offset: i32) -> i32 {
     offset.clamp(-DROP_SHADOW_MAX_OFFSET, DROP_SHADOW_MAX_OFFSET)
@@ -2199,6 +2316,16 @@ pub enum EffectSpec {
     Twist {
         angle_degrees: f32,
     },
+    /// Weighted black & white conversion; weights in `[0, 2]`.
+    BlackAndWhite {
+        red: f32,
+        green: f32,
+        blue: f32,
+    },
+    /// Per-channel median filter; `radius` in `[1, 5]`.
+    MedianBlur {
+        radius: u32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -2215,7 +2342,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 37] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -2322,6 +2449,14 @@ impl EffectSpec {
         Self::Twist {
             angle_degrees: TWIST_DEFAULT_ANGLE,
         },
+        Self::BlackAndWhite {
+            red: BLACK_AND_WHITE_DEFAULT_RED,
+            green: BLACK_AND_WHITE_DEFAULT_GREEN,
+            blue: BLACK_AND_WHITE_DEFAULT_BLUE,
+        },
+        Self::MedianBlur {
+            radius: MEDIAN_BLUR_DEFAULT_RADIUS,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -2334,7 +2469,7 @@ impl EffectSpec {
     /// 20 TemperatureTint, 21 Desaturate, 22 InvertAlpha, 23 AutoLevel,
     /// 24 Vignette, 25 InkSketch, 26 Clouds, 27 DropShadow, 28 Outline,
     /// 29 SharpenLaplacian, 30 DirectionalEmboss, 31 RadialBlur, 32 ZoomBlur,
-    /// 33 Bulge, 34 Twist.
+    /// 33 Bulge, 34 Twist, 35 BlackAndWhite, 36 MedianBlur.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -2372,6 +2507,8 @@ impl EffectSpec {
             Self::ZoomBlur { .. } => 32,
             Self::Bulge { .. } => 33,
             Self::Twist { .. } => 34,
+            Self::BlackAndWhite { .. } => 35,
+            Self::MedianBlur { .. } => 36,
         }
     }
 
@@ -2484,6 +2621,14 @@ impl EffectSpec {
             34 => Some(Self::Twist {
                 angle_degrees: TWIST_DEFAULT_ANGLE,
             }),
+            35 => Some(Self::BlackAndWhite {
+                red: BLACK_AND_WHITE_DEFAULT_RED,
+                green: BLACK_AND_WHITE_DEFAULT_GREEN,
+                blue: BLACK_AND_WHITE_DEFAULT_BLUE,
+            }),
+            36 => Some(Self::MedianBlur {
+                radius: MEDIAN_BLUR_DEFAULT_RADIUS,
+            }),
             _ => None,
         }
     }
@@ -2525,6 +2670,8 @@ impl EffectSpec {
             Self::ZoomBlur { .. } => "Zoom Blur",
             Self::Bulge { .. } => "Bulge",
             Self::Twist { .. } => "Twist",
+            Self::BlackAndWhite { .. } => "Black & White",
+            Self::MedianBlur { .. } => "Median Blur",
         }
     }
 
@@ -2623,6 +2770,14 @@ impl EffectSpec {
             },
             Self::Twist { angle_degrees } => Self::Twist {
                 angle_degrees: sanitize_twist_angle(angle_degrees),
+            },
+            Self::BlackAndWhite { red, green, blue } => Self::BlackAndWhite {
+                red: sanitize_black_and_white_weight(red, BLACK_AND_WHITE_DEFAULT_RED),
+                green: sanitize_black_and_white_weight(green, BLACK_AND_WHITE_DEFAULT_GREEN),
+                blue: sanitize_black_and_white_weight(blue, BLACK_AND_WHITE_DEFAULT_BLUE),
+            },
+            Self::MedianBlur { radius } => Self::MedianBlur {
+                radius: sanitize_median_blur_radius(radius),
             },
             Self::Levels {
                 black,
@@ -2729,6 +2884,9 @@ impl EffectSpec {
             Self::ZoomBlur { amount } => amount <= 0.0,
             Self::Bulge { amount } => amount == 0.0,
             Self::Twist { angle_degrees } => angle_degrees == 0.0,
+            // Both always rewrite the image (data-dependent no-ops aside).
+            Self::BlackAndWhite { .. } => false,
+            Self::MedianBlur { .. } => false,
             _ => false,
         }
     }
@@ -2966,6 +3124,25 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         EffectSpec::ZoomBlur { .. } => (r, g, b),
         EffectSpec::Bulge { .. } => (r, g, b),
         EffectSpec::Twist { .. } => (r, g, b),
+        EffectSpec::BlackAndWhite { red, green, blue } => {
+            let red = sanitize_black_and_white_weight(red, BLACK_AND_WHITE_DEFAULT_RED);
+            let green = sanitize_black_and_white_weight(green, BLACK_AND_WHITE_DEFAULT_GREEN);
+            let blue = sanitize_black_and_white_weight(blue, BLACK_AND_WHITE_DEFAULT_BLUE);
+            let mut total = red + green + blue;
+            let (red, green, blue) = if total <= f32::EPSILON {
+                (
+                    BLACK_AND_WHITE_DEFAULT_RED,
+                    BLACK_AND_WHITE_DEFAULT_GREEN,
+                    BLACK_AND_WHITE_DEFAULT_BLUE,
+                )
+            } else {
+                (red, green, blue)
+            };
+            total = red + green + blue;
+            let value = ((r * red + g * green + b * blue) / total).clamp(0.0, 1.0);
+            (value, value, value)
+        }
+        EffectSpec::MedianBlur { .. } => (r, g, b),
         EffectSpec::HueSaturation {
             hue,
             saturation,
@@ -3055,6 +3232,10 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         EffectSpec::ZoomBlur { amount } => return zoom_blur(input, amount),
         EffectSpec::Bulge { amount } => return bulge(input, amount),
         EffectSpec::Twist { angle_degrees } => return twist(input, angle_degrees),
+        EffectSpec::BlackAndWhite { red, green, blue } => {
+            return black_and_white(input, red, green, blue);
+        }
+        EffectSpec::MedianBlur { radius } => return median_blur(input, radius),
         _ => {}
     }
     let mut out = input.clone();
@@ -3186,7 +3367,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -3378,6 +3559,12 @@ mod tests {
             EffectSpec::Twist {
                 angle_degrees: -45.0,
             },
+            EffectSpec::BlackAndWhite {
+                red: 0.5,
+                green: 0.25,
+                blue: 2.0,
+            },
+            EffectSpec::MedianBlur { radius: 3 },
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -5195,12 +5382,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -5367,7 +5554,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -5391,7 +5578,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -5846,12 +6033,12 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -6101,7 +6288,7 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -6115,7 +6302,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -6521,12 +6708,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -6839,7 +7026,7 @@ mod tests {
             "Radial Blur"
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -6858,7 +7045,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -7256,9 +7443,9 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -7440,7 +7627,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -7448,7 +7635,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -7635,12 +7822,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -7732,7 +7919,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -7852,7 +8039,7 @@ mod tests {
             "Drop Shadow"
         );
         assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         let defaults = EffectSpec::DropShadow {
             offset_x: DROP_SHADOW_DEFAULT_OFFSET,
             offset_y: DROP_SHADOW_DEFAULT_OFFSET,
@@ -7861,7 +8048,7 @@ mod tests {
             color: Rgba8::BLACK,
         };
         assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
 
         // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
@@ -8088,12 +8275,12 @@ mod tests {
     fn outline_metadata_mode_and_serde() {
         assert_eq!(outline_spec(3, Rgba8::BLACK).label(), "Outline");
         assert_eq!(outline_spec(3, Rgba8::BLACK).mode_id(), 28);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::from_mode_id(28),
             Some(outline_spec(OUTLINE_DEFAULT_WIDTH, Rgba8::BLACK))
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         assert_eq!(OUTLINE_MIN_WIDTH, 1);
         assert_eq!(OUTLINE_MAX_WIDTH, 64);
         assert_eq!(OUTLINE_DEFAULT_WIDTH, 3);
@@ -8271,12 +8458,12 @@ mod tests {
     fn laplacian_sharpen_metadata_mode_and_serde() {
         assert_eq!(laplacian_spec(1.0).label(), "Sharpen (Laplacian)");
         assert_eq!(laplacian_spec(1.0).mode_id(), 29);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::from_mode_id(29),
             Some(laplacian_spec(LAPLACIAN_SHARPEN_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         assert_eq!(LAPLACIAN_SHARPEN_AMOUNT_MAX, 10.0);
         // Sanitizing: [0,10], NaN -> 0.
         assert_eq!(sanitize_laplacian_sharpen_amount(f32::NAN), 0.0);
@@ -8380,7 +8567,7 @@ mod tests {
     fn directional_emboss_metadata_mode_and_serde() {
         assert_eq!(directional_spec(45.0, 1.0).label(), "Emboss (Directional)");
         assert_eq!(directional_spec(45.0, 1.0).mode_id(), 30);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::from_mode_id(30),
             Some(directional_spec(
@@ -8388,7 +8575,7 @@ mod tests {
                 DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         assert_eq!(DIRECTIONAL_EMBOSS_ANGLE_MAX, 360.0);
         assert_eq!(DIRECTIONAL_EMBOSS_STRENGTH_MAX, 10.0);
         // Sanitizing: angle [0,360] NaN->45; strength [0,10] NaN->1.
@@ -8572,7 +8759,7 @@ mod tests {
         assert_eq!(radial_spec(15.0).mode_id(), 31);
         assert_eq!(zoom_spec(0.1).label(), "Zoom Blur");
         assert_eq!(zoom_spec(0.1).mode_id(), 32);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::from_mode_id(31),
             Some(radial_spec(RADIAL_BLUR_DEFAULT_ANGLE))
@@ -8581,7 +8768,7 @@ mod tests {
             EffectSpec::from_mode_id(32),
             Some(zoom_spec(ZOOM_BLUR_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         assert_eq!(BLUR_SAMPLE_COUNT, 16);
         assert_eq!(RADIAL_BLUR_ANGLE_MAX, 360.0);
         assert_eq!(ZOOM_BLUR_AMOUNT_MAX, 1.0);
@@ -8827,7 +9014,7 @@ mod tests {
         assert_eq!(bulge_spec(0.5).mode_id(), 33);
         assert_eq!(twist_spec(30.0).label(), "Twist");
         assert_eq!(twist_spec(30.0).mode_id(), 34);
-        assert_eq!(EffectSpec::COUNT, 35);
+        assert_eq!(EffectSpec::COUNT, 37);
         assert_eq!(
             EffectSpec::from_mode_id(33),
             Some(bulge_spec(BULGE_DEFAULT_AMOUNT))
@@ -8836,7 +9023,7 @@ mod tests {
             EffectSpec::from_mode_id(34),
             Some(twist_spec(TWIST_DEFAULT_ANGLE))
         );
-        assert_eq!(EffectSpec::from_mode_id(35), None);
+        assert_eq!(EffectSpec::from_mode_id(37), None);
         assert_eq!(BULGE_AMOUNT_MAX, 1.0);
         assert_eq!(TWIST_ANGLE_MAX, 360.0);
         // Sanitizing.
@@ -9076,5 +9263,261 @@ mod tests {
             apply_effect(&input, &twist_spec(-30.0)),
             twist(&input, -30.0)
         );
+    }
+    // -----------------------------------------------------------------------
+    // Black & White and Median Blur
+    // -----------------------------------------------------------------------
+
+    fn bw_spec(red: f32, green: f32, blue: f32) -> EffectSpec {
+        EffectSpec::BlackAndWhite { red, green, blue }
+    }
+
+    fn median_spec(radius: u32) -> EffectSpec {
+        EffectSpec::MedianBlur { radius }
+    }
+
+    #[test]
+    fn black_and_white_metadata_mode_and_serde() {
+        assert_eq!(bw_spec(0.299, 0.587, 0.114).label(), "Black & White");
+        assert_eq!(median_spec(2).label(), "Median Blur");
+        assert_eq!(bw_spec(1.0, 1.0, 1.0).mode_id(), 35);
+        assert_eq!(median_spec(1).mode_id(), 36);
+        assert_eq!(EffectSpec::COUNT, 37);
+        assert_eq!(
+            EffectSpec::from_mode_id(35),
+            Some(bw_spec(
+                BLACK_AND_WHITE_DEFAULT_RED,
+                BLACK_AND_WHITE_DEFAULT_GREEN,
+                BLACK_AND_WHITE_DEFAULT_BLUE
+            ))
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(36),
+            Some(median_spec(MEDIAN_BLUR_DEFAULT_RADIUS))
+        );
+        assert_eq!(EffectSpec::from_mode_id(37), None);
+        assert_eq!(BLACK_AND_WHITE_WEIGHT_MAX, 2.0);
+        assert_eq!(MEDIAN_BLUR_MIN_RADIUS, 1);
+        assert_eq!(MEDIAN_BLUR_MAX_RADIUS, 5);
+        assert_eq!(MEDIAN_BLUR_DEFAULT_RADIUS, 2);
+        // Never parameter identities.
+        assert!(!bw_spec(0.299, 0.587, 0.114).is_identity());
+        assert!(!median_spec(1).is_identity());
+        assert!(!median_spec(5).is_identity());
+
+        // Sanitizing: weights [0,2], NaN -> per-channel Rec.601 defaults.
+        assert_eq!(
+            sanitize_black_and_white_weight(f32::NAN, BLACK_AND_WHITE_DEFAULT_RED),
+            0.299
+        );
+        assert_eq!(sanitize_black_and_white_weight(-5.0, 0.5), 0.0);
+        assert_eq!(sanitize_black_and_white_weight(5.0, 0.5), 2.0);
+        assert_eq!(
+            bw_spec(f32::NAN, f32::NAN, f32::NAN).sanitized(),
+            bw_spec(0.299, 0.587, 0.114)
+        );
+        assert_eq!(sanitize_median_blur_radius(0), 1);
+        assert_eq!(sanitize_median_blur_radius(3), 3);
+        assert_eq!(sanitize_median_blur_radius(100), 5);
+        assert_eq!(median_spec(0).sanitized(), median_spec(1));
+
+        // Serde.
+        assert_eq!(
+            serde_json::to_string(&bw_spec(0.5, 0.25, 2.0)).unwrap(),
+            "{\"black_and_white\":{\"red\":0.5,\"green\":0.25,\"blue\":2.0}}"
+        );
+        assert_eq!(
+            serde_json::to_string(&median_spec(3)).unwrap(),
+            "{\"median_blur\":{\"radius\":3}}"
+        );
+        let json = serde_json::to_string(&median_spec(3)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>(&json).unwrap(),
+            median_spec(3)
+        );
+        // BlackAndWhite is pointwise: helper and pixel function agree.
+        let pixel = Rgba8::new(200, 100, 50, 77);
+        let one = Surface::from_pixels(1, 1, vec![pixel]).unwrap();
+        let expected = black_and_white(&one, 0.5, 0.25, 2.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!(
+            apply_effect_pixel(pixel, &bw_spec(0.5, 0.25, 2.0)),
+            expected
+        );
+        // MedianBlur is not pointwise.
+        assert_eq!(apply_effect_pixel(pixel, &median_spec(1)), pixel);
+    }
+
+    #[test]
+    fn black_and_white_weighted_luminance() {
+        let pixel = Rgba8::new(200, 100, 50, 77);
+        let surface = Surface::from_pixels(1, 1, vec![pixel]).unwrap();
+        // Default Rec.601 weights: 200*0.299 + 100*0.587 + 50*0.114 = 124.2.
+        let default = black_and_white(&surface, 0.299, 0.587, 0.114)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!((123..=124).contains(&default.r), "default grey {default:?}");
+        assert_eq!((default.r, default.g), (default.r, default.b));
+        assert_eq!(default.a, 77);
+        // Only red: the red channel survives.
+        let red_only = black_and_white(&surface, 1.0, 0.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!((red_only.r, red_only.g, red_only.b), (200, 200, 200));
+        // Weights 2/1/1: (2*200 + 100 + 50) / 4 = 137.5 -> 138.
+        let weighted = black_and_white(&surface, 2.0, 1.0, 1.0)
+            .get(Point::new(0, 0))
+            .unwrap()
+            .r;
+        assert_eq!(weighted, 138);
+        // Degenerate all-zero weights fall back to Rec.601.
+        let fallback = black_and_white(&surface, 0.0, 0.0, 0.0)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert_eq!((fallback.r, fallback.a), (124, 77));
+        // Grey stays grey for any non-degenerate weights.
+        let grey = Surface::new(3, 2, Rgba8::new(128, 128, 128, 200));
+        for (red, green, blue) in [(0.299f32, 0.587, 0.114), (1.0, 0.0, 0.0), (2.0, 2.0, 2.0)] {
+            let out = black_and_white(&grey, red, green, blue);
+            for pixel in out.pixels() {
+                assert_eq!((pixel.r, pixel.g, pixel.b), (128, 128, 128));
+                assert_eq!(pixel.a, 200);
+            }
+        }
+        // NaN weights use the per-channel defaults.
+        let nan = black_and_white(&surface, f32::NAN, f32::NAN, f32::NAN)
+            .get(Point::new(0, 0))
+            .unwrap();
+        assert!((123..=124).contains(&nan.r));
+        // Clamping (100 -> 2, -1 -> 0) and alpha preservation.
+        assert_eq!(
+            black_and_white(&surface, 100.0, 0.0, 0.0),
+            black_and_white(&surface, 2.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            black_and_white(&surface, -1.0, 0.0, 0.0),
+            black_and_white(&surface, 0.0, 0.0, 0.0)
+        );
+        let pattern = oil_surface(5, 4, 29);
+        let out = apply_effect(&pattern, &bw_spec(0.5, 0.3, 0.2));
+        for (src, dst) in pattern.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+            assert_eq!(dst.r, dst.g);
+            assert_eq!(dst.g, dst.b);
+        }
+        // 1x1 and 0 sizes.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        assert_eq!(
+            apply_effect(&single, &bw_spec(1.0, 1.0, 1.0)),
+            black_and_white(&single, 1.0, 1.0, 1.0)
+        );
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = black_and_white(&empty, 0.3, 0.3, 0.4);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+    }
+
+    #[test]
+    fn median_blur_removes_impulses_and_handles_flat_images() {
+        // Flat image: every window is constant -> byte-exact unchanged.
+        let flat = Surface::new(5, 4, Rgba8::new(64, 128, 192, 200));
+        assert_eq!(median_blur(&flat, 1), flat);
+        assert_eq!(median_blur(&flat, 5), flat);
+        // Single white impulse on black disappears for every radius because the
+        // impulse is a minority in the window.
+        let mut impulse = Surface::new(5, 5, Rgba8::BLACK);
+        impulse
+            .set(Point::new(2, 2), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        for radius in [1u32, 2, 3] {
+            let out = median_blur(&impulse, radius);
+            assert_eq!(out, Surface::new(5, 5, Rgba8::BLACK), "radius {radius}");
+        }
+        // Alpha is copied byte-identically (RGB median only).
+        let mut alpha_pattern = Surface::transparent(4, 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                alpha_pattern.set(
+                    Point::new(x, y),
+                    Rgba8::new((x * 40) as u8, (y * 40) as u8, 10, (x * 30 + y * 20) as u8),
+                );
+            }
+        }
+        let out = apply_effect(&alpha_pattern, &median_spec(1));
+        for (src, dst) in alpha_pattern.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+        }
+        // 1x1: the only sample is the pixel itself.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        assert_eq!(median_blur(&single, 3), single);
+        // 0 sizes.
+        for (w, h) in [(0, 0), (0, 2), (2, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = median_blur(&empty, 2);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+        // Clamps: 0 behaves like 1, huge like 5.
+        let pattern = oil_surface(5, 4, 83);
+        assert_eq!(median_blur(&pattern, 0), median_blur(&pattern, 1));
+        assert_eq!(median_blur(&pattern, 100), median_blur(&pattern, 5));
+        assert_eq!(
+            apply_effect(&pattern, &median_spec(2)),
+            median_blur(&pattern, 2)
+        );
+    }
+
+    #[test]
+    fn median_blur_is_per_channel_and_uses_edge_repeat() {
+        // 3x1: R = [0,255,0], G = [255,0,0], B = [10,20,30].
+        let ramp = Surface::from_pixels(
+            3,
+            1,
+            vec![
+                Rgba8::opaque(0, 255, 10),
+                Rgba8::opaque(255, 0, 20),
+                Rgba8::opaque(0, 0, 30),
+            ],
+        )
+        .unwrap();
+        let out = median_blur(&ramp, 1);
+        // Centre (x=1): window columns 0,1,2 each repeated 3 times (edge rows).
+        // R: 0*3, 255*3, 0*3 -> median 0; G: 255*3, 0*3, 0*3 -> median 0;
+        // B: 10*3, 20*3, 30*3 -> median 20.
+        assert_eq!(out.get(Point::new(1, 0)).unwrap(), Rgba8::opaque(0, 0, 20));
+        // Left pixel (x=0): columns clamp -1->0, 0, 1 -> col0 six times, col1
+        // three times: R 0*6,255*3 -> 0; G 255*6,0*3 -> 255; B 10*6,20*3 -> 10.
+        assert_eq!(
+            out.get(Point::new(0, 0)).unwrap(),
+            Rgba8::opaque(0, 255, 10)
+        );
+        // Corner impulse with edge-repeat: 9 samples are (0,0)x4, (1,0)x2,
+        // (0,1)x2, (1,1)x1 -> 4 white / 5 black -> median black.
+        let mut corner = Surface::new(3, 3, Rgba8::BLACK);
+        corner
+            .set(Point::new(0, 0), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        assert_eq!(
+            median_blur(&corner, 1).get(Point::new(0, 0)).unwrap(),
+            Rgba8::BLACK
+        );
+        // Radius 2 on a 5x5: two white pixels out of 25 stay a minority.
+        let mut two = Surface::new(5, 5, Rgba8::BLACK);
+        two.set(Point::new(1, 1), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        two.set(Point::new(3, 3), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        assert_eq!(median_blur(&two, 2), Surface::new(5, 5, Rgba8::BLACK));
+        // Deterministic and radius-dependent on a noisy pattern.
+        let noisy = oil_surface(6, 5, 47);
+        assert_eq!(median_blur(&noisy, 1), median_blur(&noisy, 1));
+        assert_ne!(median_blur(&noisy, 1), median_blur(&noisy, 2));
     }
 }
