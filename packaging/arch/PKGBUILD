@@ -1,0 +1,63 @@
+# Maintainer: Vulkan Paint contributors
+pkgname=vpaint
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Linux-native image editor with Vulkan GPU compositing (Paint.NET alternative)"
+arch=('x86_64')
+license=('MIT' 'Apache')
+depends=(
+    'gcc-libs'
+    'vulkan-icd-loader'
+    'libx11'
+    'libxkbcommon'
+    'libxcb'
+    'wayland'
+)
+makedepends=('cargo' 'rust')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/$pkgname-$pkgver"
+    # Alle Abhängigkeiten müssen bereits im Cargo-Cache liegen (kein
+    # Netzwerkzugriff während des Paketbaus).
+    cargo build --release --offline -p vpaint-app
+}
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+
+    install -Dm755 target/release/vpaint "$pkgdir/usr/bin/vpaint"
+    install -Dm644 packaging/appimage/vpaint.desktop \
+        "$pkgdir/usr/share/applications/vpaint.desktop"
+    install -Dm644 assets/vpaint.svg \
+        "$pkgdir/usr/share/icons/hicolor/scalable/apps/vpaint.svg"
+    install -Dm644 packaging/vpaint-mime.xml \
+        "$pkgdir/usr/share/mime/packages/vpaint.xml"
+    install -Dm644 packaging/vpaint.thumbnailer \
+        "$pkgdir/usr/share/thumbnailers/vpaint.thumbnailer"
+    install -Dm644 packaging/flatpak/org.vpaint.VulkanPaint.metainfo.xml \
+        "$pkgdir/usr/share/metainfo/org.vpaint.VulkanPaint.metainfo.xml"
+
+    install -d "$pkgdir/usr/share/doc/vpaint"
+    for doc in HOTKEYS PACKAGING PORTABLE PLUGINS THUMBNAILER TABS EFFECTS API-CONTRACT; do
+        install -Dm644 "docs/$doc.md" "$pkgdir/usr/share/doc/vpaint/$doc.md"
+    done
+
+    install -Dm644 assets/LICENSES.txt \
+        "$pkgdir/usr/share/licenses/vpaint/LICENSES-thirdparty.txt"
+    if [ -f LICENSE ]; then
+        install -Dm644 LICENSE "$pkgdir/usr/share/licenses/vpaint/LICENSE"
+    elif [ -f LICENSE.md ]; then
+        install -Dm644 LICENSE.md "$pkgdir/usr/share/licenses/vpaint/LICENSE"
+    elif [ -f LICENSE-MIT ]; then
+        install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/vpaint/LICENSE"
+    else
+        cat > "$pkgdir/usr/share/licenses/vpaint/LICENSE" <<'LICENSE_TEXT'
+Vulkan Paint is dual-licensed under the MIT License OR the Apache License,
+Version 2.0 (SPDX: MIT OR Apache-2.0). Third-party components and their
+licenses are listed in LICENSES-thirdparty.txt.
+LICENSE_TEXT
+        chmod 0644 "$pkgdir/usr/share/licenses/vpaint/LICENSE"
+    fi
+}

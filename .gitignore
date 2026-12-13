@@ -6,3 +6,5 @@
 *.webp
 *.bmp
 !docs/**/*.png
+
+/dist/

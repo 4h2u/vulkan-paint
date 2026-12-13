@@ -1289,3 +1289,20 @@ Zwei Effekte (Mode 48/49, `COUNT = 50`):
   dokumentiert synchron, typische Scan-Dauer).
 - Tests: Command-Builder (scanimage/Argumente/DPI), fehlendes Tool, Exit-/
   PNG-Fehler, Temp-Pfad/Cleanup, Menü.
+
+## Arch-Paket (v1.76)
+
+- `packaging/arch/PKGBUILD`:
+  - pkgname `vpaint`, Version aus Cargo, arch x86_64
+  - license MIT/Apache, depends: gcc-libs, vulkan-icd-loader, libx11,
+    libxkbcommon, libxcb, wayland
+  - makedepends: cargo, rust
+  - build: `cargo build --release --offline -p vpaint-app`
+  - package: Binary, Desktop, Icon, MIME, Thumbnailer, Metainfo, Lizenzen, Docs
+- `scripts/build-arch-package.sh`:
+  - `--help`; prüft cargo/makepkg/tar
+  - erzeugt Source-Tarball aus dem Repo (ohne target/.git) und baut in Temp
+  - Ergebnis `dist/vpaint-<version>-<rel>-x86_64.pkg.tar.zst`
+  - keine Netzwerk-Downloads, klare Fehler.
+- Tests: PKGBUILD-Felder/Funktionen, Script-Syntax/Help/fehlende Tools,
+  Tarball-/Paketpfad, keine Shell-Injection.
