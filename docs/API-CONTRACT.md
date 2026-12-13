@@ -305,3 +305,17 @@ pub fn clone_line(surface: &mut Surface, selection: Option<&Selection>,
   brush falloff/opacity/selection coverage, Normal blending, source alpha respected.
 - `offset` = source anchor − first destination point; UI sets it via Alt+click.
 - Source surface is the active layer snapshot at stroke start; no feedback.
+
+## Oil Paint (Stylize, additiv, v1.3)
+
+```rust
+EffectSpec::OilPaint { brush_size: u32 }   // mode 15, COUNT = 16
+```
+
+- `brush_size` clamp 1..=8 (NaN/0→1); Fenster `(2r+1)²` (r = brush_size)
+- Kuwahara: vier Quadranten (TL/TR/BL/BR) um das Pixel; pro Quadrant Mittelwert
+  und Varianz der Rec.601-Luma; Ausgabe = RGB-Mittelwert des Quadranten mit
+  **kleinster Varianz**; Alpha byte-identisch; edge-repeat
+- Identity nur bei brush_size 0 (wird auf 1 geklemmt, also nie Identity)
+- CPU/GPU-Parität ≤2 LSB
+- UI: „Ölfarbe…“-Dialog mit Pinselgröße 1–8, EffectPreview

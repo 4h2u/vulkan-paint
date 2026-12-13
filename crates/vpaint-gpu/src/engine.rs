@@ -957,6 +957,9 @@ impl GpuEngine {
             EffectSpec::Glow { radius, intensity } => {
                 return self.apply_glow_effect(input, target, radius, intensity);
             }
+            EffectSpec::OilPaint { brush_size } => {
+                return self.apply_neighborhood_effect(input, target, mode, brush_size, 0.0);
+            }
             _ => {}
         }
 

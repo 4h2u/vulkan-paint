@@ -36,7 +36,8 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 
 #[test]
 fn effect_spec_identity_and_metadata_are_stable() {
-    assert_eq!(EffectSpec::COUNT, 15);
+    // Keep this pin additively safe: the enum invariants are checked against
+    // ALL/COUNT, and every variant is listed explicitly by label below.
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -57,17 +58,19 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Sharpen",
             "Emboss",
             "Curves",
-            "Glow"
+            "Glow",
+            "Oil Paint"
         ]
     );
+    assert_eq!(labels.len(), EffectSpec::COUNT);
 
     // Shader mode ids are part of the GPU contract (effect.wgsl / blur.wgsl /
-    // neighborhood.wgsl / glow.wgsl).
+    // neighborhood.wgsl / glow.wgsl / oil_paint.wgsl).
     for (expected_id, spec) in EffectSpec::ALL.into_iter().enumerate() {
         assert_eq!(spec.mode_id(), expected_id as u32);
         assert_eq!(EffectSpec::from_mode_id(expected_id as u32), Some(spec));
     }
-    assert_eq!(EffectSpec::from_mode_id(15), None);
+    assert_eq!(EffectSpec::from_mode_id(EffectSpec::COUNT as u32), None);
     for (spec, expected_id) in [
         (
             EffectSpec::BrightnessContrast {
@@ -111,6 +114,7 @@ fn effect_spec_identity_and_metadata_are_stable() {
             },
             14,
         ),
+        (EffectSpec::OilPaint { brush_size: 4 }, 15),
     ] {
         assert_eq!(spec.mode_id(), expected_id, "parameterized {spec:?}");
     }
@@ -251,6 +255,14 @@ fn effect_spec_identity_and_metadata_are_stable() {
         }
         .is_identity()
     );
+    // Oil Paint (Kuwahara) is never an identity: even brush size 1 can change
+    // local contrast, and the smallest brush size sanitizes to 1.
+    for brush_size in [0u32, 1, 3, 8, 100] {
+        assert!(
+            !EffectSpec::OilPaint { brush_size }.is_identity(),
+            "brush_size {brush_size} must not be an identity"
+        );
+    }
 }
 
 #[test]
@@ -321,6 +333,10 @@ fn effect_spec_serialisation_schema_is_stable() {
                 intensity: 2.0,
             },
             "{\"glow\":{\"radius\":5.0,\"intensity\":2.0}}",
+        ),
+        (
+            EffectSpec::OilPaint { brush_size: 3 },
+            "{\"oil_paint\":{\"brush_size\":3}}",
         ),
     ];
     for (spec, expected) in cases {
@@ -552,6 +568,17 @@ fn effect_spec_sanitizing_clamps_and_neutralizes_non_finite_values() {
                 intensity: expected_intensity
             },
             "sanitizing glow radius {radius} intensity {intensity}"
+        );
+    }
+
+    // Oil Paint: brush size clamps to [1, 8].
+    for (brush_size, expected) in [(0u32, 1u32), (1, 1), (3, 3), (8, 8), (9, 8), (u32::MAX, 8)] {
+        assert_eq!(
+            EffectSpec::OilPaint { brush_size }.sanitized(),
+            EffectSpec::OilPaint {
+                brush_size: expected
+            },
+            "sanitizing oil paint brush size {brush_size}"
         );
     }
 }

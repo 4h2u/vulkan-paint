@@ -107,6 +107,12 @@
 //!   ```
 //!   `radius <= 0` or `intensity <= 0` is an identity; alpha is copied
 //!   byte-identically.
+//! * `OilPaint { brush_size }`: Kuwahara filter with `r = clamp(brush_size, 1, 8)`
+//!   and a `(2r+1)^2` window. The four `(r+1)^2` quadrants (TL/TR/BL/BR, each
+//!   including the centre row/column) sample with edge-repeat; per quadrant the
+//!   mean and population variance of the Rec.601 luma are computed in f32. The
+//!   RGB mean of the quadrant with the smallest variance (strict `<`, scan order
+//!   TL, TR, BL, BR) is written to R/G/B; alpha is copied byte-identically.
 
 use serde::{Deserialize, Serialize};
 
@@ -168,6 +174,18 @@ pub const GLOW_INTENSITY_MAX: f32 = 4.0;
 pub const GLOW_INTENSITY_DEFAULT: f32 = 1.0;
 /// Default [`EffectSpec::Glow`] radius (same bounds as the Gaussian blur).
 pub const GLOW_RADIUS_DEFAULT: f32 = 8.0;
+/// Smallest accepted [`EffectSpec::OilPaint`] brush size.
+pub const OIL_PAINT_MIN_BRUSH_SIZE: u32 = 1;
+/// Largest accepted [`EffectSpec::OilPaint`] brush size.
+pub const OIL_PAINT_MAX_BRUSH_SIZE: u32 = 8;
+/// Default [`EffectSpec::OilPaint`] brush size.
+pub const OIL_PAINT_DEFAULT_BRUSH_SIZE: u32 = 3;
+/// Near-tie tolerance for the Kuwahara quadrant variance (squared-luma units).
+///
+/// Quadrants whose variances differ by less than this are treated as equal and
+/// the earlier one in TL, TR, BL, BR order wins. This keeps the tie-break
+/// deterministic across CPU/GPU float rounding.
+pub const OIL_PAINT_VARIANCE_EPSILON: f32 = 1e-5;
 
 #[inline]
 fn unit_or(value: f32, fallback: f32) -> f32 {
@@ -408,6 +426,88 @@ pub fn sanitize_emboss_amount(amount: f32) -> f32 {
 /// infinities saturate.
 pub fn sanitize_glow_intensity(intensity: f32) -> f32 {
     clamp_range_or(intensity, 0.0, GLOW_INTENSITY_MAX, GLOW_INTENSITY_DEFAULT)
+}
+
+/// Clamp an [`EffectSpec::OilPaint`] brush size into `[1, 8]`.
+pub fn sanitize_oil_brush_size(brush_size: u32) -> u32 {
+    brush_size.clamp(OIL_PAINT_MIN_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE)
+}
+
+/// Kuwahara oil-paint filter; alpha is copied byte-identically.
+///
+/// `r = clamp(brush_size, 1, 8)`; the window is `(2r+1)^2`. Four quadrants of
+/// `(r+1)^2` pixels each (including the centre row/column, so they overlap):
+/// TL `dx,dy in [-r,0]`, TR `dx in [0,r], dy in [-r,0]`, BL `dx in [-r,0],
+/// dy in [0,r]`, BR `dx,dy in [0,r]`. For each quadrant the population variance
+/// of the Rec.601 luma (`E[L^2] - E[L]^2`, clamped to `>= 0`, f32) and the RGB
+/// mean are computed with edge-repeat sampling; the RGB mean of the quadrant with
+/// the smallest variance wins (scan order TL, TR, BL, BR; variances within
+/// [`OIL_PAINT_VARIANCE_EPSILON`] of the current best count as a tie, so the
+/// earlier quadrant wins deterministically).
+pub fn oil_paint(input: &Surface, brush_size: u32) -> Surface {
+    let radius = i64::from(sanitize_oil_brush_size(brush_size));
+    let mut out = input.clone();
+    if input.is_empty() {
+        return out;
+    }
+    let width = i64::from(input.width());
+    let height = i64::from(input.height());
+    let sample = |x: i64, y: i64| -> Rgba8 {
+        let x = x.clamp(0, width - 1) as usize;
+        let y = y.clamp(0, height - 1) as usize;
+        input.pixels()[y * width as usize + x]
+    };
+    for y in 0..height {
+        for x in 0..width {
+            let mut best_variance = f32::INFINITY;
+            let mut best_mean = [0.0f32; 3];
+            let mut has_best = false;
+            // Quadrant order: TL, TR, BL, BR with a strict `<` tie-break.
+            for quadrant in 0..4u32 {
+                let (x_start, x_end, y_start, y_end) = match quadrant {
+                    0 => (x - radius, x, y - radius, y),
+                    1 => (x, x + radius, y - radius, y),
+                    2 => (x - radius, x, y, y + radius),
+                    _ => (x, x + radius, y, y + radius),
+                };
+                let mut sum_luma = 0.0f32;
+                let mut sum_luma_sq = 0.0f32;
+                let mut sum_rgb = [0.0f32; 3];
+                let mut count = 0.0f32;
+                for sample_y in y_start..=y_end {
+                    for sample_x in x_start..=x_end {
+                        let pixel = sample(sample_x, sample_y);
+                        let [r, g, b, _] = pixel.to_f32();
+                        let luma = LUMA_RED * r + LUMA_GREEN * g + LUMA_BLUE * b;
+                        sum_luma += luma;
+                        sum_luma_sq += luma * luma;
+                        sum_rgb[0] += r;
+                        sum_rgb[1] += g;
+                        sum_rgb[2] += b;
+                        count += 1.0;
+                    }
+                }
+                let mean_luma = sum_luma / count;
+                let variance = (sum_luma_sq / count - mean_luma * mean_luma).max(0.0);
+                // Earlier quadrants win near-ties (deterministic across CPU/GPU).
+                if !has_best || variance < best_variance - OIL_PAINT_VARIANCE_EPSILON {
+                    has_best = true;
+                    best_variance = variance;
+                    best_mean = [sum_rgb[0] / count, sum_rgb[1] / count, sum_rgb[2] / count];
+                }
+            }
+            let index = y as usize * width as usize + x as usize;
+            let alpha = input.pixels()[index].a;
+            out.pixels_mut()[index] = Rgba8::from_f32([
+                best_mean[0],
+                best_mean[1],
+                best_mean[2],
+                f32::from(alpha) / 255.0,
+            ])
+            .with_alpha(alpha);
+        }
+    }
+    out
 }
 
 /// Gaussian glow on the RGB channels; alpha is copied byte-identically.
@@ -701,6 +801,10 @@ pub enum EffectSpec {
         radius: f32,
         intensity: f32,
     },
+    /// Kuwahara oil-paint filter with `brush_size` in `[1, 8]`.
+    OilPaint {
+        brush_size: u32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -717,7 +821,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -760,6 +864,9 @@ impl EffectSpec {
             radius: GLOW_RADIUS_DEFAULT,
             intensity: GLOW_INTENSITY_DEFAULT,
         },
+        Self::OilPaint {
+            brush_size: OIL_PAINT_DEFAULT_BRUSH_SIZE,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -767,7 +874,7 @@ impl EffectSpec {
     /// Stable numeric id shared with the GPU effect shader (`effect.wgsl`):
     /// 0 Invert, 1 Grayscale, 2 BrightnessContrast, 3 Sepia, 4 GaussianBlur,
     /// 5 Levels, 6 Posterize, 7 Pixelate, 8 EdgeDetect, 9 Threshold,
-    /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow.
+    /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow, 15 OilPaint.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -785,6 +892,7 @@ impl EffectSpec {
             Self::Emboss { .. } => 12,
             Self::Curves { .. } => 13,
             Self::Glow { .. } => 14,
+            Self::OilPaint { .. } => 15,
         }
     }
 
@@ -833,6 +941,9 @@ impl EffectSpec {
                 radius: GLOW_RADIUS_DEFAULT,
                 intensity: GLOW_INTENSITY_DEFAULT,
             }),
+            15 => Some(Self::OilPaint {
+                brush_size: OIL_PAINT_DEFAULT_BRUSH_SIZE,
+            }),
             _ => None,
         }
     }
@@ -854,6 +965,7 @@ impl EffectSpec {
             Self::Emboss { .. } => "Emboss",
             Self::Curves { .. } => "Curves",
             Self::Glow { .. } => "Glow",
+            Self::OilPaint { .. } => "Oil Paint",
         }
     }
 
@@ -874,6 +986,9 @@ impl EffectSpec {
             Self::Glow { radius, intensity } => Self::Glow {
                 radius: sanitize_gaussian_radius(radius),
                 intensity: sanitize_glow_intensity(intensity),
+            },
+            Self::OilPaint { brush_size } => Self::OilPaint {
+                brush_size: sanitize_oil_brush_size(brush_size),
             },
             Self::Levels {
                 black,
@@ -944,6 +1059,9 @@ impl EffectSpec {
             Self::Emboss { amount } => amount <= 0.0,
             Self::Curves { points } => points == CURVES_IDENTITY,
             Self::Glow { radius, intensity } => radius <= 0.0 || intensity <= 0.0,
+            // Kuwahara always smooths: brush size 1 is a 3x3 window, never a
+            // parameter-level identity.
+            Self::OilPaint { .. } => false,
             _ => false,
         }
     }
@@ -1142,7 +1260,8 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         | EffectSpec::Noise { .. }
         | EffectSpec::Sharpen { .. }
         | EffectSpec::Emboss { .. }
-        | EffectSpec::Glow { .. } => (r, g, b),
+        | EffectSpec::Glow { .. }
+        | EffectSpec::OilPaint { .. } => (r, g, b),
     };
     Rgba8::from_f32([nr, ng, nb, pixel.a as f32 / 255.0]).with_alpha(pixel.a)
 }
@@ -1168,6 +1287,7 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         EffectSpec::Emboss { amount } => return emboss(input, amount),
         EffectSpec::Curves { points } => return apply_lut(input, &curves_lut(points)),
         EffectSpec::Glow { radius, intensity } => return glow(input, radius, intensity),
+        EffectSpec::OilPaint { brush_size } => return oil_paint(input, brush_size),
         _ => {}
     }
     let mut out = input.clone();
@@ -1299,7 +1419,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(15), None);
+        assert_eq!(EffectSpec::from_mode_id(16), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -1439,6 +1559,7 @@ mod tests {
                 radius: 5.0,
                 intensity: 2.5,
             },
+            EffectSpec::OilPaint { brush_size: 4 },
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -1749,6 +1870,7 @@ mod tests {
                 radius: 6.0,
                 intensity: 1.5,
             },
+            EffectSpec::OilPaint { brush_size: 2 },
         ] {
             let out = apply_effect(&input, &spec);
             assert_eq!(out.size(), input.size());
@@ -2854,6 +2976,7 @@ mod tests {
                 radius: 6.0,
                 intensity: 1.5,
             },
+            EffectSpec::OilPaint { brush_size: 2 },
         ] {
             let json = serde_json::to_string(&spec).unwrap();
             assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
@@ -3192,12 +3315,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 15);
+        assert_eq!(EffectSpec::COUNT, 16);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(15), None);
+        assert_eq!(EffectSpec::from_mode_id(16), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -3364,7 +3487,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 15);
+        assert_eq!(EffectSpec::COUNT, 16);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -3388,7 +3511,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(15), None);
+        assert_eq!(EffectSpec::from_mode_id(16), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -3659,6 +3782,240 @@ mod tests {
             );
             assert_eq!(out.size(), empty.size());
             assert!(out.pixels().is_empty());
+        }
+    }
+    // -----------------------------------------------------------------------
+    // Oil Paint (Kuwahara)
+    // -----------------------------------------------------------------------
+
+    fn oil_alpha_at(surface: &Surface, x: i32, y: i32) -> u8 {
+        surface.get(Point::new(x, y)).map_or(0, |p| p.a)
+    }
+
+    fn reference_oil_paint(input: &Surface, brush_size: u32) -> Surface {
+        // Independent f64 reference of the Kuwahara spec (edge repeat, four
+        // overlapping quadrants, lowest luma population variance wins).
+        let radius = brush_size.clamp(1, 8) as i64;
+        let width = input.width() as i64;
+        let height = input.height() as i64;
+        let mut out = input.clone();
+        for y in 0..height {
+            for x in 0..width {
+                let mut best: Option<(f64, [f64; 3])> = None;
+                for quadrant in 0..4 {
+                    let (x0, x1, y0, y1) = match quadrant {
+                        0 => (x - radius, x, y - radius, y),
+                        1 => (x, x + radius, y - radius, y),
+                        2 => (x - radius, x, y, y + radius),
+                        _ => (x, x + radius, y, y + radius),
+                    };
+                    let (mut sum, mut sum_sq, mut rgb) = (0.0f64, 0.0f64, [0.0f64; 3]);
+                    let mut count = 0.0f64;
+                    for sy in y0..=y1 {
+                        for sx in x0..=x1 {
+                            let px = sx.clamp(0, width - 1) as usize;
+                            let py = sy.clamp(0, height - 1) as usize;
+                            let pixel = input.pixels()[py * width as usize + px].to_f32();
+                            let luma = 0.299f64 * f64::from(pixel[0])
+                                + 0.587f64 * f64::from(pixel[1])
+                                + 0.114f64 * f64::from(pixel[2]);
+                            sum += luma;
+                            sum_sq += luma * luma;
+                            for channel in 0..3 {
+                                rgb[channel] += f64::from(pixel[channel]);
+                            }
+                            count += 1.0;
+                        }
+                    }
+                    let mean = sum / count;
+                    let variance = (sum_sq / count - mean * mean).max(0.0);
+                    if best.is_none_or(|(best_variance, _)| {
+                        variance < best_variance - f64::from(OIL_PAINT_VARIANCE_EPSILON)
+                    }) {
+                        best = Some((variance, [rgb[0] / count, rgb[1] / count, rgb[2] / count]));
+                    }
+                }
+                let (_, mean) = best.unwrap();
+                let alpha = input.pixels()[(y * width + x) as usize].a;
+                out.set(
+                    Point::new(x as i32, y as i32),
+                    Rgba8::new(
+                        (mean[0] * 255.0).round() as u8,
+                        (mean[1] * 255.0).round() as u8,
+                        (mean[2] * 255.0).round() as u8,
+                        alpha,
+                    ),
+                );
+            }
+        }
+        out
+    }
+
+    fn oil_surface(width: u32, height: u32, seed: u32) -> Surface {
+        let mut surface = Surface::transparent(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                let hash = (x * 31 + y * 17 + seed).wrapping_mul(2654435761);
+                surface.set(
+                    Point::new(x as i32, y as i32),
+                    Rgba8::new(
+                        (hash & 0xFF) as u8,
+                        ((hash >> 8) & 0xFF) as u8,
+                        ((hash >> 16) & 0xFF) as u8,
+                        ((hash >> 24) & 0xFF) as u8,
+                    ),
+                );
+            }
+        }
+        surface
+    }
+
+    #[test]
+    fn oil_paint_metadata_mode_and_serde() {
+        assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.label(), "Oil Paint");
+        assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
+        assert_eq!(EffectSpec::COUNT, 16);
+        assert_eq!(
+            EffectSpec::from_mode_id(15),
+            Some(EffectSpec::OilPaint { brush_size: 3 })
+        );
+        assert_eq!(EffectSpec::from_mode_id(16), None);
+        assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
+        assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
+        assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
+        // Sanitizing clamps into 1..=8.
+        assert_eq!(
+            EffectSpec::OilPaint { brush_size: 0 }.sanitized(),
+            EffectSpec::OilPaint { brush_size: 1 }
+        );
+        assert_eq!(
+            EffectSpec::OilPaint { brush_size: 100 }.sanitized(),
+            EffectSpec::OilPaint { brush_size: 8 }
+        );
+        assert_eq!(
+            EffectSpec::OilPaint { brush_size: 5 }.sanitized(),
+            EffectSpec::OilPaint { brush_size: 5 }
+        );
+        // Kuwahara is never a parameter-level identity.
+        assert!(!EffectSpec::OilPaint { brush_size: 0 }.is_identity());
+        assert!(!EffectSpec::OilPaint { brush_size: 1 }.is_identity());
+
+        let spec = EffectSpec::OilPaint { brush_size: 4 };
+        let json = serde_json::to_string(&spec).unwrap();
+        assert_eq!(json, "{\"oil_paint\":{\"brush_size\":4}}");
+        assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
+    }
+
+    #[test]
+    fn oil_paint_leaves_flat_images_unchanged() {
+        for color in [
+            Rgba8::new(0, 0, 0, 0),
+            Rgba8::opaque(64, 128, 192),
+            Rgba8::WHITE,
+            Rgba8::new(200, 100, 50, 77),
+        ] {
+            let surface = Surface::new(9, 7, color);
+            for brush_size in [1u32, 3, 8] {
+                let out = oil_paint(&surface, brush_size);
+                assert_eq!(out, surface, "flat {color:?}, brush {brush_size}");
+            }
+        }
+    }
+
+    #[test]
+    fn oil_paint_smooths_an_impulse_and_keeps_hard_edges() {
+        // Single bright impulse on black: every quadrant includes the centre, so
+        // the winning RGB mean is 255 / quadrant_pixels.
+        let mut impulse = Surface::new(9, 9, Rgba8::BLACK);
+        impulse
+            .set(Point::new(4, 4), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let out = oil_paint(&impulse, 2);
+        let centre = out.get(Point::new(4, 4)).unwrap();
+        // Quadrant has (2+1)^2 = 9 pixels, mean red = 255/9 = 28.33 -> 28.
+        assert!((27..=29).contains(&centre.r), "impulse centre {centre:?}");
+        assert_eq!(centre.a, 255);
+        // Far-away pixels were already uniform and stay black.
+        assert_eq!(out.get(Point::new(0, 0)).unwrap(), Rgba8::BLACK);
+
+        // A vertical black/white edge is preserved: uniform quadrants win.
+        let mut edge = Surface::new(9, 9, Rgba8::WHITE);
+        for y in 0..9 {
+            for x in 0..4 {
+                edge.set(Point::new(x, y), Rgba8::BLACK);
+            }
+        }
+        let out = oil_paint(&edge, 2);
+        for y in 0..9 {
+            assert_eq!(out.get(Point::new(0, y)).unwrap(), Rgba8::BLACK);
+            assert_eq!(out.get(Point::new(8, y)).unwrap(), Rgba8::WHITE);
+        }
+        assert_eq!(out.get(Point::new(3, 4)).unwrap(), Rgba8::BLACK);
+        assert_eq!(out.get(Point::new(5, 4)).unwrap(), Rgba8::WHITE);
+    }
+
+    #[test]
+    fn oil_paint_matches_an_independent_quadrant_reference() {
+        for (width, height) in [(5u32, 4u32), (11, 7), (1, 9), (9, 1)] {
+            let input = oil_surface(width, height, 7);
+            for brush_size in [1u32, 2, 4, 8] {
+                let out = oil_paint(&input, brush_size);
+                let reference = reference_oil_paint(&input, brush_size);
+                for (index, (actual, expected)) in
+                    out.pixels().iter().zip(reference.pixels()).enumerate()
+                {
+                    let diff = |a: u8, b: u8| (i32::from(a) - i32::from(b)).abs();
+                    assert!(
+                        diff(actual.r, expected.r) <= 1
+                            && diff(actual.g, expected.g) <= 1
+                            && diff(actual.b, expected.b) <= 1,
+                        "brush {brush_size} size {width}x{height} pixel {index}: \
+                         {actual:?} vs {expected:?}"
+                    );
+                    assert_eq!(actual.a, expected.a);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn oil_paint_preserves_alpha_and_handles_edges_and_degenerate_inputs() {
+        let input = oil_surface(7, 5, 3);
+        for brush_size in [1u32, 3, 8] {
+            let out = oil_paint(&input, brush_size);
+            for (src, dst) in input.pixels().iter().zip(out.pixels()) {
+                assert_eq!(src.a, dst.a, "alpha must be byte-identical");
+            }
+        }
+        // Clamping: out-of-range sizes behave like the clamped values.
+        assert_eq!(oil_paint(&input, 0), oil_paint(&input, 1));
+        assert_eq!(oil_paint(&input, 100), oil_paint(&input, 8));
+
+        // 1x1 and empty surfaces are safe.
+        let single = Surface::new(1, 1, Rgba8::opaque(10, 20, 30));
+        assert_eq!(oil_paint(&single, 8), single);
+        for (w, h) in [(0, 0), (0, 4), (4, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = oil_paint(&empty, 3);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+            let out = apply_effect(&empty, &EffectSpec::OilPaint { brush_size: 3 });
+            assert_eq!(out.size(), empty.size());
+        }
+        // Not pointwise: the single-pixel helper is the identity.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &EffectSpec::OilPaint { brush_size: 3 }),
+            pixel(1, 2, 3, 4)
+        );
+        // Alpha stays correct through apply_effect on a mixed-alpha surface.
+        let out = apply_effect(&input, &EffectSpec::OilPaint { brush_size: 2 });
+        for (src, dst) in input.pixels().iter().zip(out.pixels()) {
+            assert_eq!(src.a, dst.a);
+            assert_eq!(
+                oil_alpha_at(&out, 3, 2),
+                out.get(Point::new(3, 2)).unwrap().a
+            );
         }
     }
 }

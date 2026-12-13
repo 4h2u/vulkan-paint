@@ -383,4 +383,21 @@ mod tests {
         let neutral_preview = build_preview(&base, None, &neutral).expect("preview");
         assert_eq!(neutral_preview, small);
     }
+    #[test]
+    fn oil_paint_preview_matches_cpu_reference() {
+        let base = gradient_surface(300, 120);
+        let spec = EffectSpec::OilPaint { brush_size: 2 };
+        let preview = build_preview(&base, None, &spec).expect("preview");
+        let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
+        assert_eq!(preview, apply_effect(&small, &spec));
+
+        // Andere Pinselgröße -> anderer Cache-Schlüssel und anderes Ergebnis.
+        let bigger = EffectSpec::OilPaint { brush_size: 6 };
+        assert_ne!(
+            PreviewKey::new(&base, None, &spec),
+            PreviewKey::new(&base, None, &bigger)
+        );
+        let big_preview = build_preview(&base, None, &bigger).expect("preview");
+        assert_ne!(preview, big_preview);
+    }
 }

@@ -236,6 +236,14 @@ fn effect_specs() -> Vec<EffectSpec> {
             radius: f32::INFINITY,
             intensity: f32::INFINITY,
         },
+        // Oil Paint: clamps 0/1, default, mid, max and oversized.
+        EffectSpec::OilPaint { brush_size: 0 },
+        EffectSpec::OilPaint { brush_size: 1 },
+        EffectSpec::OilPaint { brush_size: 2 },
+        EffectSpec::OilPaint { brush_size: 3 },
+        EffectSpec::OilPaint { brush_size: 5 },
+        EffectSpec::OilPaint { brush_size: 8 },
+        EffectSpec::OilPaint { brush_size: 100 },
     ]);
     specs
 }
@@ -573,6 +581,49 @@ fn gpu_glow_matches_cpu_on_padding_sizes() {
 }
 
 #[test]
+fn gpu_oil_paint_matches_cpu_on_padding_sizes_and_small_brushes() {
+    let Some(mut engine) = headless_engine("oil-paint") else {
+        return;
+    };
+    let brush_sizes = [0u32, 1, 2, 3, 4, 5, 8, 100];
+    // Padding sizes (70 px = 280-byte rows -> 512 aligned).
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for brush_size in brush_sizes {
+            let spec = EffectSpec::OilPaint { brush_size };
+            let gpu = engine
+                .apply_effect(&surface, &spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} brush {brush_size}: {error}"));
+            let cpu = apply_effect(&surface, &spec);
+            assert_effect_parity(
+                &gpu,
+                &cpu,
+                1,
+                &format!("{width}x{height} oil paint {brush_size}"),
+            );
+        }
+    }
+    // Impulse reference and a flat image exercise the quadrant variance,
+    // tie-break and the byte-exact flat case.
+    let mut impulse = Surface::new(9, 9, vpaint_core::Rgba8::BLACK);
+    impulse.set(vpaint_core::Point::new(4, 4), vpaint_core::Rgba8::WHITE);
+    let flat = Surface::new(6, 5, vpaint_core::Rgba8::opaque(51, 96, 200));
+    for surface in [&impulse, &flat] {
+        for brush_size in brush_sizes {
+            let spec = EffectSpec::OilPaint { brush_size };
+            let gpu = engine.apply_effect(surface, &spec).expect("gpu oil paint");
+            let cpu = apply_effect(surface, &spec);
+            assert_effect_parity(&gpu, &cpu, 1, &format!("oil paint {brush_size}"));
+        }
+    }
+    // Flat images are byte-exact on GPU as well (CPU is byte-exact by contract).
+    let gpu_flat = engine
+        .apply_effect(&flat, &EffectSpec::OilPaint { brush_size: 5 })
+        .expect("gpu oil paint flat");
+    assert_eq!(gpu_flat, flat, "flat oil paint output must be byte-exact");
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -667,6 +718,7 @@ fn gpu_masked_effect_matches_the_cpu_pipeline() {
             radius: 3.0,
             intensity: 1.0,
         },
+        EffectSpec::OilPaint { brush_size: 3 },
     ] {
         let gpu_effected = engine.apply_effect(&surface, &spec).expect("gpu effect");
         let cpu_effected = apply_effect(&surface, &spec);

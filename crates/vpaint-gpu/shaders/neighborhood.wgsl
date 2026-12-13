@@ -1,5 +1,5 @@
-// Neighborhood effects for Vulkan Paint: Pixelate (mode 7) and EdgeDetect
-// (mode 8).
+// Neighborhood effects for Vulkan Paint: Pixelate (mode 7), EdgeDetect (mode 8),
+// Sharpen (11), Emboss (12) and OilPaint (15).
 //
 // Unlike the pointwise effects (effect.wgsl) these need to read neighbouring
 // pixels, so they run as their own compute pass with an input texture. Both
@@ -18,8 +18,8 @@
 struct NeighborhoodParams {
     // 7 = Pixelate, 8 = EdgeDetect.
     mode: u32,
-    // Pixelate block size; already sanitized by the CPU side (1 = identity,
-    // otherwise 2..=64).
+    // Pixelate block size (1 = identity, otherwise 2..=64) or OilPaint brush
+    // size (1..=8); already sanitized by the CPU side.
     block_size: u32,
     // EdgeDetect strength; already sanitized by the CPU side (0..=4).
     strength: f32,
@@ -48,6 +48,12 @@ fn load_rgb(coord: vec2<i32>) -> vec3<f32> {
     return vec3<f32>(exact_channel(raw.r), exact_channel(raw.g), exact_channel(raw.b));
 }
 
+// Variance comparison epsilon shared with the CPU reference
+// (`vpaint_core::OIL_PAINT_VARIANCE_EPSILON`). A quadrant only replaces the
+// current best when it is clearly better; near-equal variances therefore
+// deterministically pick the earlier quadrant (TL, TR, BL, BR) on both sides.
+const OIL_PAINT_VARIANCE_EPSILON: f32 = 1e-5;
+
 // The CPU stores through `Rgba8::from_f32` = `round(clamp(v, 0, 1) * 255)`
 // (round half away from zero). Doing the same explicit rounding here avoids the
 // backend's unorm-store tie handling at exact `.5` values.
@@ -60,6 +66,43 @@ fn cpu_round(value: f32) -> f32 {
 fn sample_luma(center: vec2<i32>, kx: i32, ky: i32, max_coord: vec2<i32>) -> f32 {
     let p = clamp(center + vec2<i32>(kx, ky), vec2<i32>(0), max_coord);
     return luma(load_rgb(p));
+}
+
+struct QuadrantStats {
+    mean_rgb: vec3<f32>,
+    variance: f32,
+};
+
+// One Kuwahara quadrant: `(r+1) x (r+1)` pixels from (dx0..=dx1, dy0..=dy1)
+// including the centre pixel, sampled with edge-repeat. Mean of the RGB
+// channels and population variance of the Rec. 601 luma.
+fn quadrant_stats(
+    center: vec2<i32>,
+    dx0: i32,
+    dx1: i32,
+    dy0: i32,
+    dy1: i32,
+    max_coord: vec2<i32>,
+) -> QuadrantStats {
+    var sum_rgb = vec3<f32>(0.0);
+    var sum_luma = 0.0;
+    var sum_luma_sq = 0.0;
+    var count = 0.0;
+    for (var dy: i32 = dy0; dy <= dy1; dy = dy + 1) {
+        for (var dx: i32 = dx0; dx <= dx1; dx = dx + 1) {
+            let p = clamp(center + vec2<i32>(dx, dy), vec2<i32>(0), max_coord);
+            let rgb = load_rgb(p);
+            let l = luma(rgb);
+            sum_rgb = sum_rgb + rgb;
+            sum_luma = sum_luma + l;
+            sum_luma_sq = sum_luma_sq + l * l;
+            count = count + 1.0;
+        }
+    }
+    let mean_luma = sum_luma / count;
+    // Population variance; the CPU clamps the f32 result to >= 0.
+    let variance = max(sum_luma_sq / count - mean_luma * mean_luma, 0.0);
+    return QuadrantStats(sum_rgb / count, variance);
 }
 
 @compute @workgroup_size(8, 8)
@@ -129,7 +172,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             vec3<f32>(1.0),
         );
         out = clamp(centre + (sharp - centre) * amount, vec3<f32>(0.0), vec3<f32>(1.0));
-    } else {
+    } else if (params.mode == 12u) {
         // Emboss: kernel [-2,-1,0; -1,1,1; 0,1,2] on the Rec.601 luma plane,
         // centred at 0.5, mixed towards grey by `amount`.
         let l00 = luma(load_rgb(clamp(center + vec2<i32>(-1, -1), vec2<i32>(0), max_coord)));
@@ -148,6 +191,30 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             vec3<f32>(0.0),
             vec3<f32>(1.0),
         );
+    } else if (params.mode == 15u) {
+        // Oil paint (Kuwahara): four overlapping quadrants around the pixel,
+        // emit the RGB mean of the quadrant with the smallest luma variance
+        // (TL, TR, BL, BR order; near-equal variances within the shared epsilon
+        // keep the earlier quadrant).
+        let r = max(i32(params.block_size), 1);
+        let tl = quadrant_stats(center, -r, 0, -r, 0, max_coord);
+        let tr = quadrant_stats(center, 0, r, -r, 0, max_coord);
+        let bl = quadrant_stats(center, -r, 0, 0, r, max_coord);
+        let br = quadrant_stats(center, 0, r, 0, r, max_coord);
+        var best = tl;
+        if (tr.variance < best.variance - OIL_PAINT_VARIANCE_EPSILON) {
+            best = tr;
+        }
+        if (bl.variance < best.variance - OIL_PAINT_VARIANCE_EPSILON) {
+            best = bl;
+        }
+        if (br.variance < best.variance - OIL_PAINT_VARIANCE_EPSILON) {
+            best = br;
+        }
+        out = best.mean_rgb;
+    } else {
+        // Unknown mode: leave the source pixels unchanged.
+        out = load_rgb(center);
     }
 
     let rgb = vec3<f32>(cpu_round(out.r), cpu_round(out.g), cpu_round(out.b));

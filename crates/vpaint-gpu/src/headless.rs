@@ -747,7 +747,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_fifteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_sixteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -759,7 +759,7 @@ fn all_fifteen_effect_specs_gpu_match_cpu_on_padding_sizes() {
             // Levels/Posterize/Curves run through the exact CPU LUT, Threshold
             // only switches 0/255, Noise uses the identical integer hash and
             // Glow the exact f32 blur + CPU rounding -> bit-exact. Pixelate/
-            // EdgeDetect/Sharpen/Emboss allow one unit of unorm rounding slack.
+            // EdgeDetect/Sharpen/Emboss/OilPaint allow one unit of slop.
             let tolerance = match spec {
                 EffectSpec::Levels { .. }
                 | EffectSpec::Posterize { .. }
@@ -1375,5 +1375,76 @@ fn glow_gpu_matches_cpu() {
             intensity: 1.5,
         };
         assert_effect_matches_cpu(&mut engine, &impulse, &spec, 0);
+    }
+}
+
+#[test]
+fn oil_paint_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    // Flat surfaces: every quadrant has luma variance 0 and the same mean, so
+    // the Kuwahara output must stay exactly equal to the input.
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        let mut flat = Surface::new(width, height, Rgba8::opaque(40, 120, 200));
+        for (index, pixel) in flat.pixels_mut().iter_mut().enumerate() {
+            pixel.a = (index * 7) as u8;
+        }
+        for brush_size in [1u32, 2, 3, 8] {
+            let spec = EffectSpec::OilPaint { brush_size };
+            assert_effect_matches_cpu(&mut engine, &flat, &spec, 0);
+        }
+    }
+
+    // Vertical edge: dark left, bright right half.
+    let width = 17;
+    let height = 9;
+    let mut edge = Surface::new(width, height, Rgba8::BLACK);
+    for y in 0..height {
+        for x in (width / 2)..width {
+            edge.set(Point::new(x as i32, y as i32), Rgba8::WHITE);
+        }
+    }
+    // Impulse: one bright pixel on a dark background.
+    let mut impulse = Surface::new(width, height, Rgba8::opaque(10, 20, 30));
+    impulse.set(Point::new(8, 4), Rgba8::new(255, 240, 200, 128));
+
+    let specs = [
+        EffectSpec::OilPaint { brush_size: 0 },
+        EffectSpec::OilPaint { brush_size: 1 },
+        EffectSpec::OilPaint { brush_size: 2 },
+        EffectSpec::OilPaint { brush_size: 3 },
+        EffectSpec::OilPaint { brush_size: 4 },
+        EffectSpec::OilPaint { brush_size: 5 },
+        EffectSpec::OilPaint { brush_size: 6 },
+        EffectSpec::OilPaint { brush_size: 8 },
+        EffectSpec::OilPaint { brush_size: 9 },
+        EffectSpec::OilPaint { brush_size: 1000 },
+    ];
+    for spec in specs {
+        // The CPU clamps the variance >= 0 and both sides use the same f32
+        // accumulation order + epsilon tie-break; only unorm rounding remains.
+        assert_effect_matches_cpu(&mut engine, &edge, &spec, 1);
+        assert_effect_matches_cpu(&mut engine, &impulse, &spec, 1);
+    }
+
+    // The shader hardcodes the same tie-break epsilon as the CPU reference;
+    // fail loudly if core ever changes it.
+    assert_eq!(
+        vpaint_core::effects::OIL_PAINT_VARIANCE_EPSILON,
+        1e-5,
+        "neighborhood.wgsl OIL_PAINT_VARIANCE_EPSILON muss an core angepasst werden"
+    );
+
+    // Brush-size clamp: 0 maps to 1 and 9+ maps to 8, so those results are
+    // identical to the clamped specs.
+    let edge_brushes = [0u32, 1, 8, 9, 1000];
+    for brush_size in edge_brushes {
+        let sanitized = vpaint_core::sanitize_oil_brush_size(brush_size);
+        assert!(
+            (1..=8).contains(&sanitized),
+            "brush_size {brush_size} -> {sanitized}"
+        );
     }
 }

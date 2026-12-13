@@ -134,3 +134,14 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   **bit-exakt (0 LSB)** zur CPU
 - Identity: `radius <= 0 || intensity <= 0`
 - UI: „Glühen…“-Dialog mit Radius/Intensität, EffectPreview
+
+## Oil Paint / Kuwahara (v1.3)
+
+- `EffectSpec::OilPaint { brush_size }`, mode 15, `COUNT = 16`
+- brush_size clamp 1..=8 (Default 3), Fenster (2r+1)²
+- Kuwahara: vier Quadranten (r+1)² inkl. Zentrum, Rec.601-Luma-Populationsvarianz,
+  Ausgabe RGB-Mittel des varianzärmsten Quadranten; **Epsilon-Tie-Break 1e-5**
+  (TL→TR→BL→BR), edge-repeat
+- Alpha byte-identisch; nie Identity
+- GPU ≤1 LSB (Epsilon verhindert Quadranten-Flip durch FMA-Rundung)
+- UI: „Ölfarbe…“-Dialog (Pinselgröße 1–8) + EffectPreview

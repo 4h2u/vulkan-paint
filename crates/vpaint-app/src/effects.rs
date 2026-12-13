@@ -9,8 +9,10 @@
 use eframe::egui;
 use vpaint_core::effects::{
     EMBOSS_DEFAULT_AMOUNT, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT,
-    MAX_GAUSSIAN_RADIUS, NOISE_DEFAULT_AMOUNT, SHARPEN_DEFAULT_AMOUNT, sanitize_emboss_amount,
-    sanitize_gaussian_radius, sanitize_noise_amount, sanitize_sharpen_amount,
+    MAX_GAUSSIAN_RADIUS, NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE,
+    OIL_PAINT_MAX_BRUSH_SIZE, OIL_PAINT_MIN_BRUSH_SIZE, SHARPEN_DEFAULT_AMOUNT,
+    sanitize_emboss_amount, sanitize_gaussian_radius, sanitize_noise_amount,
+    sanitize_sharpen_amount,
 };
 use vpaint_core::{
     EffectSpec, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -459,6 +461,43 @@ impl GlowParams {
     }
 }
 
+/// Kleinste Oil-Paint-Pinselgröße.
+pub(crate) const OIL_BRUSH_SIZE_MIN: u32 = OIL_PAINT_MIN_BRUSH_SIZE;
+/// Größte Oil-Paint-Pinselgröße.
+pub(crate) const OIL_BRUSH_SIZE_MAX: u32 = OIL_PAINT_MAX_BRUSH_SIZE;
+/// Default-Pinselgröße des Oil-Paint-Dialogs.
+pub(crate) const OIL_BRUSH_SIZE_DEFAULT: u32 = OIL_PAINT_DEFAULT_BRUSH_SIZE;
+
+/// Parameter des Ölfarbe-Dialogs (Kuwahara-Fenster über `brush_size`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OilPaintParams {
+    pub(crate) brush_size: u32,
+}
+
+impl Default for OilPaintParams {
+    fn default() -> Self {
+        Self {
+            brush_size: OIL_BRUSH_SIZE_DEFAULT,
+        }
+    }
+}
+
+impl OilPaintParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            brush_size: self
+                .brush_size
+                .clamp(OIL_BRUSH_SIZE_MIN, OIL_BRUSH_SIZE_MAX),
+        }
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::OilPaint {
+            brush_size: self.sanitized().brush_size,
+        }
+    }
+}
+
 /// Maskierte Anwendung: außerhalb der Auswahl bleibt `base` erhalten, innerhalb
 /// wird per Coverage zwischen `base` und `effected` gemischt.
 ///
@@ -609,6 +648,11 @@ impl EditorApp {
         self.show_glow_dialog = true;
     }
 
+    pub(crate) fn open_oil_paint_dialog(&mut self) {
+        self.oil_paint_params = OilPaintParams::default();
+        self.show_oil_paint_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -648,6 +692,9 @@ impl EditorApp {
         }
         if self.show_glow_dialog {
             self.show_glow_window(ctx);
+        }
+        if self.show_oil_paint_dialog {
+            self.show_oil_paint_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -1589,6 +1636,66 @@ impl EditorApp {
             self.show_glow_dialog = false;
         }
     }
+
+    /// Ölfarbe-Dialog (Kuwahara-Effekt, Pinselgröße 1..=8).
+    fn show_oil_paint_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Ölfarbe")
+            .id(egui::Id::new("vpaint_effect_oil_paint_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.oil_paint_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.oil_paint_params.brush_size,
+                        OIL_BRUSH_SIZE_MIN..=OIL_BRUSH_SIZE_MAX,
+                    )
+                    .text("Pinselgröße"),
+                );
+                ui.label(
+                    "Kuwahara: Quadranten-Mittelwert mit kleinster Varianz; Alpha bleibt erhalten.",
+                );
+                ui.label("Größere Pinsel erzeugen stärkere Ölmalerei (kleiner = subtiler).");
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.oil_paint_params = OilPaintParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if apply {
+            self.show_oil_paint_dialog = false;
+            self.apply_effect_to_active_layer(self.oil_paint_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_oil_paint_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1926,6 +2033,36 @@ mod tests {
             other => panic!("expected Glow, got {other:?}"),
         }
         assert!(!effect_is_noop(&full));
+    }
+
+    #[test]
+    fn oil_paint_params_clamp_and_spec() {
+        let defaults = OilPaintParams::default();
+        assert_eq!(defaults.brush_size, OIL_BRUSH_SIZE_DEFAULT);
+        assert_eq!(defaults.sanitized(), defaults);
+        // Pinselgröße ist nie Identität (1..=8).
+        assert!(!effect_is_noop(&defaults.into_spec()));
+
+        // 0 -> 1, zu groß -> 8.
+        assert_eq!(
+            OilPaintParams { brush_size: 0 }.sanitized().brush_size,
+            OIL_BRUSH_SIZE_MIN
+        );
+        assert_eq!(
+            OilPaintParams { brush_size: 99 }.sanitized().brush_size,
+            OIL_BRUSH_SIZE_MAX
+        );
+        let spec = OilPaintParams { brush_size: 2 }.into_spec();
+        match spec {
+            EffectSpec::OilPaint { brush_size } => assert_eq!(brush_size, 2),
+            other => panic!("expected OilPaint, got {other:?}"),
+        }
+        for size in OIL_BRUSH_SIZE_MIN..=OIL_BRUSH_SIZE_MAX {
+            assert!(
+                !effect_is_noop(&OilPaintParams { brush_size: size }.into_spec()),
+                "Pinselgröße {size} darf kein No-op sein"
+            );
+        }
     }
 
     #[test]
