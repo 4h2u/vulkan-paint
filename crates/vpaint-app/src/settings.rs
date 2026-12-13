@@ -14,6 +14,18 @@ use vpaint_core::{GradientKind, Rgba8, ShapeStyle};
 pub(crate) const SETTINGS_VERSION: u32 = 1;
 /// Maximale Anzahl MRU-Dateien.
 pub(crate) const MAX_RECENT_FILES: usize = 10;
+/// Default-Undo-Limit.
+pub(crate) const DEFAULT_UNDO_LIMIT: usize = 64;
+/// Undo-Limit-Grenzen.
+pub(crate) const MIN_UNDO_LIMIT: usize = 1;
+pub(crate) const MAX_UNDO_LIMIT: usize = 256;
+/// Default für das Transparenz-Schachbrett.
+pub(crate) const DEFAULT_CHECKERBOARD: bool = true;
+/// Default-Zellgröße des Schachbretts.
+pub(crate) const DEFAULT_CHECKER_SIZE: u32 = 8;
+/// Grenzen der Schachbrett-Zellgröße.
+pub(crate) const MIN_CHECKER_SIZE: u32 = 4;
+pub(crate) const MAX_CHECKER_SIZE: u32 = 64;
 
 const MIN_BRUSH_RADIUS: f32 = 1.0;
 const MAX_BRUSH_RADIUS: f32 = 128.0;
@@ -36,6 +48,12 @@ pub(crate) struct PersistedSettings {
     pub(crate) shape_stroke_width: f32,
     /// Zuletzt genutzter Farbverlaufs-Typ (Linear/Radial).
     pub(crate) gradient_kind: GradientKind,
+    /// Undo-Limit (1..=256).
+    pub(crate) undo_limit: usize,
+    /// Transparenz-Schachbrett im Canvas anzeigen.
+    pub(crate) checkerboard: bool,
+    /// Zellgröße des Schachbretts (4..=64).
+    pub(crate) checker_size: u32,
     /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
     pub(crate) recent_files: Vec<PathBuf>,
     /// Zuletzt geöffnete/gespeicherte Datei (informativ/MRU-Fallback).
@@ -54,6 +72,9 @@ impl Default for PersistedSettings {
             shape_style: ShapeStyle::Filled,
             shape_stroke_width: 2.0,
             gradient_kind: GradientKind::Linear,
+            undo_limit: DEFAULT_UNDO_LIMIT,
+            checkerboard: DEFAULT_CHECKERBOARD,
+            checker_size: DEFAULT_CHECKER_SIZE,
             recent_files: Vec::new(),
             last_path: None,
         }
@@ -88,6 +109,8 @@ impl PersistedSettings {
             MAX_STROKE_WIDTH,
             defaults.shape_stroke_width,
         );
+        self.undo_limit = self.undo_limit.clamp(MIN_UNDO_LIMIT, MAX_UNDO_LIMIT);
+        self.checker_size = self.checker_size.clamp(MIN_CHECKER_SIZE, MAX_CHECKER_SIZE);
         let mut cleaned: Vec<PathBuf> = Vec::with_capacity(self.recent_files.len());
         for path in self.recent_files {
             if path.as_os_str().is_empty() {
@@ -245,6 +268,9 @@ mod tests {
         assert_eq!(settings.color(), Rgba8::BLACK);
         assert_eq!(settings.secondary_color(), Rgba8::WHITE);
         assert_eq!(settings.gradient_kind, GradientKind::Linear);
+        assert_eq!(settings.undo_limit, DEFAULT_UNDO_LIMIT);
+        assert!(settings.checkerboard);
+        assert_eq!(settings.checker_size, DEFAULT_CHECKER_SIZE);
         assert_eq!(settings.recent_files.len(), 0);
         assert!(settings.last_path.is_none());
         assert!(settings.brush_radius > 0.0);
@@ -259,6 +285,9 @@ mod tests {
             color: [10, 20, 30, 255],
             secondary_color: [40, 50, 60, 128],
             gradient_kind: GradientKind::Radial,
+            undo_limit: 32,
+            checkerboard: false,
+            checker_size: 16,
             brush_radius: 12.5,
             brush_hardness: 0.25,
             brush_opacity: 0.5,
@@ -274,6 +303,9 @@ mod tests {
         assert_eq!(loaded.color, [10, 20, 30, 255]);
         assert_eq!(loaded.secondary_color, [40, 50, 60, 128]);
         assert_eq!(loaded.gradient_kind, GradientKind::Radial);
+        assert_eq!(loaded.undo_limit, 32);
+        assert!(!loaded.checkerboard);
+        assert_eq!(loaded.checker_size, 16);
         assert_eq!(loaded.brush_radius, 12.5);
         assert_eq!(loaded.shape_style, ShapeStyle::Outline);
         assert_eq!(loaded.recent_files.len(), 2);
@@ -303,7 +335,7 @@ mod tests {
         let clamped = dir.join("clamped.json");
         std::fs::write(
             &clamped,
-            br#"{"version":1,"brush_radius":9999.0,"brush_hardness":-2.0,"brush_opacity":0.0,"shape_stroke_width":0.0}"#,
+            br#"{"version":1,"brush_radius":9999.0,"brush_hardness":-2.0,"brush_opacity":0.0,"shape_stroke_width":0.0,"undo_limit":0,"checker_size":999}"#,
         )
         .expect("write");
         let settings = load_from(&clamped);
@@ -311,6 +343,8 @@ mod tests {
         assert_eq!(settings.brush_hardness, 0.0);
         assert_eq!(settings.brush_opacity, 0.01);
         assert_eq!(settings.shape_stroke_width, MIN_STROKE_WIDTH);
+        assert_eq!(settings.undo_limit, MIN_UNDO_LIMIT);
+        assert_eq!(settings.checker_size, MAX_CHECKER_SIZE);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -335,6 +369,29 @@ mod tests {
         for path in &settings.recent_files {
             assert!(seen.insert(path.clone()), "duplicate path {path:?}");
         }
+    }
+
+    #[test]
+    fn undo_limit_and_checkerboard_clamp() {
+        let settings = PersistedSettings {
+            undo_limit: 0,
+            checkerboard: false,
+            checker_size: 0,
+            ..PersistedSettings::default()
+        }
+        .sanitized();
+        assert_eq!(settings.undo_limit, MIN_UNDO_LIMIT);
+        assert!(!settings.checkerboard);
+        assert_eq!(settings.checker_size, MIN_CHECKER_SIZE);
+
+        let settings = PersistedSettings {
+            undo_limit: 10_000,
+            checker_size: 10_000,
+            ..PersistedSettings::default()
+        }
+        .sanitized();
+        assert_eq!(settings.undo_limit, MAX_UNDO_LIMIT);
+        assert_eq!(settings.checker_size, MAX_CHECKER_SIZE);
     }
 
     #[test]

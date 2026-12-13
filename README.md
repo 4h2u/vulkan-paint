@@ -45,9 +45,10 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   (A4/Letter/Bildgröße, FlateDecode); `.vpaint`-Projektformat v2 mit Layer-Baum
 - eframe/egui-Editor: Menü, Toolbar, Canvas mit Zoom/Pan, Layer-Baum und
   Eigenschaften-Panel, Color-Picker, Brush-Settings, Drag&Drop
-- **Settings-Persistenz** (XDG JSON, atomar), **MRU** (max. 10) und
-  **Clipboard** Copy/Cut/Paste (Ctrl+C/X/V)
-- 981 automatisierte Tests (531 Workspace + 450 QA), Clippy/Fmt clean
+- **Settings-Persistenz** (XDG JSON, atomar), **Einstellungen-Dialog**
+  (Undo-Limit, Checkerboard), **MRU** (max. 10) und **Clipboard** Copy/Cut/Paste
+  (Ctrl+C/X/V)
+- 989 automatisierte Tests (533 Workspace + 456 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -128,7 +129,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **531 Workspace-Tests + 450 QA-Tests grün**, 33 Headless-Vulkan-Tests,
+Aktuell: **533 Workspace-Tests + 456 QA-Tests grün**, 33 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

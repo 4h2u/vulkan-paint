@@ -40,3 +40,12 @@ Datei → **Zuletzt geöffnet**:
 - App: 72 Tests (8 Settings, 9 Clipboard, 2 MRU, 10 Text, restliche UI/Core-nahe)
 - QA extern: Workspace-/GPU-Lauf und beobachtbare Settings-Datei
 - Gesamt: 379 Workspace + 269 QA, 27 Headless-Vulkan-Tests
+
+## Erweiterte Einstellungen (v1.12)
+
+- **Undo-Limit** 1–256 (Default 64), wirkt sofort via `History::set_limit`
+- **Checkerboard** an/aus (Default an), Zellgröße 4–64 (Default 8)
+- Canvas zeichnet Transparenz als zoom-skaliertes 2×2-Schachbrett,
+  am Dokument-Origin verankert (pan-korrekt)
+- Dialog **Bearbeiten → Einstellungen…** zeigt Undo-Limit, Checkerboard,
+  GPU-Backend-Info; Reset/OK/Esc; Autosave

@@ -27,7 +27,6 @@ use crate::{
 
 pub(crate) const MIN_ZOOM: f32 = 0.05;
 pub(crate) const MAX_ZOOM: f32 = 32.0;
-pub(crate) const HISTORY_LIMIT: usize = 64;
 
 /// Einfacher Datei-Dialog ohne native Dateiauswahl (kein `rfd`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -620,6 +619,64 @@ pub(crate) fn pdf_export_ready(path: Option<&Path>, doc: &Document) -> bool {
     path.is_some_and(|path| !path.as_os_str().is_empty()) && doc.width() > 0 && doc.height() > 0
 }
 
+// --------------------------------------------------- Schachbrett (Transparenz)
+
+/// 2×2-Bild für das Schachbrett (hell/dunkel).
+fn checkerboard_image() -> egui::ColorImage {
+    let light = egui::Color32::from_gray(190);
+    let dark = egui::Color32::from_gray(135);
+    egui::ColorImage::from_rgba_unmultiplied(
+        [2, 2],
+        &[
+            light.r(),
+            light.g(),
+            light.b(),
+            255,
+            dark.r(),
+            dark.g(),
+            dark.b(),
+            255,
+            dark.r(),
+            dark.g(),
+            dark.b(),
+            255,
+            light.r(),
+            light.g(),
+            light.b(),
+            255,
+        ],
+    )
+}
+
+/// Registriert die wiederholende 2×2-Schachbrett-Textur.
+pub(crate) fn checkerboard_texture(ctx: &egui::Context) -> egui::TextureHandle {
+    ctx.load_texture(
+        "vpaint-checkerboard",
+        checkerboard_image(),
+        egui::TextureOptions {
+            magnification: egui::TextureFilter::Nearest,
+            minification: egui::TextureFilter::Nearest,
+            wrap_mode: egui::TextureWrapMode::Repeat,
+            ..egui::TextureOptions::default()
+        },
+    )
+}
+
+/// Bildschirmgröße einer Schachbrett-Zelle: `checker_size` skaliert mit dem Zoom
+/// (mind. 0,5 px, damit die UV-Rechnung definiert bleibt).
+pub(crate) fn checker_screen_cell_size(checker_size: u32, zoom: f32) -> f32 {
+    (checker_size.clamp(1, 128) as f32 * zoom.clamp(0.01, 64.0)).max(0.5)
+}
+
+/// Settings-Dialog-Resetwerte: (Undo-Limit, Checkerboard, Zellgröße).
+pub(crate) fn reset_settings_values() -> (usize, bool, u32) {
+    (
+        crate::settings::DEFAULT_UNDO_LIMIT,
+        crate::settings::DEFAULT_CHECKERBOARD,
+        crate::settings::DEFAULT_CHECKER_SIZE,
+    )
+}
+
 // ------------------------------------------------------------ Kurven-Graph
 
 /// Bildschirmpositionen der fünf Kurven-Kontrollpunkte im Graph-Rechteck.
@@ -709,6 +766,13 @@ pub(crate) struct EditorApp {
     pub(crate) effect_preview: crate::preview::EffectPreview,
     /// Direkt-Effekt (Invert/Graustufen/Sepia), der auf Bestätigung wartet.
     pub(crate) pending_direct_effect: Option<EffectSpec>,
+    /// Einstellungen: Undo-Limit, Schachbrett und Dialog.
+    pub(crate) show_settings_dialog: bool,
+    pub(crate) undo_limit: usize,
+    pub(crate) checkerboard: bool,
+    pub(crate) checker_size: u32,
+    /// 2×2-Schachbrett-Textur (Repeat) hinter transparenten Pixeln.
+    pub(crate) checker_texture: egui::TextureHandle,
     /// PDF-Export: Seitenformat, Rand (pt), gewählter Zielpfad und Dialog.
     pub(crate) show_pdf_dialog: bool,
     pub(crate) pdf_page: vpaint_io::PdfPageSize,
@@ -856,7 +920,7 @@ impl EditorApp {
 
         let mut app = Self {
             doc,
-            history: History::new(HISTORY_LIMIT),
+            history: History::new(settings.undo_limit.max(1)),
             gpu,
             texture_id,
             tool: Tool::Brush,
@@ -878,6 +942,11 @@ impl EditorApp {
             show_effect_preview: true,
             effect_preview: crate::preview::EffectPreview::default(),
             pending_direct_effect: None,
+            show_settings_dialog: false,
+            undo_limit: settings.undo_limit,
+            checkerboard: settings.checkerboard,
+            checker_size: settings.checker_size,
+            checker_texture: checkerboard_texture(&cc.egui_ctx),
             show_pdf_dialog: false,
             pdf_page: vpaint_io::PdfPageSize::A4,
             pdf_margin: DEFAULT_PDF_MARGIN_PT,
@@ -977,6 +1046,9 @@ impl EditorApp {
             color: self.color.to_array(),
             secondary_color: self.color2.to_array(),
             gradient_kind: self.gradient_kind,
+            undo_limit: self.undo_limit,
+            checkerboard: self.checkerboard,
+            checker_size: self.checker_size,
             brush_radius: self.brush.radius,
             brush_hardness: self.brush.hardness,
             brush_opacity: self.brush.opacity,
@@ -1906,5 +1978,25 @@ mod tests {
         assert!(can_transform_layer(doc.layers(), &[1]));
         assert!(can_transform_layer(doc.layers(), &[2, 0]));
         assert!(!can_transform_layer(doc.layers(), &[2]));
+    }
+    #[test]
+    fn checkerboard_and_settings_helpers() {
+        // Zellgröße skaliert mit dem Zoom und bleibt definiert.
+        assert!((checker_screen_cell_size(8, 1.0) - 8.0).abs() < 1e-6);
+        assert!((checker_screen_cell_size(8, 2.0) - 16.0).abs() < 1e-6);
+        assert!((checker_screen_cell_size(8, 0.01) - 0.5).abs() < 1e-6);
+        assert_eq!(checker_screen_cell_size(0, 1.0), 1.0);
+        assert_eq!(checker_screen_cell_size(999, 1.0), 128.0);
+
+        // Reset-Werte entsprechen den Settings-Defaults.
+        let (limit, checkerboard, checker_size) = reset_settings_values();
+        assert_eq!(limit, crate::settings::DEFAULT_UNDO_LIMIT);
+        assert_eq!(checkerboard, crate::settings::DEFAULT_CHECKERBOARD);
+        assert_eq!(checker_size, crate::settings::DEFAULT_CHECKER_SIZE);
+
+        // Undo-Limit wird headless auf die History angewendet.
+        let history = History::new(limit);
+        assert_eq!(history.limit(), limit);
+        assert_eq!(history.limit().clamp(1, 256), limit);
     }
 }

@@ -168,6 +168,11 @@ impl super::app::EditorApp {
                         self.copy_merged_to_clipboard();
                         ui.close_menu();
                     }
+                    ui.separator();
+                    if ui.button("Einstellungen…").clicked() {
+                        self.show_settings_dialog = true;
+                        ui.close_menu();
+                    }
                 });
 
                 ui.menu_button("Bild", |ui| {
@@ -1160,6 +1165,9 @@ impl super::app::EditorApp {
         if self.show_pdf_dialog {
             self.pdf_options_dialog(ctx);
         }
+        if self.show_settings_dialog {
+            self.settings_dialog(ctx);
+        }
         if self.show_new_dialog {
             self.new_document_dialog(ctx);
         }
@@ -1190,6 +1198,73 @@ impl super::app::EditorApp {
         }
         if self.show_shortcuts {
             self.shortcuts_window(ctx);
+        }
+    }
+
+    fn settings_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut ok = false;
+        let mut cancel = false;
+        egui::Window::new("Einstellungen")
+            .id(egui::Id::new("vpaint_settings_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(440.0);
+                let mut limit = self.undo_limit.clamp(1, 256) as u32;
+                ui.horizontal(|ui| {
+                    ui.label("Undo-Limit:");
+                    if ui
+                        .add(egui::Slider::new(&mut limit, 1..=256).text("Schritte"))
+                        .changed()
+                    {
+                        self.undo_limit = limit as usize;
+                        self.history.set_limit(self.undo_limit);
+                    }
+                });
+                ui.separator();
+                ui.checkbox(
+                    &mut self.checkerboard,
+                    "Transparenz als Schachbrett anzeigen",
+                );
+                ui.add_enabled(
+                    self.checkerboard,
+                    egui::Slider::new(&mut self.checker_size, 4..=64).text("Zellgröße"),
+                );
+                ui.label(
+                    "Die Zellgröße skaliert mit dem Zoom; der Außenbereich des Canvas bleibt unverändert.",
+                );
+                ui.separator();
+                ui.label("GPU-Backend:");
+                ui.label(egui::RichText::new(self.gpu.backend.clone()).monospace());
+                if let Some(error) = &self.gpu.error {
+                    ui.colored_label(egui::Color32::from_rgb(230, 120, 90), error);
+                }
+                ui.label(
+                    "Änderungen werden sofort angewendet und automatisch gespeichert.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        let (limit, checkerboard, checker_size) =
+                            crate::app::reset_settings_values();
+                        self.undo_limit = limit;
+                        self.checkerboard = checkerboard;
+                        self.checker_size = checker_size;
+                        self.history.set_limit(limit);
+                    }
+                    if ui.button("OK").clicked() {
+                        ok = true;
+                    }
+                });
+            });
+
+        if ok || cancel || !window_open {
+            self.show_settings_dialog = false;
         }
     }
 

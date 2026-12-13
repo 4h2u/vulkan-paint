@@ -34,8 +34,26 @@ impl EditorApp {
         let image_rect = egui::Rect::from_min_size(rect.min + self.offset, doc_size);
 
         if image_rect.intersects(rect) {
-            // „Papier" hinter transparenten Bereichen.
-            painter.rect_filled(image_rect, 0.0, egui::Color32::from_gray(64));
+            // Transparenz-Hintergrund: optional Schachbrett (Repeat-Textur),
+            // sonst einfarbiges „Papier“.
+            if self.checkerboard {
+                let cell = crate::app::checker_screen_cell_size(self.checker_size, self.zoom);
+                let uv = egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(
+                        image_rect.width() / (2.0 * cell),
+                        image_rect.height() / (2.0 * cell),
+                    ),
+                );
+                painter.image(
+                    self.checker_texture.id(),
+                    image_rect,
+                    uv,
+                    egui::Color32::WHITE,
+                );
+            } else {
+                painter.rect_filled(image_rect, 0.0, egui::Color32::from_gray(64));
+            }
             if let Some(texture) = self.texture_id {
                 painter.image(
                     texture,

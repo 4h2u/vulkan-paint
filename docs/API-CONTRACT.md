@@ -411,3 +411,14 @@ impl Document {
 
 UI: Ebene → „Ebene drehen/skalieren…“ mit Winkel −180..180 und Skalierung
 0.1..4, Reset/Anwenden/Abbrechen/Esc, ein History-Schritt.
+
+## Settings/Checkerboard (UI-only, v1.12)
+
+`PersistedSettings` erhält:
+- `undo_limit: usize` (Default 64, clamp 1..=256; `History::set_limit`)
+- `checkerboard: bool` (Default true)
+- `checker_size: u32` (Default 8, clamp 4..=64)
+
+UI: **Bearbeiten → Einstellungen…** mit Undo-Limit, Checkerboard-Toggle/Größe,
+GPU-Backend-Info, Reset. Canvas zeichnet bei transparenten Bereichen ein
+Schachbrett.
