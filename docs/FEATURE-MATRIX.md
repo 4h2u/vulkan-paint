@@ -5,7 +5,7 @@
 > `vpaint-core` (463 Tests), `vpaint-gpu` (74 Headless-Vulkan-Tests),
 > `vpaint-io` (123 Tests), `vpaint-app` (243 Tests), `vpaint-color` (8 Tests),
 > `vpaint-plugin` (5 + 8 Sample-Tests) implementiert; Workspace 925 +
-> 764 QA-Tests grün. Zusätzlich existieren **fünf GPU-/CPU-Effekte**
+> 768 QA-Tests grün. Zusätzlich existieren **fünf GPU-/CPU-Effekte**
 > (Invert, Grayscale, Brightness/Contrast, Sepia, Gauß-Blur) mit Maskierung/Undo
 > sowie **13 Effekte (inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss), Feather und Magic Wand**, **fünf Selection-Combine-Modi** (`docs/EFFECTS.md`, `docs/SELECTION-TOOLS.md`) **Shape-/Text-/Gradient-/Clone-Stamp-Tools**, **Layer-Gruppen**, **Settings/MRU/Clipboard** und **Layer-/Bildoperationen**
 > (Merge Down, Crop, Rotate 90°/frei, Flip, Resize, Canvas-Größe mit Anchor;

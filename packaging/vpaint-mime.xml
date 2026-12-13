@@ -6,4 +6,42 @@
     <glob pattern="*.vpaint" case-sensitive="false"/>
     <sub-class-of type="application/octet-stream"/>
   </mime-type>
+  <mime-type type="image/x-paintdotnet">
+    <comment>Paint.NET-Bild/projekt</comment>
+    <comment xml:lang="en">Paint.NET image/project</comment>
+    <glob pattern="*.pdn" case-sensitive="false"/>
+    <sub-class-of type="image/png"/>
+  </mime-type>
+  <!-- Von Vulkan Paint unterstützte Bildformate; ergänzt Globs für Formate,
+       die nicht überall in der System-MIME-Datenbank registriert sind. -->
+  <mime-type type="image/x-tga">
+    <comment>Targa-Bild</comment>
+    <comment xml:lang="en">Truevision Targa image</comment>
+    <glob pattern="*.tga" case-sensitive="false"/>
+    <sub-class-of type="image"/>
+  </mime-type>
+  <mime-type type="image/x-qoi">
+    <comment>QOI-Bild</comment>
+    <comment xml:lang="en">Quite OK Image</comment>
+    <glob pattern="*.qoi" case-sensitive="false"/>
+    <sub-class-of type="image"/>
+  </mime-type>
+  <mime-type type="image/vnd-ms.dds">
+    <comment>DirectDraw-Surface</comment>
+    <comment xml:lang="en">DirectDraw Surface</comment>
+    <glob pattern="*.dds" case-sensitive="false"/>
+    <sub-class-of type="image"/>
+  </mime-type>
+  <mime-type type="image/avif">
+    <comment>AVIF-Bild</comment>
+    <comment xml:lang="en">AV1 Image File Format</comment>
+    <glob pattern="*.avif" case-sensitive="false"/>
+    <sub-class-of type="image"/>
+  </mime-type>
+  <mime-type type="image/jxl">
+    <comment>JPEG-XL-Bild</comment>
+    <comment xml:lang="en">JPEG XL image</comment>
+    <glob pattern="*.jxl" case-sensitive="false"/>
+    <sub-class-of type="image"/>
+  </mime-type>
 </mime-info>

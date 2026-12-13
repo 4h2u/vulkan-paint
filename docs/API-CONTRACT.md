@@ -1143,3 +1143,19 @@ Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
   Systemfamilien + eingebetteter DejaVu; Rendering nutzt Auswahl.
 - Tests: Familienliste nicht leer/duplikatfrei, unbekannte Familie Fallback,
   Render mit Systemfamilie (falls vorhanden) und DejaVu, Layout/Metrik.
+
+## Packaging: AppImage + MIME (v1.65)
+
+- `packaging/vpaint-mime.xml` erweitert:
+  - `application/x-vpaint` (`.vpaint`)
+  - `image/x-paintdotnet` (`.pdn`, subclass image)
+  - Alias/Globs für `.tga`, `.qoi`, `.dds`, `.avif`, `.jxl`
+- `packaging/vpaint.desktop` MimeType um TGA/QOI/DDS/AVIF/JXL/PDN erweitert.
+- `scripts/build-appimage.sh`:
+  - `--help`, prüft `cargo`, `linuxdeploy`, `appimagetool`
+  - baut Release, kopiert Binary/Icon/Desktop/Thumbnailer in AppDir,
+  - erzeugt `dist/VulkanPaint-x86_64.AppImage`
+  - keine Netzwerk-Downloads, keine Shell-Injection; Fehler klar.
+- `packaging/appimage/AppRun` (exec binary), AppImage-Desktop-Datei.
+- Tests: XML/Desktop-Einträge, Script-Syntax/Help/Pfade, AppRun executable,
+  kein Build ohne Tools (Exit != 0, klare Meldung).

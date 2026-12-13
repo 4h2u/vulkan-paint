@@ -31,3 +31,22 @@ scripts/install-local.sh --uninstall
 - QA `tests/packaging_linux.rs` 7 Tests: Desktop-Schlüssel, MIME/SVG, `bash -n`,
   Exit-Codes, Install/Uninstall im Temp-Prefix, Fremddatei-Erhalt, README
 - Gesamt: 590 Workspace + 532 QA, 45 Headless-Vulkan-Tests
+
+## AppImage (v1.65)
+
+- `scripts/build-appimage.sh [--help]`
+- prüft `cargo`, `linuxdeploy`, `appimagetool`
+  - PATH oder `LINUXDEPLOY`/`APPIMAGETOOL`
+  - **keine Downloads**
+- baut Release-Binary, AppDir:
+  - `usr/bin/vpaint`
+  - Icon, Desktop, Thumbnailer, `AppRun`
+- bundelt Bibliotheken via linuxdeploy
+- Ergebnis: `dist/VulkanPaint-x86_64.AppImage`
+
+## MIME/Desktop
+
+- `.vpaint` → `application/x-vpaint`
+- `.pdn` → `image/x-paintdotnet`
+- zusätzlich TGA/QOI/DDS/AVIF/JXL-Globs
+- Desktop-MimeType und Thumbnailer decken dieselben Formate ab

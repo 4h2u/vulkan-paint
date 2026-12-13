@@ -1,0 +1,8 @@
+#!/bin/sh
+# AppImage-Einstiegspunkt: startet das enthaltene vpaint-Binary mit allen
+# Argumenten (Dateipfade, --portable, --thumbnail …).
+set -eu
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export PATH="$HERE/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$HERE/usr/lib:${LD_LIBRARY_PATH:-}"
+exec "$HERE/usr/bin/vpaint" "$@"
