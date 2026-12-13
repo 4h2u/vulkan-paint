@@ -11,6 +11,7 @@
 | QOI | ✅ | ✅ | `qoif` |
 | DDS | ✅ (DXT + uncompressed BGRA) | ✅ (uncompressed BGRA) | `DDS ` |
 | AVIF | ✅ | ❌ | `ftypavif` |
+| JXL | ✅* | ✅* | Endung `.jxl` (kein Content-Sniff) |
 
 - Import: Content-Detection, Header-Limits 16384² / 512 MiB vor Dekodierung
 - Export: atomar (Temp + fsync + Rename)
@@ -19,12 +20,15 @@
 - DDS-Export: unkomprimiertes 32-bit-BGRA, 128-Byte-Header, keine Mips;
   Import zusätzlich DXT/BC; schmaler Fallback-Reader für das eigene Layout
 - AVIF ist import-only (kein Encoder)
+- JXL ist optional über libjxl-CLI (`djxl`/`cjxl`); fehlt das Tool, kommt eine
+  klare Fehlermeldung; Export q90, Alpha verlustfrei, temporäre Dateien werden
+  aufgeräumt
 - `.vpaint` weiterhin eigenes JSON-v2-Projektformat
 - TGA braucht zwingend die Endung `.tga`
 - JPEG hat kein Alpha: transparente Pixel werden über Weiß komponiert
 
 ## Verifikation
 
-- IO 63 Tests + 1 Doctest
+- IO 85 Tests + 1 Doctest
 - QA 17 Formattests (`tests/qa/tests/image_formats.rs`)
-- Gesamtstand: 491 Workspace + 403 QA, 32 Headless-Vulkan-Tests
+- Gesamtstand: 543 Workspace + 464 QA, 33 Headless-Vulkan-Tests

@@ -422,3 +422,13 @@ UI: Ebene → „Ebene drehen/skalieren…“ mit Winkel −180..180 und Skalier
 UI: **Bearbeiten → Einstellungen…** mit Undo-Limit, Checkerboard-Toggle/Größe,
 GPU-Backend-Info, Reset. Canvas zeichnet bei transparenten Bereichen ein
 Schachbrett.
+
+## JXL über libjxl-CLI (optional, v1.13)
+
+- `load_image` erkennt `.jxl`/Content-Detection? JXL Magic ist schwach; primär Endung
+  `.jxl`; Decode über `djxl` nach temporärem PNG, dann normaler PNG-Loader.
+- `save_image` mit `.jxl` encoded Composite über `cjxl` (Default-Qualität 90),
+  temporäres PNG/JXL + atomarer Rename.
+- Fehlt das Tool (`djxl`/`cjxl`), klare `IoError`-Meldung; andere Formate
+  unabhängig davon.
+- Keine externen Tools für PNG/JPEG/...; JXL ist optional (libjxl-tools).

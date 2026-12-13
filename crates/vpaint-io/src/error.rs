@@ -45,7 +45,7 @@ pub enum IoError {
     ///
     /// AVIF is import-only; there is no writable extension for it.
     #[error(
-        "unsupported image extension in `{path:?}` (writable: .png, .jpg, .jpeg, .webp, .bmp, .tga, .tif, .tiff, .qoi, .dds)"
+        "unsupported image extension in `{path:?}` (writable: .png, .jpg, .jpeg, .webp, .bmp, .tga, .tif, .tiff, .qoi, .dds, .jxl)"
     )]
     UnsupportedExtension {
         /// Offending path.
@@ -214,6 +214,52 @@ pub enum IoError {
         /// Underlying IO/compression error.
         #[source]
         source: std::io::Error,
+    },
+
+    /// An external converter tool (e.g. `djxl`/`cjxl`) is not installed.
+    #[error("external tool `{tool}` is not available (install libjxl-tools?): {source}")]
+    ExternalToolNotFound {
+        /// Tool program name that was not found.
+        tool: String,
+        /// Underlying spawn error.
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// An external converter tool exited with a failure status or could not run.
+    #[error("external tool `{tool}` failed for `{path:?}` ({status}): {stderr}")]
+    ExternalToolFailed {
+        /// Tool program name.
+        tool: String,
+        /// Input file the tool was working on.
+        path: PathBuf,
+        /// Exit status description ("exit code 3", "terminated by signal", ...).
+        status: String,
+        /// Shortened stderr/stdout excerpt.
+        stderr: String,
+    },
+
+    /// An external converter tool reported success but wrote no output file.
+    #[error("external tool `{tool}` produced no output at `{path:?}`: {source}")]
+    ExternalToolOutputMissing {
+        /// Tool program name.
+        tool: String,
+        /// Expected output path.
+        path: PathBuf,
+        /// Metadata error.
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// An external converter tool wrote an implausibly large temporary file.
+    #[error("external tool output `{path:?}` is {bytes} bytes, the limit is {max} bytes")]
+    ExternalToolOutputTooLarge {
+        /// Offending temporary file.
+        path: PathBuf,
+        /// File size in bytes.
+        bytes: u64,
+        /// Configured limit in bytes.
+        max: u64,
     },
 
     /// The decoded data does not form a valid document.

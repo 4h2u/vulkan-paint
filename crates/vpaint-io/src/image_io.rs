@@ -12,6 +12,8 @@
 //!   through `image` unchanged.
 //! * AVIF is import-only: the encoder (ravif/rav1e) is deliberately not built.
 //!   Saving to `.avif` is rejected with [`crate::IoError::UnsupportedExtension`].
+//! * JPEG XL (`.jxl`) is handled by the optional the `jxl` module through
+//!   the external `djxl`/`cjxl` tools; no other format depends on them.
 //!
 //! Import always yields a single-layer [`Document`] with straight-alpha RGBA8
 //! pixels; metadata such as ICC profiles or EXIF is ignored. Export writes the
@@ -37,6 +39,7 @@ use vpaint_core::{BlendMode, Document, Rgba8, Surface};
 
 use crate::atomic::write_atomic;
 use crate::error::IoError;
+use crate::jxl;
 use crate::limits::{MAX_DECODED_BYTES, surface_bytes, validate_dimensions};
 
 /// JPEG quality used by [`save_image`].
@@ -103,7 +106,11 @@ enum OutputFormat {
 ///
 /// DXT-compressed DDS files are decoded by `image`; the uncompressed BGRA files
 /// written by [`save_image`] are read by a small built-in fallback reader.
+/// `.jxl` files are converted with the external `djxl` tool (see the `jxl` module).
 pub fn load_image(path: &Path) -> anyhow::Result<Document> {
+    if jxl::is_jxl_path(path) {
+        return jxl::load_jxl(path);
+    }
     match load_image_with_image_crate(path) {
         Ok(document) => Ok(document),
         Err(error) => {
@@ -160,7 +167,11 @@ fn load_image_with_image_crate(path: &Path) -> anyhow::Result<Document> {
 /// `.tif`, `.tiff`, `.qoi`, `.dds`. The file is written atomically (temp file +
 /// rename). Pixel values are written as sRGB, without an embedded ICC profile.
 /// DDS is written as an uncompressed 32-bit BGRA texture; AVIF is import-only.
+/// `.jxl` is encoded with the external `cjxl` tool (see the `jxl` module).
 pub fn save_image(doc: &Document, path: &Path) -> anyhow::Result<()> {
+    if jxl::is_jxl_path(path) {
+        return jxl::save_jxl(doc, path);
+    }
     validate_dimensions(doc.width(), doc.height())?;
     let format = output_format_from_extension(path)?;
     let composite = doc.composite();
@@ -241,7 +252,7 @@ fn output_format_from_extension(path: &Path) -> Result<OutputFormat, IoError> {
     }
 }
 
-fn document_name(path: &Path) -> String {
+pub(crate) fn document_name(path: &Path) -> String {
     path.file_stem()
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.is_empty())
