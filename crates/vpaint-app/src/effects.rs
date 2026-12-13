@@ -21,12 +21,14 @@ use vpaint_core::effects::{
     NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
     OIL_PAINT_MIN_BRUSH_SIZE, OUTLINE_DEFAULT_WIDTH as CORE_OUTLINE_DEFAULT_WIDTH,
     OUTLINE_MAX_WIDTH, OUTLINE_MIN_WIDTH, PENCIL_SKETCH_DEFAULT_STRENGTH,
-    PENCIL_SKETCH_STRENGTH_MAX, TEMPERATURE_TINT_MAX, VIGNETTE_DEFAULT_AMOUNT,
-    VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, sanitize_clouds_scale,
-    sanitize_directional_emboss_angle, sanitize_directional_emboss_strength,
+    PENCIL_SKETCH_STRENGTH_MAX, RADIAL_BLUR_ANGLE_MAX,
+    RADIAL_BLUR_DEFAULT_ANGLE as CORE_RADIAL_BLUR_DEFAULT_ANGLE, TEMPERATURE_TINT_MAX,
+    VIGNETTE_DEFAULT_AMOUNT, VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS,
+    ZOOM_BLUR_AMOUNT_MAX, ZOOM_BLUR_DEFAULT_AMOUNT as CORE_ZOOM_BLUR_DEFAULT_AMOUNT,
+    sanitize_clouds_scale, sanitize_directional_emboss_angle, sanitize_directional_emboss_strength,
     sanitize_gaussian_radius, sanitize_ink_sketch_strength, sanitize_laplacian_sharpen_amount,
-    sanitize_noise_amount, sanitize_outline_width, sanitize_vignette_amount,
-    sanitize_vignette_radius,
+    sanitize_noise_amount, sanitize_outline_width, sanitize_radial_blur_angle,
+    sanitize_vignette_amount, sanitize_vignette_radius, sanitize_zoom_blur_amount,
 };
 use vpaint_core::{
     EffectSpec, Rgba8, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -989,6 +991,81 @@ impl DropShadowParams {
     }
 }
 
+/// Radialer Weichzeichner: Winkelbereich (0..=360).
+pub(crate) const RADIAL_BLUR_ANGLE_RANGE: std::ops::RangeInclusive<f32> =
+    0.0..=RADIAL_BLUR_ANGLE_MAX;
+/// Default-Winkel des radialen Weichzeichners.
+pub(crate) const RADIAL_BLUR_DEFAULT_ANGLE: f32 = CORE_RADIAL_BLUR_DEFAULT_ANGLE;
+
+/// Parameter „Radialer Weichzeichner“ (0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RadialBlurParams {
+    pub(crate) angle_degrees: f32,
+}
+
+impl Default for RadialBlurParams {
+    fn default() -> Self {
+        Self {
+            angle_degrees: RADIAL_BLUR_DEFAULT_ANGLE,
+        }
+    }
+}
+
+impl RadialBlurParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            angle_degrees: sanitize_radial_blur_angle(self.angle_degrees),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().angle_degrees < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::RadialBlur {
+            angle_degrees: self.sanitized().angle_degrees,
+        }
+    }
+}
+
+/// Zoom-Weichzeichner: Stärkebereich (0..=1).
+pub(crate) const ZOOM_BLUR_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=ZOOM_BLUR_AMOUNT_MAX;
+/// Default-Stärke des Zoom-Weichzeichners.
+pub(crate) const ZOOM_BLUR_DEFAULT_AMOUNT: f32 = CORE_ZOOM_BLUR_DEFAULT_AMOUNT;
+
+/// Parameter „Zoom-Weichzeichner“ (0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ZoomBlurParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for ZoomBlurParams {
+    fn default() -> Self {
+        Self {
+            amount: ZOOM_BLUR_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl ZoomBlurParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_zoom_blur_amount(self.amount),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::ZoomBlur {
+            amount: self.sanitized().amount,
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -1074,6 +1151,8 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         EffectSpec::InkSketch { strength } => *strength <= 0.0,
         EffectSpec::DropShadow { opacity, color, .. } => *opacity < 1e-6 || color.a == 0,
         EffectSpec::Outline { color, .. } => color.a == 0,
+        EffectSpec::RadialBlur { angle_degrees } => *angle_degrees < 1e-6,
+        EffectSpec::ZoomBlur { amount } => *amount < 1e-6,
         other => other.is_identity(),
     }
 }
@@ -1266,6 +1345,16 @@ impl EditorApp {
         self.show_outline_dialog = true;
     }
 
+    pub(crate) fn open_radial_blur_dialog(&mut self) {
+        self.radial_blur_params = RadialBlurParams::default();
+        self.show_radial_blur_dialog = true;
+    }
+
+    pub(crate) fn open_zoom_blur_dialog(&mut self) {
+        self.zoom_blur_params = ZoomBlurParams::default();
+        self.show_zoom_blur_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -1341,6 +1430,12 @@ impl EditorApp {
         }
         if self.show_outline_dialog {
             self.show_outline_window(ctx);
+        }
+        if self.show_radial_blur_dialog {
+            self.show_radial_blur_window(ctx);
+        }
+        if self.show_zoom_blur_dialog {
+            self.show_zoom_blur_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -3152,6 +3247,135 @@ impl EditorApp {
             self.show_outline_dialog = false;
         }
     }
+
+    /// Radialer Weichzeichner (Winkel 0..=360).
+    fn show_radial_blur_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Radialer Weichzeichner")
+            .id(egui::Id::new("vpaint_effect_radial_blur_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.radial_blur_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.radial_blur_params.angle_degrees,
+                        RADIAL_BLUR_ANGLE_RANGE,
+                    )
+                    .text("Winkel")
+                    .suffix("°")
+                    .step_by(1.0)
+                    .fixed_decimals(0),
+                );
+                if self.radial_blur_params.is_noop() {
+                    ui.label("Winkel 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "16 Samples: Radiusvektor um t·Winkel gedreht; RGBA wird gemittelt (Alpha ändert sich).",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.radial_blur_params = RadialBlurParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_radial_blur_dialog = false;
+            self.apply_effect_to_active_layer(self.radial_blur_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_radial_blur_dialog = false;
+        }
+    }
+
+    /// Zoom-Weichzeichner (Stärke 0..=1).
+    fn show_zoom_blur_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Zoom-Weichzeichner")
+            .id(egui::Id::new("vpaint_effect_zoom_blur_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.zoom_blur_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.zoom_blur_params.amount,
+                        ZOOM_BLUR_AMOUNT_RANGE,
+                    )
+                    .text("Stärke")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+                );
+                if self.zoom_blur_params.is_noop() {
+                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "16 Samples entlang c + v·(1−t·Stärke); RGBA wird gemittelt (Alpha ändert sich).",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.zoom_blur_params = ZoomBlurParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_zoom_blur_dialog = false;
+            self.apply_effect_to_active_layer(self.zoom_blur_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_zoom_blur_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -4112,5 +4336,69 @@ mod tests {
             other => panic!("expected Outline, got {other:?}"),
         }
         assert!(!effect_is_noop(&spec));
+    }
+    #[test]
+    fn radial_and_zoom_blur_params_clamp_and_noop() {
+        // Radial: Default 15°, NaN -> 15, Clamp 0..=360, 0 = NoOp.
+        let defaults = RadialBlurParams::default();
+        assert_eq!(defaults.angle_degrees, RADIAL_BLUR_DEFAULT_ANGLE);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        assert_eq!(
+            RadialBlurParams {
+                angle_degrees: f32::NAN
+            }
+            .sanitized()
+            .angle_degrees,
+            RADIAL_BLUR_DEFAULT_ANGLE
+        );
+        assert_eq!(
+            RadialBlurParams {
+                angle_degrees: 999.0
+            }
+            .sanitized()
+            .angle_degrees,
+            *RADIAL_BLUR_ANGLE_RANGE.end()
+        );
+        assert_eq!(
+            RadialBlurParams {
+                angle_degrees: -5.0
+            }
+            .sanitized()
+            .angle_degrees,
+            0.0
+        );
+        assert!(effect_is_noop(
+            &RadialBlurParams { angle_degrees: 0.0 }.into_spec()
+        ));
+        let spec = RadialBlurParams {
+            angle_degrees: 90.0,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::RadialBlur { angle_degrees } => assert_eq!(angle_degrees, 90.0),
+            other => panic!("expected RadialBlur, got {other:?}"),
+        }
+
+        // Zoom: Default 0.1, NaN -> 0.1, Clamp 0..=1, 0 = NoOp.
+        let defaults = ZoomBlurParams::default();
+        assert_eq!(defaults.amount, ZOOM_BLUR_DEFAULT_AMOUNT);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        assert_eq!(
+            ZoomBlurParams { amount: f32::NAN }.sanitized().amount,
+            ZOOM_BLUR_DEFAULT_AMOUNT
+        );
+        assert_eq!(
+            ZoomBlurParams { amount: 99.0 }.sanitized().amount,
+            *ZOOM_BLUR_AMOUNT_RANGE.end()
+        );
+        assert_eq!(ZoomBlurParams { amount: -2.0 }.sanitized().amount, 0.0);
+        assert!(effect_is_noop(&ZoomBlurParams { amount: 0.0 }.into_spec()));
+        let spec = ZoomBlurParams { amount: 0.5 }.into_spec();
+        match spec {
+            EffectSpec::ZoomBlur { amount } => assert_eq!(amount, 0.5),
+            other => panic!("expected ZoomBlur, got {other:?}"),
+        }
     }
 }

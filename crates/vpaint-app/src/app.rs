@@ -20,7 +20,8 @@ use crate::{
         DropShadowParams, EdgeDetectParams, EmbossParams, ExposureParams, GlowParams,
         HueSaturationParams, InkSketchParams, LevelsParams, MotionBlurParams, NoiseParams,
         OilPaintParams, OutlineParams, PencilSketchParams, PixelateParams, PosterizeParams,
-        SharpenParams, TemperatureTintParams, ThresholdParams, VignetteParams,
+        RadialBlurParams, SharpenParams, TemperatureTintParams, ThresholdParams, VignetteParams,
+        ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -1168,6 +1169,11 @@ pub(crate) struct EditorApp {
     /// Kontur-Dialog (Effekte-Menü).
     pub(crate) show_outline_dialog: bool,
     pub(crate) outline_params: OutlineParams,
+    /// Radialer/Zoom-Weichzeichner (Effekte-Menü).
+    pub(crate) show_radial_blur_dialog: bool,
+    pub(crate) radial_blur_params: RadialBlurParams,
+    pub(crate) show_zoom_blur_dialog: bool,
+    pub(crate) zoom_blur_params: ZoomBlurParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1381,6 +1387,10 @@ impl EditorApp {
             drop_shadow_params: DropShadowParams::default(),
             show_outline_dialog: false,
             outline_params: OutlineParams::default(),
+            show_radial_blur_dialog: false,
+            radial_blur_params: RadialBlurParams::default(),
+            show_zoom_blur_dialog: false,
+            zoom_blur_params: ZoomBlurParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -1663,6 +1673,8 @@ impl EditorApp {
             || self.show_clouds_dialog
             || self.show_drop_shadow_dialog
             || self.show_outline_dialog
+            || self.show_radial_blur_dialog
+            || self.show_zoom_blur_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -1699,6 +1711,8 @@ impl EditorApp {
             self.show_clouds_dialog = false;
             self.show_drop_shadow_dialog = false;
             self.show_outline_dialog = false;
+            self.show_radial_blur_dialog = false;
+            self.show_zoom_blur_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;

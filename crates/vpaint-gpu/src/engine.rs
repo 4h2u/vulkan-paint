@@ -31,6 +31,8 @@ const EFFECT_LUT_SIZE: u64 = (EFFECT_LUT_ENTRIES as u64) * 4;
 const BLUR_PARAMS_SIZE: u64 = 16;
 /// Size of the `NeighborhoodParams` uniform struct (32 bytes: see the struct).
 const NEIGHBORHOOD_PARAMS_SIZE: u64 = 32;
+/// Per-step RadialBlur/ZoomBlur values in the separate storage buffer.
+const NEIGHBORHOOD_ROTATION_SIZE: u64 = 32 * 4;
 /// Size of the `GlowParams` uniform struct (`f32` + 3x pad).
 const GLOW_PARAMS_SIZE: u64 = 16;
 /// Size of the `DropShadowParams` uniform struct (`vec2<i32>`, `f32`, pad,
@@ -407,6 +409,7 @@ pub struct GpuEngine {
     neighborhood_pipeline: wgpu::ComputePipeline,
     neighborhood_bind_group_layout: wgpu::BindGroupLayout,
     neighborhood_uniform_buffer: wgpu::Buffer,
+    neighborhood_rotation_buffer: wgpu::Buffer,
     glow_pipeline: wgpu::ComputePipeline,
     glow_bind_group_layout: wgpu::BindGroupLayout,
     glow_uniform_buffer: wgpu::Buffer,
@@ -784,6 +787,17 @@ impl GpuEngine {
                         },
                         count: None,
                     },
+                    // Per-step RadialBlur sin/cos pairs or ZoomBlur factors.
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
                 ],
             });
         let neighborhood_pipeline_layout =
@@ -963,6 +977,12 @@ impl GpuEngine {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let neighborhood_rotation_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vpaint neighborhood rotation"),
+            size: NEIGHBORHOOD_ROTATION_SIZE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let glow_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vpaint glow params"),
             size: GLOW_PARAMS_SIZE,
@@ -1023,6 +1043,7 @@ impl GpuEngine {
             neighborhood_pipeline,
             neighborhood_bind_group_layout,
             neighborhood_uniform_buffer,
+            neighborhood_rotation_buffer,
             glow_pipeline,
             glow_bind_group_layout,
             glow_uniform_buffer,
@@ -1303,6 +1324,59 @@ impl GpuEngine {
                     [offset_x, offset_y],
                 );
             }
+            EffectSpec::RadialBlur { angle_degrees } => {
+                if angle_degrees <= 0.0 {
+                    return Ok(input.clone());
+                }
+                // Precompute the 16 `(t*angle).sin_cos()` pairs on the CPU so
+                // the shader uses exactly the reference f32 values (one
+                // `(sin, cos)` pair per step, stored consecutively).
+                let angle = angle_degrees.to_radians();
+                let mut rotation = [0.0f32; 32];
+                for (step, pair) in rotation.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    let t = step as f32 / 15.0;
+                    let (sine, cosine) = (t * angle).sin_cos();
+                    pair[0] = sine;
+                    pair[1] = cosine;
+                }
+                return self.run_neighborhood(
+                    input,
+                    target,
+                    NeighborhoodParams {
+                        mode,
+                        block_size: 0,
+                        strength: angle,
+                        _padding: 0,
+                        direction: [0.0, 0.0],
+                        _padding2: [0.0, 0.0],
+                    },
+                    rotation,
+                );
+            }
+            EffectSpec::ZoomBlur { amount } => {
+                if amount <= 0.0 {
+                    return Ok(input.clone());
+                }
+                // Precompute the per-step factors `1 - t*amount` on the CPU.
+                let mut rotation = [0.0f32; 32];
+                for (step, slot) in rotation.iter_mut().take(16).enumerate() {
+                    let t = step as f32 / 15.0;
+                    *slot = 1.0 - t * amount;
+                }
+                return self.run_neighborhood(
+                    input,
+                    target,
+                    NeighborhoodParams {
+                        mode,
+                        block_size: 0,
+                        strength: amount,
+                        _padding: 0,
+                        direction: [0.0, 0.0],
+                        _padding2: [0.0, 0.0],
+                    },
+                    rotation,
+                );
+            }
             _ => {}
         }
 
@@ -1558,6 +1632,29 @@ impl GpuEngine {
         strength: f32,
         direction: [f32; 2],
     ) -> Result<Surface, GpuError> {
+        self.run_neighborhood(
+            input,
+            target,
+            NeighborhoodParams {
+                mode,
+                block_size,
+                strength,
+                _padding: 0,
+                direction,
+                _padding2: [0.0; 2],
+            },
+            [0.0; 32],
+        )
+    }
+
+    /// Runs the neighborhood compute pass with fully prepared uniforms.
+    fn run_neighborhood(
+        &mut self,
+        input: &Surface,
+        target: EffectTarget,
+        params: NeighborhoodParams,
+        rotation: [f32; 32],
+    ) -> Result<Surface, GpuError> {
         let EffectTarget {
             width,
             height,
@@ -1596,18 +1693,15 @@ impl GpuEngine {
             EFFECT_OUTPUT_USAGE,
         );
 
-        let params = NeighborhoodParams {
-            mode,
-            block_size,
-            strength,
-            _padding: 0,
-            direction,
-            _padding2: [0.0; 2],
-        };
         self.queue.write_buffer(
             &self.neighborhood_uniform_buffer,
             0,
             bytemuck::bytes_of(&params),
+        );
+        self.queue.write_buffer(
+            &self.neighborhood_rotation_buffer,
+            0,
+            bytemuck::cast_slice(&rotation),
         );
 
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1629,6 +1723,14 @@ impl GpuEngine {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&output.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.neighborhood_rotation_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(NEIGHBORHOOD_ROTATION_SIZE),
+                    }),
                 },
             ],
         });
@@ -2158,6 +2260,14 @@ impl GpuEngine {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&mask.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.neighborhood_rotation_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(NEIGHBORHOOD_ROTATION_SIZE),
+                    }),
                 },
             ],
         });

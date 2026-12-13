@@ -1,7 +1,8 @@
 // Neighborhood effects for Vulkan Paint: Pixelate (mode 7), EdgeDetect (mode 8),
 // Sharpen (11), Emboss (12), OilPaint (15), MotionBlur (16),
 // PencilSketch (17), InkSketch (25), Outline mask dilation (28),
-// SharpenLaplacian (29) and DirectionalEmboss (30).
+// SharpenLaplacian (29), DirectionalEmboss (30), RadialBlur (31) and
+// ZoomBlur (32).
 //
 // Unlike the pointwise effects (effect.wgsl) these need to read neighbouring
 // pixels, so they run as their own compute pass with an input texture. Both
@@ -36,6 +37,8 @@ struct NeighborhoodParams {
 @group(0) @binding(0) var<uniform> params: NeighborhoodParams;
 @group(0) @binding(1) var src_tex: texture_2d<f32>;
 @group(0) @binding(2) var dst_tex: texture_storage_2d<rgba8unorm, write>;
+// RadialBlur: per-step (sin, cos) pairs; ZoomBlur: per-step factors.
+@group(0) @binding(3) var<storage, read> rotation: array<f32>;
 
 fn luma(c: vec3<f32>) -> f32 {
     return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
@@ -45,6 +48,11 @@ fn luma(c: vec3<f32>) -> f32 {
 fn luma255(c: vec3<f32>) -> f32 {
     return luma(c) * 255.0;
 }
+
+// Deterministic .5 tie-break shared with the CPU blur sampling
+// (`vpaint_core::NEAREST_SAMPLE_BIAS`): adding it before rounding keeps
+// CPU/GPU ulp differences from selecting different neighbour pixels.
+const NEAREST_SAMPLE_BIAS: f32 = 1e-4;
 
 // Rust's `f32::round()` rounds half away from zero; WGSL's `round()` rounds
 // half to even. The motion-blur tap offsets must match the CPU exactly.
@@ -72,6 +80,32 @@ fn round_half_away(value: f32) -> f32 {
 fn exact_channel(channel: f32) -> f32 {
     let byte = clamp(round(clamp(channel, 0.0, 1.0) * 255.0), 0.0, 255.0);
     return byte / 255.0;
+}
+
+// Exact RGBA bytes of one texel (alpha included, needed by the blur averages).
+fn load_rgba_exact(coord: vec2<i32>) -> vec4<f32> {
+    let raw = textureLoad(src_tex, coord, 0);
+    return vec4<f32>(
+        exact_channel(raw.r),
+        exact_channel(raw.g),
+        exact_channel(raw.b),
+        exact_channel(raw.a),
+    );
+}
+
+// Nearest-neighbour sample with edge clamping; the CPU rounds half away from
+// zero (`f32::round`), mirrored by `round_half_away`.
+fn nearest_sample(coords: vec2<f32>) -> vec4<f32> {
+    let dims = vec2<i32>(textureDimensions(src_tex));
+    let p = clamp(
+        vec2<i32>(
+            i32(round_half_away(coords.x + NEAREST_SAMPLE_BIAS)),
+            i32(round_half_away(coords.y + NEAREST_SAMPLE_BIAS)),
+        ),
+        vec2<i32>(0),
+        dims - vec2<i32>(1),
+    );
+    return load_rgba_exact(p);
 }
 
 fn load_rgb(coord: vec2<i32>) -> vec3<f32> {
@@ -166,6 +200,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let max_coord = src_dims - vec2<i32>(1);
     let center = vec2<i32>(i32(gid.x), i32(gid.y));
     let source = textureLoad(src_tex, center, 0);
+    var out_alpha = source.a;
 
     var out: vec3<f32>;
     if (params.mode == 7u) {
@@ -326,11 +361,52 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let plus = luma255(load_rgb(clamp(center + offset, vec2<i32>(0), max_coord)));
         let value = clamp(128.0 + (minus - plus) * params.strength, 0.0, 255.0);
         out = vec3<f32>(value / 255.0);
+    } else if (params.mode == 31u) {
+        // Radial blur: 16 samples of the radius vector rotated by t*angle. The
+        // (sin, cos) pairs are CPU-precomputed; sampling is nearest-neighbour
+        // (with the shared tie-break bias) and clamped, RGBA is averaged
+        // (alpha included).
+        let size = vec2<f32>(textureDimensions(src_tex));
+        let centre = (size - vec2<f32>(1.0)) / 2.0;
+        let vector_x = f32(center.x) - centre.x;
+        let vector_y = f32(center.y) - centre.y;
+        var sum = vec4<f32>(0.0);
+        for (var step: u32 = 0u; step < 16u; step = step + 1u) {
+            let sine = rotation[step * 2u];
+            let cosine = rotation[step * 2u + 1u];
+            let sample = vec2<f32>(
+                centre.x + vector_x * cosine - vector_y * sine,
+                centre.y + vector_x * sine + vector_y * cosine,
+            );
+            sum = sum + nearest_sample(sample);
+        }
+        let mean = sum / 16.0;
+        out = mean.rgb;
+        out_alpha = mean.a;
+    } else if (params.mode == 32u) {
+        // Zoom blur: 16 samples along centre + vector*factor with the
+        // CPU-precomputed per-step factor `1 - t*amount`.
+        let size = vec2<f32>(textureDimensions(src_tex));
+        let centre = (size - vec2<f32>(1.0)) / 2.0;
+        let vector_x = f32(center.x) - centre.x;
+        let vector_y = f32(center.y) - centre.y;
+        var sum = vec4<f32>(0.0);
+        for (var step: u32 = 0u; step < 16u; step = step + 1u) {
+            let factor = rotation[step];
+            let sample = vec2<f32>(
+                centre.x + vector_x * factor,
+                centre.y + vector_y * factor,
+            );
+            sum = sum + nearest_sample(sample);
+        }
+        let mean = sum / 16.0;
+        out = mean.rgb;
+        out_alpha = mean.a;
     } else {
         // Unknown mode: leave the source pixels unchanged.
         out = load_rgb(center);
     }
 
     let rgb = vec3<f32>(cpu_round(out.r), cpu_round(out.g), cpu_round(out.b));
-    textureStore(dst_tex, center, vec4<f32>(rgb, source.a));
+    textureStore(dst_tex, center, vec4<f32>(rgb, cpu_round(out_alpha)));
 }

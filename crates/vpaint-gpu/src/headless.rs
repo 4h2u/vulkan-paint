@@ -512,6 +512,8 @@ fn apply_effect_preserves_alpha_and_input() {
                         "{spec:?}: Alpha von Pixel {index} wurde kleiner"
                     );
                 }
+                // RadialBlur/ZoomBlur average the alpha channel.
+                EffectSpec::RadialBlur { .. } | EffectSpec::ZoomBlur { .. } => {}
                 _ => {
                     assert_eq!(
                         out_pixel.a, input_pixel.a,
@@ -765,15 +767,29 @@ fn assert_effect_matches_cpu(
                 surface.height()
             );
         }
-        assert_eq!(
-            gpu_pixel.a, cpu_pixel.a,
-            "{spec:?}: Alpha muss byte-identisch erhalten bleiben"
+        // RadialBlur/ZoomBlur average the alpha channel (compose exception);
+        // every other effect must keep it byte-identical.
+        let alpha_allowed = matches!(
+            spec,
+            EffectSpec::RadialBlur { .. } | EffectSpec::ZoomBlur { .. }
+        );
+        let alpha_difference = (i16::from(gpu_pixel.a) - i16::from(cpu_pixel.a)).abs();
+        assert!(
+            alpha_difference
+                <= if alpha_allowed {
+                    i16::from(tolerance)
+                } else {
+                    0
+                },
+            "{spec:?}: Alpha-Abweichung {alpha_difference} (GPU {} CPU {})",
+            gpu_pixel.a,
+            cpu_pixel.a
         );
     }
 }
 
 #[test]
-fn all_thirty_one_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_thirty_three_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -3976,4 +3992,162 @@ fn directional_emboss_reference_values() {
         )
         .expect("GPU directional emboss 1x1");
     assert_eq!(out.pixels()[0].to_array(), [128, 128, 128, 42]);
+}
+
+#[test]
+fn radial_and_zoom_blur_gpu_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push((
+            format!("{width}x{height}"),
+            effect_surface_of(width, height),
+        ));
+    }
+    let mut alpha_surface = Surface::new(17, 9, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(("alpha".to_string(), alpha_surface));
+    surfaces.push((
+        "flat".to_string(),
+        Surface::new(11, 6, Rgba8::new(200, 100, 50, 128)),
+    ));
+
+    let radial_angles = [
+        0.0f32,
+        1.0,
+        15.0,
+        45.0,
+        90.0,
+        120.0,
+        180.0,
+        270.0,
+        360.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -45.0,
+        720.0,
+    ];
+    let zoom_amounts = [
+        0.0f32,
+        0.1,
+        0.25,
+        0.5,
+        0.75,
+        1.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -1.0,
+        2.0,
+    ];
+    for (_name, surface) in &surfaces {
+        for angle in radial_angles {
+            let spec = EffectSpec::RadialBlur {
+                angle_degrees: angle,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+        for amount in zoom_amounts {
+            let spec = EffectSpec::ZoomBlur { amount };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+    }
+
+    // angle/amount 0 are byte-exact identities.
+    let source = effect_surface_of(13, 7);
+    for spec in [
+        EffectSpec::RadialBlur { angle_degrees: 0.0 },
+        EffectSpec::ZoomBlur { amount: 0.0 },
+    ] {
+        let out = engine
+            .apply_effect(&source, &spec)
+            .expect("GPU blur identity");
+        assert_eq!(
+            out.pixels(),
+            source.pixels(),
+            "{spec:?} muss Identitaet sein"
+        );
+    }
+    // Flat surfaces stay byte-exact: every sample has the same RGBA.
+    let flat = Surface::new(11, 6, Rgba8::new(200, 100, 50, 128));
+    for spec in [
+        EffectSpec::RadialBlur {
+            angle_degrees: 180.0,
+        },
+        EffectSpec::ZoomBlur { amount: 1.0 },
+    ] {
+        let out = engine.apply_effect(&flat, &spec).expect("GPU blur flat");
+        assert_eq!(
+            out.pixels(),
+            flat.pixels(),
+            "{spec:?}: Flatbild unveraendert"
+        );
+    }
+
+    // The exact image centre has a zero radius vector: radial/zoom keep it.
+    let mut centre_doc = effect_surface_of(31, 21);
+    centre_doc.set(Point::new(15, 10), Rgba8::new(1, 2, 3, 4));
+    for spec in [
+        EffectSpec::RadialBlur {
+            angle_degrees: 200.0,
+        },
+        EffectSpec::ZoomBlur { amount: 0.9 },
+    ] {
+        let out = engine
+            .apply_effect(&centre_doc, &spec)
+            .expect("GPU blur centre");
+        assert_eq!(
+            out.get(Point::new(15, 10)).unwrap(),
+            centre_doc.get(Point::new(15, 10)).unwrap(),
+            "{spec:?}: Zentrum muss unveraendert bleiben"
+        );
+    }
+
+    // Alpha is averaged too (compose exception): the gradient's alpha changes.
+    let out = engine
+        .apply_effect(
+            &source,
+            &EffectSpec::RadialBlur {
+                angle_degrees: 90.0,
+            },
+        )
+        .expect("GPU radial blur alpha");
+    assert!(
+        out.pixels()
+            .iter()
+            .zip(source.pixels())
+            .any(|(out_pixel, input_pixel)| out_pixel.a != input_pixel.a),
+        "RadialBlur muss auch Alpha mitteln"
+    );
+
+    // Reference-ish: 5x1 grey ramp zoomed by amount 1 moves the ends towards
+    // the centre pixel (row 0, centre x = 2).
+    let mut ramp = Surface::new(5, 1, Rgba8::TRANSPARENT);
+    for (x, value) in [0u8, 64, 128, 192, 255].into_iter().enumerate() {
+        ramp.set(
+            Point::new(x as i32, 0),
+            Rgba8::new(value, value, value, 255),
+        );
+    }
+    let out = engine
+        .apply_effect(&ramp, &EffectSpec::ZoomBlur { amount: 1.0 })
+        .expect("GPU zoom blur ramp");
+    for (x, expected) in [(0usize, 64u8), (4, 192)] {
+        let pixel = out.pixels()[x];
+        assert!(
+            (i16::from(pixel.r) - i16::from(expected)).abs() <= 2,
+            "Zoom-Rampe x={x}: {} erwartet ~{expected}",
+            pixel.r
+        );
+    }
 }

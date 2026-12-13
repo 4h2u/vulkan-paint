@@ -744,3 +744,18 @@ Zwei Neighborhood-Effekte (Mode-IDs 29/30, `COUNT = 31`):
   `v = clamp(128 + (luma(−dir) − luma(+dir))·strength)`; RGB=v, Alpha exakt;
   nie Identity (strength 0 = grau).
 - GPU neighborhood; CPU/GPU ≤2 LSB; UI-Dialoge mit Preview.
+
+## Radial Blur / Zoom Blur (v1.39)
+
+Zwei Sampling-Effekte (Mode-IDs 31/32, `COUNT = 33`), 16 Samples:
+
+- `RadialBlur { angle_degrees: f32 }` — angle 0..=360 (NaN→15), Identity 0;
+  Zentrum `((w−1)/2,(h−1)/2)`, pro Pixel den Radiusvektor um
+  `t·angle` rotieren (t=0..1 in 16 Schritten), **nächster Nachbar** clamp-sampeln,
+  RGBA mitteln.
+- `ZoomBlur { amount: f32 }` — amount 0..=1 (NaN→0.1), Identity 0;
+  pro Pixel entlang `c + v·(1 − t·amount)` 16 Schritte, nächster Nachbar,
+  RGBA mitteln.
+- Alpha wird gemittelt (Compose-Exception); GPU/CPU ≤2 LSB.
+- UI: „Radialer Weichzeichner…“ (Winkel), „Zoom-Weichzeichner…“ (Stärke)
+  mit EffectPreview.

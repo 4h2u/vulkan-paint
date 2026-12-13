@@ -37,39 +37,41 @@ pub use document::{
     sanitize_dpi, snapshot_bytes,
 };
 pub use effects::{
-    AUTO_LEVEL_MIN_SPAN, CLOUDS_DEFAULT_SCALE, CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE, CLOUDS_OCTAVES,
-    CURVE_KNOTS, CURVES_IDENTITY, DIRECTIONAL_EMBOSS_ANGLE_MAX, DIRECTIONAL_EMBOSS_DEFAULT_ANGLE,
-    DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH, DIRECTIONAL_EMBOSS_STRENGTH_MAX,
-    DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY, DROP_SHADOW_DEFAULT_RADIUS,
-    DROP_SHADOW_MAX_OFFSET, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX, EMBOSS_AMOUNT_MAX,
-    EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, EffectSpec, GLOW_INTENSITY_DEFAULT,
-    GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT, INK_SKETCH_DEFAULT_STRENGTH,
-    LAPLACIAN_SHARPEN_AMOUNT_MAX, LAPLACIAN_SHARPEN_DEFAULT_AMOUNT, LEVELS_GAMMA_MAX,
-    LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN, LUMA_RED, MAX_GAUSSIAN_RADIUS,
+    AUTO_LEVEL_MIN_SPAN, BLUR_SAMPLE_COUNT, CLOUDS_DEFAULT_SCALE, CLOUDS_MAX_SCALE,
+    CLOUDS_MIN_SCALE, CLOUDS_OCTAVES, CURVE_KNOTS, CURVES_IDENTITY, DIRECTIONAL_EMBOSS_ANGLE_MAX,
+    DIRECTIONAL_EMBOSS_DEFAULT_ANGLE, DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH,
+    DIRECTIONAL_EMBOSS_STRENGTH_MAX, DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY,
+    DROP_SHADOW_DEFAULT_RADIUS, DROP_SHADOW_MAX_OFFSET, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX,
+    EMBOSS_AMOUNT_MAX, EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, EffectSpec,
+    GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
+    INK_SKETCH_DEFAULT_STRENGTH, LAPLACIAN_SHARPEN_AMOUNT_MAX, LAPLACIAN_SHARPEN_DEFAULT_AMOUNT,
+    LEVELS_GAMMA_MAX, LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN, LUMA_RED, MAX_GAUSSIAN_RADIUS,
     MOTION_BLUR_DEFAULT_ANGLE, MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
-    NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
-    OIL_PAINT_MIN_BRUSH_SIZE, OIL_PAINT_VARIANCE_EPSILON, OUTLINE_DEFAULT_WIDTH, OUTLINE_MAX_WIDTH,
-    OUTLINE_MIN_WIDTH, PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX,
-    PIXELATE_DEFAULT_SIZE, PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS, POSTERIZE_MAX_LEVELS,
-    POSTERIZE_MIN_LEVELS, SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT, TEMPERATURE_TINT_MAX,
-    THRESHOLD_LEVEL_DEFAULT, VIGNETTE_DEFAULT_AMOUNT, VIGNETTE_DEFAULT_RADIUS, apply_effect,
-    apply_effect_pixel, apply_masked, auto_level, auto_level_channel_stats, clamp_unit_signed,
-    clouds, clouds_hash, clouds_value, curve_channel, curves_lut, desaturate, directional_emboss,
-    drop_shadow, edge_detect, emboss, exposure, gaussian_blur, gaussian_kernel, gaussian_radius,
-    gaussian_sigma, glow, hsl_to_rgb, hue_saturation, ink_sketch, invert_alpha, levels_channel,
-    levels_lut, luma, motion_blur, noise, noise_hash, noise_unit, oil_paint, outline,
-    pencil_sketch, pixelate, posterize_channel, posterize_lut, rgb_to_hsl, sanitize_clouds_scale,
-    sanitize_desaturate_amount, sanitize_directional_emboss_angle,
-    sanitize_directional_emboss_strength, sanitize_drop_shadow_offset,
-    sanitize_drop_shadow_opacity, sanitize_edge_strength, sanitize_emboss_amount,
-    sanitize_exposure_amount, sanitize_gaussian_radius, sanitize_glow_intensity, sanitize_hue,
-    sanitize_ink_sketch_strength, sanitize_laplacian_sharpen_amount, sanitize_levels,
-    sanitize_motion_blur_angle, sanitize_motion_blur_distance, sanitize_noise_amount,
-    sanitize_oil_brush_size, sanitize_outline_width, sanitize_pencil_sketch_strength,
-    sanitize_pixelate_size, sanitize_posterize_levels, sanitize_sharpen_amount,
+    NEAREST_SAMPLE_BIAS, NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, OIL_PAINT_DEFAULT_BRUSH_SIZE,
+    OIL_PAINT_MAX_BRUSH_SIZE, OIL_PAINT_MIN_BRUSH_SIZE, OIL_PAINT_VARIANCE_EPSILON,
+    OUTLINE_DEFAULT_WIDTH, OUTLINE_MAX_WIDTH, OUTLINE_MIN_WIDTH, PENCIL_SKETCH_DEFAULT_STRENGTH,
+    PENCIL_SKETCH_STRENGTH_MAX, PIXELATE_DEFAULT_SIZE, PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS,
+    POSTERIZE_MAX_LEVELS, POSTERIZE_MIN_LEVELS, RADIAL_BLUR_ANGLE_MAX, RADIAL_BLUR_DEFAULT_ANGLE,
+    SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT, TEMPERATURE_TINT_MAX, THRESHOLD_LEVEL_DEFAULT,
+    VIGNETTE_DEFAULT_AMOUNT, VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX,
+    ZOOM_BLUR_DEFAULT_AMOUNT, apply_effect, apply_effect_pixel, apply_masked, auto_level,
+    auto_level_channel_stats, clamp_unit_signed, clouds, clouds_hash, clouds_value, curve_channel,
+    curves_lut, desaturate, directional_emboss, drop_shadow, edge_detect, emboss, exposure,
+    gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma, glow, hsl_to_rgb,
+    hue_saturation, ink_sketch, invert_alpha, levels_channel, levels_lut, luma, motion_blur, noise,
+    noise_hash, noise_unit, oil_paint, outline, pencil_sketch, pixelate, posterize_channel,
+    posterize_lut, radial_blur, rgb_to_hsl, sanitize_clouds_scale, sanitize_desaturate_amount,
+    sanitize_directional_emboss_angle, sanitize_directional_emboss_strength,
+    sanitize_drop_shadow_offset, sanitize_drop_shadow_opacity, sanitize_edge_strength,
+    sanitize_emboss_amount, sanitize_exposure_amount, sanitize_gaussian_radius,
+    sanitize_glow_intensity, sanitize_hue, sanitize_ink_sketch_strength,
+    sanitize_laplacian_sharpen_amount, sanitize_levels, sanitize_motion_blur_angle,
+    sanitize_motion_blur_distance, sanitize_noise_amount, sanitize_oil_brush_size,
+    sanitize_outline_width, sanitize_pencil_sketch_strength, sanitize_pixelate_size,
+    sanitize_posterize_levels, sanitize_radial_blur_angle, sanitize_sharpen_amount,
     sanitize_temperature_tint, sanitize_threshold_level, sanitize_vignette_amount,
-    sanitize_vignette_radius, sharpen, sharpen_laplacian, temperature_tint, threshold_luma,
-    vignette, vignette_factor,
+    sanitize_vignette_radius, sanitize_zoom_blur_amount, sharpen, sharpen_laplacian,
+    temperature_tint, threshold_luma, vignette, vignette_factor, zoom_blur,
 };
 pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
@@ -175,7 +177,27 @@ mod api_contract {
                 strength: 1.0
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(31), None);
+        let _: fn(&Surface, f32) -> Surface = crate::radial_blur;
+        let _: fn(&Surface, f32) -> Surface = crate::zoom_blur;
+        let _: fn(f32) -> f32 = crate::sanitize_radial_blur_angle;
+        let _: fn(f32) -> f32 = crate::sanitize_zoom_blur_amount;
+        assert_eq!(crate::BLUR_SAMPLE_COUNT, 16);
+        assert_eq!(crate::NEAREST_SAMPLE_BIAS, 1e-4);
+        assert_eq!(crate::RADIAL_BLUR_ANGLE_MAX, 360.0);
+        assert_eq!(crate::RADIAL_BLUR_DEFAULT_ANGLE, 15.0);
+        assert_eq!(crate::ZOOM_BLUR_AMOUNT_MAX, 1.0);
+        assert_eq!(crate::ZOOM_BLUR_DEFAULT_AMOUNT, 0.1);
+        assert_eq!(
+            EffectSpec::from_mode_id(31),
+            Some(EffectSpec::RadialBlur {
+                angle_degrees: 15.0
+            })
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(32),
+            Some(EffectSpec::ZoomBlur { amount: 0.1 })
+        );
+        assert_eq!(EffectSpec::from_mode_id(33), None);
         let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
         let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
@@ -252,7 +274,27 @@ mod api_contract {
                 strength: 1.0
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(31), None);
+        let _: fn(&Surface, f32) -> Surface = crate::radial_blur;
+        let _: fn(&Surface, f32) -> Surface = crate::zoom_blur;
+        let _: fn(f32) -> f32 = crate::sanitize_radial_blur_angle;
+        let _: fn(f32) -> f32 = crate::sanitize_zoom_blur_amount;
+        assert_eq!(crate::BLUR_SAMPLE_COUNT, 16);
+        assert_eq!(crate::NEAREST_SAMPLE_BIAS, 1e-4);
+        assert_eq!(crate::RADIAL_BLUR_ANGLE_MAX, 360.0);
+        assert_eq!(crate::RADIAL_BLUR_DEFAULT_ANGLE, 15.0);
+        assert_eq!(crate::ZOOM_BLUR_AMOUNT_MAX, 1.0);
+        assert_eq!(crate::ZOOM_BLUR_DEFAULT_AMOUNT, 0.1);
+        assert_eq!(
+            EffectSpec::from_mode_id(31),
+            Some(EffectSpec::RadialBlur {
+                angle_degrees: 15.0
+            })
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(32),
+            Some(EffectSpec::ZoomBlur { amount: 0.1 })
+        );
+        assert_eq!(EffectSpec::from_mode_id(33), None);
     }
 
     /// Compile-time check that every signature promised by
@@ -517,7 +559,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 14);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 31);
+        assert_eq!(EffectSpec::COUNT, 33);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

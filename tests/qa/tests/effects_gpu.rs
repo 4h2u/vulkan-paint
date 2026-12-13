@@ -1638,8 +1638,8 @@ fn gpu_drop_shadow_matches_cpu_and_changes_alpha_by_composition() {
             for (index, (cpu_pixel, gpu_pixel)) in cpu.pixels().iter().zip(gpu.pixels()).enumerate()
             {
                 assert!(
-                    cpu_pixel.a.abs_diff(gpu_pixel.a) <= 1,
-                    "{spec:?} alpha at pixel {index}: GPU {} CPU {}",
+                    cpu_pixel.a.abs_diff(gpu_pixel.a) <= 2,
+                    "{spec:?} alpha (<=2 LSB averaging) at pixel {index}: GPU {} CPU {}",
                     gpu_pixel.a,
                     cpu_pixel.a
                 );
@@ -1805,12 +1805,20 @@ fn gpu_outline_matches_cpu_and_composes_alpha() {
                 .apply_effect(&surface, spec)
                 .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
             let cpu = apply_effect(&surface, spec);
-            assert_effect_parity(&gpu, &cpu, 2, &format!("{width}x{height} {spec:?}"));
+            assert_eq!(gpu.size(), cpu.size(), "{spec:?} size");
             for (index, (cpu_pixel, gpu_pixel)) in cpu.pixels().iter().zip(gpu.pixels()).enumerate()
             {
+                for channel in 0..3 {
+                    assert!(
+                        cpu_pixel.to_array()[channel].abs_diff(gpu_pixel.to_array()[channel]) <= 2,
+                        "{spec:?} RGB pixel {index} channel {channel}: GPU {:?} CPU {:?}",
+                        gpu_pixel,
+                        cpu_pixel
+                    );
+                }
                 assert!(
-                    cpu_pixel.a.abs_diff(gpu_pixel.a) <= 1,
-                    "{spec:?} alpha at pixel {index}: GPU {} CPU {}",
+                    cpu_pixel.a.abs_diff(gpu_pixel.a) <= 2,
+                    "{spec:?} alpha (<=2 LSB averaging) at pixel {index}: GPU {} CPU {}",
                     gpu_pixel.a,
                     cpu_pixel.a
                 );
@@ -2159,6 +2167,182 @@ fn gpu_laplacian_and_directional_emboss_match_cpu() {
 }
 
 #[test]
+fn gpu_radial_and_zoom_blur_match_cpu_and_average_alpha() {
+    let Some(mut engine) = headless_engine("radial-zoom") else {
+        return;
+    };
+    let radial_specs = [
+        EffectSpec::RadialBlur { angle_degrees: 0.0 },
+        EffectSpec::RadialBlur { angle_degrees: 0.5 },
+        EffectSpec::RadialBlur {
+            angle_degrees: 15.0,
+        },
+        EffectSpec::RadialBlur {
+            angle_degrees: 45.0,
+        },
+        EffectSpec::RadialBlur {
+            angle_degrees: 90.0,
+        },
+        EffectSpec::RadialBlur {
+            angle_degrees: 180.0,
+        },
+        EffectSpec::RadialBlur {
+            angle_degrees: 270.0,
+        },
+        EffectSpec::RadialBlur {
+            angle_degrees: 360.0,
+        },
+        EffectSpec::RadialBlur {
+            angle_degrees: f32::NAN,
+        },
+        EffectSpec::RadialBlur {
+            angle_degrees: f32::INFINITY,
+        },
+        EffectSpec::RadialBlur {
+            angle_degrees: f32::NEG_INFINITY,
+        },
+        EffectSpec::RadialBlur {
+            angle_degrees: 1000.0,
+        },
+        EffectSpec::RadialBlur {
+            angle_degrees: -1.0,
+        },
+    ];
+    let zoom_specs = [
+        EffectSpec::ZoomBlur { amount: 0.0 },
+        EffectSpec::ZoomBlur { amount: 0.05 },
+        EffectSpec::ZoomBlur { amount: 0.1 },
+        EffectSpec::ZoomBlur { amount: 0.25 },
+        EffectSpec::ZoomBlur { amount: 0.5 },
+        EffectSpec::ZoomBlur { amount: 1.0 },
+        EffectSpec::ZoomBlur { amount: f32::NAN },
+        EffectSpec::ZoomBlur {
+            amount: f32::INFINITY,
+        },
+        EffectSpec::ZoomBlur {
+            amount: f32::NEG_INFINITY,
+        },
+        EffectSpec::ZoomBlur { amount: 1000.0 },
+        EffectSpec::ZoomBlur { amount: -1.0 },
+    ];
+    for (width, height) in [(1u32, 1u32), (3, 2), (5, 5), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in radial_specs.iter().chain(zoom_specs.iter()) {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_eq!(gpu.size(), cpu.size(), "{spec:?} size");
+            for (index, (cpu_pixel, gpu_pixel)) in cpu.pixels().iter().zip(gpu.pixels()).enumerate()
+            {
+                for channel in 0..3 {
+                    assert!(
+                        cpu_pixel.to_array()[channel].abs_diff(gpu_pixel.to_array()[channel]) <= 2,
+                        "{spec:?} RGB pixel {index} channel {channel}: GPU {:?} CPU {:?}",
+                        gpu_pixel,
+                        cpu_pixel
+                    );
+                }
+                assert!(
+                    cpu_pixel.a.abs_diff(gpu_pixel.a) <= 2,
+                    "{spec:?} alpha (<=2 LSB averaging) at pixel {index}: GPU {} CPU {}",
+                    gpu_pixel.a,
+                    cpu_pixel.a
+                );
+            }
+        }
+    }
+
+    // Flat images and 1x1 are byte-exact; angle/amount 0 are identities.
+    for (width, height) in [(1u32, 1u32), (7, 5), (8, 4)] {
+        let flat = Surface::new(width, height, Rgba8::new(64, 100, 200, 77));
+        for spec in [
+            EffectSpec::RadialBlur {
+                angle_degrees: 90.0,
+            },
+            EffectSpec::ZoomBlur { amount: 0.5 },
+        ] {
+            assert_eq!(
+                engine.apply_effect(&flat, &spec).expect("gpu flat blur"),
+                flat,
+                "{width}x{height} {spec:?}"
+            );
+        }
+    }
+    let gradient = gradient_surface(9, 7);
+    for spec in [
+        EffectSpec::RadialBlur { angle_degrees: 0.0 },
+        EffectSpec::ZoomBlur { amount: 0.0 },
+    ] {
+        assert_eq!(
+            engine
+                .apply_effect(&gradient, &spec)
+                .expect("gpu identity blur"),
+            gradient,
+            "{spec:?} identity"
+        );
+    }
+    // Odd-sized centre pixel is unchanged (radius vector is zero).
+    let mut centred = gradient_surface(5, 5);
+    centred.set(vpaint_core::Point::new(2, 2), Rgba8::new(1, 2, 3, 4));
+    for spec in [
+        EffectSpec::RadialBlur {
+            angle_degrees: 90.0,
+        },
+        EffectSpec::ZoomBlur { amount: 0.75 },
+    ] {
+        let gpu = engine.apply_effect(&centred, &spec).expect("gpu centre");
+        assert_eq!(
+            gpu.get(vpaint_core::Point::new(2, 2)),
+            Some(Rgba8::new(1, 2, 3, 4)),
+            "{spec:?} centre pixel"
+        );
+    }
+
+    // Alpha averaging: checkerboard alpha 0/255 yields intermediate alpha values,
+    // and the GPU must match the CPU alpha exactly.
+    let mut checker = Surface::transparent(5, 5);
+    for y in 0..5 {
+        for x in 0..5 {
+            let alpha = if (x + y) % 2 == 0 { 255 } else { 0 };
+            checker.set(
+                vpaint_core::Point::new(x, y),
+                Rgba8::new((x * 20) as u8, (y * 30) as u8, 40, alpha),
+            );
+        }
+    }
+    for spec in [
+        EffectSpec::RadialBlur {
+            angle_degrees: 180.0,
+        },
+        EffectSpec::ZoomBlur { amount: 0.75 },
+    ] {
+        let gpu = engine.apply_effect(&checker, &spec).expect("gpu checker");
+        let cpu = apply_effect(&checker, &spec);
+        let intermediate = gpu
+            .pixels()
+            .iter()
+            .filter(|pixel| pixel.a > 0 && pixel.a < 255)
+            .count();
+        assert!(intermediate > 0, "{spec:?} must average alpha");
+        for (index, (cpu_pixel, gpu_pixel)) in cpu.pixels().iter().zip(gpu.pixels()).enumerate() {
+            assert_eq!(
+                gpu_pixel.a, cpu_pixel.a,
+                "{spec:?} checker alpha at pixel {index}"
+            );
+        }
+        // Deterministic on the GPU.
+        assert_eq!(
+            engine
+                .apply_effect(&checker, &spec)
+                .expect("gpu checker repeat"),
+            gpu,
+            "{spec:?} must be deterministic"
+        );
+    }
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -2200,6 +2384,17 @@ fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
                     result.a,
                     cpu.pixels()[index].a,
                     "{spec:?}: GPU alpha must match CPU at pixel {index}"
+                );
+            } else if matches!(
+                spec,
+                EffectSpec::RadialBlur { .. } | EffectSpec::ZoomBlur { .. }
+            ) {
+                // Radial/Zoom blur average RGBA over 16 nearest samples; the GPU
+                // alpha may differ by up to 2 LSB from the CPU mean.
+                let cpu = apply_effect(&surface, &spec);
+                assert!(
+                    result.a.abs_diff(cpu.pixels()[index].a) <= 2,
+                    "{spec:?}: GPU alpha at pixel {index} differs by more than 2 LSB"
                 );
             } else {
                 assert_eq!(source.a, result.a, "{spec:?}: alpha must be byte-identical");

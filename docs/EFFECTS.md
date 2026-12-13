@@ -243,3 +243,14 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   Graustufen, Alpha exakt; nie Identity; GPU ≤1 LSB
 - UI: „Scharfzeichnen…“ / „Prägen…“ mit EffectPreview
 - Hinweis: additive Varianten; ältere `Sharpen` (11) / `Emboss` (12) bleiben
+
+## Radial Blur / Zoom Blur (v1.39)
+
+- **RadialBlur** `{ angle_degrees }`, mode 31: 16 Samples, Radiusvektor um
+  `t·angle` um das Zentrum rotiert, nearest+clamp, **RGBA gemittelt**;
+  Winkel 0–360 (NaN→15), Identity 0; GPU ≤1 LSB
+- **ZoomBlur** `{ amount }`, mode 32: 16 Samples entlang `c + v·(1−t·amount)`,
+  nearest+clamp, RGBA gemittelt; Stärke 0–1 (NaN→0,1), Identity 0; GPU ≤1 LSB
+- `NEAREST_SAMPLE_BIAS = 1e-4` für deterministische Sample-Wahl
+- Alpha wird gemittelt → Compose-Exception
+- UI: „Radialer Weichzeichner…“, „Zoom-Weichzeichner…“ mit EffectPreview

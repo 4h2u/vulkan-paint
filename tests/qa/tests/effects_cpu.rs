@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 31);
+    assert_eq!(EffectSpec::COUNT, 33);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -75,7 +75,9 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Drop Shadow",
             "Outline",
             "Sharpen (Laplacian)",
-            "Emboss (Directional)"
+            "Emboss (Directional)",
+            "Radial Blur",
+            "Zoom Blur"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -198,6 +200,13 @@ fn effect_spec_identity_and_metadata_are_stable() {
             },
             30,
         ),
+        (
+            EffectSpec::RadialBlur {
+                angle_degrees: 45.0,
+            },
+            31,
+        ),
+        (EffectSpec::ZoomBlur { amount: 0.25 }, 32),
     ] {
         assert_eq!(spec.mode_id(), expected_id, "parameterized {spec:?}");
     }
@@ -501,6 +510,25 @@ fn effect_spec_identity_and_metadata_are_stable() {
         }
         .is_identity()
     );
+    // RadialBlur/ZoomBlur are identities exactly at angle/amount <= 0; both
+    // average alpha (compose exception) and are therefore not in the
+    // byte-identical alpha list.
+    assert!(EffectSpec::RadialBlur { angle_degrees: 0.0 }.is_identity());
+    assert!(
+        EffectSpec::RadialBlur {
+            angle_degrees: -1.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::RadialBlur {
+            angle_degrees: 0.01
+        }
+        .is_identity()
+    );
+    assert!(EffectSpec::ZoomBlur { amount: 0.0 }.is_identity());
+    assert!(EffectSpec::ZoomBlur { amount: -1.0 }.is_identity());
+    assert!(!EffectSpec::ZoomBlur { amount: 0.01 }.is_identity());
     // SharpenLaplacian is an identity for amount <= 0; DirectionalEmboss is
     // never a parameter-level identity (angle/strength are data dependent).
     assert!(EffectSpec::SharpenLaplacian { amount: 0.0 }.is_identity());
@@ -722,6 +750,16 @@ fn effect_spec_serialisation_schema_is_stable() {
                 strength: 2.0,
             },
             "{\"directional_emboss\":{\"angle\":120.0,\"strength\":2.0}}",
+        ),
+        (
+            EffectSpec::RadialBlur {
+                angle_degrees: 45.0,
+            },
+            "{\"radial_blur\":{\"angle_degrees\":45.0}}",
+        ),
+        (
+            EffectSpec::ZoomBlur { amount: 0.25 },
+            "{\"zoom_blur\":{\"amount\":0.25}}",
         ),
     ];
     for (spec, expected) in cases {

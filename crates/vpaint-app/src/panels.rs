@@ -577,6 +577,23 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .add_enabled(
+                            has_active,
+                            egui::Button::new("Radialer Weichzeichner…"),
+                        )
+                        .clicked()
+                    {
+                        self.open_radial_blur_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Zoom-Weichzeichner…"))
+                        .clicked()
+                    {
+                        self.open_zoom_blur_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
                         .add_enabled(has_active, egui::Button::new("Pixelieren…"))
                         .clicked()
                     {
