@@ -6,12 +6,12 @@
 |---|---|
 | `cargo fmt --all -- --check` | PASS |
 | `cargo check --workspace --all-targets` | PASS |
-| `cargo test --workspace` | 590 passed, 0 failed |
-| QA-Suite `tests/qa` | 532 passed, 0 failed |
+| `cargo test --workspace` | 607 passed, 0 failed |
+| QA-Suite `tests/qa` | 540 passed, 0 failed |
 | `cargo clippy --workspace --all-targets -- -D warnings` | PASS |
 | `bash scripts/headless-gpu-check.sh` | PASS, 45/45 GPU-Tests |
 | Vulkan-Adapter | AMD Radeon 780M Graphics (RADV PHOENIX), Mesa 26.3.1, Vulkan 1.4.363 |
-| Release-Build | `target/release/vpaint` (22 MB), `--version` = 0.1.0, SHA256 `8edebd42ed153814ff25ec453afb9f34fe4e82178f5b525cee1c4f75891cad95` |
+| Release-Build | `target/release/vpaint` (22 MB), `--version` = 0.1.0, SHA256 `d35c59a627b91f235d25e0bd29251d3b6088ae781442608ac9e44708ecc2cd34` |
 
 ## Nicht verifiziert
 
@@ -41,5 +41,6 @@
 - `docs/PERFORMANCE.md` (GPU-Layer-Cache)
 - `docs/GRID-RULERS.md` (Grid, Lineale)
 - `docs/PACKAGING.md` (Desktop, Icon, Installer)
+- `docs/DPI.md` (Auflösung, Projektformat)
 - `target/qa/*.log` (QA-Logs)
 - Paint.NET-RE-Reports: `/home/fj/Schreibtisch/re tools/reports/paintnet-reverse/`

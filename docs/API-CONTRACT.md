@@ -526,3 +526,22 @@ GpuEngine::composite_with_partial(&mut self, doc: &Document, partial: Option<Par
   (Default `$HOME/.local`), Binary + Desktop + Icon + MIME, Desktop-Datenbank/
   Icon-Cache best-effort; Uninstall entfernt genau diese Dateien.
 - README-Abschnitt „Linux-Installation“; keine Root-Rechte.
+
+## DPI / Auflösung (v1.23)
+
+```rust
+impl Document {
+    pub fn dpi(&self) -> (f32, f32);
+    pub fn dpi_x(&self) -> f32;
+    pub fn dpi_y(&self) -> f32;
+    pub fn set_dpi(&mut self, x: f32, y: f32); // clamp 1..=1000, NaN -> 96
+}
+pub fn Document::new_with_dpi(width, height, dpi_x, dpi_y) -> Self;
+```
+
+- Default 96×96; `from_surface`/`from_layers` behalten 96, `Document::new` 96.
+- `DocumentSnapshot`/Restore inkl. DPI.
+- `.vpaint` v2: optionale `dpi_x`/`dpi_y` (Default 96); v1 bleibt ladbar.
+- UI: Neues-Dokument-Dialog DPI-Felder; Bild-skalieren-Dialog zeigt/setzt DPI;
+  Statusbar zeigt DPI. PDF bleibt bei 1 px = 1 pt für `ImageSize`.
+- Tests: Defaults/Clamp/NaN/Snapshot/Projekt-Roundtrip/UI-Dialogparameter.

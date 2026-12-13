@@ -9,6 +9,8 @@
 //!   "width": 4,
 //!   "height": 3,
 //!   "name": "Gruppiert",
+//!   "dpi_x": 300,
+//!   "dpi_y": 300,
 //!   "layers": [
 //!     {
 //!       "kind": "layer",
@@ -37,9 +39,12 @@
 //! mode) survive a save/load round trip. Group surfaces are computed placeholders
 //! and are not stored; only their metadata and children are.
 //!
-//! [`save_project`] writes version 2 as soon as the document contains a group and
-//! keeps writing the flat version 1 for group-free documents, so old readers keep
-//! working for the common case. [`load_project`] accepts both versions.
+//! [`save_project`] writes version 2 as soon as the document contains a group or a
+//! non-default resolution (`dpi_x`/`dpi_y`) and keeps writing the flat version 1
+//! for group-free 96 DPI documents, so old readers keep working for the common
+//! case. The optional v2 resolution fields default to 96; schema-v1 files have no
+//! resolution and always load as 96×96 DPI. [`load_project`] accepts both
+//! versions.
 //!
 //! Files are written atomically via a sibling temp file and `rename`.
 
@@ -51,7 +56,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use image::{ImageFormat, ImageReader, Limits};
 use serde::{Deserialize, Serialize};
-use vpaint_core::{BlendMode, Document, Layer, Surface};
+use vpaint_core::{BlendMode, DPI_DEFAULT, Document, Layer, Surface};
 
 use crate::atomic::write_atomic;
 use crate::error::IoError;
@@ -68,17 +73,29 @@ pub const PROJECT_FILE_VERSION_V1: u32 = 1;
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
+/// Serde default for the optional v2 `dpi_x`/`dpi_y` fields (96 DPI).
+fn default_dpi() -> f32 {
+    DPI_DEFAULT
+}
+
 // ---------------------------------------------------------------------------
 // Reading
 // ---------------------------------------------------------------------------
 
 /// Version-agnostic header; `layers` is decoded once the version is known.
+///
+/// `dpi_x`/`dpi_y` are optional in schema v2 and default to 96; schema-v1 files
+/// have no resolution and always load as 96×96 DPI.
 #[derive(Debug, Deserialize)]
 struct ProjectHeader {
     version: u32,
     width: u32,
     height: u32,
     name: String,
+    #[serde(default = "default_dpi")]
+    dpi_x: f32,
+    #[serde(default = "default_dpi")]
+    dpi_y: f32,
     layers: serde_json::Value,
 }
 
@@ -148,6 +165,10 @@ struct ProjectFileV2 {
     width: u32,
     height: u32,
     name: String,
+    /// Resolution in dots per inch (schema v2, optional on read, default 96).
+    dpi_x: f32,
+    /// Resolution in dots per inch (schema v2, optional on read, default 96).
+    dpi_y: f32,
     layers: Vec<EntryOut>,
 }
 
@@ -208,18 +229,21 @@ pub fn load_project(path: &Path) -> anyhow::Result<Document> {
 
 /// Save a project atomically.
 ///
-/// Documents with groups are written as schema version 2; group-free documents
-/// stay on the flat version 1 for backward compatibility. All layer metadata is
-/// preserved and opacities outside `0.0..=1.0` are clamped so the file always
-/// satisfies the schema.
+/// Documents with groups — or with a non-default resolution — are written as
+/// schema version 2 (which stores `dpi_x`/`dpi_y`); group-free documents at the
+/// default 96×96 DPI stay on the flat version 1 for backward compatibility. All
+/// layer metadata is preserved and opacities outside `0.0..=1.0` are clamped so
+/// the file always satisfies the schema.
 pub fn save_project(doc: &Document, path: &Path) -> anyhow::Result<()> {
     validate_document(doc.width(), doc.height(), doc.total_layer_count())?;
     let contains_groups = doc
         .layers()
         .iter()
         .any(|layer| layer.is_group() || !layer.children().is_empty());
+    let (dpi_x, dpi_y) = doc.dpi();
+    let has_custom_dpi = dpi_x != DPI_DEFAULT || dpi_y != DPI_DEFAULT;
 
-    let json = if contains_groups {
+    let json = if contains_groups || has_custom_dpi {
         let mut entries = Vec::with_capacity(doc.layers().len());
         for (index, layer) in doc.layers().iter().enumerate() {
             entries.push(encode_entry(layer, index, path)?);
@@ -230,6 +254,8 @@ pub fn save_project(doc: &Document, path: &Path) -> anyhow::Result<()> {
                 width: doc.width(),
                 height: doc.height(),
                 name: doc.name.clone(),
+                dpi_x,
+                dpi_y,
                 layers: entries,
             },
             path,
@@ -310,7 +336,14 @@ fn load_v1(header: ProjectHeader, path: &Path) -> anyhow::Result<Document> {
             header.height,
         )?);
     }
-    build_document(header.width, header.height, header.name, built)
+    // Schema v1 has no resolution field: documents load at the 96 DPI default.
+    build_document(
+        header.width,
+        header.height,
+        header.name,
+        built,
+        (DPI_DEFAULT, DPI_DEFAULT),
+    )
 }
 
 fn load_v2(header: ProjectHeader, path: &Path) -> anyhow::Result<Document> {
@@ -342,7 +375,13 @@ fn load_v2(header: ProjectHeader, path: &Path) -> anyhow::Result<Document> {
             header.height,
         )?);
     }
-    build_document(header.width, header.height, header.name, built)
+    build_document(
+        header.width,
+        header.height,
+        header.name,
+        built,
+        (header.dpi_x, header.dpi_y),
+    )
 }
 
 fn decode_entry(entry: EntryIn, path: &str, width: u32, height: u32) -> anyhow::Result<Layer> {
@@ -412,13 +451,15 @@ fn build_document(
     height: u32,
     name: String,
     layers: Vec<Layer>,
+    dpi: (f32, f32),
 ) -> anyhow::Result<Document> {
-    Document::from_layers(width, height, name, layers).ok_or_else(|| {
-        IoError::InvalidDocument {
+    let mut document =
+        Document::from_layers(width, height, name, layers).ok_or(IoError::InvalidDocument {
             reason: "layers do not match the document size",
-        }
-        .into()
-    })
+        })?;
+    // Clamps into 1..=1000 and maps NaN to 96.
+    document.set_dpi(dpi.0, dpi.1);
+    Ok(document)
 }
 
 fn decode_base64(path: &str, encoded: &str) -> Result<Vec<u8>, IoError> {
@@ -667,6 +708,7 @@ mod tests {
 
         assert_eq!(loaded.name, "Projektdatei");
         assert_eq!((loaded.width(), loaded.height()), (3, 2));
+        assert_eq!(loaded.dpi(), (DPI_DEFAULT, DPI_DEFAULT));
         assert_layers_equal(loaded.layers(), doc.layers(), "layers");
     }
 
@@ -685,6 +727,14 @@ mod tests {
         assert_eq!(value["width"], json!(3));
         assert_eq!(value["height"], json!(2));
         assert_eq!(value["name"], json!("Projektdatei"));
+        assert!(
+            value.get("dpi_x").is_none() && value.get("dpi_y").is_none(),
+            "schema v1 has no resolution fields: {value}"
+        );
+        assert_eq!(
+            load_project(&path).expect("reload").dpi(),
+            (DPI_DEFAULT, DPI_DEFAULT)
+        );
 
         let layers = value["layers"].as_array().expect("layers array");
         assert_eq!(layers.len(), doc.layers().len());
@@ -779,6 +829,8 @@ mod tests {
 
         let value = read_json(&path);
         assert_eq!(value["version"], json!(2));
+        assert_eq!(value["dpi_x"], json!(96.0));
+        assert_eq!(value["dpi_y"], json!(96.0));
         let layers = value["layers"].as_array().expect("layers array");
         assert_eq!(layers.len(), 3);
         assert_eq!(layers[0]["kind"], json!("layer"));
@@ -851,6 +903,11 @@ mod tests {
         assert_eq!(loaded.name, "flach");
         assert_eq!(loaded.layers().len(), 1);
         assert!(!loaded.layers()[0].is_group());
+        assert_eq!(
+            loaded.dpi(),
+            (DPI_DEFAULT, DPI_DEFAULT),
+            "missing v2 dpi fields default to 96"
+        );
     }
 
     #[test]
@@ -1002,6 +1059,132 @@ mod tests {
         let error = io_error(load_project(&path).expect_err("must reject"));
         assert!(
             matches!(error, IoError::EmptyProject),
+            "unexpected error: {error:?}"
+        );
+    }
+
+    // ------------------------------------------------------------- DPI
+
+    #[test]
+    fn custom_dpi_forces_v2_and_roundtrips() {
+        let dir = TestDir::new("project-dpi-roundtrip");
+        let path = dir.file("dpi.vpaint");
+        let doc = Document::new_with_dpi(3, 2, 300.0, 150.0);
+
+        save_project(&doc, &path).expect("save");
+        let value = read_json(&path);
+        assert_eq!(value["version"], json!(2), "custom DPI needs schema v2");
+        assert_eq!(value["dpi_x"], json!(300.0));
+        assert_eq!(value["dpi_y"], json!(150.0));
+
+        let loaded = load_project(&path).expect("load");
+        assert_eq!(loaded.dpi(), (300.0, 150.0));
+        assert_eq!((loaded.width(), loaded.height()), (3, 2));
+        assert_eq!(loaded.dpi_x(), 300.0);
+        assert_eq!(loaded.dpi_y(), 150.0);
+    }
+
+    #[test]
+    fn grouped_project_roundtrip_preserves_dpi() {
+        let dir = TestDir::new("project-dpi-grouped");
+        let path = dir.file("grouped-dpi.vpaint");
+        let mut doc = grouped_document();
+        doc.set_dpi(144.0, 288.0);
+
+        save_project(&doc, &path).expect("save");
+        assert_eq!(read_json(&path)["version"], json!(2));
+        let loaded = load_project(&path).expect("load");
+        assert_eq!(loaded.dpi(), (144.0, 288.0));
+        assert_layers_equal(loaded.layers(), doc.layers(), "layers");
+    }
+
+    #[test]
+    fn v2_without_dpi_fields_defaults_to_96() {
+        let dir = TestDir::new("project-dpi-v2-default");
+        let path = write_project_json(
+            &dir,
+            "flat.vpaint",
+            &json!({
+                "version": 2, "width": 2, "height": 2, "name": "x",
+                "layers": [
+                    {"kind": "layer", "id": 1, "name": "L", "visible": true,
+                     "opacity": 1.0, "blend_mode": "normal", "png_base64": layer_png_base64()}
+                ]
+            }),
+        );
+        let loaded = load_project(&path).expect("load");
+        assert_eq!(loaded.dpi(), (DPI_DEFAULT, DPI_DEFAULT));
+    }
+
+    #[test]
+    fn v1_files_load_at_96_dpi_and_ignore_resolution_fields() {
+        let dir = TestDir::new("project-dpi-v1");
+        let path = write_project_json(
+            &dir,
+            "v1.vpaint",
+            &json!({
+                "version": 1, "width": 2, "height": 2, "name": "alt",
+                // Not part of schema v1; must be ignored on load.
+                "dpi_x": 300.0, "dpi_y": 300.0,
+                "layers": [
+                    {"id": 1, "name": "L", "visible": true, "opacity": 1.0,
+                     "blend_mode": "normal", "png_base64": layer_png_base64()}
+                ]
+            }),
+        );
+        let loaded = load_project(&path).expect("load v1");
+        assert_eq!(
+            loaded.dpi(),
+            (DPI_DEFAULT, DPI_DEFAULT),
+            "schema v1 always loads at 96 DPI"
+        );
+    }
+
+    #[test]
+    fn invalid_dpi_values_are_clamped_on_load() {
+        let dir = TestDir::new("project-dpi-clamp");
+        let cases = [
+            (0.0, 5_000.0, (1.0, 1_000.0)),
+            (-5.0, 1e39, (1.0, 1_000.0)), // 1e39 overflows f32 to +Inf -> 1000
+            (0.5, 999.5, (1.0, 999.5)),
+        ];
+        for (index, (dpi_x, dpi_y, expected)) in cases.into_iter().enumerate() {
+            let path = write_project_json(
+                &dir,
+                &format!("dpi-{index}.vpaint"),
+                &json!({
+                    "version": 2, "width": 2, "height": 2, "name": "x",
+                    "dpi_x": dpi_x, "dpi_y": dpi_y,
+                    "layers": [
+                        {"kind": "layer", "id": 1, "name": "L", "visible": true,
+                         "opacity": 1.0, "blend_mode": "normal",
+                         "png_base64": layer_png_base64()}
+                    ]
+                }),
+            );
+            let loaded = load_project(&path).expect("load");
+            assert_eq!(loaded.dpi(), expected, "case {index}: {dpi_x}/{dpi_y}");
+        }
+    }
+
+    #[test]
+    fn non_float_dpi_is_a_schema_error() {
+        let dir = TestDir::new("project-dpi-type");
+        let path = write_project_json(
+            &dir,
+            "bad-dpi.vpaint",
+            &json!({
+                "version": 2, "width": 2, "height": 2, "name": "x",
+                "dpi_x": "high", "dpi_y": 96,
+                "layers": [
+                    {"kind": "layer", "id": 1, "name": "L", "visible": true,
+                     "opacity": 1.0, "blend_mode": "normal", "png_base64": layer_png_base64()}
+                ]
+            }),
+        );
+        let error = io_error(load_project(&path).expect_err("must reject"));
+        assert!(
+            matches!(error, IoError::ProjectJson { .. }),
             "unexpected error: {error:?}"
         );
     }

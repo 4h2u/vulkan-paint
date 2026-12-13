@@ -173,6 +173,9 @@ pub(crate) struct ResizeDialogState {
     pub(crate) height: u32,
     pub(crate) keep_aspect: bool,
     pub(crate) filter: ResampleFilter,
+    /// Auflösung (DPI) für das skalierte Bild.
+    pub(crate) dpi_x: f32,
+    pub(crate) dpi_y: f32,
     /// Breite/Höhe beim Öffnen des Dialogs; Basis für den Seitenverhältnis-Lock.
     aspect: f32,
 }
@@ -186,8 +189,22 @@ impl ResizeDialogState {
             height,
             keep_aspect: true,
             filter: ResampleFilter::Bilinear,
+            dpi_x: 96.0,
+            dpi_y: 96.0,
             aspect: width as f32 / height as f32,
         }
+    }
+
+    /// Wie [`Self::new`], setzt zusätzlich die DPI-Werte (sanitized).
+    pub(crate) fn with_dpi(width: u32, height: u32, dpi_x: f32, dpi_y: f32) -> Self {
+        let mut state = Self::new(width, height);
+        state.set_dpi(dpi_x, dpi_y);
+        state
+    }
+
+    pub(crate) fn set_dpi(&mut self, dpi_x: f32, dpi_y: f32) {
+        self.dpi_x = sanitize_dpi(dpi_x);
+        self.dpi_y = sanitize_dpi(dpi_y);
     }
 
     /// Gültige Bildkante: 1..=`vpaint_io::MAX_IMAGE_DIMENSION`.
@@ -228,9 +245,14 @@ impl ResizeDialogState {
         (1..=max).contains(&self.width) && (1..=max).contains(&self.height)
     }
 
-    pub(crate) fn request(&self) -> Option<(u32, u32, ResampleFilter)> {
-        self.is_valid()
-            .then_some((self.width, self.height, self.filter))
+    pub(crate) fn request(&self) -> Option<(u32, u32, ResampleFilter, f32, f32)> {
+        self.is_valid().then_some((
+            self.width,
+            self.height,
+            self.filter,
+            sanitize_dpi(self.dpi_x),
+            sanitize_dpi(self.dpi_y),
+        ))
     }
 }
 
@@ -595,6 +617,35 @@ pub(crate) fn redo_steps_for_entry(index: usize) -> usize {
     index.saturating_add(1)
 }
 
+// --------------------------------------------------------------- DPI/Werte
+
+/// DPI-Wert: NaN/Inf -> 96, geklemmt auf 1..=1000.
+pub(crate) fn sanitize_dpi(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(1.0, 1000.0)
+    } else {
+        96.0
+    }
+}
+
+fn format_dpi_value(value: f32) -> String {
+    let value = sanitize_dpi(value);
+    if (value - value.round()).abs() < 0.05 {
+        format!("{}", value.round() as i64)
+    } else {
+        format!("{value:.1}")
+    }
+}
+
+/// Statusbar-Text für die Auflösung, z. B. `96×96 DPI`.
+pub(crate) fn format_dpi(dpi_x: f32, dpi_y: f32) -> String {
+    format!(
+        "{}×{} DPI",
+        format_dpi_value(dpi_x),
+        format_dpi_value(dpi_y)
+    )
+}
+
 // ------------------------------------------------------------- PDF-Export
 
 /// Default-Rand für PDF-Export in Punkten (0,5 Zoll).
@@ -897,6 +948,8 @@ pub(crate) struct EditorApp {
     pub(crate) path_input: String,
     pub(crate) new_width: u32,
     pub(crate) new_height: u32,
+    pub(crate) new_dpi_x: f32,
+    pub(crate) new_dpi_y: f32,
     pub(crate) show_new_dialog: bool,
     pub(crate) pending: Option<PendingAction>,
     pub(crate) show_about: bool,
@@ -1100,6 +1153,8 @@ impl EditorApp {
             path_input: String::new(),
             new_width: 1280,
             new_height: 800,
+            new_dpi_x: 96.0,
+            new_dpi_y: 96.0,
             show_new_dialog: false,
             pending: None,
             show_about: false,
@@ -1271,7 +1326,9 @@ impl EditorApp {
 
     /// Öffnet „Bild skalieren…“ mit der aktuellen Dokumentgröße.
     pub(crate) fn open_resize_dialog(&mut self) {
-        self.resize_state = ResizeDialogState::new(self.doc.width(), self.doc.height());
+        let (dpi_x, dpi_y) = self.doc.dpi();
+        self.resize_state =
+            ResizeDialogState::with_dpi(self.doc.width(), self.doc.height(), dpi_x, dpi_y);
         self.show_resize_dialog = true;
     }
 
@@ -1714,7 +1771,10 @@ mod tests {
     #[test]
     fn resize_dialog_clamps_dimensions_and_validates() {
         let mut state = ResizeDialogState::new(1000, 500);
-        assert_eq!(state.request(), Some((1000, 500, ResampleFilter::Bilinear)));
+        assert_eq!(
+            state.request(),
+            Some((1000, 500, ResampleFilter::Bilinear, 96.0, 96.0))
+        );
 
         state.width_changed(0);
         assert_eq!((state.width, state.height), (1, 1));
@@ -2301,5 +2361,37 @@ mod tests {
         assert_eq!(ruler_label(1280), "1280");
         assert_eq!(ruler_label(-32), "-32");
         assert_eq!(RULER_THICKNESS, 18.0);
+    }
+    #[test]
+    fn dpi_helpers_and_dialog_defaults() {
+        // Default/Clamp/NaN.
+        assert_eq!(sanitize_dpi(96.0), 96.0);
+        assert_eq!(sanitize_dpi(0.0), 1.0);
+        assert_eq!(sanitize_dpi(-4.0), 1.0);
+        assert_eq!(sanitize_dpi(5000.0), 1000.0);
+        assert_eq!(sanitize_dpi(f32::NAN), 96.0);
+        assert_eq!(sanitize_dpi(f32::INFINITY), 96.0);
+
+        // Statusbar-Formatierung.
+        assert_eq!(format_dpi(96.0, 96.0), "96×96 DPI");
+        assert_eq!(format_dpi(300.0, 150.0), "300×150 DPI");
+        assert_eq!(format_dpi(300.5, 72.26), "300.5×72.3 DPI");
+
+        // Resize-Dialog: DPI-Default 96, with_dpi sanitized, Request enthält DPI.
+        let state = ResizeDialogState::new(10, 5);
+        assert_eq!((state.dpi_x, state.dpi_y), (96.0, 96.0));
+        let state = ResizeDialogState::with_dpi(10, 5, 300.0, 0.0);
+        assert_eq!((state.dpi_x, state.dpi_y), (300.0, 1.0));
+        assert_eq!(
+            state.request(),
+            Some((10, 5, ResampleFilter::Bilinear, 300.0, 1.0))
+        );
+        let mut state = ResizeDialogState::new(4, 4);
+        state.set_dpi(f32::NAN, 150.0);
+        assert_eq!((state.dpi_x, state.dpi_y), (96.0, 150.0));
+
+        // Neues-Dokument-Dialog startet mit 96×96 DPI.
+        let app = EditorApp::test_new(Document::new(8, 8));
+        assert_eq!((app.new_dpi_x, app.new_dpi_y), (96.0, 96.0));
     }
 }

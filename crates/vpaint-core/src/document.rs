@@ -13,6 +13,23 @@ use crate::{
 /// same value when loading and saving).
 pub const MAX_IMAGE_DIMENSION: u32 = 16384;
 
+/// Default resolution (dots per inch) for new documents and legacy snapshots.
+pub const DPI_DEFAULT: f32 = 96.0;
+/// Smallest accepted resolution.
+pub const DPI_MIN: f32 = 1.0;
+/// Largest accepted resolution.
+pub const DPI_MAX: f32 = 1000.0;
+
+/// Clamp a DPI value into `[1, 1000]`; NaN becomes [`DPI_DEFAULT`],
+/// infinities saturate.
+pub fn sanitize_dpi(value: f32) -> f32 {
+    if value.is_nan() {
+        DPI_DEFAULT
+    } else {
+        value.clamp(DPI_MIN, DPI_MAX)
+    }
+}
+
 /// Alignment of the existing canvas inside a new canvas size.
 ///
 /// Used by [`Document::resize_canvas_anchored`]: the anchor decides where the old
@@ -362,6 +379,8 @@ pub struct Document {
     selection: Option<Selection>,
     next_layer_id: LayerId,
     pub name: String,
+    dpi_x: f32,
+    dpi_y: f32,
 }
 
 /// Immutable deep copy of a [`Document`]. The history stack stores these; layer
@@ -379,6 +398,11 @@ pub struct DocumentSnapshot {
     pub selection: Option<Selection>,
     pub next_layer_id: LayerId,
     pub name: String,
+    /// Horizontal resolution in DPI (defaults to [`DPI_DEFAULT`] for snapshots
+    /// created by older versions).
+    pub dpi_x: f32,
+    /// Vertical resolution in DPI.
+    pub dpi_y: f32,
 }
 
 impl Document {
@@ -394,7 +418,17 @@ impl Document {
             selection: None,
             next_layer_id: 2,
             name: "Untitled".into(),
+            dpi_x: DPI_DEFAULT,
+            dpi_y: DPI_DEFAULT,
         }
+    }
+
+    /// Create a document with an explicit resolution (DPI). The values are
+    /// sanitized with [`sanitize_dpi`] (clamped to `[1, 1000]`, NaN -> 96).
+    pub fn new_with_dpi(width: u32, height: u32, dpi_x: f32, dpi_y: f32) -> Self {
+        let mut document = Self::new(width, height);
+        document.set_dpi(dpi_x, dpi_y);
+        document
     }
 
     pub fn from_surface(surface: Surface, name: impl Into<String>) -> Self {
@@ -409,6 +443,8 @@ impl Document {
             selection: None,
             next_layer_id: 2,
             name: name.into(),
+            dpi_x: DPI_DEFAULT,
+            dpi_y: DPI_DEFAULT,
         }
     }
 
@@ -435,7 +471,31 @@ impl Document {
             selection: None,
             next_layer_id,
             name: name.into(),
+            dpi_x: DPI_DEFAULT,
+            dpi_y: DPI_DEFAULT,
         })
+    }
+
+    /// Current resolution in DPI as `(x, y)`.
+    pub fn dpi(&self) -> (f32, f32) {
+        (self.dpi_x, self.dpi_y)
+    }
+
+    /// Horizontal resolution in DPI.
+    pub fn dpi_x(&self) -> f32 {
+        self.dpi_x
+    }
+
+    /// Vertical resolution in DPI.
+    pub fn dpi_y(&self) -> f32 {
+        self.dpi_y
+    }
+
+    /// Set the resolution in DPI. Both values are clamped into `[1, 1000]`;
+    /// NaN becomes [`DPI_DEFAULT`]. Pixel data, size and layers are untouched.
+    pub fn set_dpi(&mut self, dpi_x: f32, dpi_y: f32) {
+        self.dpi_x = sanitize_dpi(dpi_x);
+        self.dpi_y = sanitize_dpi(dpi_y);
     }
 
     pub fn replace_layers(&mut self, layers: Vec<Layer>) -> bool {
@@ -908,6 +968,8 @@ impl Document {
             selection: self.selection.clone(),
             next_layer_id: self.next_layer_id,
             name: self.name.clone(),
+            dpi_x: self.dpi_x,
+            dpi_y: self.dpi_y,
         }
     }
 
@@ -935,6 +997,9 @@ impl Document {
             .max(max_layer_id(&self.layers) + 1)
             .max(1);
         self.name = snapshot.name;
+        // Repair invalid DPI values from old/hand-written snapshots.
+        self.dpi_x = sanitize_dpi(snapshot.dpi_x);
+        self.dpi_y = sanitize_dpi(snapshot.dpi_y);
         self.clamp_active_path();
     }
 
@@ -3625,5 +3690,154 @@ mod tests {
         assert_eq!(doc.active_layer().surface, original);
         assert_eq!(doc.size(), Size::new(7, 5));
         assert_eq!(doc.total_layer_count(), 1);
+    }
+    // -----------------------------------------------------------------------
+    // DPI metadata
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn dpi_defaults_to_96_for_all_constructors() {
+        assert_eq!(DPI_DEFAULT, 96.0);
+        assert_eq!(DPI_MIN, 1.0);
+        assert_eq!(DPI_MAX, 1000.0);
+        for document in [
+            Document::new(4, 3),
+            Document::from_surface(Surface::transparent(4, 3), "Surface"),
+            Document::from_layers(
+                4,
+                3,
+                "Layers",
+                vec![Layer::new(1, "L", Surface::transparent(4, 3))],
+            )
+            .unwrap(),
+        ] {
+            assert_eq!(document.dpi(), (DPI_DEFAULT, DPI_DEFAULT));
+            assert_eq!(document.dpi_x(), 96.0);
+            assert_eq!(document.dpi_y(), 96.0);
+        }
+    }
+
+    #[test]
+    fn dpi_sanitizing_clamps_and_replaces_nan() {
+        assert_eq!(sanitize_dpi(f32::NAN), 96.0);
+        assert_eq!(sanitize_dpi(-5.0), 1.0);
+        assert_eq!(sanitize_dpi(0.0), 1.0);
+        assert_eq!(sanitize_dpi(5000.0), 1000.0);
+        assert_eq!(sanitize_dpi(f32::INFINITY), 1000.0);
+        assert_eq!(sanitize_dpi(300.0), 300.0);
+        assert_eq!(sanitize_dpi(72.5), 72.5);
+
+        let mut document = Document::new(2, 2);
+        document.set_dpi(300.0, 72.0);
+        assert_eq!(document.dpi(), (300.0, 72.0));
+        document.set_dpi(f32::NAN, 0.5);
+        assert_eq!(document.dpi(), (96.0, 1.0));
+        document.set_dpi(1000.0, 1000.0);
+        assert_eq!(document.dpi(), (1000.0, 1000.0));
+        // Setting DPI never touches pixels, size or layers.
+        assert_eq!(document.size(), Size::new(2, 2));
+        assert_eq!(document.total_layer_count(), 1);
+    }
+
+    #[test]
+    fn new_with_dpi_sanitizes_both_values() {
+        let document = Document::new_with_dpi(5, 4, 300.0, 150.0);
+        assert_eq!(document.dpi(), (300.0, 150.0));
+        assert_eq!(document.size(), Size::new(5, 4));
+        let clamped = Document::new_with_dpi(5, 4, 0.0, 5000.0);
+        assert_eq!(clamped.dpi(), (1.0, 1000.0));
+        let nan = Document::new_with_dpi(5, 4, f32::NAN, f32::NAN);
+        assert_eq!(nan.dpi(), (96.0, 96.0));
+        // Zero dimensions still get clamped to at least 1x1 by `new`.
+        let minimal = Document::new_with_dpi(0, 0, 72.0, 72.0);
+        assert_eq!(minimal.size(), Size::new(1, 1));
+        assert_eq!(minimal.dpi(), (72.0, 72.0));
+    }
+
+    #[test]
+    fn snapshot_and_restore_roundtrip_dpi() {
+        let mut document = Document::new(4, 4);
+        document.set_dpi(300.0, 150.0);
+        let snapshot = document.snapshot();
+        assert_eq!((snapshot.dpi_x, snapshot.dpi_y), (300.0, 150.0));
+        document.set_dpi(72.0, 72.0);
+        document.restore(snapshot);
+        assert_eq!(document.dpi(), (300.0, 150.0));
+
+        // Snapshots from older versions (default 96) and invalid values are
+        // repaired on restore.
+        let mut snapshot = document.snapshot();
+        snapshot.dpi_x = f32::NAN;
+        snapshot.dpi_y = 0.0;
+        document.restore(snapshot);
+        assert_eq!(document.dpi(), (96.0, 1.0));
+    }
+
+    #[test]
+    fn history_undo_and_redo_restore_dpi() {
+        let mut document = Document::new(3, 3);
+        document.set_dpi(300.0, 200.0);
+        let mut history = History::new(4);
+        history.record(document.snapshot());
+        document.set_dpi(72.0, 96.0);
+        let before = document.snapshot();
+        history.record(before);
+        document.set_dpi(600.0, 600.0);
+
+        let undo = history.undo(&document).unwrap();
+        document.restore(undo);
+        assert_eq!(document.dpi(), (72.0, 96.0));
+        let undo = history.undo(&document).unwrap();
+        document.restore(undo);
+        assert_eq!(document.dpi(), (300.0, 200.0));
+        let redo = history.redo(&document).unwrap();
+        document.restore(redo);
+        assert_eq!(document.dpi(), (72.0, 96.0));
+    }
+
+    #[test]
+    fn image_operations_preserve_dpi() {
+        let mut document = Document::new(8, 6);
+        document.set_dpi(300.0, 150.0);
+
+        assert!(document.resize_image(5, 4, ResampleFilter::Bilinear));
+        assert_eq!(document.dpi(), (300.0, 150.0));
+        assert!(document.resize_canvas_anchored(10, 9, CanvasAnchor::Center));
+        assert_eq!(document.dpi(), (300.0, 150.0));
+        assert!(document.crop(Rect::new(1, 1, 4, 4)));
+        assert_eq!(document.dpi(), (300.0, 150.0));
+        assert!(document.rotate_90_cw());
+        assert_eq!(document.dpi(), (300.0, 150.0));
+        assert!(document.rotate(37.0));
+        assert_eq!(document.dpi(), (300.0, 150.0));
+        assert!(document.flip_horizontal());
+        assert_eq!(document.dpi(), (300.0, 150.0));
+        assert!(document.transform_active_layer(45.0, 1.5));
+        assert_eq!(document.dpi(), (300.0, 150.0));
+        assert!(document.rotate_active_layer(90.0));
+        assert_eq!(document.dpi(), (300.0, 150.0));
+
+        // Layer/selection operations do not touch DPI either.
+        document.add_layer("Extra");
+        document.set_selection(Some(Selection::full(document.width(), document.height())));
+        document.invert_selection();
+        assert_eq!(document.dpi(), (300.0, 150.0));
+    }
+
+    #[test]
+    fn dpi_survives_snapshot_of_mutated_document_and_is_independent_of_size() {
+        let mut document = Document::new_with_dpi(6, 4, 144.0, 288.0);
+        let snapshot = document.snapshot();
+        document.set_dpi(96.0, 96.0);
+        document.restore(snapshot);
+        assert_eq!(document.dpi(), (144.0, 288.0));
+        assert_eq!(document.size(), Size::new(6, 4));
+
+        // DPI does not affect compositing.
+        document.active_layer_mut().surface.fill(Rgba8::RED);
+        let snapshot_dpi = document.snapshot();
+        let composite = document.composite();
+        assert_eq!(composite.get(Point::new(0, 0)).unwrap().r, 255);
+        assert_eq!(snapshot_dpi.dpi_x, 144.0);
     }
 }

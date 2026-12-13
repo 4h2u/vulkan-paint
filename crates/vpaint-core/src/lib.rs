@@ -31,7 +31,8 @@ pub use brush::{
 pub use clone_stamp::{clone_line, clone_stamp};
 pub use color::Rgba8;
 pub use document::{
-    CanvasAnchor, Document, DocumentSnapshot, MAX_IMAGE_DIMENSION, rotated_canvas_size,
+    CanvasAnchor, DPI_DEFAULT, DPI_MAX, DPI_MIN, Document, DocumentSnapshot, MAX_IMAGE_DIMENSION,
+    rotated_canvas_size, sanitize_dpi,
 };
 pub use effects::{
     CURVE_KNOTS, CURVES_IDENTITY, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX, EMBOSS_AMOUNT_MAX,
@@ -236,6 +237,15 @@ mod api_contract {
         let _: fn(&mut Document) -> bool = Document::flip_active_layer_horizontal;
         let _: fn(&mut Document) -> bool = Document::flip_active_layer_vertical;
         let _: fn(&mut Document, f32, f32) -> bool = Document::transform_active_layer;
+        let _: fn(&Document) -> (f32, f32) = Document::dpi;
+        let _: fn(&Document) -> f32 = Document::dpi_x;
+        let _: fn(&Document) -> f32 = Document::dpi_y;
+        let _: fn(&mut Document, f32, f32) = Document::set_dpi;
+        let _: fn(u32, u32, f32, f32) -> Document = Document::new_with_dpi;
+        let _: fn(f32) -> f32 = sanitize_dpi;
+        assert_eq!(DPI_DEFAULT, 96.0);
+        assert_eq!(DPI_MIN, 1.0);
+        assert_eq!(DPI_MAX, 1000.0);
         let _: fn(u32, u32, f32) -> (u32, u32) = rotated_canvas_size;
         let _filters = [ResampleFilter::Nearest, ResampleFilter::Bilinear];
 

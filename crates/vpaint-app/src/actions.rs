@@ -1246,21 +1246,48 @@ impl EditorApp {
     }
 
     /// Bild auf eine neue Größe resamplen (Nearest/Bilinear).
-    pub(crate) fn resize_image_to(&mut self, width: u32, height: u32, filter: ResampleFilter) {
+    /// Skaliert das Bild und setzt dabei die DPI-Werte (ein History-Schritt).
+    pub(crate) fn resize_image_to_with_dpi(
+        &mut self,
+        width: u32,
+        height: u32,
+        filter: ResampleFilter,
+        dpi_x: f32,
+        dpi_y: f32,
+    ) {
         let max = vpaint_io::MAX_IMAGE_DIMENSION;
         let width = width.clamp(1, max);
         let height = height.clamp(1, max);
-        if (width, height) == (self.doc.width(), self.doc.height()) {
-            self.status = format!("Bild skalieren: Größe bleibt {}×{}.", width, height);
+        let dpi_x = crate::app::sanitize_dpi(dpi_x);
+        let dpi_y = crate::app::sanitize_dpi(dpi_y);
+        let size_same = (width, height) == (self.doc.width(), self.doc.height());
+        let (current_x, current_y) = self.doc.dpi();
+        let dpi_same = (current_x - dpi_x).abs() < 1e-6 && (current_y - dpi_y).abs() < 1e-6;
+        if size_same && dpi_same {
+            self.status = format!(
+                "Bild skalieren: Größe {}×{} und DPI unverändert.",
+                width, height
+            );
             return;
         }
-        self.record_before_labeled("Bild: Größe ändern");
-        if self.doc.resize_image(width, height, filter) {
-            self.fit_pending = true;
-            self.status = format!("Bild skaliert: {}×{} ({})", width, height, filter.label());
-        } else {
+        let before = self.doc.snapshot();
+        if !size_same && !self.doc.resize_image(width, height, filter) {
             self.status = "Bild skalieren nicht möglich.".to_owned();
+            return;
         }
+        self.doc.set_dpi(dpi_x, dpi_y);
+        self.history.record_labeled(before, "Bild: Größe ändern");
+        self.fit_pending = !size_same;
+        self.dirty = true;
+        self.gpu_dirty = true;
+        self.clear_partial_upload();
+        self.status = format!(
+            "Bild skaliert: {}×{} ({}), {}",
+            width,
+            height,
+            filter.label(),
+            crate::app::format_dpi(dpi_x, dpi_y)
+        );
     }
 
     /// Canvas-Größe ändern; vorhandene Pixel bleiben am gewählten Anker.
@@ -1787,10 +1814,21 @@ impl EditorApp {
 
     // ------------------------------------------------------ Neue Dokumente
 
-    pub(crate) fn new_document(&mut self, width: u32, height: u32) {
+    pub(crate) fn new_document_with_dpi(
+        &mut self,
+        width: u32,
+        height: u32,
+        dpi_x: f32,
+        dpi_y: f32,
+    ) {
         let width = width.clamp(1, 16384);
         let height = height.clamp(1, 16384);
-        self.doc = Document::new(width, height);
+        self.doc = Document::new_with_dpi(
+            width,
+            height,
+            crate::app::sanitize_dpi(dpi_x),
+            crate::app::sanitize_dpi(dpi_y),
+        );
         self.doc.name = "Unbenannt".to_owned();
         self.history.clear();
         self.path = None;
@@ -2205,5 +2243,38 @@ mod tests {
             app.doc.active_layer().surface.get(Point::new(2, 2)),
             Some(Rgba8::opaque(5, 5, 5))
         );
+    }
+    #[test]
+    fn new_document_with_dpi_sets_resolution_and_resets_history() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        app.new_document_with_dpi(4, 3, 300.0, 150.0);
+        assert_eq!((app.doc.width(), app.doc.height()), (4, 3));
+        assert_eq!(app.doc.dpi(), (300.0, 150.0));
+        assert!(app.path.is_none());
+        assert_eq!(app.history.undo_len(), 0);
+        // Clamping/NaN über den UI-Pfad.
+        app.new_document_with_dpi(2, 2, 0.0, f32::NAN);
+        assert_eq!(app.doc.dpi(), (1.0, 96.0));
+    }
+
+    #[test]
+    fn resize_with_dpi_is_one_history_step_and_restores_both() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        app.resize_image_to_with_dpi(4, 4, ResampleFilter::Bilinear, 300.0, 150.0);
+        assert_eq!((app.doc.width(), app.doc.height()), (4, 4));
+        assert_eq!(app.doc.dpi(), (300.0, 150.0));
+        assert_eq!(app.history.undo_len(), 1, "genau ein History-Schritt");
+
+        app.undo();
+        assert_eq!((app.doc.width(), app.doc.height()), (8, 8));
+        assert_eq!(app.doc.dpi(), (96.0, 96.0), "Undo stellt DPI wieder her");
+    }
+
+    #[test]
+    fn resize_with_unchanged_size_and_dpi_is_noop() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        app.resize_image_to_with_dpi(8, 8, ResampleFilter::Nearest, 96.0, 96.0);
+        assert_eq!(app.history.undo_len(), 0);
+        assert_eq!(app.doc.dpi(), (96.0, 96.0));
     }
 }

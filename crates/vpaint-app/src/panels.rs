@@ -1271,6 +1271,9 @@ impl super::app::EditorApp {
             ui.horizontal(|ui| {
                 ui.label(format!("{}×{}", self.doc.width(), self.doc.height()));
                 ui.separator();
+                let (dpi_x, dpi_y) = self.doc.dpi();
+                ui.label(crate::app::format_dpi(dpi_x, dpi_y));
+                ui.separator();
                 ui.label(format!("Zoom {:.0} %", self.zoom * 100.0));
                 ui.separator();
                 match self.cursor_doc {
@@ -1591,6 +1594,20 @@ impl super::app::EditorApp {
                     );
                 });
                 ui.horizontal(|ui| {
+                    ui.label("DPI X:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.new_dpi_x)
+                            .range(1.0..=1000.0)
+                            .speed(1.0),
+                    );
+                    ui.label("DPI Y:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.new_dpi_y)
+                            .range(1.0..=1000.0)
+                            .speed(1.0),
+                    );
+                });
+                ui.horizontal(|ui| {
                     if ui.button("1280×800").clicked() {
                         self.new_width = 1280;
                         self.new_height = 800;
@@ -1619,7 +1636,12 @@ impl super::app::EditorApp {
             });
         if create {
             self.show_new_dialog = false;
-            self.new_document(self.new_width, self.new_height);
+            self.new_document_with_dpi(
+                self.new_width,
+                self.new_height,
+                self.new_dpi_x,
+                self.new_dpi_y,
+            );
         } else if cancel || !window_open {
             self.show_new_dialog = false;
         }
@@ -1686,6 +1708,20 @@ impl super::app::EditorApp {
                     );
                 });
 
+                ui.horizontal(|ui| {
+                    ui.label("DPI X:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.resize_state.dpi_x)
+                            .range(1.0..=1000.0)
+                            .speed(1.0),
+                    );
+                    ui.label("DPI Y:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.resize_state.dpi_y)
+                            .range(1.0..=1000.0)
+                            .speed(1.0),
+                    );
+                });
                 ui.label(format!(
                     "Ziel: {}×{}{}",
                     self.resize_state.width,
@@ -1701,8 +1737,13 @@ impl super::app::EditorApp {
                 }
                 ui.horizontal(|ui| {
                     if ui.button("Originalgröße").clicked() {
-                        self.resize_state =
-                            ResizeDialogState::new(self.doc.width(), self.doc.height());
+                        let (dpi_x, dpi_y) = self.doc.dpi();
+                        self.resize_state = ResizeDialogState::with_dpi(
+                            self.doc.width(),
+                            self.doc.height(),
+                            dpi_x,
+                            dpi_y,
+                        );
                     }
                     if ui.button("Skalieren").clicked() {
                         apply = true;
@@ -1716,7 +1757,9 @@ impl super::app::EditorApp {
         if apply {
             self.show_resize_dialog = false;
             match self.resize_state.request() {
-                Some((width, height, filter)) => self.resize_image_to(width, height, filter),
+                Some((width, height, filter, dpi_x, dpi_y)) => {
+                    self.resize_image_to_with_dpi(width, height, filter, dpi_x, dpi_y)
+                }
                 None => self.error = Some("Bild skalieren: ungültige Größe.".to_owned()),
             }
         } else if cancel || !window_open {
