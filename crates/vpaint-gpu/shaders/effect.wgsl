@@ -318,6 +318,32 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             stretched.b = clamp((rgb.b - mins.b) / spans.b, 0.0, 1.0);
         }
         out = stretched;
+    } else if (params.mode == 24u) {
+        // Vignette: p0 = amount, p1 = radius. Normalized coordinates with the
+        // pixel centre offset, `0.70710677 = FRAC_1_SQRT_2` (ideal corner = 1),
+        // matching `vpaint_core::effects::vignette_factor`.
+        let size = vec2<f32>(f32(dims.x), f32(dims.y));
+        let nx = (f32(coord.x) + 0.5) / size.x - 0.5;
+        let ny = (f32(coord.y) + 0.5) / size.y - 0.5;
+        let distance = sqrt(nx * nx + ny * ny) / 0.70710677;
+        let amount = params.p0;
+        let radius = params.p1;
+        var t = 0.0;
+        if (radius >= 1.0) {
+            // radius 1: only the ideal corners reach the full falloff.
+            if (distance >= 1.0) {
+                t = 1.0;
+            }
+        } else {
+            t = clamp((distance - radius) / (1.0 - radius), 0.0, 1.0);
+        }
+        let falloff = t * t * (3.0 - 2.0 * t);
+        let factor = clamp(1.0 - amount * falloff, 0.0, 1.0);
+        out = vec3<f32>(
+            exact_channel(c.r),
+            exact_channel(c.g),
+            exact_channel(c.b),
+        ) * factor;
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
         // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so

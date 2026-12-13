@@ -164,7 +164,7 @@ fn auto_level_dispatches_alpha_is_preserved_and_it_is_not_an_identity() {
     assert!(!EffectSpec::AutoLevel.is_identity());
     assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
     assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-    assert_eq!(EffectSpec::from_mode_id(24), None);
+    assert_eq!(EffectSpec::from_mode_id(EffectSpec::COUNT as u32), None);
     assert_eq!(EffectSpec::AutoLevel.label(), "Auto Level");
     // Serde schema name and roundtrip.
     assert_eq!(

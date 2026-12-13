@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 24);
+    assert_eq!(EffectSpec::COUNT, 25);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -68,7 +68,8 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Temperature/Tint",
             "Desaturate",
             "Invert Alpha",
-            "Auto Level"
+            "Auto Level",
+            "Vignette"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -151,6 +152,13 @@ fn effect_spec_identity_and_metadata_are_stable() {
         (EffectSpec::Desaturate { amount: 0.75 }, 21),
         (EffectSpec::InvertAlpha, 22),
         (EffectSpec::AutoLevel, 23),
+        (
+            EffectSpec::Vignette {
+                amount: 0.5,
+                radius: 0.25,
+            },
+            24,
+        ),
     ] {
         assert_eq!(spec.mode_id(), expected_id, "parameterized {spec:?}");
     }
@@ -396,6 +404,33 @@ fn effect_spec_identity_and_metadata_are_stable() {
     // Auto Level is data-dependent (flat images are a no-op) and has no
     // parameters, so it is never a parameter-level identity.
     assert!(!EffectSpec::AutoLevel.is_identity());
+    // Vignette is an identity exactly at amount 0 (radius is irrelevant then).
+    for radius in [0.0f32, 0.5, 1.0, f32::NAN] {
+        assert!(
+            EffectSpec::Vignette {
+                amount: 0.0,
+                radius
+            }
+            .is_identity(),
+            "vignette amount 0/radius {radius} must be an identity"
+        );
+    }
+    assert!(
+        !EffectSpec::Vignette {
+            amount: 0.01,
+            radius: 1.0
+        }
+        .is_identity()
+    );
+    // NaN amount sanitizes to 0, so the sanitized spec is an identity.
+    assert!(
+        EffectSpec::Vignette {
+            amount: f32::NAN,
+            radius: 0.5
+        }
+        .sanitized()
+        .is_identity()
+    );
 }
 
 #[test]
@@ -507,6 +542,13 @@ fn effect_spec_serialisation_schema_is_stable() {
         ),
         (EffectSpec::InvertAlpha, "\"invert_alpha\""),
         (EffectSpec::AutoLevel, "\"auto_level\""),
+        (
+            EffectSpec::Vignette {
+                amount: 0.5,
+                radius: 0.25,
+            },
+            "{\"vignette\":{\"amount\":0.5,\"radius\":0.25}}",
+        ),
     ];
     for (spec, expected) in cases {
         assert_eq!(serde_json::to_string(&spec).unwrap(), expected);

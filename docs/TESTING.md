@@ -83,9 +83,10 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/core_selection_brush.rs` | Rect-/Ellipse-/Polygon-Selection, Subtract/Invert, Brush-Kontinuität (horizontal/diagonal), Selection-Clipping, Erase/Opacity/Falloff, `fill_area`, Tool-Enum, `Document::paint_stroke` | 19 |
 | `tests/io_roundtrip.rs` | PNG-Roundtrip (verlustfrei für sichtbare Pixel), Export = Composite, Format-Erkennung am Inhalt, `.vpaint`-Roundtrip inkl. Layer-Metadaten und aller 14 BlendModes, JSON-Schema v1, atomares Schreiben, Fehlerfälle (fehlende Datei, korruptes PNG, falsche Version, leeres Projekt, kaputtes Base64, Nicht-PNG-Layer, Layer-Größenmismatch, Dimensions-/Byte-Budget) | 21 |
 | `tests/effects_auto_level.rs` | Auto Level CPU-Referenz: `auto_level_channel_stats` (min/max normalisiert, RGB-Reihenfolge, Alpha ignoriert, leere Surface → `[(0,1);3]`), Streckung `(c−min)/(max−min)` mit Referenz (10,0,50),(100,128,50),(200,255,50) → (0,0,50),(121,128,50),(255,255,50), Graukeil 100/150/200 → 0/128/255, Flatbild/1×1 unverändert, **1-Stufen-Spanne 100/101 → 0/255** (8-Bit-Vergleich), kanalunabhängige Spannen, Alpha byte-exakt, `apply_effect`-Dispatch, `AUTO_LEVEL_MIN_SPAN=1/255`, Modus 23/Serde/nie Identität | 5 |
+| `tests/effects_vignette.rs` | Vignette CPU-Referenz: unabhängige Faktor-Formel (`nx/ny`, `d/FRAC_1_SQRT_2`, `radius>=1`-Sonderbranch, `t=clamp((d−radius)/(1−radius))`, Smoothstep `t²(3−2t)`, `factor=1−amount·falloff`) über 4 Größen × Amount/Radius-Raster; 9×9-Referenzen (amount1/r0 → Zentrum 255/Ecke 9/Kantenmitte 79, r0.5 → 255/32/213, amount0.5/r0 → Ecke 132, r1 unverändert, 1×1 unverändert); RGB-Skalierung + Alpha byte-exakt (auch Alpha 0), Zentrum heller als Kante als Ecke, größerer Radius heller; Identity=amount 0 (NaN→0), Sanitizer/Defaults, `apply_effect`-Dispatch, Modus 24/Label/Serde, `from_mode_id(COUNT)=None` | 4 |
 | `tests/effects_cpu.rs` | `EffectSpec`-Metadaten/Serde-Schema (**23** Varianten inkl. Curves/Glow/Oil Paint/MotionBlur/PencilSketch/HueSaturation/**Exposure/TemperatureTint/Desaturate/InvertAlpha**), Formeln für Invert/Grayscale (Rec. 601)/Sepia/Brightness-Contrast/Levels (LUT)/Posterize (LUT), Alpha-Erhalt, Parameter-Sanitizing (Clamp/NaN/Inf/Swap/Zero-Span/Band-/Block-/Strength-/Level-/Amount-Clamps), `apply_masked` mit voller/leerer/teilweiser/weicher Selection, Maskierung auf Dokument-Layer + Undo, Effekt-Layer im Projekt-Roundtrip | 21 |
 | `tests/effects_extra_cpu.rs` | Vier Farb-/Ton-Effekte CPU-Referenz: Exposure `c·2^amount` (Referenz (100,200,50)@1→(200,255,100), ±5 saturiert, −5→(3,6,2), NaN→0, α exakt), TemperatureTint `r·(1+0.3t)`/`b·(1−0.3t)`/`g·(1+0.3tint)` (Referenz (130,128,140)/(70,128,255)/(100,166,200)), Desaturate Rec.601 (124er-Grau, 0.5→(162,112,87), 0/NaN No-op, >1→1), InvertAlpha (0↔255, 128↔127, RGB unverändert, doppelt=Identität, absichtlich nicht α-erhaltend), `apply_effect`-Dispatch, `sanitized`/Serde; alle Helfer crate-root erreichbar (core-Guard `api_contract::effect_helpers_are_exported_at_crate_root`) | 6 |
-| `tests/effects_gpu.rs` | headless Vulkan-Parität `GpuEngine::apply_effect` vs. CPU: alle **23** Specs inkl. NaN/Inf/Clamp-Parameter, **Exposure/Desaturate/InvertAlpha ≤1 (gemessen 0 LSB), TemperatureTint ≤1**, Alpha byte-identisch bzw. InvertAlpha exakt 255−α, Levels/Posterize/Threshold/Noise/Curves/Glow/**MotionBlur/PencilSketch bit-exakt (Toleranz 0)**, **OilPaint/HueSaturation ≤1 LSB** inkl. 256×1-Byte-Ramp und Impuls/Flachgrau, Emboss ≤1/Sharpen ≤2/Pixelate+Edge ≤2 LSB, Noise-Determinismus über GPU-Aufrufe, Größen 1x1…70x5 inkl. 256-Byte-Row-Padding-Grenzen, Alpha byte-identisch, Input unvermutet, ungültige Größen als `GpuError::InvalidSize`, Engine danach weiter nutzbar, maskierte Komposition (Editor-Pfad) | 16 |
+| `tests/effects_gpu.rs` | headless Vulkan-Parität `GpuEngine::apply_effect` vs. CPU: alle **23** Specs inkl. NaN/Inf/Clamp-Parameter, **Exposure/Desaturate/InvertAlpha ≤1 (gemessen 0 LSB), TemperatureTint ≤1**, Alpha byte-identisch bzw. InvertAlpha exakt 255−α, Levels/Posterize/Threshold/Noise/Curves/Glow/**MotionBlur/PencilSketch bit-exakt (Toleranz 0)**, **OilPaint/HueSaturation ≤1 LSB** inkl. 256×1-Byte-Ramp und Impuls/Flachgrau, Emboss ≤1/Sharpen ≤2/Pixelate+Edge ≤2 LSB, Noise-Determinismus über GPU-Aufrufe, Größen 1x1…70x5 inkl. 256-Byte-Row-Padding-Grenzen, Alpha byte-identisch, Input unvermutet, ungültige Größen als `GpuError::InvalidSize`, Engine danach weiter nutzbar, maskierte Komposition (Editor-Pfad) | 17 |
 | `tests/blur_combine_cpu.rs` | Gauß-Blur: Kernel/Sigma/Radius-Regeln gegen unabhängige Formel-Reimplementierung, exakte Identität bei Radius ≤0/NaN, separable Faltung vs. **unabhängige Referenzimplementierung** (Größen 1x1…70x5, Radien 0…64), Alpha byte-identisch, Impuls-Symmetrie + Edge-Repeat, Radien > Bildgröße, Masken-Komposition, Dokument/Undo. Selection-Combine: alle 5 Modi gegen dokumentierte 8-bit-Coverage-Formeln (Raster 0…255), Rechteck-Shapes, leer/voll, AA-Ellipsen-Kanten, Dimensionsmismatch, Editor-Flow + Undo | 20 |
 | `tests/blur_gpu.rs` | headless Vulkan-Parität des separablen Blur-Shaders vs. CPU: Radien 0/0.4/0.5/1/2/2.5/5/12/64 auf 1x1, 3x2, 13x7, 9x9, 70x5 (Pad-Grenzen), Identität bei Radius ≤0/NaN, Uniform-Fläche ohne Randabdunklung (Edge-Repeat), Eckimpuls, Riesenradien auf 2x1, ungültige Größen → `GpuError::InvalidSize`, maskierter Blur-Pfad | 7 |
 | `tests/layer_canvas_ops.rs` | Merge Down (Composite-Gleichheit für Normal-Unterlage über alle 14 BlendModes × Opacity-Kombinationen, Formel vs. `blend_over`, Opacity-Baking, Guard-Rejects, gemischte Sichtbarkeit, beide unsichtbar, Identität/Active-Index, Undo), Crop/Crop-to-Selection (alle Layer, Bounds-Clipping, Miss/leer, Selection-Clear, Undo), Rotate 90° CW/CCW + Flip (unabhängige Pixel-Mapping-Referenzen, Dimensions-Swap, Inversen/4×-Identität, Flip×2 = 180°, Undo), Resize Nearest/Bilinear (unabhängige Pixel-Center-/Premultiplied-Referenz, keine dunklen Fransen, Clamps [1, 16384], Same-Size-No-op, alle Layer, Selection-Clear, Undo, Filter-Metadaten), UI-Vertrag headless (UI-Predikat vs. Core-Guard für alle Sichtbarkeits-Kombinationen, Resize-Dialog-Limits) | 26 |
@@ -132,7 +133,7 @@ Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **589 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **594 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -194,7 +195,7 @@ Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export)
 , `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127`
 (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133`
 (Ebenen-Thumbnails), `task-136` (AVIF-Export), `task-139` (Text-Formatierung), `task-142` (Move Selected Pixels), `task-145` (Farbwahl HSV/Hex/Palette)
-, `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale), `task-158` (Linux-Packaging) und `task-163` (DPI), `task-167` (ICC-Farbmanagement), `task-171` (weitere Blend-Modi), `task-174` (PDN3-Import), `task-177` (Layer-Properties/Bildinfo), `task-182` (vier Farb-/Ton-Effekte), `task-185` (PDN-Mehr-Ebenen), `task-190` (Auto Level) und den
+, `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale), `task-158` (Linux-Packaging) und `task-163` (DPI), `task-167` (ICC-Farbmanagement), `task-171` (weitere Blend-Modi), `task-174` (PDN3-Import), `task-177` (Layer-Properties/Bildinfo), `task-182` (vier Farb-/Ton-Effekte), `task-185` (PDN-Mehr-Ebenen), `task-190` (Auto Level), `task-195` (Vignette) und den
 Integrationslauf (`task-14`).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
@@ -207,11 +208,11 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **675 Tests grün, 0 rot** — `vpaint-app` 148 (3 Auto-Level-History-/NoOp-/Preview-Tests, 4 Farb-/Ton-Parameter-/NoOp-Tests, 2 Layer-Properties-Tests, 4 DPI-Dialog-/History-Tests, 2 Grid-/Lineal-Tests, 2 Partial-Upload-Rect-Tests, 7 Farbwahl-Tests, 7 Lift/Move-Tests, 17 Text-Formatierungs-Tests, 5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-color` 8 (lcms2-Anbindung), `vpaint-core` 338 (inkl. 7 DPI-, 4 Blend-Modus-, 6 Farb-/Ton-Effekt-, 5 Auto-Level- und API-Contract-Test), `vpaint-gpu` 48 (4 Blend-Modus-, 2 Farb-/Ton- und 1 Auto-Level-Paritätstest, 6 Gruppen-, 5 Layer-Cache-, 5 Dirty-Rect-Tests), `vpaint-io` 132 (Formate inkl. PDN3-Mehr-Ebenen/PNG-iCCP/Projekt-DPI/JXL/AVIF-Tools/PDF/DDS) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **589 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
+| `cargo test --workspace --no-fail-fast` | **683 Tests grün, 0 rot** — `vpaint-app` 150 (2 Vignette-Parameter-/NoOp-/Preview-Tests, 3 Auto-Level-History-/NoOp-/Preview-Tests, 4 Farb-/Ton-Parameter-/NoOp-Tests, 2 Layer-Properties-Tests, 4 DPI-Dialog-/History-Tests, 2 Grid-/Lineal-Tests, 2 Partial-Upload-Rect-Tests, 7 Farbwahl-Tests, 7 Lift/Move-Tests, 17 Text-Formatierungs-Tests, 5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-color` 8 (lcms2-Anbindung), `vpaint-core` 343 (inkl. 7 DPI-, 4 Blend-Modus-, 6 Farb-/Ton-Effekt-, 5 Auto-Level-, 5 Vignette- und API-Contract-Test), `vpaint-gpu` 49 (4 Blend-Modus-, 2 Farb-/Ton-, 1 Auto-Level- und 1 Vignette-Paritätstest, 6 Gruppen-, 5 Layer-Cache-, 5 Dirty-Rect-Tests), `vpaint-io` 132 (Formate inkl. PDN3-Mehr-Ebenen/PNG-iCCP/Projekt-DPI/JXL/AVIF-Tools/PDF/DDS) + 1 Doc-Test |
+| QA-Suite `tests/qa` | **594 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
-| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **48/48 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
+| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **49/49 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
 
 Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
 `target/qa/test-workspace.log`, `target/qa/test-qa.log`,
@@ -898,6 +899,18 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     die (min,span)-Uniforms, Shader streckt mit identischer 8-Bit-Schwelle;
     Parität ≤1 LSB (gemessen 1), Alpha byte-exakt. Serde `"auto_level"`.
 
+83. **Vignette (COUNT = 25, Modus 24).** `Vignette { amount, radius }`
+    (Defaults 0.5/0.5, beide `[0,1]`; NaN→0 bzw. 0.5): normalisierte
+    Koordinaten `nx=(x+0.5)/w−0.5`, `ny=(y+0.5)/h−0.5`,
+    `d = sqrt(nx²+ny²)/0.70710678` (1 an den idealen Ecken),
+    `t = clamp((d−radius)/(1−radius))` (bei `radius==1` nur ideale Ecken),
+    Smoothstep `falloff = t²(3−2t)`, `factor = clamp(1−amount·falloff)`; RGB
+    wird mit `factor` multipliziert, Alpha ist byte-identisch. Identity genau
+    `amount == 0` (Radius dann irrelevant). Referenz 9×9 weiß: amount 1/r0 →
+    Zentrum 255, Ecke 9, Kantenmitte 79; r0.5 → 255/32/213; amount 0.5/r0 →
+    Ecke 132; r1 unverändert; 1×1 unverändert. GPU nutzt dieselbe Formel mit
+    `textureDimensions` (Parität gemessen 0 LSB), Serde `"vignette"`.
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -1573,6 +1586,23 @@ spart History).
 | GPU-vs-CPU (headless Vulkan): Padding-Größen 1×1/3×2/13×7/70×5, Flatbild/1×1 byte-exakt, 0…255-Rampe byte-exakt, Graukeil/Referenzen **±1 LSB** (CPU-vorberechnete min/span-Uniforms, Schwellen 1:1 Core), 1-Stufen-Kanal → 0/255, Alpha byte-exakt; alle 24 Specs | `tests/effects_gpu.rs` + `cargo test -p vpaint-gpu` | **48/48 grün** auf RADV PHOENIX (Mesa 26.3.1) |
 | UI-No-Op/History: Flatbild → kein History-Schritt; kontrastarmes Bild → genau ein Schritt + Undo; Preview == CPU-Referenz | `cargo test -p vpaint-app` (`auto_level_without_change_skips_history`, `auto_level_change_is_one_history_step_and_undoable`, `auto_level_preview…`) | 3 App-Tests grün |
 
+## Vignette (task-195)
+
+`EffectSpec::Vignette { amount, radius }` (Modus 24, Defaults 0.5/0.5)
+verdunkelt radial: `nx=(x+0.5)/w−0.5`, `ny=(y+0.5)/h−0.5`,
+`d=|n|/0.70710678` (1 an idealen Ecken), `t=clamp((d−radius)/(1−radius))`
+(bei `radius=1` nur ideale Ecken), Smoothstep `falloff=t²(3−2t)`,
+`factor=1−amount·falloff`; RGB×factor (clamped), Alpha byte-identisch.
+Identity genau `amount==0`; `amount`/`radius` in `[0,1]` (NaN→0 bzw. 0.5).
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Unabhängige Faktor-Formel über Größen/Amount/Radius-Raster (inkl. Radius-1-Sonderbranch), Zentrum 1, Kante/Ecke dunkler, größerer Radius heller, leere Flächen Factor 1 | `tests/effects_vignette.rs` | grün |
+| 9×9-Referenzen: amount1/r0 → Zentrum 255/Ecke 9/Kantenmitte 79; r0.5 → 255/32/213; amount0.5/r0 → Ecke 132; r1 unverändert; 1×1 unverändert | `tests/effects_vignette.rs` | grün |
+| RGB-Skalierung + Alpha byte-exakt (auch Alpha 0), Identity `amount==0` (inkl. NaN→0), Sanitizer/Defaults, `apply_effect`-Dispatch, Modus 24/Label/Serde, `from_mode_id(COUNT)=None` | `tests/effects_vignette.rs` + `effects_cpu.rs` | grün |
+| GPU-vs-CPU (headless Vulkan): Padding 1×1/3×2/13×7/33×21/70×5 + Alpha-Palette, Amount/Radius-Sweep inkl. NaN/±Inf/Clamp, Toleranz 2 (gemessen **0 LSB**), Alpha byte-exakt; amount 0/radius 1 byte-identisch; 1×1 unverändert; 9×9-Referenzen ±1; alle 25 Specs | `tests/effects_gpu.rs` + `cargo test -p vpaint-gpu` | **49/49 grün** auf RADV PHOENIX (Mesa 26.3.1) |
+| UI-No-Op/Preview: Stärke 0 → kein History-Schritt, Parameter-Clamps, Preview == CPU-Referenz | `cargo test -p vpaint-app` (`vignette_params_clamp_and_noop`, `vignette_preview…`) | 2 App-Tests grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -1601,6 +1631,7 @@ QA nachverifiziert):
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
 | Vier Farb-/Ton-Effekte (task-179/180) | QA musste Metadaten/Alpha-Tests auf 23 Modes aktualisieren (`effect_spec_identity…`, GPU-Alpha-Test: InvertAlpha invertiert α absichtlich). **API-Befund behoben:** neue Effekt-Helfer fehlten crate-root; core-dev ergänzte die Re-Exports + Compile-Time-Guard, QA importiert wieder `vpaint_core::…`; keine Produktdefekte in Formeln/GPU | `tests/effects_cpu.rs`, `tests/effects_gpu.rs`, `tests/effects_extra_cpu.rs` | **grün** (QA 581, gpu 47) |
 | Layer Properties/Bild-Info (task-176) | QA deckte keinen Defekt auf: Namens-Sanitizing, ein History-Schritt mit atomarem Undo, Gruppen-Isolation, Opacity-Clamp/NaN und read-only Bild-Info-Felder korrekt | – | **grün ohne Befund**; 8 neue Contract-Tests |
+| Vignette (task-192/193/194) | QA-Metadaten auf `COUNT=25`/Label/ID 24/Serde/Identity aktualisiert, stale `from_mode_id(24)==None` in `effects_auto_level.rs` auf COUNT-basiert umgestellt; keine Produktdefekte in Formel/GPU-Parität/UI-No-Op | `tests/effects_cpu.rs`, `tests/effects_auto_level.rs`, `tests/effects_vignette.rs`, `tests/effects_gpu.rs` | **grün** (QA 594, gpu 49) |
 | Auto Level (task-187/188/189) | QA-Metadaten auf `COUNT=24`/Label/ID 23/Serde/Identity aktualisiert; keine Produktdefekte in CPU-Streckung, GPU-Parität (±1 LSB) oder UI-No-Op/History | `tests/effects_cpu.rs`, `tests/effects_auto_level.rs`, `tests/effects_gpu.rs` | **grün** (QA 589, gpu 48) |
 | PDN3-Mehr-Ebenen (task-184) | QA-Tests von v1.26-Ein-Ebenen-Semantik auf v1.29 umgestellt (Multi-Layer-Erfolg, Längenmismatch statt Truncation/Bomb-Cap, Layer-Cap 64, Namens-/Reihenfolge-Asserts); keine Produktdefekte gefunden | – | **grün ohne Befund**; `pdn_import` 10→12 Tests |
 | PDN3-Import (task-173) | QA deckte keinen Defekt auf: BGRA/Alpha/Name, Mehr-Chunk/Junk, Multi-Layer-Ablehnung, Magic/XML/GZip/Längen-Fehler, Limits und `.pdn`-Routing korrekt; Export sauber abgelehnt | – | **grün ohne Befund**; 10 neue PDN-Tests (eigener Container-Builder) |

@@ -14,8 +14,10 @@ use vpaint_core::effects::{
     MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
     NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
     OIL_PAINT_MIN_BRUSH_SIZE, PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX,
-    SHARPEN_DEFAULT_AMOUNT, TEMPERATURE_TINT_MAX, sanitize_emboss_amount, sanitize_gaussian_radius,
-    sanitize_noise_amount, sanitize_sharpen_amount,
+    SHARPEN_DEFAULT_AMOUNT, TEMPERATURE_TINT_MAX, VIGNETTE_DEFAULT_AMOUNT,
+    VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, sanitize_emboss_amount,
+    sanitize_gaussian_radius, sanitize_noise_amount, sanitize_sharpen_amount,
+    sanitize_vignette_amount, sanitize_vignette_radius,
 };
 use vpaint_core::{
     EffectSpec, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -760,6 +762,48 @@ impl DesaturateParams {
     }
 }
 
+/// Vignette-Bereich für Stärke und Radius (0..=1).
+pub(crate) const VIGNETTE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+/// Default-Radius der Vignette.
+pub(crate) const VIGNETTE_DEFAULT_RADIUS: f32 = CORE_VIGNETTE_DEFAULT_RADIUS;
+
+/// Parameter des Vignette-Dialogs (amount 0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct VignetteParams {
+    pub(crate) amount: f32,
+    pub(crate) radius: f32,
+}
+
+impl Default for VignetteParams {
+    fn default() -> Self {
+        Self {
+            amount: VIGNETTE_DEFAULT_AMOUNT,
+            radius: VIGNETTE_DEFAULT_RADIUS,
+        }
+    }
+}
+
+impl VignetteParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_vignette_amount(self.amount),
+            radius: sanitize_vignette_radius(self.radius),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Vignette {
+            amount: params.amount,
+            radius: params.radius,
+        }
+    }
+}
+
 /// Maskierte Anwendung: außerhalb der Auswahl bleibt `base` erhalten, innerhalb
 /// wird per Coverage zwischen `base` und `effected` gemischt.
 ///
@@ -797,6 +841,7 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
             temperature.abs() < 1e-6 && tint.abs() < 1e-6
         }
         EffectSpec::Desaturate { amount } => *amount < 1e-6,
+        EffectSpec::Vignette { amount, .. } => *amount < 1e-6,
         other => other.is_identity(),
     }
 }
@@ -964,6 +1009,11 @@ impl EditorApp {
         self.show_desaturate_dialog = true;
     }
 
+    pub(crate) fn open_vignette_dialog(&mut self) {
+        self.vignette_params = VignetteParams::default();
+        self.show_vignette_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -1024,6 +1074,9 @@ impl EditorApp {
         }
         if self.show_desaturate_dialog {
             self.show_desaturate_window(ctx);
+        }
+        if self.show_vignette_dialog {
+            self.show_vignette_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -2425,6 +2478,73 @@ impl EditorApp {
             self.show_desaturate_dialog = false;
         }
     }
+
+    /// Vignette-Dialog (Stärke/Radius 0..=1).
+    fn show_vignette_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Vignette")
+            .id(egui::Id::new("vpaint_effect_vignette_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.vignette_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.vignette_params.amount, VIGNETTE_RANGE)
+                        .text("Stärke")
+                        .step_by(0.01)
+                        .fixed_decimals(2),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.vignette_params.radius, VIGNETTE_RANGE)
+                        .text("Radius")
+                        .step_by(0.01)
+                        .fixed_decimals(2),
+                );
+                if self.vignette_params.is_noop() {
+                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Radialer Dunkelrand ab dem Radius (Eckradius = 1); Alpha bleibt byte-identisch.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.vignette_params = VignetteParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_vignette_dialog = false;
+            self.apply_effect_to_active_layer(self.vignette_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_vignette_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3103,5 +3223,56 @@ mod tests {
 
         // Alpha invertieren ist nie ein NoOp.
         assert!(!effect_is_noop(&EffectSpec::InvertAlpha));
+    }
+    #[test]
+    fn vignette_params_clamp_and_noop() {
+        let defaults = VignetteParams::default();
+        assert_eq!(defaults.amount, VIGNETTE_DEFAULT_AMOUNT);
+        assert_eq!(defaults.radius, VIGNETTE_DEFAULT_RADIUS);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        assert_eq!(defaults.sanitized(), defaults);
+        assert!(
+            VignetteParams {
+                amount: 0.0,
+                radius: 0.5
+            }
+            .is_noop()
+        );
+
+        // NaN: amount -> 0, radius -> 0.5; Ranges geklemmt.
+        let nan = VignetteParams {
+            amount: f32::NAN,
+            radius: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(nan.amount, 0.0);
+        assert_eq!(nan.radius, VIGNETTE_DEFAULT_RADIUS);
+        assert!(effect_is_noop(&nan.into_spec()));
+
+        let clamped = VignetteParams {
+            amount: 5.0,
+            radius: -3.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.amount, *VIGNETTE_RANGE.end());
+        assert_eq!(clamped.radius, *VIGNETTE_RANGE.start());
+        assert!(!clamped.is_noop());
+        assert!(!effect_is_noop(&clamped.into_spec()));
+
+        // Stärke > 0 mit beliebigem Radius ist ein Effekt.
+        let spec = VignetteParams {
+            amount: 0.75,
+            radius: 0.25,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::Vignette { amount, radius } => {
+                assert_eq!(amount, 0.75);
+                assert_eq!(radius, 0.25);
+            }
+            other => panic!("expected Vignette, got {other:?}"),
+        }
+        assert!(!effect_is_noop(&spec));
     }
 }

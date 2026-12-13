@@ -19,7 +19,7 @@ use crate::{
         BlurParams, BrightnessContrastParams, CurvesParams, DesaturateParams, EdgeDetectParams,
         EmbossParams, ExposureParams, GlowParams, HueSaturationParams, LevelsParams,
         MotionBlurParams, NoiseParams, OilPaintParams, PencilSketchParams, PixelateParams,
-        PosterizeParams, SharpenParams, TemperatureTintParams, ThresholdParams,
+        PosterizeParams, SharpenParams, TemperatureTintParams, ThresholdParams, VignetteParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -1099,6 +1099,9 @@ pub(crate) struct EditorApp {
     /// Farbton/Sättigung-Dialog offen (Effekte-Menü).
     pub(crate) show_hue_saturation_dialog: bool,
     pub(crate) hue_saturation_params: HueSaturationParams,
+    /// Vignette-Dialog (Effekte-Menü).
+    pub(crate) show_vignette_dialog: bool,
+    pub(crate) vignette_params: VignetteParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1296,6 +1299,8 @@ impl EditorApp {
             pencil_sketch_params: PencilSketchParams::default(),
             show_hue_saturation_dialog: false,
             hue_saturation_params: HueSaturationParams::default(),
+            show_vignette_dialog: false,
+            vignette_params: VignetteParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -1572,6 +1577,7 @@ impl EditorApp {
             || self.show_motion_blur_dialog
             || self.show_pencil_sketch_dialog
             || self.show_hue_saturation_dialog
+            || self.show_vignette_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -1603,6 +1609,7 @@ impl EditorApp {
             self.show_motion_blur_dialog = false;
             self.show_pencil_sketch_dialog = false;
             self.show_hue_saturation_dialog = false;
+            self.show_vignette_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;

@@ -1217,6 +1217,165 @@ fn gpu_auto_level_matches_cpu_on_padding_sizes() {
 }
 
 #[test]
+fn gpu_vignette_matches_cpu_on_padding_sizes() {
+    let Some(mut engine) = headless_engine("vignette") else {
+        return;
+    };
+    let specs = [
+        EffectSpec::Vignette {
+            amount: 0.0,
+            radius: 0.0,
+        },
+        EffectSpec::Vignette {
+            amount: 0.25,
+            radius: 0.0,
+        },
+        EffectSpec::Vignette {
+            amount: 0.5,
+            radius: 0.5,
+        },
+        EffectSpec::Vignette {
+            amount: 1.0,
+            radius: 0.0,
+        },
+        EffectSpec::Vignette {
+            amount: 1.0,
+            radius: 0.25,
+        },
+        EffectSpec::Vignette {
+            amount: 1.0,
+            radius: 0.5,
+        },
+        EffectSpec::Vignette {
+            amount: 1.0,
+            radius: 1.0,
+        },
+        // Sanitizing edge cases (amount NaN->0, radius NaN->0.5, clamps).
+        EffectSpec::Vignette {
+            amount: f32::NAN,
+            radius: f32::NAN,
+        },
+        EffectSpec::Vignette {
+            amount: f32::INFINITY,
+            radius: f32::NEG_INFINITY,
+        },
+        EffectSpec::Vignette {
+            amount: -1.0,
+            radius: 2.0,
+        },
+        EffectSpec::Vignette {
+            amount: 2.0,
+            radius: -1.0,
+        },
+    ];
+    // Padding sizes incl. 70 px rows (280 bytes -> 512-aligned readback).
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in &specs {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            // GPU evaluates the same normalized formula; measured max 0 LSB.
+            assert_effect_parity(&gpu, &cpu, 2, &format!("{width}x{height} {spec:?}"));
+            for (index, (source, result)) in surface.pixels().iter().zip(gpu.pixels()).enumerate() {
+                assert_eq!(
+                    source.a, result.a,
+                    "alpha at pixel {index} must be identical"
+                );
+            }
+        }
+    }
+
+    // amount 0 and radius 1 are byte-exact no-ops on the GPU.
+    let surface = gradient_surface(13, 7);
+    for spec in [
+        EffectSpec::Vignette {
+            amount: 0.0,
+            radius: 0.5,
+        },
+        EffectSpec::Vignette {
+            amount: 1.0,
+            radius: 1.0,
+        },
+    ] {
+        let gpu = engine.apply_effect(&surface, &spec).expect("gpu no-op");
+        assert_eq!(gpu, surface, "{spec:?} must be byte-identical");
+    }
+    // 1x1 is unchanged.
+    let single = Surface::new(1, 1, Rgba8::new(17, 34, 51, 128));
+    assert_eq!(
+        engine
+            .apply_effect(
+                &single,
+                &EffectSpec::Vignette {
+                    amount: 1.0,
+                    radius: 0.0
+                }
+            )
+            .expect("gpu 1x1"),
+        single
+    );
+
+    // Documented 9x9 reference on white (+/-1): amount 1/radius 0 -> centre
+    // 255, corner 9, edge midpoint 79; radius 0.5 -> 255/32/213;
+    // amount 0.5/radius 0 -> corner 132.
+    let white = Surface::new(9, 9, Rgba8::WHITE);
+    for (amount, radius, center, corner, edge) in [
+        (1.0f32, 0.0f32, 255u8, 9u8, 79u8),
+        (1.0, 0.5, 255, 32, 213),
+        (0.5, 0.0, 255, 132, 0),
+    ] {
+        let gpu = engine
+            .apply_effect(&white, &EffectSpec::Vignette { amount, radius })
+            .expect("gpu 9x9");
+        let at = |x: i32, y: i32| gpu.get(vpaint_core::Point::new(x, y)).unwrap();
+        assert!(
+            at(4, 4).r.abs_diff(center) <= 1,
+            "amount {amount} radius {radius} centre: {:?}",
+            at(4, 4)
+        );
+        assert!(
+            at(0, 0).r.abs_diff(corner) <= 1,
+            "amount {amount} radius {radius} corner: {:?}",
+            at(0, 0)
+        );
+        if edge > 0 {
+            assert!(
+                at(4, 0).r.abs_diff(edge) <= 1,
+                "amount {amount} radius {radius} edge: {:?}",
+                at(4, 0)
+            );
+        }
+        assert_eq!(at(4, 4).a, 255);
+        assert_eq!(at(0, 0).a, 255);
+    }
+
+    // Alpha palette is preserved byte-exactly by Vignette.
+    let mut alpha_surface = Surface::transparent(16, 4);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 17) as u8,
+        );
+    }
+    let gpu = engine
+        .apply_effect(
+            &alpha_surface,
+            &EffectSpec::Vignette {
+                amount: 1.0,
+                radius: 0.0,
+            },
+        )
+        .expect("gpu vignette alpha palette");
+    for (index, (source, result)) in alpha_surface.pixels().iter().zip(gpu.pixels()).enumerate() {
+        assert_eq!(source.a, result.a, "vignette alpha at pixel {index}");
+    }
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;

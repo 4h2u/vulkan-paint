@@ -181,6 +181,10 @@ impl EffectParams {
             EffectSpec::Desaturate { amount } => {
                 params.p0 = amount;
             }
+            EffectSpec::Vignette { amount, radius } => {
+                params.p0 = amount;
+                params.p1 = radius;
+            }
             _ => {}
         };
         params

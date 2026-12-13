@@ -765,7 +765,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_twenty_four_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_twenty_five_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -2904,4 +2904,185 @@ fn auto_level_gpu_matches_cpu() {
         assert_eq!(pixel.r, partial.pixels()[index].r, "R-Kanal konstant");
         assert_eq!(pixel.a, partial.pixels()[index].a, "Alpha Pixel {index}");
     }
+}
+
+#[test]
+fn vignette_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    // Padding sizes plus a gradient and an alpha palette.
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5)] {
+        surfaces.push(effect_surface_of(width, height));
+    }
+    let mut alpha_surface = Surface::new(13, 5, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(alpha_surface);
+
+    let mut specs = Vec::new();
+    for amount in [
+        0.0f32,
+        0.25,
+        0.5,
+        1.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -1.0,
+        2.0,
+    ] {
+        for radius in [
+            0.0f32,
+            0.25,
+            0.5,
+            0.75,
+            1.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -1.0,
+            2.0,
+        ] {
+            specs.push(EffectSpec::Vignette { amount, radius });
+        }
+    }
+
+    for surface in &surfaces {
+        for spec in &specs {
+            let gpu = engine
+                .apply_effect(surface, spec)
+                .unwrap_or_else(|error| panic!("GPU-Effekt {spec:?} fehlgeschlagen: {error}"));
+            let cpu = vpaint_core::apply_effect(surface, spec);
+            assert_eq!(
+                (gpu.width(), gpu.height()),
+                (surface.width(), surface.height()),
+                "{spec:?}: Dimensionen"
+            );
+            for (index, (gpu_pixel, cpu_pixel)) in gpu.pixels().iter().zip(cpu.pixels()).enumerate()
+            {
+                let gpu_channels = gpu_pixel.to_array();
+                let cpu_channels = cpu_pixel.to_array();
+                for channel in 0..3 {
+                    let difference =
+                        (i16::from(gpu_channels[channel]) - i16::from(cpu_channels[channel])).abs();
+                    assert!(
+                        difference <= 2,
+                        "{spec:?}: Pixel {index} Kanal {channel} GPU={gpu_channels:?} \
+                         CPU={cpu_channels:?} Abweichung={difference}"
+                    );
+                }
+                assert_eq!(
+                    gpu_pixel.a,
+                    surface.pixels()[index].a,
+                    "{spec:?}: Alpha Pixel {index} veraendert"
+                );
+            }
+        }
+    }
+
+    // amount 0 is the identity; radius 1 never reaches a raster pixel's
+    // distance (all centres are strictly inside the ideal corner radius).
+    let identity = effect_surface_of(33, 21);
+    for spec in [
+        EffectSpec::Vignette {
+            amount: 0.0,
+            radius: 0.25,
+        },
+        EffectSpec::Vignette {
+            amount: 1.0,
+            radius: 1.0,
+        },
+    ] {
+        let gpu = engine
+            .apply_effect(&identity, &spec)
+            .expect("GPU vignette identity");
+        assert_eq!(
+            gpu.pixels(),
+            identity.pixels(),
+            "{spec:?} muss Identitaet sein"
+        );
+    }
+    // 1x1 (pixel centre == image centre) is untouched for any radius.
+    let single = Surface::new(1, 1, Rgba8::new(30, 60, 90, 123));
+    let gpu = engine
+        .apply_effect(
+            &single,
+            &EffectSpec::Vignette {
+                amount: 1.0,
+                radius: 0.0,
+            },
+        )
+        .expect("GPU vignette 1x1");
+    assert_eq!(gpu.pixels(), single.pixels(), "Zentrum bleibt unveraendert");
+
+    // Reference values from the contract (9x9 white canvas): centre, corner and
+    // edge midpoint.
+    let white9 = Surface::new(9, 9, Rgba8::opaque(255, 255, 255));
+    for (amount, radius, centre, corner, edge) in [
+        (1.0f32, 0.0f32, 255u8, 9u8, Some(79u8)),
+        (1.0, 0.5, 255, 32, Some(213)),
+        (0.5, 0.0, 255, 132, None),
+    ] {
+        let gpu = engine
+            .apply_effect(&white9, &EffectSpec::Vignette { amount, radius })
+            .expect("GPU vignette reference");
+        let centre_pixel = gpu.get(Point::new(4, 4)).expect("centre");
+        let corner_pixel = gpu.get(Point::new(0, 0)).expect("corner");
+        for channel in [centre_pixel.r, centre_pixel.g, centre_pixel.b] {
+            assert!(
+                (i16::from(channel) - i16::from(centre)).abs() <= 1,
+                "Vignette {amount}/{radius}: Zentrum {channel} erwartet {centre}"
+            );
+        }
+        for channel in [corner_pixel.r, corner_pixel.g, corner_pixel.b] {
+            assert!(
+                (i16::from(channel) - i16::from(corner)).abs() <= 1,
+                "Vignette {amount}/{radius}: Ecke {channel} erwartet {corner}"
+            );
+        }
+        if let Some(edge) = edge {
+            let edge_pixel = gpu.get(Point::new(4, 0)).expect("edge midpoint");
+            for channel in [edge_pixel.r, edge_pixel.g, edge_pixel.b] {
+                assert!(
+                    (i16::from(channel) - i16::from(edge)).abs() <= 1,
+                    "Vignette {amount}/{radius}: Kantenmitte {channel} erwartet {edge}"
+                );
+            }
+        }
+        assert_eq!(corner_pixel.a, 255);
+    }
+
+    // Full vignette on a white canvas: centre white, corner much darker.
+    let white = Surface::new(33, 21, Rgba8::opaque(255, 255, 255));
+    let gpu = engine
+        .apply_effect(
+            &white,
+            &EffectSpec::Vignette {
+                amount: 1.0,
+                radius: 0.0,
+            },
+        )
+        .expect("GPU vignette white");
+    let centre = gpu.get(Point::new(16, 10)).expect("centre");
+    let corner = gpu.get(Point::new(0, 0)).expect("corner");
+    for channel in [centre.r, centre.g, centre.b] {
+        assert_eq!(channel, 255, "Zentrum muss weiss bleiben");
+    }
+    for channel in [corner.r, corner.g, corner.b] {
+        assert!(
+            channel < 40,
+            "Ecke muss deutlich abgedunkelt sein, war {channel}"
+        );
+    }
+    assert_eq!(corner.a, 255);
+    assert_eq!(centre.a, 255);
 }

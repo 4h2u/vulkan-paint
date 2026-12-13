@@ -44,8 +44,9 @@ pub use effects::{
     OIL_PAINT_MIN_BRUSH_SIZE, OIL_PAINT_VARIANCE_EPSILON, PENCIL_SKETCH_DEFAULT_STRENGTH,
     PENCIL_SKETCH_STRENGTH_MAX, PIXELATE_DEFAULT_SIZE, PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS,
     POSTERIZE_MAX_LEVELS, POSTERIZE_MIN_LEVELS, SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT,
-    TEMPERATURE_TINT_MAX, THRESHOLD_LEVEL_DEFAULT, apply_effect, apply_effect_pixel, apply_masked,
-    auto_level, auto_level_channel_stats, clamp_unit_signed, curve_channel, curves_lut, desaturate,
+    TEMPERATURE_TINT_MAX, THRESHOLD_LEVEL_DEFAULT, VIGNETTE_DEFAULT_AMOUNT,
+    VIGNETTE_DEFAULT_RADIUS, apply_effect, apply_effect_pixel, apply_masked, auto_level,
+    auto_level_channel_stats, clamp_unit_signed, curve_channel, curves_lut, desaturate,
     edge_detect, emboss, exposure, gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma,
     glow, hsl_to_rgb, hue_saturation, invert_alpha, levels_channel, levels_lut, luma, motion_blur,
     noise, noise_hash, noise_unit, oil_paint, pencil_sketch, pixelate, posterize_channel,
@@ -54,8 +55,9 @@ pub use effects::{
     sanitize_glow_intensity, sanitize_hue, sanitize_levels, sanitize_motion_blur_angle,
     sanitize_motion_blur_distance, sanitize_noise_amount, sanitize_oil_brush_size,
     sanitize_pencil_sketch_strength, sanitize_pixelate_size, sanitize_posterize_levels,
-    sanitize_sharpen_amount, sanitize_temperature_tint, sanitize_threshold_level, sharpen,
-    temperature_tint, threshold_luma,
+    sanitize_sharpen_amount, sanitize_temperature_tint, sanitize_threshold_level,
+    sanitize_vignette_amount, sanitize_vignette_radius, sharpen, temperature_tint, threshold_luma,
+    vignette, vignette_factor,
 };
 pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
@@ -105,7 +107,20 @@ mod api_contract {
         assert_eq!(crate::AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(24), None);
+        assert_eq!(
+            EffectSpec::from_mode_id(24),
+            Some(EffectSpec::Vignette {
+                amount: VIGNETTE_DEFAULT_AMOUNT,
+                radius: VIGNETTE_DEFAULT_RADIUS
+            })
+        );
+        assert_eq!(EffectSpec::from_mode_id(25), None);
+        let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
+        let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
+        let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
+        let _: fn(f32) -> f32 = crate::sanitize_vignette_radius;
+        assert_eq!(crate::VIGNETTE_DEFAULT_AMOUNT, 0.5);
+        assert_eq!(crate::VIGNETTE_DEFAULT_RADIUS, 0.5);
     }
 
     /// Compile-time check that every signature promised by
@@ -338,7 +353,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 14);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 24);
+        assert_eq!(EffectSpec::COUNT, 25);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

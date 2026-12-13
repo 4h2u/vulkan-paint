@@ -513,4 +513,23 @@ mod tests {
         let preview = build_preview(&flat, None, &spec).expect("preview");
         assert_eq!(preview, flat);
     }
+    #[test]
+    fn vignette_preview_matches_cpu_reference_and_neutral() {
+        let base = gradient_surface(300, 120);
+        let spec = EffectSpec::Vignette {
+            amount: 0.8,
+            radius: 0.2,
+        };
+        let preview = build_preview(&base, None, &spec).expect("preview");
+        let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
+        assert_eq!(preview, apply_effect(&small, &spec));
+
+        // Stärke 0 = Identität -> reine Downscale-Basis.
+        let neutral = EffectSpec::Vignette {
+            amount: 0.0,
+            radius: 0.5,
+        };
+        let neutral_preview = build_preview(&base, None, &neutral).expect("preview");
+        assert_eq!(neutral_preview, small);
+    }
 }

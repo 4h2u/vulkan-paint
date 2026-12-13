@@ -635,3 +635,14 @@ Vier neue pointwise Effekte (Mode-IDs 19–22, `COUNT = 23`):
   Ergebnis kann identisch sein (dann kein History-Schritt über den bestehenden
   No-Op-Check? App darf einen Schritt erzeugen, wenn Pixel gleich sind? Besser:
   vergleicht Vor/Nach und recordet nur bei Änderung).
+
+## Vignette (v1.31)
+
+`EffectSpec::Vignette { amount: f32, radius: f32 }` (mode 24, `COUNT = 25`):
+
+- `amount` clamp 0..=1 (NaN→0), `radius` clamp 0..=1 (NaN→0.5)
+- Normalisierte Koordinaten `(x+0.5)/w`, `(y+0.5)/h`; `d = |p−center| / 0.70710678`
+  (Eckradius 1); `t = clamp((d−radius)/(1−radius),0,1)`,
+  `falloff = t·t·(3−2t)`; `factor = 1−amount·falloff`; RGB×factor; Alpha exakt
+- Identity: amount 0; GPU pointwise (Dimensionen aus `textureDimensions`)
+- UI: „Vignette…“ mit Stärke/Radius, EffectPreview

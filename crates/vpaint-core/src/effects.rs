@@ -142,6 +142,12 @@
 //!   min/max over all pixels: `c' = clamp((c - min) / (max - min))`; a channel
 //!   with `max - min < 1/255` is left unchanged. Alpha is byte-identical.
 //!   Never a parameter-level identity (but flat images stay unchanged).
+//! * `Vignette { amount, radius }`: normalized pixel coordinates,
+//!   `d = |p - centre| / 0.70710678` (corner radius 1),
+//!   `t = clamp((d - radius) / (1 - radius))`, smoothstep `falloff = t^2 (3-2t)`
+//!   and `factor = 1 - amount * falloff`; RGB is multiplied by the factor and
+//!   clamped, alpha is byte-identical. `amount` in `[0, 1]` (NaN -> 0), `radius`
+//!   in `[0, 1]` (NaN -> 0.5); `amount == 0` is the identity.
 
 use serde::{Deserialize, Serialize};
 
@@ -226,6 +232,11 @@ pub const TEMPERATURE_TINT_MAX: f32 = 1.0;
 /// Minimum channel span for [`EffectSpec::AutoLevel`] to stretch a channel
 /// (`1/255`): a channel with a smaller range is copied unchanged.
 pub const AUTO_LEVEL_MIN_SPAN: f32 = 1.0 / 255.0;
+
+/// Default [`EffectSpec::Vignette`] strength.
+pub const VIGNETTE_DEFAULT_AMOUNT: f32 = 0.5;
+/// Default [`EffectSpec::Vignette`] radius (0 = from the centre, 1 = corners).
+pub const VIGNETTE_DEFAULT_RADIUS: f32 = 0.5;
 
 /// Largest accepted [`EffectSpec::PencilSketch`] strength.
 pub const PENCIL_SKETCH_STRENGTH_MAX: f32 = 4.0;
@@ -603,6 +614,72 @@ pub fn hue_saturation(input: &Surface, hue: f32, saturation: f32, lightness: f32
         let [r, g, b] = hsl_to_rgb(shifted_hue, shifted_saturation, shifted_lightness);
         out.pixels_mut()[index] =
             Rgba8::from_f32([r, g, b, f32::from(pixel.a) / 255.0]).with_alpha(pixel.a);
+    }
+    out
+}
+
+/// Clamp a [`EffectSpec::Vignette`] amount into `[0, 1]`; NaN -> `0`.
+pub fn sanitize_vignette_amount(amount: f32) -> f32 {
+    clamp_range_or(amount, 0.0, 1.0, 0.0)
+}
+
+/// Clamp a [`EffectSpec::Vignette`] radius into `[0, 1]`; NaN -> `0.5`.
+pub fn sanitize_vignette_radius(radius: f32) -> f32 {
+    clamp_range_or(radius, 0.0, 1.0, VIGNETTE_DEFAULT_RADIUS)
+}
+
+/// Radial vignette factor for one normalized pixel.
+///
+/// `d = |p - (0.5, 0.5)| / 0.70710678` (1 at the ideal corners),
+/// `t = clamp((d - radius) / (1 - radius), 0, 1)` (with `radius == 1` the
+/// vignette only reaches the ideal corners), `falloff = t^2 (3 - 2t)` and
+/// `factor = 1 - amount * falloff`.
+pub fn vignette_factor(x: u32, y: u32, width: u32, height: u32, amount: f32, radius: f32) -> f32 {
+    let amount = sanitize_vignette_amount(amount);
+    let radius = sanitize_vignette_radius(radius);
+    if width == 0 || height == 0 {
+        return 1.0;
+    }
+    let nx = (x as f32 + 0.5) / width as f32 - 0.5;
+    let ny = (y as f32 + 0.5) / height as f32 - 0.5;
+    let distance = (nx * nx + ny * ny).sqrt() / std::f32::consts::FRAC_1_SQRT_2;
+    let t = if radius >= 1.0 {
+        if distance >= 1.0 { 1.0 } else { 0.0 }
+    } else {
+        ((distance - radius) / (1.0 - radius)).clamp(0.0, 1.0)
+    };
+    let falloff = t * t * (3.0 - 2.0 * t);
+    (1.0 - amount * falloff).clamp(0.0, 1.0)
+}
+
+/// Radial vignette; alpha is copied byte-identically.
+///
+/// `amount` in `[0, 1]` (NaN -> 0), `radius` in `[0, 1]` (NaN -> 0.5). The RGB
+/// channels are multiplied by [`vignette_factor`] (see there for the exact
+/// formula) and clamped; `amount == 0` returns a byte-exact clone.
+pub fn vignette(input: &Surface, amount: f32, radius: f32) -> Surface {
+    let amount = sanitize_vignette_amount(amount);
+    let radius = sanitize_vignette_radius(radius);
+    let mut out = input.clone();
+    if amount <= 0.0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width();
+    let height = input.height();
+    for y in 0..height {
+        for x in 0..width {
+            let factor = vignette_factor(x, y, width, height, amount, radius);
+            let index = y as usize * width as usize + x as usize;
+            let pixel = input.pixels()[index];
+            let [r, g, b, _] = pixel.to_f32();
+            out.pixels_mut()[index] = Rgba8::from_f32([
+                color_channel(r * factor),
+                color_channel(g * factor),
+                color_channel(b * factor),
+                f32::from(pixel.a) / 255.0,
+            ])
+            .with_alpha(pixel.a);
+        }
     }
     out
 }
@@ -1278,6 +1355,12 @@ pub enum EffectSpec {
     InvertAlpha,
     /// Per-RGB-channel auto-level stretch to the full range.
     AutoLevel,
+    /// Radial darkening towards the corners: `amount` in `[0, 1]`, `radius` in
+    /// `[0, 1]` (NaN -> 0.5).
+    Vignette {
+        amount: f32,
+        radius: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -1294,7 +1377,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -1360,6 +1443,10 @@ impl EffectSpec {
         Self::Desaturate { amount: 0.0 },
         Self::InvertAlpha,
         Self::AutoLevel,
+        Self::Vignette {
+            amount: VIGNETTE_DEFAULT_AMOUNT,
+            radius: VIGNETTE_DEFAULT_RADIUS,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -1369,7 +1456,8 @@ impl EffectSpec {
     /// 5 Levels, 6 Posterize, 7 Pixelate, 8 EdgeDetect, 9 Threshold,
     /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow, 15 OilPaint,
     /// 16 MotionBlur, 17 PencilSketch, 18 HueSaturation, 19 Exposure,
-    /// 20 TemperatureTint, 21 Desaturate, 22 InvertAlpha, 23 AutoLevel.
+    /// 20 TemperatureTint, 21 Desaturate, 22 InvertAlpha, 23 AutoLevel,
+    /// 24 Vignette.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -1396,6 +1484,7 @@ impl EffectSpec {
             Self::Desaturate { .. } => 21,
             Self::InvertAlpha => 22,
             Self::AutoLevel => 23,
+            Self::Vignette { .. } => 24,
         }
     }
 
@@ -1467,6 +1556,10 @@ impl EffectSpec {
             21 => Some(Self::Desaturate { amount: 0.0 }),
             22 => Some(Self::InvertAlpha),
             23 => Some(Self::AutoLevel),
+            24 => Some(Self::Vignette {
+                amount: VIGNETTE_DEFAULT_AMOUNT,
+                radius: VIGNETTE_DEFAULT_RADIUS,
+            }),
             _ => None,
         }
     }
@@ -1497,6 +1590,7 @@ impl EffectSpec {
             Self::Desaturate { .. } => "Desaturate",
             Self::InvertAlpha => "Invert Alpha",
             Self::AutoLevel => "Auto Level",
+            Self::Vignette { .. } => "Vignette",
         }
     }
 
@@ -1549,6 +1643,10 @@ impl EffectSpec {
             },
             Self::InvertAlpha => Self::InvertAlpha,
             Self::AutoLevel => Self::AutoLevel,
+            Self::Vignette { amount, radius } => Self::Vignette {
+                amount: sanitize_vignette_amount(amount),
+                radius: sanitize_vignette_radius(radius),
+            },
             Self::Levels {
                 black,
                 white,
@@ -1638,6 +1736,7 @@ impl EffectSpec {
             // Auto-level is data-dependent (flat images stay unchanged), but it
             // has no parameters, so it is never a parameter-level identity.
             Self::AutoLevel => false,
+            Self::Vignette { amount, .. } => amount == 0.0,
             _ => false,
         }
     }
@@ -1858,6 +1957,8 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         EffectSpec::InvertAlpha => (r, g, b),
         // Auto-level needs the global channel range: not pointwise.
         EffectSpec::AutoLevel => (r, g, b),
+        // Vignette needs the pixel coordinates: not pointwise.
+        EffectSpec::Vignette { .. } => (r, g, b),
         EffectSpec::HueSaturation {
             hue,
             saturation,
@@ -1924,6 +2025,7 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         EffectSpec::Desaturate { amount } => return desaturate(input, amount),
         EffectSpec::InvertAlpha => return invert_alpha(input),
         EffectSpec::AutoLevel => return auto_level(input),
+        EffectSpec::Vignette { amount, radius } => return vignette(input, amount, radius),
         _ => {}
     }
     let mut out = input.clone();
@@ -2055,7 +2157,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(24), None);
+        assert_eq!(EffectSpec::from_mode_id(25), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -2214,6 +2316,10 @@ mod tests {
             EffectSpec::Desaturate { amount: 0.75 },
             EffectSpec::InvertAlpha,
             EffectSpec::AutoLevel,
+            EffectSpec::Vignette {
+                amount: 0.3,
+                radius: 0.7,
+            },
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -2542,6 +2648,10 @@ mod tests {
             },
             EffectSpec::Desaturate { amount: 0.4 },
             EffectSpec::AutoLevel,
+            EffectSpec::Vignette {
+                amount: 0.6,
+                radius: 0.25,
+            },
         ] {
             let out = apply_effect(&input, &spec);
             assert_eq!(out.size(), input.size());
@@ -3665,6 +3775,10 @@ mod tests {
             },
             EffectSpec::Desaturate { amount: 0.4 },
             EffectSpec::AutoLevel,
+            EffectSpec::Vignette {
+                amount: 0.6,
+                radius: 0.25,
+            },
         ] {
             let json = serde_json::to_string(&spec).unwrap();
             assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
@@ -4003,12 +4117,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 24);
+        assert_eq!(EffectSpec::COUNT, 25);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(24), None);
+        assert_eq!(EffectSpec::from_mode_id(25), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -4175,7 +4289,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 24);
+        assert_eq!(EffectSpec::COUNT, 25);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -4199,7 +4313,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(24), None);
+        assert_eq!(EffectSpec::from_mode_id(25), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -4594,13 +4708,21 @@ mod tests {
         assert_eq!(EffectSpec::Desaturate { amount: 0.5 }.label(), "Desaturate");
         assert_eq!(EffectSpec::InvertAlpha.label(), "Invert Alpha");
         assert_eq!(EffectSpec::AutoLevel.label(), "Auto Level");
+        assert_eq!(
+            EffectSpec::Vignette {
+                amount: 0.5,
+                radius: 0.5
+            }
+            .label(),
+            "Vignette"
+        );
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 24);
+        assert_eq!(EffectSpec::COUNT, 25);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(24), None);
+        assert_eq!(EffectSpec::from_mode_id(25), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -4790,8 +4912,16 @@ mod tests {
         assert_eq!(EffectSpec::Desaturate { amount: 0.5 }.label(), "Desaturate");
         assert_eq!(EffectSpec::InvertAlpha.label(), "Invert Alpha");
         assert_eq!(EffectSpec::AutoLevel.label(), "Auto Level");
+        assert_eq!(
+            EffectSpec::Vignette {
+                amount: 0.5,
+                radius: 0.5
+            }
+            .label(),
+            "Vignette"
+        );
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 24);
+        assert_eq!(EffectSpec::COUNT, 25);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -4805,7 +4935,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(24), None);
+        assert_eq!(EffectSpec::from_mode_id(25), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -5045,6 +5175,14 @@ mod tests {
         assert_eq!(EffectSpec::Desaturate { amount: 0.5 }.label(), "Desaturate");
         assert_eq!(EffectSpec::InvertAlpha.label(), "Invert Alpha");
         assert_eq!(EffectSpec::AutoLevel.label(), "Auto Level");
+        assert_eq!(
+            EffectSpec::Vignette {
+                amount: 0.5,
+                radius: 0.5
+            }
+            .label(),
+            "Vignette"
+        );
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
         assert!(!EffectSpec::PencilSketch { strength: 0.0 }.is_identity());
         assert!(!EffectSpec::PencilSketch { strength: 4.0 }.is_identity());
@@ -5152,12 +5290,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 24);
+        assert_eq!(EffectSpec::COUNT, 25);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(24), None);
+        assert_eq!(EffectSpec::from_mode_id(25), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -5411,7 +5549,15 @@ mod tests {
         assert_eq!(EffectSpec::Desaturate { amount: 0.5 }.label(), "Desaturate");
         assert_eq!(EffectSpec::InvertAlpha.label(), "Invert Alpha");
         assert_eq!(EffectSpec::AutoLevel.label(), "Auto Level");
-        assert_eq!(EffectSpec::COUNT, 24);
+        assert_eq!(
+            EffectSpec::Vignette {
+                amount: 0.5,
+                radius: 0.5
+            }
+            .label(),
+            "Vignette"
+        );
+        assert_eq!(EffectSpec::COUNT, 25);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -5430,7 +5576,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(24), None);
+        assert_eq!(EffectSpec::from_mode_id(25), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -5768,10 +5914,18 @@ mod tests {
     #[test]
     fn auto_level_metadata_mode_and_serde() {
         assert_eq!(EffectSpec::AutoLevel.label(), "Auto Level");
+        assert_eq!(
+            EffectSpec::Vignette {
+                amount: 0.5,
+                radius: 0.5
+            }
+            .label(),
+            "Vignette"
+        );
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 24);
+        assert_eq!(EffectSpec::COUNT, 25);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(24), None);
+        assert_eq!(EffectSpec::from_mode_id(25), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -5936,5 +6090,200 @@ mod tests {
             let out = apply_effect(&empty, &EffectSpec::AutoLevel);
             assert_eq!(out.size(), empty.size());
         }
+    }
+    // -----------------------------------------------------------------------
+    // Vignette
+    // -----------------------------------------------------------------------
+
+    fn vignette_spec(amount: f32, radius: f32) -> EffectSpec {
+        EffectSpec::Vignette { amount, radius }
+    }
+
+    fn channel_near(actual: u8, expected: i32, tolerance: i32) -> bool {
+        (i32::from(actual) - expected).abs() <= tolerance
+    }
+
+    #[test]
+    fn vignette_metadata_mode_and_serde() {
+        assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
+        assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
+        assert_eq!(EffectSpec::COUNT, 25);
+        assert_eq!(
+            EffectSpec::from_mode_id(24),
+            Some(vignette_spec(
+                VIGNETTE_DEFAULT_AMOUNT,
+                VIGNETTE_DEFAULT_RADIUS
+            ))
+        );
+        assert_eq!(EffectSpec::from_mode_id(25), None);
+        assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
+        assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
+
+        // Sanitizing: amount [0,1] NaN->0; radius [0,1] NaN->0.5.
+        assert_eq!(sanitize_vignette_amount(f32::NAN), 0.0);
+        assert_eq!(sanitize_vignette_amount(-1.0), 0.0);
+        assert_eq!(sanitize_vignette_amount(2.0), 1.0);
+        assert_eq!(sanitize_vignette_radius(f32::NAN), 0.5);
+        assert_eq!(sanitize_vignette_radius(-1.0), 0.0);
+        assert_eq!(sanitize_vignette_radius(2.0), 1.0);
+        assert_eq!(
+            vignette_spec(f32::NAN, f32::NAN).sanitized(),
+            vignette_spec(0.0, 0.5)
+        );
+        assert_eq!(
+            vignette_spec(7.0, -7.0).sanitized(),
+            vignette_spec(1.0, 0.0)
+        );
+
+        // Identity is exactly amount 0 (radius is irrelevant then).
+        assert!(vignette_spec(0.0, 0.0).is_identity());
+        assert!(vignette_spec(0.0, 1.0).is_identity());
+        assert!(vignette_spec(f32::NAN, 0.5).is_identity());
+        assert!(!vignette_spec(0.01, 0.5).is_identity());
+
+        // Vignette factor: 1 in the centre, smoothly lower towards the corners.
+        assert_eq!(vignette_factor(0, 0, 1, 1, 1.0, 0.0), 1.0);
+        assert!((vignette_factor(4, 4, 9, 9, 0.0, 0.0) - 1.0).abs() <= 1e-6);
+
+        let spec = vignette_spec(0.3, 0.7);
+        let json = serde_json::to_string(&spec).unwrap();
+        assert_eq!(json, "{\"vignette\":{\"amount\":0.3,\"radius\":0.7}}");
+        assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
+    }
+
+    #[test]
+    fn vignette_darkens_corners_and_keeps_the_centre() {
+        let surface = Surface::new(9, 9, Rgba8::WHITE);
+        let out = apply_effect(&surface, &vignette_spec(1.0, 0.0));
+        assert_eq!(out, vignette(&surface, 1.0, 0.0));
+        // Centre pixel is untouched.
+        assert_eq!(out.get(Point::new(4, 4)).unwrap().r, 255);
+        // Corners: d = sqrt(2)*(4.5/9)/0.7071 = 0.8889 -> factor 0.0343 -> ~9.
+        for (x, y) in [(0, 0), (8, 0), (0, 8), (8, 8)] {
+            let value = out.get(Point::new(x, y)).unwrap().r;
+            assert!(channel_near(value, 9, 1), "corner ({x},{y}) = {value}");
+        }
+        // Mid edge: d = 0.6285 -> factor 0.3114 -> ~79.
+        let edge = out.get(Point::new(4, 0)).unwrap().r;
+        assert!(channel_near(edge, 79, 1), "mid edge = {edge}");
+        // Symmetry across both axes.
+        for y in 0..9 {
+            for x in 0..9 {
+                assert_eq!(
+                    out.get(Point::new(x, y)),
+                    out.get(Point::new(8 - x, y)),
+                    "horizontal symmetry at ({x},{y})"
+                );
+                assert_eq!(
+                    out.get(Point::new(x, y)),
+                    out.get(Point::new(x, 8 - y)),
+                    "vertical symmetry at ({x},{y})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn vignette_radius_and_amount_scale_the_falloff() {
+        let surface = Surface::new(9, 9, Rgba8::WHITE);
+        let tight = apply_effect(&surface, &vignette_spec(1.0, 0.0));
+        let wide = apply_effect(&surface, &vignette_spec(1.0, 0.5));
+        // A larger radius moves the darkening further out, so the corner brightens.
+        assert!(wide.get(Point::new(0, 0)).unwrap().r > tight.get(Point::new(0, 0)).unwrap().r);
+        // radius 0.5, amount 1: corner ~32, mid edge ~213, centre 255.
+        assert!(channel_near(wide.get(Point::new(0, 0)).unwrap().r, 32, 1));
+        assert!(channel_near(wide.get(Point::new(4, 0)).unwrap().r, 213, 1));
+        assert_eq!(wide.get(Point::new(4, 4)).unwrap().r, 255);
+        // radius 1 only affects the ideal corners (never reached by pixel centres):
+        // the whole image stays unchanged.
+        let corner_only = apply_effect(&surface, &vignette_spec(1.0, 1.0));
+        assert_eq!(corner_only, surface);
+        // Half amount: corner ~132 (half the falloff).
+        let half = apply_effect(&surface, &vignette_spec(0.5, 0.0));
+        assert!(channel_near(half.get(Point::new(0, 0)).unwrap().r, 132, 1));
+        // amount 0 is byte-exact identity for any radius.
+        let pattern = oil_surface(7, 5, 31);
+        assert_eq!(apply_effect(&pattern, &vignette_spec(0.0, 0.0)), pattern);
+        assert_eq!(apply_effect(&pattern, &vignette_spec(0.0, 0.75)), pattern);
+    }
+
+    #[test]
+    fn vignette_clamps_parameters_and_preserves_alpha() {
+        let surface = Surface::new(9, 9, Rgba8::WHITE);
+        assert_eq!(vignette(&surface, 5.0, 0.0), vignette(&surface, 1.0, 0.0));
+        assert_eq!(vignette(&surface, 1.0, -5.0), vignette(&surface, 1.0, 0.0));
+        assert_eq!(vignette(&surface, 1.0, 5.0), vignette(&surface, 1.0, 1.0));
+        assert_eq!(
+            vignette(&surface, 1.0, f32::NAN),
+            vignette(&surface, 1.0, 0.5)
+        );
+        let negative = apply_effect(&surface, &vignette_spec(-3.0, 0.5));
+        assert_eq!(negative, surface, "clamped amount 0 is the identity");
+        // NaN amount -> 0 -> identity.
+        assert_eq!(
+            apply_effect(&surface, &vignette_spec(f32::NAN, 0.3)),
+            surface
+        );
+
+        // Alpha is copied byte-identically; RGB scaling keeps the hue ratio.
+        let mut pattern = Surface::transparent(7, 5);
+        for y in 0..5 {
+            for x in 0..7 {
+                pattern.set(
+                    Point::new(x, y),
+                    Rgba8::new(200, 100, 50, (x * 20 + y * 10) as u8),
+                );
+            }
+        }
+        let out = apply_effect(&pattern, &vignette_spec(1.0, 0.2));
+        for (y, src_row) in pattern.pixels().chunks(7).enumerate() {
+            for (x, src) in src_row.iter().enumerate() {
+                let dst = out.get(Point::new(x as i32, y as i32)).unwrap();
+                assert_eq!(src.a, dst.a, "alpha must be byte-identical");
+                let factor = f64::from(vignette_factor(x as u32, y as u32, 7, 5, 1.0, 0.2));
+                let expected_r = (f64::from(src.r) * factor).round();
+                let expected_g = (f64::from(src.g) * factor).round();
+                let expected_b = (f64::from(src.b) * factor).round();
+                assert!(
+                    channel_near(dst.r, expected_r as i32, 1),
+                    "({x},{y}) r {dst:?}"
+                );
+                assert!(
+                    channel_near(dst.g, expected_g as i32, 1),
+                    "({x},{y}) g {dst:?}"
+                );
+                assert!(
+                    channel_near(dst.b, expected_b as i32, 1),
+                    "({x},{y}) b {dst:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn vignette_handles_small_and_empty_surfaces() {
+        // 1x1: centre pixel has d = 0 -> factor 1 -> unchanged.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        assert_eq!(apply_effect(&single, &vignette_spec(1.0, 0.0)), single);
+        // 2x2: all four pixels are corners, so all are darkened symmetrically.
+        let tiny = Surface::new(2, 2, Rgba8::WHITE);
+        let out = apply_effect(&tiny, &vignette_spec(1.0, 0.0));
+        let values: Vec<u8> = out.pixels().iter().map(|p| p.r).collect();
+        assert!(
+            values.iter().all(|v| *v == values[0]),
+            "symmetric 2x2: {values:?}"
+        );
+        assert!(values[0] < 255);
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = vignette(&empty, 1.0, 0.0);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+        // Not pointwise: the single-pixel helper is the identity.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &vignette_spec(1.0, 0.0)),
+            pixel(1, 2, 3, 4)
+        );
     }
 }

@@ -191,3 +191,14 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   → ≤1 LSB
 - UI: **Effekte → Automatischer Kontrast** (Direkt-Effekt, EffectPreview);
   pixelgleiches Ergebnis → kein Undo-Schritt
+
+## Vignette (v1.31)
+
+- `EffectSpec::Vignette { amount, radius }`, mode 24, `COUNT = 25`
+- amount 0–1 (NaN→0), radius 0–1 (NaN→0.5)
+- Normalisierte Koordinaten, `d = |p−center| / 0.70710678`, Eckradius 1
+- `t = clamp((d−radius)/(1−radius))`, Smoothstep `t²(3−2t)`,
+  `factor = 1−amount·falloff`; RGB×factor, Alpha byte-identisch
+- Radius 1 → Identity (Pixelzentren erreichen d≥1 nie); 1×1 unverändert
+- GPU pointwise mit `textureDimensions` → **0 LSB**
+- UI: „Vignette…“ mit Stärke/Radius, EffectPreview
