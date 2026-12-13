@@ -12,19 +12,21 @@ use vpaint_core::effects::{
     BLACK_AND_WHITE_DEFAULT_GREEN as CORE_BLACK_AND_WHITE_DEFAULT_GREEN,
     BLACK_AND_WHITE_DEFAULT_RED as CORE_BLACK_AND_WHITE_DEFAULT_RED, BLACK_AND_WHITE_WEIGHT_MAX,
     BULGE_AMOUNT_MAX, BULGE_DEFAULT_AMOUNT, CLOUDS_DEFAULT_SCALE as CORE_CLOUDS_DEFAULT_SCALE,
-    CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE, DIRECTIONAL_EMBOSS_ANGLE_MAX,
-    DIRECTIONAL_EMBOSS_DEFAULT_ANGLE, DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH,
-    DIRECTIONAL_EMBOSS_STRENGTH_MAX, DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY,
-    DROP_SHADOW_DEFAULT_RADIUS, DROP_SHADOW_MAX_OFFSET, EXPOSURE_AMOUNT_MAX,
-    FRACTAL_DEFAULT_ZOOM as CORE_FRACTAL_DEFAULT_ZOOM, FRACTAL_MAX_ZOOM, FRACTAL_MIN_ZOOM,
-    FRAGMENT_BLUR_DEFAULT_DISTANCE, FRAGMENT_BLUR_DEFAULT_FRAGMENTS,
-    FRAGMENT_BLUR_DEFAULT_ROTATION, FRAGMENT_BLUR_MAX_DISTANCE, FRAGMENT_BLUR_MAX_FRAGMENTS,
-    FRAGMENT_BLUR_MIN_FRAGMENTS, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT,
-    HUE_SATURATION_HUE_LIMIT, INK_SKETCH_DEFAULT_STRENGTH as CORE_INK_SKETCH_DEFAULT_STRENGTH,
+    CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE, DENTS_DEFAULT_DEPTH as CORE_DENTS_DEFAULT_DEPTH,
+    DENTS_DEFAULT_SCALE as CORE_DENTS_DEFAULT_SCALE, DENTS_MAX_DEPTH, DENTS_MAX_SCALE,
+    DENTS_MIN_SCALE, DIRECTIONAL_EMBOSS_ANGLE_MAX, DIRECTIONAL_EMBOSS_DEFAULT_ANGLE,
+    DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH, DIRECTIONAL_EMBOSS_STRENGTH_MAX,
+    DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY, DROP_SHADOW_DEFAULT_RADIUS,
+    DROP_SHADOW_MAX_OFFSET, EXPOSURE_AMOUNT_MAX, FRACTAL_DEFAULT_ZOOM as CORE_FRACTAL_DEFAULT_ZOOM,
+    FRACTAL_MAX_ZOOM, FRACTAL_MIN_ZOOM, FRAGMENT_BLUR_DEFAULT_DISTANCE,
+    FRAGMENT_BLUR_DEFAULT_FRAGMENTS, FRAGMENT_BLUR_DEFAULT_ROTATION, FRAGMENT_BLUR_MAX_DISTANCE,
+    FRAGMENT_BLUR_MAX_FRAGMENTS, FRAGMENT_BLUR_MIN_FRAGMENTS, GLOW_INTENSITY_DEFAULT,
+    GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
+    INK_SKETCH_DEFAULT_STRENGTH as CORE_INK_SKETCH_DEFAULT_STRENGTH,
     JULIA_DEFAULT_ANGLE as CORE_JULIA_DEFAULT_ANGLE,
     JULIA_DEFAULT_ITERATIONS as CORE_JULIA_DEFAULT_ITERATIONS, JULIA_MAX_ITERATIONS,
     JULIA_MIN_ITERATIONS, LAPLACIAN_SHARPEN_AMOUNT_MAX, LAPLACIAN_SHARPEN_DEFAULT_AMOUNT,
-    MANDELBROT_DEFAULT_CENTER_X as CORE_MANDELBROT_CENTER_X,
+    LENS_AMOUNT_MAX, MANDELBROT_DEFAULT_CENTER_X as CORE_MANDELBROT_CENTER_X,
     MANDELBROT_DEFAULT_CENTER_Y as CORE_MANDELBROT_CENTER_Y, MANDELBROT_MAX_CENTER,
     MANDELBROT_MIN_CENTER, MAX_GAUSSIAN_RADIUS, MEDIAN_BLUR_DEFAULT_RADIUS, MEDIAN_BLUR_MAX_RADIUS,
     MEDIAN_BLUR_MIN_RADIUS, MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
@@ -45,15 +47,16 @@ use vpaint_core::effects::{
     TWIST_DEFAULT_ANGLE as CORE_TWIST_DEFAULT_ANGLE, VIGNETTE_DEFAULT_AMOUNT,
     VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX,
     ZOOM_BLUR_DEFAULT_AMOUNT as CORE_ZOOM_BLUR_DEFAULT_AMOUNT, sanitize_black_and_white_weight,
-    sanitize_bulge_amount, sanitize_clouds_scale, sanitize_directional_emboss_angle,
-    sanitize_directional_emboss_strength, sanitize_fractal_zoom, sanitize_fragment_blur_count,
-    sanitize_fragment_blur_distance, sanitize_fragment_blur_rotation, sanitize_gaussian_radius,
-    sanitize_ink_sketch_strength, sanitize_julia_angle, sanitize_julia_iterations,
-    sanitize_laplacian_sharpen_amount, sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y,
-    sanitize_median_blur_radius, sanitize_noise_amount, sanitize_outline_width,
-    sanitize_radial_blur_angle, sanitize_red_eye_amount, sanitize_surface_blur_radius,
-    sanitize_tile_intensity, sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle,
-    sanitize_vignette_amount, sanitize_vignette_radius, sanitize_zoom_blur_amount,
+    sanitize_bulge_amount, sanitize_clouds_scale, sanitize_dents_depth, sanitize_dents_scale,
+    sanitize_directional_emboss_angle, sanitize_directional_emboss_strength, sanitize_fractal_zoom,
+    sanitize_fragment_blur_count, sanitize_fragment_blur_distance, sanitize_fragment_blur_rotation,
+    sanitize_gaussian_radius, sanitize_ink_sketch_strength, sanitize_julia_angle,
+    sanitize_julia_iterations, sanitize_laplacian_sharpen_amount, sanitize_lens_amount,
+    sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y, sanitize_median_blur_radius,
+    sanitize_noise_amount, sanitize_outline_width, sanitize_radial_blur_angle,
+    sanitize_red_eye_amount, sanitize_surface_blur_radius, sanitize_tile_intensity,
+    sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle, sanitize_vignette_amount,
+    sanitize_vignette_radius, sanitize_zoom_blur_amount,
 };
 use vpaint_core::{
     EffectSpec, Rgba8, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -1624,6 +1627,90 @@ impl MandelbrotParams {
     }
 }
 
+/// Linse: Stärkebereich (−1..=1).
+pub(crate) const LENS_AMOUNT_RANGE: std::ops::RangeInclusive<f32> =
+    -LENS_AMOUNT_MAX..=LENS_AMOUNT_MAX;
+/// Default-Stärke der Linse.
+pub(crate) const LENS_DEFAULT_AMOUNT: f32 = 0.0;
+
+/// Parameter des Linse-Dialogs (0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LensParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for LensParams {
+    fn default() -> Self {
+        Self {
+            amount: LENS_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl LensParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_lens_amount(self.amount),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount.abs() < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Lens {
+            amount: self.sanitized().amount,
+        }
+    }
+}
+
+/// Dellen: Skalenbereich (4..=256).
+pub(crate) const DENTS_SCALE_RANGE: std::ops::RangeInclusive<f32> =
+    DENTS_MIN_SCALE..=DENTS_MAX_SCALE;
+/// Dellen: Tiefenbereich (0..=32).
+pub(crate) const DENTS_DEPTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=DENTS_MAX_DEPTH;
+/// Defaults für den Dellen-Dialog.
+pub(crate) const DENTS_DEFAULT_SCALE: f32 = CORE_DENTS_DEFAULT_SCALE;
+pub(crate) const DENTS_DEFAULT_DEPTH: f32 = CORE_DENTS_DEFAULT_DEPTH;
+
+/// Parameter des Dellen-Dialogs (Tiefe 0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DentsParams {
+    pub(crate) scale: f32,
+    pub(crate) depth: f32,
+}
+
+impl Default for DentsParams {
+    fn default() -> Self {
+        Self {
+            scale: DENTS_DEFAULT_SCALE,
+            depth: DENTS_DEFAULT_DEPTH,
+        }
+    }
+}
+
+impl DentsParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            scale: sanitize_dents_scale(self.scale),
+            depth: sanitize_dents_depth(self.depth),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().depth < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Dents {
+            scale: params.scale,
+            depth: params.depth,
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -1714,6 +1801,8 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         EffectSpec::Bulge { amount } => amount.abs() < 1e-6,
         EffectSpec::Twist { angle_degrees } => angle_degrees.abs() < 1e-6,
         EffectSpec::RedEyeRemoval { amount } => *amount < 1e-6,
+        EffectSpec::Lens { amount } => amount.abs() < 1e-6,
+        EffectSpec::Dents { depth, .. } => *depth < 1e-6,
         EffectSpec::FragmentBlur { distance, .. } => *distance < 1e-6,
         EffectSpec::Tile { intensity, .. } => intensity.abs() < 1e-6,
         other => other.is_identity(),
@@ -2000,6 +2089,16 @@ impl EditorApp {
         self.show_mandelbrot_dialog = true;
     }
 
+    pub(crate) fn open_lens_dialog(&mut self) {
+        self.lens_params = LensParams::default();
+        self.show_lens_dialog = true;
+    }
+
+    pub(crate) fn open_dents_dialog(&mut self) {
+        self.dents_params = DentsParams::default();
+        self.show_dents_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -2117,6 +2216,12 @@ impl EditorApp {
         }
         if self.show_mandelbrot_dialog {
             self.show_mandelbrot_window(ctx);
+        }
+        if self.show_lens_dialog {
+            self.show_lens_window(ctx);
+        }
+        if self.show_dents_dialog {
+            self.show_dents_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -4901,6 +5006,134 @@ impl EditorApp {
             self.show_mandelbrot_dialog = false;
         }
     }
+
+    /// Linse (Stärke −1..=1).
+    fn show_lens_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Linse")
+            .id(egui::Id::new("vpaint_effect_lens_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.lens_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.lens_params.amount, LENS_AMOUNT_RANGE)
+                        .text("Stärke")
+                        .step_by(0.01)
+                        .fixed_decimals(2),
+                );
+                if self.lens_params.is_noop() {
+                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Inverse radiale Abbildung um die Bildmitte (r=0/1 stabil); RGBA des Samples inkl. Alpha.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.lens_params = LensParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_lens_dialog = false;
+            self.apply_effect_to_active_layer(self.lens_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_lens_dialog = false;
+        }
+    }
+
+    /// Dellen (Skala 4..=256, Tiefe 0..=32).
+    fn show_dents_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Dellen")
+            .id(egui::Id::new("vpaint_effect_dents_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.dents_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.dents_params.scale, DENTS_SCALE_RANGE)
+                        .text("Skala (px)")
+                        .logarithmic(true)
+                        .fixed_decimals(0),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.dents_params.depth, DENTS_DEPTH_RANGE)
+                        .text("Tiefe")
+                        .step_by(0.1)
+                        .fixed_decimals(1),
+                );
+                if self.dents_params.is_noop() {
+                    ui.label("Tiefe 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Deterministisches fBm-Rauschen versetzt die Samples (dx/dy mit Tiefe); RGBA inkl. Alpha.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.dents_params = DentsParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_dents_dialog = false;
+            self.apply_effect_to_active_layer(self.dents_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_dents_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -6399,6 +6632,76 @@ mod tests {
                 assert_eq!(center_y, 0.25);
             }
             other => panic!("expected Mandelbrot, got {other:?}"),
+        }
+    }
+    #[test]
+    fn lens_and_dents_params_clamp_and_noop() {
+        // Linse: Default 0 = NoOp, NaN -> 0, Clamp −1..=1.
+        let defaults = LensParams::default();
+        assert_eq!(defaults.amount, LENS_DEFAULT_AMOUNT);
+        assert!(defaults.is_noop());
+        assert!(effect_is_noop(&defaults.into_spec()));
+        assert_eq!(LensParams { amount: f32::NAN }.sanitized().amount, 0.0);
+        assert_eq!(
+            LensParams { amount: 99.0 }.sanitized().amount,
+            *LENS_AMOUNT_RANGE.end()
+        );
+        assert_eq!(
+            LensParams { amount: -99.0 }.sanitized().amount,
+            *LENS_AMOUNT_RANGE.start()
+        );
+        let spec = LensParams { amount: 0.5 }.into_spec();
+        match spec {
+            EffectSpec::Lens { amount } => assert_eq!(amount, 0.5),
+            other => panic!("expected Lens, got {other:?}"),
+        }
+        assert!(!effect_is_noop(&spec));
+
+        // Dellen: Defaults 32/4, NaN -> Defaults, Clamp, Tiefe 0 = NoOp.
+        let defaults = DentsParams::default();
+        assert_eq!(defaults.scale, DENTS_DEFAULT_SCALE);
+        assert_eq!(defaults.depth, DENTS_DEFAULT_DEPTH);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        let nan = DentsParams {
+            scale: f32::NAN,
+            depth: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(nan.scale, DENTS_DEFAULT_SCALE);
+        assert_eq!(nan.depth, DENTS_DEFAULT_DEPTH);
+        let clamped = DentsParams {
+            scale: 9999.0,
+            depth: 999.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.scale, *DENTS_SCALE_RANGE.end());
+        assert_eq!(clamped.depth, *DENTS_DEPTH_RANGE.end());
+        let clamped = DentsParams {
+            scale: 0.0,
+            depth: -5.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.scale, *DENTS_SCALE_RANGE.start());
+        assert_eq!(clamped.depth, 0.0);
+        assert!(
+            DentsParams {
+                depth: 0.0,
+                ..DentsParams::default()
+            }
+            .is_noop()
+        );
+        let spec = DentsParams {
+            scale: 64.0,
+            depth: 8.0,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::Dents { scale, depth } => {
+                assert_eq!(scale, 64.0);
+                assert_eq!(depth, 8.0);
+            }
+            other => panic!("expected Dents, got {other:?}"),
         }
     }
 }

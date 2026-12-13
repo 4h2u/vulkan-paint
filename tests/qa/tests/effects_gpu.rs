@@ -3536,6 +3536,166 @@ fn gpu_fractals_match_cpu() {
 }
 
 #[test]
+fn gpu_lens_and_dents_match_cpu() {
+    let Some(mut engine) = headless_engine("lens-dents") else {
+        return;
+    };
+    let lens_specs = [
+        EffectSpec::Lens { amount: 0.0 },
+        EffectSpec::Lens { amount: 0.5 },
+        EffectSpec::Lens { amount: 1.0 },
+        EffectSpec::Lens { amount: -0.5 },
+        EffectSpec::Lens { amount: -1.0 },
+        EffectSpec::Lens { amount: 2.0 },
+        EffectSpec::Lens { amount: -2.0 },
+        EffectSpec::Lens { amount: f32::NAN },
+        EffectSpec::Lens {
+            amount: f32::INFINITY,
+        },
+        EffectSpec::Lens {
+            amount: f32::NEG_INFINITY,
+        },
+    ];
+    let dents_specs = [
+        EffectSpec::Dents {
+            scale: 32.0,
+            depth: 0.0,
+        },
+        EffectSpec::Dents {
+            scale: 32.0,
+            depth: 4.0,
+        },
+        EffectSpec::Dents {
+            scale: 32.0,
+            depth: 8.0,
+        },
+        EffectSpec::Dents {
+            scale: 64.0,
+            depth: 4.0,
+        },
+        EffectSpec::Dents {
+            scale: 4.0,
+            depth: 32.0,
+        },
+        EffectSpec::Dents {
+            scale: 256.0,
+            depth: 1.0,
+        },
+        EffectSpec::Dents {
+            scale: 0.0,
+            depth: 100.0,
+        },
+        EffectSpec::Dents {
+            scale: 1000.0,
+            depth: -5.0,
+        },
+        EffectSpec::Dents {
+            scale: f32::NAN,
+            depth: f32::NAN,
+        },
+        EffectSpec::Dents {
+            scale: f32::INFINITY,
+            depth: f32::NEG_INFINITY,
+        },
+    ];
+    for (width, height) in [(1u32, 1u32), (3, 2), (5, 5), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in lens_specs.iter().chain(dents_specs.iter()) {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_eq!(gpu.size(), cpu.size(), "{spec:?} size");
+            for (index, (cpu_pixel, gpu_pixel)) in cpu.pixels().iter().zip(gpu.pixels()).enumerate()
+            {
+                // Measured bit-exact (0 LSB) for Lens and Dents.
+                for channel in 0..3 {
+                    assert_eq!(
+                        cpu_pixel.to_array()[channel],
+                        gpu_pixel.to_array()[channel],
+                        "{spec:?} RGB pixel {index} channel {channel}: GPU {:?} CPU {:?}",
+                        gpu_pixel,
+                        cpu_pixel
+                    );
+                }
+                // Both sample RGBA; allow 2 LSB on alpha.
+                assert!(
+                    cpu_pixel.a.abs_diff(gpu_pixel.a) <= 2,
+                    "{spec:?} alpha pixel {index}: GPU {} CPU {}",
+                    gpu_pixel.a,
+                    cpu_pixel.a
+                );
+            }
+        }
+    }
+    // Lens: flat unchanged, centre/corners fixed, +1 vs -1 differ.
+    let flat = Surface::new(7, 5, Rgba8::new(64, 100, 200, 77));
+    for amount in [-1.0f32, -0.5, 0.0, 0.5, 1.0, f32::NAN] {
+        assert_eq!(
+            engine
+                .apply_effect(&flat, &EffectSpec::Lens { amount })
+                .expect("gpu lens flat"),
+            flat,
+            "lens flat amount {amount}"
+        );
+    }
+    let mut image = gradient_surface(7, 5);
+    image.set(vpaint_core::Point::new(3, 2), Rgba8::new(1, 2, 3, 4));
+    let positive = engine
+        .apply_effect(&image, &EffectSpec::Lens { amount: 1.0 })
+        .expect("gpu lens +1");
+    let negative = engine
+        .apply_effect(&image, &EffectSpec::Lens { amount: -1.0 })
+        .expect("gpu lens -1");
+    assert_ne!(positive, negative);
+    for (x, y) in [(3, 2), (0, 0), (6, 0), (0, 4), (6, 4)] {
+        let point = vpaint_core::Point::new(x, y);
+        assert_eq!(
+            positive.get(point),
+            image.get(point),
+            "lens +1 fixed ({x},{y})"
+        );
+        assert_eq!(
+            negative.get(point),
+            image.get(point),
+            "lens -1 fixed ({x},{y})"
+        );
+    }
+    // Dents: depth 0 identity, flat unchanged, deterministic.
+    let gradient = gradient_surface(9, 7);
+    for depth in [0.0f32, f32::NAN] {
+        let spec = EffectSpec::Dents { scale: 32.0, depth };
+        let expected = if depth == 0.0 {
+            gradient.clone()
+        } else {
+            apply_effect(&gradient, &spec)
+        };
+        assert_eq!(
+            engine.apply_effect(&gradient, &spec).expect("gpu dents"),
+            expected,
+            "dents depth {depth}"
+        );
+    }
+    for (scale, depth) in [(4.0f32, 4.0f32), (32.0, 8.0), (256.0, 32.0)] {
+        assert_eq!(
+            engine
+                .apply_effect(&flat, &EffectSpec::Dents { scale, depth })
+                .expect("gpu dents flat"),
+            flat
+        );
+    }
+    let spec = EffectSpec::Dents {
+        scale: 32.0,
+        depth: 8.0,
+    };
+    assert_eq!(
+        engine.apply_effect(&gradient, &spec).expect("gpu repeat"),
+        engine.apply_effect(&gradient, &spec).expect("gpu first"),
+        "dents must be deterministic"
+    );
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -3586,6 +3746,8 @@ fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
                     | EffectSpec::Twist { .. }
                     | EffectSpec::FragmentBlur { .. }
                     | EffectSpec::Tile { .. }
+                    | EffectSpec::Lens { .. }
+                    | EffectSpec::Dents { .. }
             ) {
                 // Radial/Zoom average RGBA over 16 samples; Bulge/Twist sample RGBA
                 // from other positions. Alpha may change/differ by up to 2 LSB.

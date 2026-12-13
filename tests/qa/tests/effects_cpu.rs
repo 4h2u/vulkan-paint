@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 45);
+    assert_eq!(EffectSpec::COUNT, 47);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -89,7 +89,9 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Color Balance",
             "Highlights & Shadows",
             "Julia Fractal",
-            "Mandelbrot"
+            "Mandelbrot",
+            "Lens",
+            "Dents"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -519,6 +521,33 @@ fn effect_spec_identity_and_metadata_are_stable() {
             radius: 0.0,
             opacity: 0.01,
             color: Rgba8::BLACK,
+        }
+        .is_identity()
+    );
+    // Lens is an identity exactly at amount 0 (NaN sanitizes to 0 internally but
+    // the raw identity check compares 0.0); Dents exactly at depth 0 (NaN-depth
+    // sanitizes to 4, so a raw NaN is not an identity). Both sample RGBA
+    // (alpha included), so they are not alpha-byte-identical.
+    assert!(EffectSpec::Lens { amount: 0.0 }.is_identity());
+    assert!(!EffectSpec::Lens { amount: 0.01 }.is_identity());
+    assert!(
+        EffectSpec::Dents {
+            scale: 32.0,
+            depth: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::Dents {
+            scale: 32.0,
+            depth: 0.01
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::Dents {
+            scale: 32.0,
+            depth: f32::NAN
         }
         .is_identity()
     );
@@ -1031,6 +1060,17 @@ fn effect_spec_serialisation_schema_is_stable() {
                 center_y: 0.0,
             },
             "{\"mandelbrot\":{\"zoom\":1.0,\"center_x\":-0.5,\"center_y\":0.0}}",
+        ),
+        (
+            EffectSpec::Lens { amount: 0.5 },
+            "{\"lens\":{\"amount\":0.5}}",
+        ),
+        (
+            EffectSpec::Dents {
+                scale: 64.0,
+                depth: 8.0,
+            },
+            "{\"dents\":{\"scale\":64.0,\"depth\":8.0}}",
         ),
     ];
     for (spec, expected) in cases {

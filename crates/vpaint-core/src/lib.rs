@@ -41,57 +41,60 @@ pub use effects::{
     AUTO_LEVEL_MIN_SPAN, BLACK_AND_WHITE_DEFAULT_BLUE, BLACK_AND_WHITE_DEFAULT_GREEN,
     BLACK_AND_WHITE_DEFAULT_RED, BLACK_AND_WHITE_WEIGHT_MAX, BLUR_SAMPLE_COUNT, BULGE_AMOUNT_MAX,
     BULGE_DEFAULT_AMOUNT, CLOUDS_DEFAULT_SCALE, CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE, CLOUDS_OCTAVES,
-    CURVE_KNOTS, CURVES_IDENTITY, DIRECTIONAL_EMBOSS_ANGLE_MAX, DIRECTIONAL_EMBOSS_DEFAULT_ANGLE,
-    DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH, DIRECTIONAL_EMBOSS_STRENGTH_MAX,
-    DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY, DROP_SHADOW_DEFAULT_RADIUS,
-    DROP_SHADOW_MAX_OFFSET, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX, EMBOSS_AMOUNT_MAX,
-    EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, EffectSpec, FRACTAL_DEFAULT_ZOOM, FRACTAL_MAX_ZOOM,
-    FRACTAL_MIN_ZOOM, FRAGMENT_BLUR_DEFAULT_DISTANCE, FRAGMENT_BLUR_DEFAULT_FRAGMENTS,
-    FRAGMENT_BLUR_DEFAULT_ROTATION, FRAGMENT_BLUR_MAX_DISTANCE, FRAGMENT_BLUR_MAX_FRAGMENTS,
-    FRAGMENT_BLUR_MIN_FRAGMENTS, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT,
-    HUE_SATURATION_HUE_LIMIT, INK_SKETCH_DEFAULT_STRENGTH, JULIA_DEFAULT_ANGLE,
-    JULIA_DEFAULT_ITERATIONS, JULIA_MAX_ITERATIONS, JULIA_MIN_ITERATIONS,
-    LAPLACIAN_SHARPEN_AMOUNT_MAX, LAPLACIAN_SHARPEN_DEFAULT_AMOUNT, LEVELS_GAMMA_MAX,
-    LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN, LUMA_RED, MANDELBROT_DEFAULT_CENTER_X,
-    MANDELBROT_DEFAULT_CENTER_Y, MANDELBROT_ITERATIONS, MANDELBROT_MAX_CENTER,
-    MANDELBROT_MIN_CENTER, MAX_GAUSSIAN_RADIUS, MEDIAN_BLUR_DEFAULT_RADIUS, MEDIAN_BLUR_MAX_RADIUS,
-    MEDIAN_BLUR_MIN_RADIUS, MOTION_BLUR_DEFAULT_ANGLE, MOTION_BLUR_DEFAULT_DISTANCE,
-    MOTION_BLUR_MAX_DISTANCE, NEAREST_SAMPLE_BIAS, NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO,
-    OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE, OIL_PAINT_MIN_BRUSH_SIZE,
-    OIL_PAINT_VARIANCE_EPSILON, OUTLINE_DEFAULT_WIDTH, OUTLINE_MAX_WIDTH, OUTLINE_MIN_WIDTH,
-    PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX, PIXELATE_DEFAULT_SIZE,
-    PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS, POSTERIZE_MAX_LEVELS, POSTERIZE_MIN_LEVELS,
-    RADIAL_BLUR_ANGLE_MAX, RADIAL_BLUR_DEFAULT_ANGLE, RED_EYE_DEFAULT_AMOUNT, SHARPEN_AMOUNT_MAX,
-    SHARPEN_DEFAULT_AMOUNT, SURFACE_BLUR_DEFAULT_RADIUS, SURFACE_BLUR_DEFAULT_THRESHOLD,
-    SURFACE_BLUR_MAX_RADIUS, SURFACE_BLUR_MIN_RADIUS, TEMPERATURE_TINT_MAX,
-    THRESHOLD_LEVEL_DEFAULT, TILE_DEFAULT_INTENSITY, TILE_DEFAULT_ROTATION, TILE_DEFAULT_SIZE,
-    TILE_MAX_INTENSITY, TILE_MAX_ROTATION, TILE_MAX_SIZE, TILE_MIN_INTENSITY, TILE_MIN_ROTATION,
-    TILE_MIN_SIZE, TWIST_ANGLE_MAX, TWIST_DEFAULT_ANGLE, VIGNETTE_DEFAULT_AMOUNT,
-    VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX, ZOOM_BLUR_DEFAULT_AMOUNT, apply_effect,
-    apply_effect_pixel, apply_masked, auto_level, auto_level_channel_stats, black_and_white, bulge,
-    clamp_unit_signed, clouds, clouds_hash, clouds_value, color_balance, curve_channel, curves_lut,
-    desaturate, directional_emboss, drop_shadow, edge_detect, emboss, exposure, fragment_blur,
-    gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma, glow, highlights_shadows,
-    hsl_to_rgb, hue_saturation, ink_sketch, invert_alpha, julia_fractal, levels_channel,
-    levels_lut, luma, mandelbrot, median_blur, motion_blur, noise, noise_hash, noise_unit,
-    oil_paint, outline, pencil_sketch, pixelate, posterize_channel, posterize_lut, radial_blur,
-    red_eye_removal, rgb_to_hsl, sanitize_black_and_white_weight, sanitize_bulge_amount,
-    sanitize_clouds_scale, sanitize_desaturate_amount, sanitize_directional_emboss_angle,
-    sanitize_directional_emboss_strength, sanitize_drop_shadow_offset,
-    sanitize_drop_shadow_opacity, sanitize_edge_strength, sanitize_emboss_amount,
-    sanitize_exposure_amount, sanitize_fractal_zoom, sanitize_fragment_blur_count,
-    sanitize_fragment_blur_distance, sanitize_fragment_blur_rotation, sanitize_gaussian_radius,
-    sanitize_glow_intensity, sanitize_hue, sanitize_ink_sketch_strength, sanitize_julia_angle,
-    sanitize_julia_iterations, sanitize_laplacian_sharpen_amount, sanitize_levels,
-    sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y, sanitize_median_blur_radius,
-    sanitize_motion_blur_angle, sanitize_motion_blur_distance, sanitize_noise_amount,
-    sanitize_oil_brush_size, sanitize_outline_width, sanitize_pencil_sketch_strength,
-    sanitize_pixelate_size, sanitize_posterize_levels, sanitize_radial_blur_angle,
-    sanitize_red_eye_amount, sanitize_sharpen_amount, sanitize_surface_blur_radius,
-    sanitize_temperature_tint, sanitize_threshold_level, sanitize_tile_intensity,
-    sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle, sanitize_vignette_amount,
-    sanitize_vignette_radius, sanitize_zoom_blur_amount, sharpen, sharpen_laplacian, surface_blur,
-    temperature_tint, threshold_luma, tile, twist, vignette, vignette_factor, zoom_blur,
+    CURVE_KNOTS, CURVES_IDENTITY, DENTS_DEFAULT_DEPTH, DENTS_DEFAULT_SCALE, DENTS_MAX_DEPTH,
+    DENTS_MAX_SCALE, DENTS_MIN_SCALE, DENTS_SEED_X, DENTS_SEED_Y, DIRECTIONAL_EMBOSS_ANGLE_MAX,
+    DIRECTIONAL_EMBOSS_DEFAULT_ANGLE, DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH,
+    DIRECTIONAL_EMBOSS_STRENGTH_MAX, DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY,
+    DROP_SHADOW_DEFAULT_RADIUS, DROP_SHADOW_MAX_OFFSET, EDGE_STRENGTH_DEFAULT, EDGE_STRENGTH_MAX,
+    EMBOSS_AMOUNT_MAX, EMBOSS_DEFAULT_AMOUNT, EXPOSURE_AMOUNT_MAX, EffectSpec,
+    FRACTAL_DEFAULT_ZOOM, FRACTAL_MAX_ZOOM, FRACTAL_MIN_ZOOM, FRAGMENT_BLUR_DEFAULT_DISTANCE,
+    FRAGMENT_BLUR_DEFAULT_FRAGMENTS, FRAGMENT_BLUR_DEFAULT_ROTATION, FRAGMENT_BLUR_MAX_DISTANCE,
+    FRAGMENT_BLUR_MAX_FRAGMENTS, FRAGMENT_BLUR_MIN_FRAGMENTS, GLOW_INTENSITY_DEFAULT,
+    GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT, INK_SKETCH_DEFAULT_STRENGTH,
+    JULIA_DEFAULT_ANGLE, JULIA_DEFAULT_ITERATIONS, JULIA_MAX_ITERATIONS, JULIA_MIN_ITERATIONS,
+    LAPLACIAN_SHARPEN_AMOUNT_MAX, LAPLACIAN_SHARPEN_DEFAULT_AMOUNT, LENS_AMOUNT_MAX,
+    LEVELS_GAMMA_MAX, LEVELS_GAMMA_MIN, LUMA_BLUE, LUMA_GREEN, LUMA_RED,
+    MANDELBROT_DEFAULT_CENTER_X, MANDELBROT_DEFAULT_CENTER_Y, MANDELBROT_ITERATIONS,
+    MANDELBROT_MAX_CENTER, MANDELBROT_MIN_CENTER, MAX_GAUSSIAN_RADIUS, MEDIAN_BLUR_DEFAULT_RADIUS,
+    MEDIAN_BLUR_MAX_RADIUS, MEDIAN_BLUR_MIN_RADIUS, MOTION_BLUR_DEFAULT_ANGLE,
+    MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE, NEAREST_SAMPLE_BIAS,
+    NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
+    OIL_PAINT_MIN_BRUSH_SIZE, OIL_PAINT_VARIANCE_EPSILON, OUTLINE_DEFAULT_WIDTH, OUTLINE_MAX_WIDTH,
+    OUTLINE_MIN_WIDTH, PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX,
+    PIXELATE_DEFAULT_SIZE, PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS, POSTERIZE_MAX_LEVELS,
+    POSTERIZE_MIN_LEVELS, RADIAL_BLUR_ANGLE_MAX, RADIAL_BLUR_DEFAULT_ANGLE, RED_EYE_DEFAULT_AMOUNT,
+    SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT, SURFACE_BLUR_DEFAULT_RADIUS,
+    SURFACE_BLUR_DEFAULT_THRESHOLD, SURFACE_BLUR_MAX_RADIUS, SURFACE_BLUR_MIN_RADIUS,
+    TEMPERATURE_TINT_MAX, THRESHOLD_LEVEL_DEFAULT, TILE_DEFAULT_INTENSITY, TILE_DEFAULT_ROTATION,
+    TILE_DEFAULT_SIZE, TILE_MAX_INTENSITY, TILE_MAX_ROTATION, TILE_MAX_SIZE, TILE_MIN_INTENSITY,
+    TILE_MIN_ROTATION, TILE_MIN_SIZE, TWIST_ANGLE_MAX, TWIST_DEFAULT_ANGLE,
+    VIGNETTE_DEFAULT_AMOUNT, VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX,
+    ZOOM_BLUR_DEFAULT_AMOUNT, apply_effect, apply_effect_pixel, apply_masked, auto_level,
+    auto_level_channel_stats, black_and_white, bulge, clamp_unit_signed, clouds, clouds_hash,
+    clouds_value, color_balance, curve_channel, curves_lut, dents, desaturate, directional_emboss,
+    drop_shadow, edge_detect, emboss, exposure, fragment_blur, gaussian_blur, gaussian_kernel,
+    gaussian_radius, gaussian_sigma, glow, highlights_shadows, hsl_to_rgb, hue_saturation,
+    ink_sketch, invert_alpha, julia_fractal, lens, levels_channel, levels_lut, luma, mandelbrot,
+    median_blur, motion_blur, noise, noise_hash, noise_unit, oil_paint, outline, pencil_sketch,
+    pixelate, posterize_channel, posterize_lut, radial_blur, red_eye_removal, rgb_to_hsl,
+    sanitize_black_and_white_weight, sanitize_bulge_amount, sanitize_clouds_scale,
+    sanitize_dents_depth, sanitize_dents_scale, sanitize_desaturate_amount,
+    sanitize_directional_emboss_angle, sanitize_directional_emboss_strength,
+    sanitize_drop_shadow_offset, sanitize_drop_shadow_opacity, sanitize_edge_strength,
+    sanitize_emboss_amount, sanitize_exposure_amount, sanitize_fractal_zoom,
+    sanitize_fragment_blur_count, sanitize_fragment_blur_distance, sanitize_fragment_blur_rotation,
+    sanitize_gaussian_radius, sanitize_glow_intensity, sanitize_hue, sanitize_ink_sketch_strength,
+    sanitize_julia_angle, sanitize_julia_iterations, sanitize_laplacian_sharpen_amount,
+    sanitize_lens_amount, sanitize_levels, sanitize_mandelbrot_center_x,
+    sanitize_mandelbrot_center_y, sanitize_median_blur_radius, sanitize_motion_blur_angle,
+    sanitize_motion_blur_distance, sanitize_noise_amount, sanitize_oil_brush_size,
+    sanitize_outline_width, sanitize_pencil_sketch_strength, sanitize_pixelate_size,
+    sanitize_posterize_levels, sanitize_radial_blur_angle, sanitize_red_eye_amount,
+    sanitize_sharpen_amount, sanitize_surface_blur_radius, sanitize_temperature_tint,
+    sanitize_threshold_level, sanitize_tile_intensity, sanitize_tile_rotation, sanitize_tile_size,
+    sanitize_twist_angle, sanitize_vignette_amount, sanitize_vignette_radius,
+    sanitize_zoom_blur_amount, sharpen, sharpen_laplacian, surface_blur, temperature_tint,
+    threshold_luma, tile, twist, vignette, vignette_factor, zoom_blur,
 };
 pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
@@ -368,7 +371,31 @@ mod api_contract {
                 center_y: 0.0
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(45), None);
+        let _: fn(&Surface, f32) -> Surface = crate::lens;
+        let _: fn(&Surface, f32, f32) -> Surface = crate::dents;
+        let _: fn(f32) -> f32 = crate::sanitize_lens_amount;
+        let _: fn(f32) -> f32 = crate::sanitize_dents_scale;
+        let _: fn(f32) -> f32 = crate::sanitize_dents_depth;
+        assert_eq!(crate::LENS_AMOUNT_MAX, 1.0);
+        assert_eq!(crate::DENTS_MIN_SCALE, 4.0);
+        assert_eq!(crate::DENTS_MAX_SCALE, 256.0);
+        assert_eq!(crate::DENTS_DEFAULT_SCALE, 32.0);
+        assert_eq!(crate::DENTS_MAX_DEPTH, 32.0);
+        assert_eq!(crate::DENTS_DEFAULT_DEPTH, 4.0);
+        assert_eq!(crate::DENTS_SEED_X, 0);
+        assert_eq!(crate::DENTS_SEED_Y, 1);
+        assert_eq!(
+            EffectSpec::from_mode_id(45),
+            Some(EffectSpec::Lens { amount: 0.0 })
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(46),
+            Some(EffectSpec::Dents {
+                scale: 32.0,
+                depth: 4.0
+            })
+        );
+        assert_eq!(EffectSpec::from_mode_id(47), None);
         let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
         let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
@@ -616,7 +643,31 @@ mod api_contract {
                 center_y: 0.0
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(45), None);
+        let _: fn(&Surface, f32) -> Surface = crate::lens;
+        let _: fn(&Surface, f32, f32) -> Surface = crate::dents;
+        let _: fn(f32) -> f32 = crate::sanitize_lens_amount;
+        let _: fn(f32) -> f32 = crate::sanitize_dents_scale;
+        let _: fn(f32) -> f32 = crate::sanitize_dents_depth;
+        assert_eq!(crate::LENS_AMOUNT_MAX, 1.0);
+        assert_eq!(crate::DENTS_MIN_SCALE, 4.0);
+        assert_eq!(crate::DENTS_MAX_SCALE, 256.0);
+        assert_eq!(crate::DENTS_DEFAULT_SCALE, 32.0);
+        assert_eq!(crate::DENTS_MAX_DEPTH, 32.0);
+        assert_eq!(crate::DENTS_DEFAULT_DEPTH, 4.0);
+        assert_eq!(crate::DENTS_SEED_X, 0);
+        assert_eq!(crate::DENTS_SEED_Y, 1);
+        assert_eq!(
+            EffectSpec::from_mode_id(45),
+            Some(EffectSpec::Lens { amount: 0.0 })
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(46),
+            Some(EffectSpec::Dents {
+                scale: 32.0,
+                depth: 4.0
+            })
+        );
+        assert_eq!(EffectSpec::from_mode_id(47), None);
     }
 
     /// Compile-time check that every signature promised by
@@ -908,7 +959,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 14);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 45);
+        assert_eq!(EffectSpec::COUNT, 47);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

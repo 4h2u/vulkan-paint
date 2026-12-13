@@ -17,13 +17,14 @@ use crate::{
     actions,
     effects::{
         BlackAndWhiteParams, BlurParams, BrightnessContrastParams, BulgeParams, CloudsParams,
-        ColorBalanceParams, CurvesParams, DesaturateParams, DropShadowParams, EdgeDetectParams,
-        EmbossParams, ExposureParams, FragmentBlurParams, GlowParams, HighlightsShadowsParams,
-        HueSaturationParams, InkSketchParams, JuliaFractalParams, LevelsParams, MandelbrotParams,
-        MedianBlurParams, MotionBlurParams, NoiseParams, OilPaintParams, OutlineParams,
-        PencilSketchParams, PixelateParams, PosterizeParams, RadialBlurParams, RedEyeParams,
-        SharpenParams, SurfaceBlurParams, TemperatureTintParams, ThresholdParams, TileParams,
-        TwistParams, VignetteParams, ZoomBlurParams,
+        ColorBalanceParams, CurvesParams, DentsParams, DesaturateParams, DropShadowParams,
+        EdgeDetectParams, EmbossParams, ExposureParams, FragmentBlurParams, GlowParams,
+        HighlightsShadowsParams, HueSaturationParams, InkSketchParams, JuliaFractalParams,
+        LensParams, LevelsParams, MandelbrotParams, MedianBlurParams, MotionBlurParams,
+        NoiseParams, OilPaintParams, OutlineParams, PencilSketchParams, PixelateParams,
+        PosterizeParams, RadialBlurParams, RedEyeParams, SharpenParams, SurfaceBlurParams,
+        TemperatureTintParams, ThresholdParams, TileParams, TwistParams, VignetteParams,
+        ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -1447,6 +1448,11 @@ pub(crate) struct EditorApp {
     pub(crate) julia_params: JuliaFractalParams,
     pub(crate) show_mandelbrot_dialog: bool,
     pub(crate) mandelbrot_params: MandelbrotParams,
+    /// Linse/Dellen (Effekte-Menü).
+    pub(crate) show_lens_dialog: bool,
+    pub(crate) lens_params: LensParams,
+    pub(crate) show_dents_dialog: bool,
+    pub(crate) dents_params: DentsParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1705,6 +1711,10 @@ impl EditorApp {
             julia_params: JuliaFractalParams::default(),
             show_mandelbrot_dialog: false,
             mandelbrot_params: MandelbrotParams::default(),
+            show_lens_dialog: false,
+            lens_params: LensParams::default(),
+            show_dents_dialog: false,
+            dents_params: DentsParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -2097,6 +2107,8 @@ impl EditorApp {
             || self.show_highlights_shadows_dialog
             || self.show_julia_dialog
             || self.show_mandelbrot_dialog
+            || self.show_lens_dialog
+            || self.show_dents_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -2253,6 +2265,8 @@ impl EditorApp {
             self.show_highlights_shadows_dialog = false;
             self.show_julia_dialog = false;
             self.show_mandelbrot_dialog = false;
+            self.show_lens_dialog = false;
+            self.show_dents_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;

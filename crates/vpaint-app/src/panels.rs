@@ -691,6 +691,20 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .add_enabled(has_active, egui::Button::new("Linse…"))
+                        .clicked()
+                    {
+                        self.open_lens_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("Dellen…"))
+                        .clicked()
+                    {
+                        self.open_dents_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
                         .add_enabled(has_active, egui::Button::new("Pixelieren…"))
                         .clicked()
                     {

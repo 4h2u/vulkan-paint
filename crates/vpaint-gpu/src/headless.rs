@@ -519,7 +519,9 @@ fn apply_effect_preserves_alpha_and_input() {
                 | EffectSpec::Bulge { .. }
                 | EffectSpec::Twist { .. }
                 | EffectSpec::FragmentBlur { .. }
-                | EffectSpec::Tile { .. } => {}
+                | EffectSpec::Tile { .. }
+                | EffectSpec::Lens { .. }
+                | EffectSpec::Dents { .. } => {}
                 _ => {
                     assert_eq!(
                         out_pixel.a, input_pixel.a,
@@ -781,6 +783,8 @@ fn assert_effect_matches_cpu(
                 | EffectSpec::ZoomBlur { .. }
                 | EffectSpec::FragmentBlur { .. }
                 | EffectSpec::Tile { .. }
+                | EffectSpec::Lens { .. }
+                | EffectSpec::Dents { .. }
         );
         let alpha_difference = (i16::from(gpu_pixel.a) - i16::from(cpu_pixel.a)).abs();
         assert!(
@@ -798,7 +802,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_forty_five_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_forty_seven_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -5634,4 +5638,172 @@ fn debug_mandelbrot_patterns() {
     for (m, r, i, e) in results.iter().take(6) {
         eprintln!("mandel r={r} i={i} e={e} mismatches={m}");
     }
+}
+
+#[test]
+fn lens_and_dents_gpu_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5)] {
+        surfaces.push((
+            format!("{width}x{height}"),
+            effect_surface_of(width, height),
+        ));
+    }
+    let mut alpha_surface = Surface::new(13, 5, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(("alpha".to_string(), alpha_surface));
+    surfaces.push((
+        "flat".to_string(),
+        Surface::new(11, 6, Rgba8::new(200, 100, 50, 128)),
+    ));
+
+    for (_name, surface) in &surfaces {
+        for amount in [
+            0.0f32,
+            0.25,
+            -0.25,
+            0.5,
+            -0.5,
+            0.75,
+            -0.75,
+            1.0,
+            -1.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            2.0,
+            -2.0,
+        ] {
+            let spec = EffectSpec::Lens { amount };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+        for scale in [0.0f32, 4.0, 8.0, 32.0, 64.0, 256.0, 1000.0, f32::NAN, -1.0] {
+            for depth in [
+                0.0f32,
+                1.0,
+                4.0,
+                8.0,
+                32.0,
+                100.0,
+                -5.0,
+                f32::NAN,
+                f32::INFINITY,
+            ] {
+                let spec = EffectSpec::Dents { scale, depth };
+                assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+            }
+        }
+    }
+
+    // Identities are byte-exact: Lens amount 0 and Dents depth 0.
+    let source = effect_surface_of(13, 7);
+    for spec in [
+        EffectSpec::Lens { amount: 0.0 },
+        EffectSpec::Dents {
+            scale: 32.0,
+            depth: 0.0,
+        },
+    ] {
+        let out = engine
+            .apply_effect(&source, &spec)
+            .expect("GPU distortion identity");
+        assert_eq!(
+            out.pixels(),
+            source.pixels(),
+            "{spec:?} muss Identitaet sein"
+        );
+    }
+    // Flat surfaces sample the same RGBA everywhere.
+    let flat = Surface::new(11, 6, Rgba8::new(200, 100, 50, 128));
+    for spec in [
+        EffectSpec::Lens { amount: 1.0 },
+        EffectSpec::Dents {
+            scale: 8.0,
+            depth: 16.0,
+        },
+    ] {
+        let out = engine
+            .apply_effect(&flat, &spec)
+            .expect("GPU distortion flat");
+        assert_eq!(out.pixels(), flat.pixels(), "{spec:?}: Flatbild byte-exakt");
+    }
+    // 1x1 is a clone.
+    let single = Surface::new(1, 1, Rgba8::new(10, 20, 30, 42));
+    for spec in [
+        EffectSpec::Lens { amount: -1.0 },
+        EffectSpec::Dents {
+            scale: 8.0,
+            depth: 4.0,
+        },
+    ] {
+        let out = engine
+            .apply_effect(&single, &spec)
+            .expect("GPU distortion 1x1");
+        assert_eq!(out.pixels()[0].to_array(), [10, 20, 30, 42]);
+    }
+    // Lens keeps centre and corners fixed for various strengths.
+    let mut canvas = effect_surface_of(31, 21);
+    for y in 0..21 {
+        for x in 0..31 {
+            canvas.set(
+                Point::new(x, y),
+                Rgba8::new(
+                    ((x * 37 + y * 11) % 256) as u8,
+                    ((x * 13 + y * 29) % 256) as u8,
+                    ((x * 7 + y * 53) % 256) as u8,
+                    ((x * 31 + y * 17) % 256) as u8,
+                ),
+            );
+        }
+    }
+    for amount in [-1.0f32, 0.5, 1.0] {
+        let out = engine
+            .apply_effect(&canvas, &EffectSpec::Lens { amount })
+            .expect("GPU lens stability");
+        for point in [(15, 10), (0, 0), (30, 0), (0, 20), (30, 20)] {
+            assert_eq!(
+                out.get(Point::new(point.0, point.1)).unwrap(),
+                canvas.get(Point::new(point.0, point.1)).unwrap(),
+                "Lens amount {amount}: {point:?} muss fix bleiben"
+            );
+        }
+    }
+    // Dents is deterministic and depends on scale/depth.
+    let dents = EffectSpec::Dents {
+        scale: 8.0,
+        depth: 8.0,
+    };
+    let first = engine.apply_effect(&canvas, &dents).expect("GPU dents");
+    let second = engine.apply_effect(&canvas, &dents).expect("GPU dents");
+    assert_eq!(first.pixels(), second.pixels(), "Dents deterministisch");
+    let other_depth = engine
+        .apply_effect(
+            &canvas,
+            &EffectSpec::Dents {
+                scale: 8.0,
+                depth: 4.0,
+            },
+        )
+        .expect("GPU dents other depth");
+    assert_ne!(first.pixels(), other_depth.pixels(), "depth muss wirken");
+    let other_scale = engine
+        .apply_effect(
+            &canvas,
+            &EffectSpec::Dents {
+                scale: 64.0,
+                depth: 8.0,
+            },
+        )
+        .expect("GPU dents other scale");
+    assert_ne!(first.pixels(), other_scale.pixels(), "scale muss wirken");
 }

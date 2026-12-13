@@ -16,8 +16,9 @@ use vpaint_core::{
     BLACK_AND_WHITE_DEFAULT_BLUE, BLACK_AND_WHITE_DEFAULT_GREEN, BLACK_AND_WHITE_DEFAULT_RED,
     Document, EffectSpec, Layer, LayerId, MAX_GAUSSIAN_RADIUS, Rect, Rgba8, Surface,
     auto_level_channel_stats, curves_lut, gaussian_kernel, levels_lut, luma, posterize_lut,
-    sanitize_fractal_zoom, sanitize_julia_angle, sanitize_julia_iterations,
-    sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y,
+    sanitize_dents_depth, sanitize_dents_scale, sanitize_fractal_zoom, sanitize_julia_angle,
+    sanitize_julia_iterations, sanitize_lens_amount, sanitize_mandelbrot_center_x,
+    sanitize_mandelbrot_center_y,
 };
 
 use crate::error::GpuError;
@@ -239,6 +240,13 @@ impl EffectParams {
             } => {
                 params.p0 = highlights;
                 params.p1 = shadows;
+            }
+            EffectSpec::Lens { amount } => {
+                params.p0 = sanitize_lens_amount(amount);
+            }
+            EffectSpec::Dents { scale, depth } => {
+                params.p0 = sanitize_dents_scale(scale);
+                params.p1 = sanitize_dents_depth(depth);
             }
             _ => {}
         };

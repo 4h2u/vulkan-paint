@@ -153,6 +153,31 @@ fn clouds_value(x: u32, y: u32, scale: f32, seed: u32) -> f32 {
     return clamp(total / amplitude_sum, 0.0, 1.0);
 }
 
+// Deterministic .5 tie-break shared with the CPU distortions
+// (`vpaint_core::NEAREST_SAMPLE_BIAS`), so CPU/GPU ulp drift cannot pick
+// different neighbour pixels.
+const NEAREST_SAMPLE_BIAS: f32 = 1e-4;
+
+// Nearest-neighbour RGBA sample with the shared bias and edge clamping.
+fn nearest_sample_rgba(coords: vec2<f32>) -> vec4<f32> {
+    let dims = vec2<i32>(textureDimensions(src_tex));
+    let p = clamp(
+        vec2<i32>(
+            i32(round_half_away(coords.x + NEAREST_SAMPLE_BIAS)),
+            i32(round_half_away(coords.y + NEAREST_SAMPLE_BIAS)),
+        ),
+        vec2<i32>(0),
+        dims - vec2<i32>(1),
+    );
+    let raw = textureLoad(src_tex, p, 0);
+    return vec4<f32>(
+        exact_channel(raw.r),
+        exact_channel(raw.g),
+        exact_channel(raw.b),
+        exact_channel(raw.a),
+    );
+}
+
 // `f32::EPSILON` as used by the CPU reference.
 const F32_EPSILON: f32 = 1.1920929e-7;
 
@@ -511,6 +536,45 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         let grey = f32(escape) / f32(iterations);
         out = vec3<f32>(grey, grey, grey);
+    } else if (params.mode == 45u) {
+        // Lens: inverse radial map r_src = r / (1 + amount*(1-r)); stable at
+        // r == 0 (centre) and r == 1 (corners). nearest+bias+clamp, RGBA.
+        let size = vec2<f32>(textureDimensions(src_tex));
+        let centre = (size - vec2<f32>(1.0)) / 2.0;
+        let half_diag = sqrt(centre.x * centre.x + centre.y * centre.y);
+        if (half_diag <= 0.0) {
+            out = vec3<f32>(
+                exact_channel(c.r),
+                exact_channel(c.g),
+                exact_channel(c.b),
+            );
+        } else {
+            let vx = f32(coord.x) - centre.x;
+            let vy = f32(coord.y) - centre.y;
+            let radius = sqrt(vx * vx + vy * vy) / half_diag;
+            var factor = 1.0;
+            if (radius > 0.0) {
+                let source_radius = radius / (1.0 + params.p0 * (1.0 - radius));
+                factor = source_radius / radius;
+            }
+            let sampled = nearest_sample_rgba(vec2<f32>(
+                centre.x + vx * factor,
+                centre.y + vy * factor,
+            ));
+            out = sampled.rgb;
+            out_alpha = sampled.a;
+        }
+    } else if (params.mode == 46u) {
+        // Dents: deterministic Clouds fBm (seeds 0 and 1) displaces the sample
+        // by depth*(noise-0.5) pixels; nearest+bias+clamp, RGBA.
+        let noise_x = clouds_value(u32(coord.x), u32(coord.y), params.p0, 0u);
+        let noise_y = clouds_value(u32(coord.x), u32(coord.y), params.p0, 1u);
+        let sampled = nearest_sample_rgba(vec2<f32>(
+            f32(coord.x) + params.p1 * (noise_x - 0.5),
+            f32(coord.y) + params.p1 * (noise_y - 0.5),
+        ));
+        out = sampled.rgb;
+        out_alpha = sampled.a;
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
         // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so

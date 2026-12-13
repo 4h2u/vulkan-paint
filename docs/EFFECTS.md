@@ -331,3 +331,13 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   Effekt regulär an → genau **ein** Undo-Schritt.
 - **Abbrechen/Esc/Fenster schließen** stellt die Basis wieder her.
 - Thumbnail bleibt optional; Checkbox „Live-Vorschau auf Canvas“.
+
+## Lens / Dents (v1.54)
+
+- **Lens** `{ amount }`, mode 45: inverse radiale Abbildung
+  `r_src = r/(1+amount·(1−r))`, Zentrum/Ecken stabil, nearest+Bias+clamp,
+  RGBA inkl. Alpha; amount −1..1, Identity 0; GPU **0 LSB**
+- **Dents** `{ scale, depth }`, mode 46: deterministisches Clouds-fBm-Displacement
+  `dx/dy = depth·(noise−0,5)` (Seeds 0/1), nearest+Bias+clamp, RGBA;
+  scale 4–256, depth 0–32, Identity depth 0; GPU **0 LSB**
+- UI: „Linse…“, „Dellen…“ mit Live-Vorschau

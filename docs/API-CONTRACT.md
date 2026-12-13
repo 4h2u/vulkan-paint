@@ -984,3 +984,18 @@ Zwei neue Werkzeuge (`Tool::COUNT = 18`):
   Ctrl+Shift+F5..F8 setzt den jeweiligen Toggle auf sichtbar (Reset).
 - Menü „Ansicht“ enthält die vier Toggles mit Shortcut-Labels.
 - Tests Toggle/Default/Settings-Roundtrip/Reset; kein Layout-Panik bei allen aus.
+
+## Lens / Dents (v1.54)
+
+Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
+
+- `Lens { amount: f32 }` — amount −1..=1 (NaN→0), Identity 0;
+  Zentrum `((w−1)/2,(h−1)/2)`, `half_diag`, `r = dist/half_diag`;
+  inverse Abbildung `r_src = r / (1 + amount·(1−r))` (r=0/1 stabil),
+  Sample `c + v·(r_src/r)`, nearest+`NEAREST_SAMPLE_BIAS`, clamp; RGBA.
+- `Dents { scale: f32, depth: f32 }` — scale 4..=256 (NaN→32),
+  depth 0..=32 (NaN→4), Identity depth 0; deterministisches Clouds-fBm
+  (4 Oktaven) an `(x/scale, y/scale)` und versetztem Seed; Offset
+  `dx = depth·(noise1−0.5)`, `dy = depth·(noise2−0.5)`; Sample `p+(dx,dy)`
+  nearest+Bias+clamp; RGBA.
+- GPU/CPU ≤2 LSB; UI „Linse…“ (Stärke), „Dellen…“ (Skala/Tiefe) mit Preview.
