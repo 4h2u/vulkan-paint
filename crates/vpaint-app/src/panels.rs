@@ -719,6 +719,13 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .add_enabled(has_active, egui::Button::new("Abgeschrägt…"))
+                        .clicked()
+                    {
+                        self.open_bevel_dialog();
+                        ui.close_menu();
+                    }
+                    if ui
                         .add_enabled(has_active, egui::Button::new("Pixelieren…"))
                         .clicked()
                     {

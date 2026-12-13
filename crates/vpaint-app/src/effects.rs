@@ -8,6 +8,8 @@
 
 use eframe::egui;
 use vpaint_core::effects::{
+    BEVEL_ANGLE_MAX, BEVEL_DEFAULT_ANGLE as CORE_BEVEL_DEFAULT_ANGLE,
+    BEVEL_DEFAULT_STRENGTH as CORE_BEVEL_DEFAULT_STRENGTH, BEVEL_STRENGTH_MAX,
     BLACK_AND_WHITE_DEFAULT_BLUE as CORE_BLACK_AND_WHITE_DEFAULT_BLUE,
     BLACK_AND_WHITE_DEFAULT_GREEN as CORE_BLACK_AND_WHITE_DEFAULT_GREEN,
     BLACK_AND_WHITE_DEFAULT_RED as CORE_BLACK_AND_WHITE_DEFAULT_RED, BLACK_AND_WHITE_WEIGHT_MAX,
@@ -46,8 +48,9 @@ use vpaint_core::effects::{
     TILE_MAX_SIZE, TILE_MIN_INTENSITY, TILE_MIN_ROTATION, TILE_MIN_SIZE, TWIST_ANGLE_MAX,
     TWIST_DEFAULT_ANGLE as CORE_TWIST_DEFAULT_ANGLE, VIGNETTE_DEFAULT_AMOUNT,
     VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX,
-    ZOOM_BLUR_DEFAULT_AMOUNT as CORE_ZOOM_BLUR_DEFAULT_AMOUNT, sanitize_black_and_white_weight,
-    sanitize_bulge_amount, sanitize_clouds_scale, sanitize_dents_depth, sanitize_dents_scale,
+    ZOOM_BLUR_DEFAULT_AMOUNT as CORE_ZOOM_BLUR_DEFAULT_AMOUNT, sanitize_bevel_angle,
+    sanitize_bevel_strength, sanitize_black_and_white_weight, sanitize_bulge_amount,
+    sanitize_clouds_scale, sanitize_dents_depth, sanitize_dents_scale,
     sanitize_directional_emboss_angle, sanitize_directional_emboss_strength, sanitize_fractal_zoom,
     sanitize_fragment_blur_count, sanitize_fragment_blur_distance, sanitize_fragment_blur_rotation,
     sanitize_gaussian_radius, sanitize_ink_sketch_strength, sanitize_julia_angle,
@@ -1711,6 +1714,52 @@ impl DentsParams {
     }
 }
 
+/// Bevel: Winkelbereich (0..=360).
+pub(crate) const BEVEL_ANGLE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=BEVEL_ANGLE_MAX;
+/// Bevel: Stärkebereich (0..=2).
+pub(crate) const BEVEL_STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=BEVEL_STRENGTH_MAX;
+/// Default-Winkel des Bevels.
+pub(crate) const BEVEL_DEFAULT_ANGLE: f32 = CORE_BEVEL_DEFAULT_ANGLE;
+/// Default-Stärke des Bevels.
+pub(crate) const BEVEL_DEFAULT_STRENGTH: f32 = CORE_BEVEL_DEFAULT_STRENGTH;
+
+/// Parameter des Bevel-Dialogs (Stärke 0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BevelParams {
+    pub(crate) angle_degrees: f32,
+    pub(crate) strength: f32,
+}
+
+impl Default for BevelParams {
+    fn default() -> Self {
+        Self {
+            angle_degrees: BEVEL_DEFAULT_ANGLE,
+            strength: BEVEL_DEFAULT_STRENGTH,
+        }
+    }
+}
+
+impl BevelParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            angle_degrees: sanitize_bevel_angle(self.angle_degrees),
+            strength: sanitize_bevel_strength(self.strength),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().strength < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Bevel {
+            angle_degrees: params.angle_degrees,
+            strength: params.strength,
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -1803,6 +1852,7 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         EffectSpec::RedEyeRemoval { amount } => *amount < 1e-6,
         EffectSpec::Lens { amount } => amount.abs() < 1e-6,
         EffectSpec::Dents { depth, .. } => *depth < 1e-6,
+        EffectSpec::Bevel { strength, .. } => *strength < 1e-6,
         EffectSpec::FragmentBlur { distance, .. } => *distance < 1e-6,
         EffectSpec::Tile { intensity, .. } => intensity.abs() < 1e-6,
         other => other.is_identity(),
@@ -2099,6 +2149,11 @@ impl EditorApp {
         self.show_dents_dialog = true;
     }
 
+    pub(crate) fn open_bevel_dialog(&mut self) {
+        self.bevel_params = BevelParams::default();
+        self.show_bevel_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -2222,6 +2277,9 @@ impl EditorApp {
         }
         if self.show_dents_dialog {
             self.show_dents_window(ctx);
+        }
+        if self.show_bevel_dialog {
+            self.show_bevel_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -5134,6 +5192,77 @@ impl EditorApp {
             self.show_dents_dialog = false;
         }
     }
+
+    /// Bevel (Winkel 0..=360, Stärke 0..=2).
+    fn show_bevel_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Abgeschrägt")
+            .id(egui::Id::new("vpaint_effect_bevel_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.bevel_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.bevel_params.angle_degrees,
+                        BEVEL_ANGLE_RANGE,
+                    )
+                    .text("Winkel")
+                    .suffix("°")
+                    .step_by(1.0)
+                    .fixed_decimals(0),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.bevel_params.strength, BEVEL_STRENGTH_RANGE)
+                        .text("Stärke")
+                        .step_by(0.01)
+                        .fixed_decimals(2),
+                );
+                if self.bevel_params.is_noop() {
+                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Alpha-Sobelkanten werden je nach Lichtrichtung aufgehellt/abgedunkelt; Alpha bleibt byte-identisch.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.bevel_params = BevelParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_bevel_dialog = false;
+            self.apply_effect_to_active_layer(self.bevel_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_bevel_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -6702,6 +6831,58 @@ mod tests {
                 assert_eq!(depth, 8.0);
             }
             other => panic!("expected Dents, got {other:?}"),
+        }
+    }
+    #[test]
+    fn bevel_params_clamp_and_noop() {
+        // Defaults 45°/0,5; NaN -> Defaults; Clamps.
+        let defaults = BevelParams::default();
+        assert_eq!(defaults.angle_degrees, BEVEL_DEFAULT_ANGLE);
+        assert_eq!(defaults.strength, BEVEL_DEFAULT_STRENGTH);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        let nan = BevelParams {
+            angle_degrees: f32::NAN,
+            strength: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(nan.angle_degrees, BEVEL_DEFAULT_ANGLE);
+        assert_eq!(nan.strength, BEVEL_DEFAULT_STRENGTH);
+        let clamped = BevelParams {
+            angle_degrees: 999.0,
+            strength: 99.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.angle_degrees, *BEVEL_ANGLE_RANGE.end());
+        assert_eq!(clamped.strength, *BEVEL_STRENGTH_RANGE.end());
+        let clamped = BevelParams {
+            angle_degrees: -5.0,
+            strength: -3.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.angle_degrees, 0.0);
+        assert_eq!(clamped.strength, 0.0);
+        assert!(
+            BevelParams {
+                strength: 0.0,
+                ..BevelParams::default()
+            }
+            .is_noop()
+        );
+        let spec = BevelParams {
+            angle_degrees: 120.0,
+            strength: 1.25,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::Bevel {
+                angle_degrees,
+                strength,
+            } => {
+                assert_eq!(angle_degrees, 120.0);
+                assert_eq!(strength, 1.25);
+            }
+            other => panic!("expected Bevel, got {other:?}"),
         }
     }
 }

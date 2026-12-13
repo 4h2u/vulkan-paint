@@ -38,7 +38,8 @@ pub use document::{
     decode_snapshot, encode_snapshot, rotated_canvas_size, sanitize_dpi, snapshot_bytes,
 };
 pub use effects::{
-    AUTO_LEVEL_MIN_SPAN, BLACK_AND_WHITE_DEFAULT_BLUE, BLACK_AND_WHITE_DEFAULT_GREEN,
+    AUTO_LEVEL_MIN_SPAN, BEVEL_ANGLE_MAX, BEVEL_DEFAULT_ANGLE, BEVEL_DEFAULT_STRENGTH,
+    BEVEL_STRENGTH_MAX, BLACK_AND_WHITE_DEFAULT_BLUE, BLACK_AND_WHITE_DEFAULT_GREEN,
     BLACK_AND_WHITE_DEFAULT_RED, BLACK_AND_WHITE_WEIGHT_MAX, BLUR_SAMPLE_COUNT, BULGE_AMOUNT_MAX,
     BULGE_DEFAULT_AMOUNT, CLOUDS_DEFAULT_SCALE, CLOUDS_MAX_SCALE, CLOUDS_MIN_SCALE, CLOUDS_OCTAVES,
     CURVE_KNOTS, CURVES_IDENTITY, DENTS_DEFAULT_DEPTH, DENTS_DEFAULT_SCALE, DENTS_MAX_DEPTH,
@@ -70,31 +71,32 @@ pub use effects::{
     TILE_MIN_ROTATION, TILE_MIN_SIZE, TWIST_ANGLE_MAX, TWIST_DEFAULT_ANGLE,
     VIGNETTE_DEFAULT_AMOUNT, VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX,
     ZOOM_BLUR_DEFAULT_AMOUNT, apply_effect, apply_effect_pixel, apply_masked, auto_level,
-    auto_level_channel_stats, black_and_white, bulge, clamp_unit_signed, clouds, clouds_hash,
-    clouds_value, color_balance, curve_channel, curves_lut, dents, desaturate, directional_emboss,
-    drop_shadow, edge_detect, emboss, exposure, fragment_blur, gaussian_blur, gaussian_kernel,
-    gaussian_radius, gaussian_sigma, glow, highlights_shadows, hsl_to_rgb, hue_saturation,
-    ink_sketch, invert_alpha, julia_fractal, lens, levels_channel, levels_lut, luma, mandelbrot,
-    median_blur, motion_blur, noise, noise_hash, noise_unit, oil_paint, outline, pencil_sketch,
-    pixelate, posterize_channel, posterize_lut, radial_blur, red_eye_removal, rgb_to_hsl,
-    sanitize_black_and_white_weight, sanitize_bulge_amount, sanitize_clouds_scale,
-    sanitize_dents_depth, sanitize_dents_scale, sanitize_desaturate_amount,
-    sanitize_directional_emboss_angle, sanitize_directional_emboss_strength,
-    sanitize_drop_shadow_offset, sanitize_drop_shadow_opacity, sanitize_edge_strength,
-    sanitize_emboss_amount, sanitize_exposure_amount, sanitize_fractal_zoom,
-    sanitize_fragment_blur_count, sanitize_fragment_blur_distance, sanitize_fragment_blur_rotation,
-    sanitize_gaussian_radius, sanitize_glow_intensity, sanitize_hue, sanitize_ink_sketch_strength,
-    sanitize_julia_angle, sanitize_julia_iterations, sanitize_laplacian_sharpen_amount,
-    sanitize_lens_amount, sanitize_levels, sanitize_mandelbrot_center_x,
-    sanitize_mandelbrot_center_y, sanitize_median_blur_radius, sanitize_motion_blur_angle,
-    sanitize_motion_blur_distance, sanitize_noise_amount, sanitize_oil_brush_size,
-    sanitize_outline_width, sanitize_pencil_sketch_strength, sanitize_pixelate_size,
-    sanitize_posterize_levels, sanitize_radial_blur_angle, sanitize_red_eye_amount,
-    sanitize_sharpen_amount, sanitize_surface_blur_radius, sanitize_temperature_tint,
-    sanitize_threshold_level, sanitize_tile_intensity, sanitize_tile_rotation, sanitize_tile_size,
-    sanitize_twist_angle, sanitize_vignette_amount, sanitize_vignette_radius,
-    sanitize_zoom_blur_amount, sharpen, sharpen_laplacian, surface_blur, temperature_tint,
-    threshold_luma, tile, twist, vignette, vignette_factor, zoom_blur,
+    auto_level_channel_stats, bevel, black_and_white, bulge, clamp_unit_signed, clouds,
+    clouds_hash, clouds_value, color_balance, curve_channel, curves_lut, dents, desaturate,
+    directional_emboss, drop_shadow, edge_detect, emboss, exposure, fragment_blur, gaussian_blur,
+    gaussian_kernel, gaussian_radius, gaussian_sigma, glow, highlights_shadows, hsl_to_rgb,
+    hue_saturation, ink_sketch, invert_alpha, julia_fractal, lens, levels_channel, levels_lut,
+    luma, mandelbrot, median_blur, motion_blur, noise, noise_hash, noise_unit, oil_paint, outline,
+    pencil_sketch, pixelate, posterize_channel, posterize_lut, radial_blur, red_eye_removal,
+    rgb_to_hsl, sanitize_bevel_angle, sanitize_bevel_strength, sanitize_black_and_white_weight,
+    sanitize_bulge_amount, sanitize_clouds_scale, sanitize_dents_depth, sanitize_dents_scale,
+    sanitize_desaturate_amount, sanitize_directional_emboss_angle,
+    sanitize_directional_emboss_strength, sanitize_drop_shadow_offset,
+    sanitize_drop_shadow_opacity, sanitize_edge_strength, sanitize_emboss_amount,
+    sanitize_exposure_amount, sanitize_fractal_zoom, sanitize_fragment_blur_count,
+    sanitize_fragment_blur_distance, sanitize_fragment_blur_rotation, sanitize_gaussian_radius,
+    sanitize_glow_intensity, sanitize_hue, sanitize_ink_sketch_strength, sanitize_julia_angle,
+    sanitize_julia_iterations, sanitize_laplacian_sharpen_amount, sanitize_lens_amount,
+    sanitize_levels, sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y,
+    sanitize_median_blur_radius, sanitize_motion_blur_angle, sanitize_motion_blur_distance,
+    sanitize_noise_amount, sanitize_oil_brush_size, sanitize_outline_width,
+    sanitize_pencil_sketch_strength, sanitize_pixelate_size, sanitize_posterize_levels,
+    sanitize_radial_blur_angle, sanitize_red_eye_amount, sanitize_sharpen_amount,
+    sanitize_surface_blur_radius, sanitize_temperature_tint, sanitize_threshold_level,
+    sanitize_tile_intensity, sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle,
+    sanitize_vignette_amount, sanitize_vignette_radius, sanitize_zoom_blur_amount, sharpen,
+    sharpen_laplacian, surface_blur, temperature_tint, threshold_luma, tile, twist, vignette,
+    vignette_factor, zoom_blur,
 };
 pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
@@ -396,7 +398,21 @@ mod api_contract {
                 depth: 4.0
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(47), None);
+        let _: fn(&Surface, f32, f32) -> Surface = crate::bevel;
+        let _: fn(f32) -> f32 = crate::sanitize_bevel_angle;
+        let _: fn(f32) -> f32 = crate::sanitize_bevel_strength;
+        assert_eq!(crate::BEVEL_ANGLE_MAX, 360.0);
+        assert_eq!(crate::BEVEL_DEFAULT_ANGLE, 45.0);
+        assert_eq!(crate::BEVEL_STRENGTH_MAX, 2.0);
+        assert_eq!(crate::BEVEL_DEFAULT_STRENGTH, 0.5);
+        assert_eq!(
+            EffectSpec::from_mode_id(47),
+            Some(EffectSpec::Bevel {
+                angle_degrees: 45.0,
+                strength: 0.5
+            })
+        );
+        assert_eq!(EffectSpec::from_mode_id(48), None);
         let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
         let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
@@ -668,7 +684,21 @@ mod api_contract {
                 depth: 4.0
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(47), None);
+        let _: fn(&Surface, f32, f32) -> Surface = crate::bevel;
+        let _: fn(f32) -> f32 = crate::sanitize_bevel_angle;
+        let _: fn(f32) -> f32 = crate::sanitize_bevel_strength;
+        assert_eq!(crate::BEVEL_ANGLE_MAX, 360.0);
+        assert_eq!(crate::BEVEL_DEFAULT_ANGLE, 45.0);
+        assert_eq!(crate::BEVEL_STRENGTH_MAX, 2.0);
+        assert_eq!(crate::BEVEL_DEFAULT_STRENGTH, 0.5);
+        assert_eq!(
+            EffectSpec::from_mode_id(47),
+            Some(EffectSpec::Bevel {
+                angle_degrees: 45.0,
+                strength: 0.5
+            })
+        );
+        assert_eq!(EffectSpec::from_mode_id(48), None);
     }
 
     /// Compile-time check that every signature promised by
@@ -970,7 +1000,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 14);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 47);
+        assert_eq!(EffectSpec::COUNT, 48);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

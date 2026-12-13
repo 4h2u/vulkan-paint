@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 47);
+    assert_eq!(EffectSpec::COUNT, 48);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -91,7 +91,8 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Julia Fractal",
             "Mandelbrot",
             "Lens",
-            "Dents"
+            "Dents",
+            "Bevel"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -521,6 +522,29 @@ fn effect_spec_identity_and_metadata_are_stable() {
             radius: 0.0,
             opacity: 0.01,
             color: Rgba8::BLACK,
+        }
+        .is_identity()
+    );
+    // Bevel is an identity exactly at strength 0 (NaN-strength sanitizes to 0.5,
+    // so the raw NaN is not an identity). Alpha stays byte-identical.
+    assert!(
+        EffectSpec::Bevel {
+            angle_degrees: 45.0,
+            strength: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::Bevel {
+            angle_degrees: 45.0,
+            strength: 0.01
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::Bevel {
+            angle_degrees: 45.0,
+            strength: f32::NAN
         }
         .is_identity()
     );
@@ -1071,6 +1095,13 @@ fn effect_spec_serialisation_schema_is_stable() {
                 depth: 8.0,
             },
             "{\"dents\":{\"scale\":64.0,\"depth\":8.0}}",
+        ),
+        (
+            EffectSpec::Bevel {
+                angle_degrees: 120.0,
+                strength: 1.5,
+            },
+            "{\"bevel\":{\"angle_degrees\":120.0,\"strength\":1.5}}",
         ),
     ];
     for (spec, expected) in cases {

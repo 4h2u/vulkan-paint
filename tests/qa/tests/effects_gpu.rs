@@ -3696,6 +3696,149 @@ fn gpu_lens_and_dents_match_cpu() {
 }
 
 #[test]
+fn gpu_bevel_matches_cpu() {
+    let Some(mut engine) = headless_engine("bevel") else {
+        return;
+    };
+    let angles = [
+        0.0f32,
+        45.0,
+        90.0,
+        135.0,
+        180.0,
+        270.0,
+        360.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -45.0,
+        720.0,
+    ];
+    let strengths = [
+        0.0f32,
+        0.25,
+        0.5,
+        1.0,
+        1.5,
+        2.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -1.0,
+        100.0,
+    ];
+    for (width, height) in [(1u32, 1u32), (3, 2), (5, 5), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for angle in angles {
+            for strength in strengths {
+                let spec = EffectSpec::Bevel {
+                    angle_degrees: angle,
+                    strength,
+                };
+                let gpu = engine
+                    .apply_effect(&surface, &spec)
+                    .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+                let cpu = apply_effect(&surface, &spec);
+                assert_eq!(gpu.size(), cpu.size(), "{spec:?} size");
+                for (index, (cpu_pixel, gpu_pixel)) in
+                    cpu.pixels().iter().zip(gpu.pixels()).enumerate()
+                {
+                    for channel in 0..3 {
+                        assert!(
+                            cpu_pixel.to_array()[channel].abs_diff(gpu_pixel.to_array()[channel])
+                                <= 1,
+                            "{spec:?} RGB pixel {index} channel {channel}: GPU {:?} CPU {:?}",
+                            gpu_pixel,
+                            cpu_pixel
+                        );
+                    }
+                    assert_eq!(
+                        cpu_pixel.a, gpu_pixel.a,
+                        "{spec:?} alpha at pixel {index} must be byte-identical"
+                    );
+                }
+            }
+        }
+    }
+    // Silhouette reference rows: 6x4 RGB 100, left alpha 255, right 0.
+    let mut pixels = Vec::new();
+    for _y in 0..4 {
+        for x in 0..6 {
+            pixels.push(Rgba8::new(100, 100, 100, if x < 3 { 255 } else { 0 }));
+        }
+    }
+    let silhouette = Surface::from_pixels(6, 4, pixels).expect("silhouette");
+    for (angle, expected_at_2, expected_at_3) in
+        [(0.0f32, 255u8, 255u8), (180.0, 0, 0), (90.0, 100, 100)]
+    {
+        let gpu = engine
+            .apply_effect(
+                &silhouette,
+                &EffectSpec::Bevel {
+                    angle_degrees: angle,
+                    strength: 1.0,
+                },
+            )
+            .expect("gpu bevel silhouette");
+        assert_eq!(
+            gpu.get(vpaint_core::Point::new(2, 1)).unwrap().r,
+            expected_at_2,
+            "angle {angle} x2"
+        );
+        assert_eq!(
+            gpu.get(vpaint_core::Point::new(3, 1)).unwrap().r,
+            expected_at_3,
+            "angle {angle} x3"
+        );
+        // Untouched columns/alpha.
+        assert_eq!(
+            gpu.get(vpaint_core::Point::new(0, 1)),
+            silhouette.get(vpaint_core::Point::new(0, 1))
+        );
+        assert_eq!(gpu.get(vpaint_core::Point::new(5, 1)).unwrap().a, 0);
+    }
+    // strength 0 is a byte-exact identity; flat/full alpha unchanged.
+    let gradient = gradient_surface(9, 7);
+    assert_eq!(
+        engine
+            .apply_effect(
+                &gradient,
+                &EffectSpec::Bevel {
+                    angle_degrees: 123.0,
+                    strength: 0.0
+                }
+            )
+            .expect("gpu bevel identity"),
+        gradient
+    );
+    let flat = Surface::new(7, 5, Rgba8::new(50, 60, 70, 255));
+    for (angle, strength) in [(0.0f32, 1.0f32), (45.0, 2.0), (180.0, 0.5)] {
+        assert_eq!(
+            engine
+                .apply_effect(
+                    &flat,
+                    &EffectSpec::Bevel {
+                        angle_degrees: angle,
+                        strength
+                    }
+                )
+                .expect("gpu bevel flat"),
+            flat
+        );
+    }
+    // Determinism.
+    let spec = EffectSpec::Bevel {
+        angle_degrees: 135.0,
+        strength: 1.5,
+    };
+    assert_eq!(
+        engine.apply_effect(&gradient, &spec).expect("gpu repeat"),
+        engine.apply_effect(&gradient, &spec).expect("gpu first"),
+        "bevel must be deterministic"
+    );
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;

@@ -1073,3 +1073,15 @@ Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
 - UI-Gradienten-Panel: alle 7 Typen im ComboBox, Labels deutsch/englisch.
 - Tests: t-Werte an Referenzpunkten, Rotation/Symmetrie, Serde-Altlasten,
   from==to, Selection, alle 7.
+
+## Bevel (v1.60)
+
+`EffectSpec::Bevel { angle_degrees: f32, strength: f32 }` (Mode 47, `COUNT = 48`):
+
+- angle 0..=360 (NaN→45), strength 0..=2 (NaN→0.5), Identity strength==0.
+- Alpha-Sobel `gx,gy` (edge-repeat); Lichtvektor `L=(cosθ,sinθ)`;
+  `lit = -(gx·Lx + gy·Ly)`; `delta = strength · lit` (auf 0..255 normiert);
+  RGB' = clamp(RGB + delta) (heller bei positiv, dunkler bei negativ);
+  Alpha byte-identisch.
+- Flache/volle Alpha → keine Änderung (Bevel nur an Kanten).
+- GPU/CPU ≤2 LSB; UI „Abgeschrägt…“ (Winkel/Stärke) mit Live-Preview.

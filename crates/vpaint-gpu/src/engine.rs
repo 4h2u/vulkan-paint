@@ -16,9 +16,9 @@ use vpaint_core::{
     BLACK_AND_WHITE_DEFAULT_BLUE, BLACK_AND_WHITE_DEFAULT_GREEN, BLACK_AND_WHITE_DEFAULT_RED,
     Document, EffectSpec, Layer, LayerId, MAX_GAUSSIAN_RADIUS, Rect, Rgba8, Surface,
     auto_level_channel_stats, curves_lut, gaussian_kernel, levels_lut, luma, posterize_lut,
-    sanitize_dents_depth, sanitize_dents_scale, sanitize_fractal_zoom, sanitize_julia_angle,
-    sanitize_julia_iterations, sanitize_lens_amount, sanitize_mandelbrot_center_x,
-    sanitize_mandelbrot_center_y,
+    sanitize_bevel_angle, sanitize_bevel_strength, sanitize_dents_depth, sanitize_dents_scale,
+    sanitize_fractal_zoom, sanitize_julia_angle, sanitize_julia_iterations, sanitize_lens_amount,
+    sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y,
 };
 
 use crate::error::GpuError;
@@ -1512,6 +1512,26 @@ impl GpuEngine {
                         _padding2: [0.0, 0.0],
                     },
                     &[0.0f32; 32],
+                );
+            }
+            EffectSpec::Bevel {
+                angle_degrees,
+                strength,
+            } => {
+                let angle = sanitize_bevel_angle(angle_degrees);
+                let strength = sanitize_bevel_strength(strength);
+                if strength == 0.0 {
+                    return Ok(input.clone());
+                }
+                // Light vector CPU-computed so the GPU does not re-round it.
+                let (sine, cosine) = angle.to_radians().sin_cos();
+                return self.apply_neighborhood_effect(
+                    input,
+                    target,
+                    mode,
+                    0,
+                    strength,
+                    [cosine, sine],
                 );
             }
             EffectSpec::MedianBlur { radius } => {

@@ -16,15 +16,15 @@ use vpaint_core::{
 use crate::{
     actions,
     effects::{
-        BlackAndWhiteParams, BlurParams, BrightnessContrastParams, BulgeParams, CloudsParams,
-        ColorBalanceParams, CurvesParams, DentsParams, DesaturateParams, DropShadowParams,
-        EdgeDetectParams, EmbossParams, ExposureParams, FragmentBlurParams, GlowParams,
-        HighlightsShadowsParams, HueSaturationParams, InkSketchParams, JuliaFractalParams,
-        LensParams, LevelsParams, MandelbrotParams, MedianBlurParams, MotionBlurParams,
-        NoiseParams, OilPaintParams, OutlineParams, PencilSketchParams, PixelateParams,
-        PosterizeParams, RadialBlurParams, RedEyeParams, SharpenParams, SurfaceBlurParams,
-        TemperatureTintParams, ThresholdParams, TileParams, TwistParams, VignetteParams,
-        ZoomBlurParams,
+        BevelParams, BlackAndWhiteParams, BlurParams, BrightnessContrastParams, BulgeParams,
+        CloudsParams, ColorBalanceParams, CurvesParams, DentsParams, DesaturateParams,
+        DropShadowParams, EdgeDetectParams, EmbossParams, ExposureParams, FragmentBlurParams,
+        GlowParams, HighlightsShadowsParams, HueSaturationParams, InkSketchParams,
+        JuliaFractalParams, LensParams, LevelsParams, MandelbrotParams, MedianBlurParams,
+        MotionBlurParams, NoiseParams, OilPaintParams, OutlineParams, PencilSketchParams,
+        PixelateParams, PosterizeParams, RadialBlurParams, RedEyeParams, SharpenParams,
+        SurfaceBlurParams, TemperatureTintParams, ThresholdParams, TileParams, TwistParams,
+        VignetteParams, ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -1598,6 +1598,9 @@ pub(crate) struct EditorApp {
     pub(crate) lens_params: LensParams,
     pub(crate) show_dents_dialog: bool,
     pub(crate) dents_params: DentsParams,
+    /// Bevel-Dialog (Effekte-Menü).
+    pub(crate) show_bevel_dialog: bool,
+    pub(crate) bevel_params: BevelParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1867,6 +1870,8 @@ impl EditorApp {
             lens_params: LensParams::default(),
             show_dents_dialog: false,
             dents_params: DentsParams::default(),
+            show_bevel_dialog: false,
+            bevel_params: BevelParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -2265,6 +2270,7 @@ impl EditorApp {
             || self.show_mandelbrot_dialog
             || self.show_lens_dialog
             || self.show_dents_dialog
+            || self.show_bevel_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -2424,6 +2430,7 @@ impl EditorApp {
             self.show_mandelbrot_dialog = false;
             self.show_lens_dialog = false;
             self.show_dents_dialog = false;
+            self.show_bevel_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;

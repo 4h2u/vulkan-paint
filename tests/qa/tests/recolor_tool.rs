@@ -95,7 +95,7 @@ fn recolor_tool_metadata_contract() {
     assert_eq!(Tool::default(), Tool::Brush);
     // Unrelated catalogues are unaffected by the tool addition.
     assert_eq!(BlendMode::COUNT, 14);
-    assert_eq!(EffectSpec::COUNT, 47);
+    assert_eq!(EffectSpec::COUNT, 48);
 }
 
 // ---------------------------------------------------------------------------

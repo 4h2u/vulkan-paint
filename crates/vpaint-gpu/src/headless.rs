@@ -802,7 +802,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_forty_seven_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_forty_eight_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -5806,4 +5806,350 @@ fn lens_and_dents_gpu_match_cpu() {
         )
         .expect("GPU dents other scale");
     assert_ne!(first.pixels(), other_scale.pixels(), "scale muss wirken");
+}
+
+#[test]
+fn bevel_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5)] {
+        surfaces.push((
+            format!("{width}x{height}"),
+            effect_surface_of(width, height),
+        ));
+    }
+    // Opaque halftone step: left opaque, right transparent (alpha edge).
+    let mut step = Surface::new(17, 9, Rgba8::new(128, 128, 128, 0));
+    for y in 0..9 {
+        for x in 0..17 {
+            let alpha = if x < 8 { 255 } else { 0 };
+            step.set(Point::new(x, y), Rgba8::new(128, 128, 128, alpha));
+        }
+    }
+    surfaces.push(("alpha step".to_string(), step));
+    surfaces.push((
+        "full alpha".to_string(),
+        Surface::new(11, 6, Rgba8::opaque(200, 100, 50)),
+    ));
+    surfaces.push((
+        "transparent".to_string(),
+        Surface::new(11, 6, Rgba8::new(200, 100, 50, 0)),
+    ));
+
+    for (_name, surface) in &surfaces {
+        for angle_degrees in [
+            0.0f32,
+            45.0,
+            90.0,
+            135.0,
+            180.0,
+            225.0,
+            270.0,
+            360.0,
+            f32::NAN,
+            f32::INFINITY,
+            -45.0,
+            720.0,
+        ] {
+            for strength in [
+                0.0f32,
+                0.1,
+                0.5,
+                1.0,
+                2.0,
+                f32::NAN,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                -1.0,
+                3.0,
+            ] {
+                let spec = EffectSpec::Bevel {
+                    angle_degrees,
+                    strength,
+                };
+                assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+            }
+        }
+    }
+
+    // strength 0 is the byte-exact identity.
+    let source = effect_surface_of(13, 7);
+    let out = engine
+        .apply_effect(
+            &source,
+            &EffectSpec::Bevel {
+                angle_degrees: 45.0,
+                strength: 0.0,
+            },
+        )
+        .expect("GPU bevel identity");
+    assert_eq!(out.pixels(), source.pixels(), "strength 0 -> Identity");
+
+    // Flat/full or fully transparent alpha has no gradient -> unchanged.
+    for spec in [
+        EffectSpec::Bevel {
+            angle_degrees: 45.0,
+            strength: 1.0,
+        },
+        EffectSpec::Bevel {
+            angle_degrees: 200.0,
+            strength: 2.0,
+        },
+    ] {
+        let full = Surface::new(11, 6, Rgba8::opaque(200, 100, 50));
+        let out = engine
+            .apply_effect(&full, &spec)
+            .expect("GPU bevel full alpha");
+        assert_eq!(
+            out.pixels(),
+            full.pixels(),
+            "{spec:?}: volle Alpha unveraendert"
+        );
+        let transparent = Surface::new(11, 6, Rgba8::new(200, 100, 50, 0));
+        let out = engine
+            .apply_effect(&transparent, &spec)
+            .expect("GPU bevel transparent");
+        assert_eq!(
+            out.pixels(),
+            transparent.pixels(),
+            "{spec:?}: transparent unveraendert"
+        );
+    }
+    // 1x1 has no neighbours -> unchanged.
+    let single = Surface::new(1, 1, Rgba8::new(10, 20, 30, 42));
+    let out = engine
+        .apply_effect(
+            &single,
+            &EffectSpec::Bevel {
+                angle_degrees: 45.0,
+                strength: 1.0,
+            },
+        )
+        .expect("GPU bevel 1x1");
+    assert_eq!(out.pixels()[0].to_array(), [10, 20, 30, 42]);
+
+    // Direction: angle 0 brightens the alpha edge, angle 180 darkens it.
+    let step = surfaces[5].1.clone();
+    let bright = engine
+        .apply_effect(
+            &step,
+            &EffectSpec::Bevel {
+                angle_degrees: 0.0,
+                strength: 1.0,
+            },
+        )
+        .expect("GPU bevel direction 0");
+    let dark = engine
+        .apply_effect(
+            &step,
+            &EffectSpec::Bevel {
+                angle_degrees: 180.0,
+                strength: 1.0,
+            },
+        )
+        .expect("GPU bevel direction 180");
+    for x in [7, 8] {
+        let input_pixel = step.get(Point::new(x, 4)).unwrap();
+        let bright_pixel = bright.get(Point::new(x, 4)).unwrap();
+        let dark_pixel = dark.get(Point::new(x, 4)).unwrap();
+        assert!(
+            bright_pixel.r > input_pixel.r,
+            "angle 0 muss Kante aufhellen ({x}): {} vs {}",
+            bright_pixel.r,
+            input_pixel.r
+        );
+        assert!(
+            dark_pixel.r < input_pixel.r,
+            "angle 180 muss Kante abdunkeln ({x}): {} vs {}",
+            dark_pixel.r,
+            input_pixel.r
+        );
+        assert_eq!(bright_pixel.a, input_pixel.a, "Alpha bei {x}");
+        assert_eq!(dark_pixel.a, input_pixel.a, "Alpha bei {x}");
+    }
+}
+
+#[test]
+fn bevel_reference_values() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    // 6x4, RGB 100, alpha left 255 / right 0.
+    let mut surface = Surface::new(6, 4, Rgba8::new(100, 100, 100, 0));
+    for y in 0..4 {
+        for x in 0..3 {
+            surface.set(Point::new(x, y), Rgba8::new(100, 100, 100, 255));
+        }
+    }
+    let out = engine
+        .apply_effect(
+            &surface,
+            &EffectSpec::Bevel {
+                angle_degrees: 0.0,
+                strength: 1.0,
+            },
+        )
+        .expect("GPU bevel reference 0");
+    for y in 0..4 {
+        for x in [0, 1] {
+            let pixel = out.get(Point::new(x, y)).unwrap();
+            assert_eq!(
+                (pixel.r, pixel.g, pixel.b, pixel.a),
+                (100, 100, 100, 255),
+                "links unveraendert ({x},{y})"
+            );
+        }
+        for x in [2, 3] {
+            let pixel = out.get(Point::new(x, y)).unwrap();
+            let input = surface.get(Point::new(x, y)).unwrap();
+            assert_eq!(
+                (pixel.r, pixel.g, pixel.b),
+                (255, 255, 255),
+                "Uebergang hell ({x},{y})"
+            );
+            assert_eq!(pixel.a, input.a, "Alpha ({x},{y})");
+        }
+        for x in [4, 5] {
+            let pixel = out.get(Point::new(x, y)).unwrap();
+            assert_eq!(
+                (pixel.r, pixel.g, pixel.b, pixel.a),
+                (100, 100, 100, 0),
+                "rechts unveraendert ({x},{y})"
+            );
+        }
+    }
+    // angle 180 darkens the transition to black; angle 90 (vertical edge with
+    // horizontal light) leaves it unchanged.
+    for (angle, expected) in [(180.0f32, 0u8), (90.0, 100)] {
+        let out = engine
+            .apply_effect(
+                &surface,
+                &EffectSpec::Bevel {
+                    angle_degrees: angle,
+                    strength: 1.0,
+                },
+            )
+            .expect("GPU bevel reference angle");
+        for x in [2, 3] {
+            let pixel = out.get(Point::new(x, 1)).unwrap();
+            assert!(
+                (i16::from(pixel.r) - i16::from(expected)).abs() <= 1,
+                "angle {angle} x={x}: {} erwartet {expected}",
+                pixel.r
+            );
+        }
+    }
+    // Reversed alpha step: angle 0 darkens.
+    // Reversed orientation: transparent left, opaque right.
+    let mut reversed = Surface::new(6, 4, Rgba8::new(100, 100, 100, 0));
+    for y in 0..4 {
+        for x in 3..6 {
+            reversed.set(Point::new(x, y), Rgba8::new(100, 100, 100, 255));
+        }
+    }
+    let out = engine
+        .apply_effect(
+            &reversed,
+            &EffectSpec::Bevel {
+                angle_degrees: 0.0,
+                strength: 1.0,
+            },
+        )
+        .expect("GPU bevel reversed");
+    for x in [2, 3] {
+        assert!(
+            out.get(Point::new(x, 1)).unwrap().r <= 1,
+            "umgekehrter Sprung muss abdunkeln (x={x})"
+        );
+    }
+    // Weak step alpha 255 <-> 128, base RGB 0: strength 1 -> 127, strength 2 -> 254.
+    let mut weak = Surface::new(6, 4, Rgba8::new(0, 0, 0, 128));
+    for y in 0..4 {
+        for x in 0..3 {
+            weak.set(Point::new(x, y), Rgba8::new(0, 0, 0, 255));
+        }
+    }
+    for (strength, expected) in [(1.0f32, 127u8), (2.0, 254)] {
+        let out = engine
+            .apply_effect(
+                &weak,
+                &EffectSpec::Bevel {
+                    angle_degrees: 0.0,
+                    strength,
+                },
+            )
+            .expect("GPU bevel weak step");
+        let pixel = out.get(Point::new(2, 1)).unwrap();
+        assert!(
+            (i16::from(pixel.r) - i16::from(expected)).abs() <= 2,
+            "schwacher Sprung strength {strength}: {} erwartet {expected}",
+            pixel.r
+        );
+    }
+    // NaN/clamps: NaN angle == 45, NaN strength == 0.5, angle 1000 == 360,
+    // strength 100 == 2, strength -1 == 0 (identity).
+    let gradient = effect_surface_of(9, 5);
+    let pairs = [
+        (
+            EffectSpec::Bevel {
+                angle_degrees: f32::NAN,
+                strength: 1.0,
+            },
+            EffectSpec::Bevel {
+                angle_degrees: 45.0,
+                strength: 1.0,
+            },
+        ),
+        (
+            EffectSpec::Bevel {
+                angle_degrees: 0.0,
+                strength: f32::NAN,
+            },
+            EffectSpec::Bevel {
+                angle_degrees: 0.0,
+                strength: 0.5,
+            },
+        ),
+        (
+            EffectSpec::Bevel {
+                angle_degrees: 1000.0,
+                strength: 1.0,
+            },
+            EffectSpec::Bevel {
+                angle_degrees: 360.0,
+                strength: 1.0,
+            },
+        ),
+        (
+            EffectSpec::Bevel {
+                angle_degrees: 0.0,
+                strength: 100.0,
+            },
+            EffectSpec::Bevel {
+                angle_degrees: 0.0,
+                strength: 2.0,
+            },
+        ),
+    ];
+    for (a, b) in pairs {
+        let first = engine
+            .apply_effect(&gradient, &a)
+            .expect("GPU bevel clamp a");
+        let second = engine
+            .apply_effect(&gradient, &b)
+            .expect("GPU bevel clamp b");
+        assert_eq!(first.pixels(), second.pixels(), "{a:?} == {b:?}");
+    }
+    let out = engine
+        .apply_effect(
+            &gradient,
+            &EffectSpec::Bevel {
+                angle_degrees: 0.0,
+                strength: -1.0,
+            },
+        )
+        .expect("GPU bevel negative strength");
+    assert_eq!(out.pixels(), gradient.pixels(), "strength -1 -> Identity");
 }

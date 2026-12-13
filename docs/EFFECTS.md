@@ -341,3 +341,14 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   `dx/dy = depth·(noise−0,5)` (Seeds 0/1), nearest+Bias+clamp, RGBA;
   scale 4–256, depth 0–32, Identity depth 0; GPU **0 LSB**
 - UI: „Linse…“, „Dellen…“ mit Live-Vorschau
+
+## Bevel (v1.60)
+
+- `EffectSpec::Bevel { angle_degrees, strength }`, mode 47, `COUNT = 48`
+- Alpha-Sobel mit edge-repeat, Lichtvektor `L=(cosθ,sinθ)`
+- `lit = −(gx·Lx + gy·Ly)/4`, `delta = strength·lit·255`
+- RGB + delta clamp, **Alpha byte-identisch**
+- Flache/volle Alpha unverändert; Stärke 0 = Identity
+- Winkel 0–360°, Stärke 0–2
+- GPU ≤1 LSB
+- UI: „Abgeschrägt…“ mit Live-Preview

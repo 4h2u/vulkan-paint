@@ -3,7 +3,7 @@
 // PencilSketch (17), InkSketch (25), Outline mask dilation (28),
 // SharpenLaplacian (29), DirectionalEmboss (30), RadialBlur (31),
 // ZoomBlur (32), Bulge (33), Twist (34), SurfaceBlur (37),
-// FragmentBlur (39) and Tile (40).
+// FragmentBlur (39), Tile (40) and Bevel (47).
 //
 // Unlike the pointwise effects (effect.wgsl) these need to read neighbouring
 // pixels, so they run as their own compute pass with an input texture. Both
@@ -112,6 +112,11 @@ fn nearest_sample(coords: vec2<f32>) -> vec4<f32> {
 fn load_rgb(coord: vec2<i32>) -> vec3<f32> {
     let raw = textureLoad(src_tex, coord, 0).rgb;
     return vec3<f32>(exact_channel(raw.r), exact_channel(raw.g), exact_channel(raw.b));
+}
+
+// Exact normalized alpha byte (`a/255`) at a neighbour coordinate.
+fn load_alpha(coord: vec2<i32>) -> f32 {
+    return exact_channel(textureLoad(src_tex, coord, 0).a);
 }
 
 // Variance comparison epsilon shared with the CPU reference
@@ -560,6 +565,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let sampled = nearest_sample(vec2<f32>(xf + offset_x, yf + offset_y));
         out = sampled.rgb;
         out_alpha = sampled.a;
+    } else if (params.mode == 47u) {
+        // Bevel: Sobel of the alpha silhouette (edge-repeat), directional light
+        // `lit = -(gx*cos + gy*sin)/4`, byte delta `strength*lit*255` added to
+        // RGB; alpha is copied from the centre pixel.
+        let a_mm = load_alpha(clamp(center - vec2<i32>(1, 1), vec2<i32>(0), max_coord));
+        let a_0m = load_alpha(clamp(center - vec2<i32>(0, 1), vec2<i32>(0), max_coord));
+        let a_pm = load_alpha(clamp(center + vec2<i32>(1, -1), vec2<i32>(0), max_coord));
+        let a_m0 = load_alpha(clamp(center - vec2<i32>(1, 0), vec2<i32>(0), max_coord));
+        let a_p0 = load_alpha(clamp(center + vec2<i32>(1, 0), vec2<i32>(0), max_coord));
+        let a_mp = load_alpha(clamp(center + vec2<i32>(-1, 1), vec2<i32>(0), max_coord));
+        let a_0p = load_alpha(clamp(center + vec2<i32>(0, 1), vec2<i32>(0), max_coord));
+        let a_pp = load_alpha(clamp(center + vec2<i32>(1, 1), vec2<i32>(0), max_coord));
+        let gx = -a_mm + a_pm - 2.0 * a_m0 + 2.0 * a_p0 - a_mp + a_pp;
+        let gy = -a_mm - 2.0 * a_0m - a_pm + a_mp + 2.0 * a_0p + a_pp;
+        let lit = -(gx * params.direction.x + gy * params.direction.y) / 4.0;
+        let delta = params.strength * lit * 255.0;
+        out = load_rgb(center) + vec3<f32>(delta / 255.0);
     } else {
         // Unknown mode: leave the source pixels unchanged.
         out = load_rgb(center);
