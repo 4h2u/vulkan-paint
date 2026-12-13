@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 28);
+    assert_eq!(EffectSpec::COUNT, 29);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -72,7 +72,8 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Vignette",
             "Ink Sketch",
             "Clouds",
-            "Drop Shadow"
+            "Drop Shadow",
+            "Outline"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -179,6 +180,13 @@ fn effect_spec_identity_and_metadata_are_stable() {
                 color: Rgba8::BLACK,
             },
             27,
+        ),
+        (
+            EffectSpec::Outline {
+                width: 5,
+                color: Rgba8::RED,
+            },
+            28,
         ),
     ] {
         assert_eq!(spec.mode_id(), expected_id, "parameterized {spec:?}");
@@ -483,6 +491,22 @@ fn effect_spec_identity_and_metadata_are_stable() {
         }
         .is_identity()
     );
+    // Outline is never a parameter-level identity (width 0 sanitizes to 1) and
+    // it changes the output alpha by composing the outline behind the source.
+    assert!(
+        !EffectSpec::Outline {
+            width: 3,
+            color: Rgba8::BLACK
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::Outline {
+            width: 0,
+            color: Rgba8::TRANSPARENT
+        }
+        .is_identity()
+    );
     // Vignette is an identity exactly at amount 0 (radius is irrelevant then).
     for radius in [0.0f32, 0.5, 1.0, f32::NAN] {
         assert!(
@@ -648,6 +672,13 @@ fn effect_spec_serialisation_schema_is_stable() {
                 color: Rgba8::BLACK,
             },
             "{\"drop_shadow\":{\"offset_x\":4,\"offset_y\":4,\"radius\":6.0,\"opacity\":0.5,\"color\":{\"r\":0,\"g\":0,\"b\":0,\"a\":255}}}",
+        ),
+        (
+            EffectSpec::Outline {
+                width: 3,
+                color: Rgba8::BLACK,
+            },
+            "{\"outline\":{\"width\":3,\"color\":{\"r\":0,\"g\":0,\"b\":0,\"a\":255}}}",
         ),
     ];
     for (spec, expected) in cases {

@@ -1764,6 +1764,217 @@ fn gpu_drop_shadow_matches_cpu_and_changes_alpha_by_composition() {
 }
 
 #[test]
+fn gpu_outline_matches_cpu_and_composes_alpha() {
+    let Some(mut engine) = headless_engine("outline") else {
+        return;
+    };
+    let specs = [
+        EffectSpec::Outline {
+            width: 0,
+            color: Rgba8::RED,
+        },
+        EffectSpec::Outline {
+            width: 1,
+            color: Rgba8::RED,
+        },
+        EffectSpec::Outline {
+            width: 2,
+            color: Rgba8::BLACK,
+        },
+        EffectSpec::Outline {
+            width: 3,
+            color: Rgba8::BLACK,
+        },
+        EffectSpec::Outline {
+            width: 5,
+            color: pixel_color(10, 20, 30, 128),
+        },
+        EffectSpec::Outline {
+            width: 64,
+            color: Rgba8::BLACK,
+        },
+        EffectSpec::Outline {
+            width: 1000,
+            color: Rgba8::TRANSPARENT,
+        },
+    ];
+    for (width, height) in [(1u32, 1u32), (3, 2), (7, 7), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in &specs {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_effect_parity(&gpu, &cpu, 2, &format!("{width}x{height} {spec:?}"));
+            for (index, (cpu_pixel, gpu_pixel)) in cpu.pixels().iter().zip(gpu.pixels()).enumerate()
+            {
+                assert!(
+                    cpu_pixel.a.abs_diff(gpu_pixel.a) <= 1,
+                    "{spec:?} alpha at pixel {index}: GPU {} CPU {}",
+                    gpu_pixel.a,
+                    cpu_pixel.a
+                );
+            }
+        }
+    }
+
+    // 7x7 reference: white pixel (3,3), width 1 red.
+    let mut reference = Surface::transparent(7, 7);
+    reference.set(vpaint_core::Point::new(3, 3), Rgba8::WHITE);
+    let spec = EffectSpec::Outline {
+        width: 1,
+        color: Rgba8::RED,
+    };
+    let gpu = engine
+        .apply_effect(&reference, &spec)
+        .expect("gpu outline ref");
+    assert_eq!(
+        gpu.get(vpaint_core::Point::new(3, 3)),
+        Some(Rgba8::WHITE),
+        "opaque source unchanged"
+    );
+    for point in [(3, 2), (2, 3), (4, 3), (3, 4)] {
+        assert_eq!(
+            gpu.get(vpaint_core::Point::new(point.0, point.1)),
+            Some(Rgba8::opaque(255, 0, 0)),
+            "4-neighbour {point:?}"
+        );
+    }
+    for point in [(2, 2), (4, 4)] {
+        assert_eq!(
+            gpu.get(vpaint_core::Point::new(point.0, point.1))
+                .unwrap()
+                .a,
+            0,
+            "diagonal {point:?} outside the circle"
+        );
+    }
+    // width 3: (5,5) d²=8 inside, (6,4) d²=10 outside.
+    let gpu = engine
+        .apply_effect(
+            &reference,
+            &EffectSpec::Outline {
+                width: 3,
+                color: Rgba8::RED,
+            },
+        )
+        .expect("gpu outline width 3");
+    assert_eq!(
+        gpu.get(vpaint_core::Point::new(5, 5)),
+        Some(Rgba8::opaque(255, 0, 0))
+    );
+    assert_eq!(gpu.get(vpaint_core::Point::new(6, 4)).unwrap().a, 0);
+    // color.a 128 -> outline alpha 127/128.
+    let gpu = engine
+        .apply_effect(
+            &reference,
+            &EffectSpec::Outline {
+                width: 1,
+                color: pixel_color(0, 0, 0, 128),
+            },
+        )
+        .expect("gpu outline alpha");
+    let alpha = gpu.get(vpaint_core::Point::new(3, 2)).unwrap().a;
+    assert!((127..=128).contains(&alpha), "outline alpha {alpha}");
+
+    // Semi-transparent source over red outline: composed alpha ~192, red 255.
+    let mut semi = Surface::transparent(7, 7);
+    semi.set(
+        vpaint_core::Point::new(3, 3),
+        pixel_color(255, 255, 255, 128),
+    );
+    let gpu = engine
+        .apply_effect(
+            &semi,
+            &EffectSpec::Outline {
+                width: 1,
+                color: Rgba8::RED,
+            },
+        )
+        .expect("gpu outline compose");
+    let centre = gpu.get(vpaint_core::Point::new(3, 3)).unwrap();
+    assert!((191..=192).contains(&centre.a), "composed alpha {centre:?}");
+    assert_eq!(centre.r, 255);
+
+    // Flat opaque/transparent/1x1 unchanged; empty surfaces stay empty.
+    let flat = Surface::new(9, 5, pixel_color(120, 130, 140, 255));
+    assert_eq!(
+        engine
+            .apply_effect(
+                &flat,
+                &EffectSpec::Outline {
+                    width: 3,
+                    color: Rgba8::BLACK
+                }
+            )
+            .expect("gpu flat"),
+        flat
+    );
+    let transparent = Surface::transparent(5, 5);
+    assert_eq!(
+        engine
+            .apply_effect(
+                &transparent,
+                &EffectSpec::Outline {
+                    width: 3,
+                    color: Rgba8::BLACK
+                }
+            )
+            .expect("gpu transparent"),
+        transparent
+    );
+    let single = Surface::new(1, 1, pixel_color(10, 20, 30, 255));
+    assert_eq!(
+        engine
+            .apply_effect(
+                &single,
+                &EffectSpec::Outline {
+                    width: 64,
+                    color: Rgba8::RED
+                }
+            )
+            .expect("gpu 1x1"),
+        single
+    );
+    // The GPU effect API rejects empty surfaces before dispatch (CPU handles
+    // them as no-ops; the GPU contract is `GpuError::InvalidSize`).
+    for (width, height) in [(0u32, 0u32), (0, 3), (3, 0)] {
+        let empty = Surface::transparent(width, height);
+        assert!(matches!(
+            engine.apply_effect(
+                &empty,
+                &EffectSpec::Outline {
+                    width: 3,
+                    color: Rgba8::BLACK,
+                },
+            ),
+            Err(vpaint_gpu::GpuError::InvalidSize { .. })
+        ));
+    }
+    // width 0 sanitizes to 1: an isolated pixel gains the width-1 outline.
+    assert_eq!(
+        engine
+            .apply_effect(
+                &reference,
+                &EffectSpec::Outline {
+                    width: 0,
+                    color: Rgba8::RED
+                }
+            )
+            .expect("gpu width 0"),
+        engine
+            .apply_effect(
+                &reference,
+                &EffectSpec::Outline {
+                    width: 1,
+                    color: Rgba8::RED
+                }
+            )
+            .expect("gpu width 1")
+    );
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -1794,9 +2005,12 @@ fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
                     (source.r, source.g, source.b),
                     "{spec:?}: RGB must stay unchanged"
                 );
-            } else if let EffectSpec::DropShadow { .. } = spec {
-                // DropShadow composes a shadow behind the source, so alpha may
-                // increase; it must match the CPU reference exactly in alpha.
+            } else if matches!(
+                spec,
+                EffectSpec::DropShadow { .. } | EffectSpec::Outline { .. }
+            ) {
+                // DropShadow/Outline compose behind the source, so alpha may
+                // change; it must match the CPU reference exactly in alpha.
                 let cpu = apply_effect(&surface, &spec);
                 assert_eq!(
                     result.a,

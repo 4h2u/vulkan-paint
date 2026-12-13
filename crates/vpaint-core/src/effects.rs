@@ -167,6 +167,11 @@
 //!   `out = source over shadow`. Offsets are clamped to `[-4096, 4096]`,
 //!   `radius` to `[0, 64]` (NaN -> 0), `opacity` to `[0, 1]` (NaN -> 1).
 //!   `radius < 0.5 && opacity <= 0` is the identity.
+//! * `Outline { width, color }`: the source alpha mask is dilated with a maximum
+//!   filter over a **circle of radius `width`** (edge-repeat), tinted with
+//!   `color.rgb` and scaled by `color.a`; the source is composed Normal over that
+//!   outline (`out = source over outline`). `width` is clamped to `[1, 64]`
+//!   (0 -> 1); never a parameter-level identity.
 
 use serde::{Deserialize, Serialize};
 
@@ -257,6 +262,13 @@ pub const TEMPERATURE_TINT_MAX: f32 = 1.0;
 /// Minimum channel span for [`EffectSpec::AutoLevel`] to stretch a channel
 /// (`1/255`): a channel with a smaller range is copied unchanged.
 pub const AUTO_LEVEL_MIN_SPAN: f32 = 1.0 / 255.0;
+
+/// Smallest accepted [`EffectSpec::Outline`] width.
+pub const OUTLINE_MIN_WIDTH: u32 = 1;
+/// Largest accepted [`EffectSpec::Outline`] width.
+pub const OUTLINE_MAX_WIDTH: u32 = 64;
+/// Default [`EffectSpec::Outline`] width.
+pub const OUTLINE_DEFAULT_WIDTH: u32 = 3;
 
 /// Largest absolute [`EffectSpec::DropShadow`] offset in pixels.
 pub const DROP_SHADOW_MAX_OFFSET: i32 = 4096;
@@ -812,6 +824,78 @@ pub fn clouds(input: &Surface, scale: f32, seed: u32) -> Surface {
             let index = y as usize * width as usize + x as usize;
             let alpha = input.pixels()[index].a;
             out.pixels_mut()[index] = Rgba8::new(grey, grey, grey, alpha);
+        }
+    }
+    out
+}
+
+/// Clamp an [`EffectSpec::Outline`] width into `[1, 64]` (0 -> 1).
+pub fn sanitize_outline_width(width: u32) -> u32 {
+    width.clamp(OUTLINE_MIN_WIDTH, OUTLINE_MAX_WIDTH)
+}
+
+/// Outline behind the image: circular alpha-mask dilation, tinted with `color`.
+///
+/// The source alpha mask is dilated with a maximum filter over a circle of
+/// radius `width` (`dx*dx + dy*dy <= width*width`, edge-repeat sampling) and
+/// tinted with `color.rgb`; its alpha is `clamp(dilated_alpha * color.a/255)`.
+/// The source is then composed Normal over the outline (`out = source over
+/// outline`), so opaque source pixels and the interior stay untouched and the
+/// outline only shows around the alpha silhouette. `width` is clamped to
+/// `[1, 64]`; never a parameter-level identity.
+pub fn outline(input: &Surface, width: u32, color: Rgba8) -> Surface {
+    let width = sanitize_outline_width(width);
+    let mut out = input.clone();
+    if input.is_empty() {
+        return out;
+    }
+    let surface_width = input.width() as i64;
+    let surface_height = input.height() as i64;
+    let radius = i64::from(width);
+    let color_alpha = f32::from(color.a) / 255.0;
+    let color_rgb = [
+        f32::from(color.r) / 255.0,
+        f32::from(color.g) / 255.0,
+        f32::from(color.b) / 255.0,
+    ];
+    let alpha_at = |x: i64, y: i64| -> f32 {
+        let x = x.clamp(0, surface_width - 1) as usize;
+        let y = y.clamp(0, surface_height - 1) as usize;
+        f32::from(input.pixels()[y * surface_width as usize + x].a) / 255.0
+    };
+    for y in 0..surface_height {
+        for x in 0..surface_width {
+            let mut dilated = 0.0f32;
+            for dy in -radius..=radius {
+                let remaining = radius * radius - dy * dy;
+                let limit = (remaining as f64).sqrt() as i64;
+                for dx in -limit..=limit {
+                    let value = alpha_at(x + dx, y + dy);
+                    if value > dilated {
+                        dilated = value;
+                        if dilated >= 1.0 {
+                            break;
+                        }
+                    }
+                }
+                if dilated >= 1.0 {
+                    break;
+                }
+            }
+            let outline_alpha = (dilated * color_alpha).clamp(0.0, 1.0);
+            let index = y as usize * surface_width as usize + x as usize;
+            let source = input.pixels()[index];
+            if outline_alpha <= 0.0 {
+                out.pixels_mut()[index] = source;
+                continue;
+            }
+            let outline_color = [color_rgb[0], color_rgb[1], color_rgb[2], outline_alpha];
+            out.pixels_mut()[index] = Rgba8::from_f32(blend_over_f32(
+                outline_color,
+                source.to_f32(),
+                BlendMode::Normal,
+                1.0,
+            ));
         }
     }
     out
@@ -1661,6 +1745,12 @@ pub enum EffectSpec {
         opacity: f32,
         color: Rgba8,
     },
+    /// Outline behind the image: alpha mask dilated with a circular maximum
+    /// filter of radius `width`, drawn in `color`.
+    Outline {
+        width: u32,
+        color: Rgba8,
+    },
 }
 
 impl Default for EffectSpec {
@@ -1677,7 +1767,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -1761,6 +1851,10 @@ impl EffectSpec {
             opacity: DROP_SHADOW_DEFAULT_OPACITY,
             color: Rgba8::BLACK,
         },
+        Self::Outline {
+            width: OUTLINE_DEFAULT_WIDTH,
+            color: Rgba8::BLACK,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -1771,7 +1865,7 @@ impl EffectSpec {
     /// 10 Noise, 11 Sharpen, 12 Emboss, 13 Curves, 14 Glow, 15 OilPaint,
     /// 16 MotionBlur, 17 PencilSketch, 18 HueSaturation, 19 Exposure,
     /// 20 TemperatureTint, 21 Desaturate, 22 InvertAlpha, 23 AutoLevel,
-    /// 24 Vignette, 25 InkSketch, 26 Clouds, 27 DropShadow.
+    /// 24 Vignette, 25 InkSketch, 26 Clouds, 27 DropShadow, 28 Outline.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -1802,6 +1896,7 @@ impl EffectSpec {
             Self::InkSketch { .. } => 25,
             Self::Clouds { .. } => 26,
             Self::DropShadow { .. } => 27,
+            Self::Outline { .. } => 28,
         }
     }
 
@@ -1891,6 +1986,10 @@ impl EffectSpec {
                 opacity: DROP_SHADOW_DEFAULT_OPACITY,
                 color: Rgba8::BLACK,
             }),
+            28 => Some(Self::Outline {
+                width: OUTLINE_DEFAULT_WIDTH,
+                color: Rgba8::BLACK,
+            }),
             _ => None,
         }
     }
@@ -1925,6 +2024,7 @@ impl EffectSpec {
             Self::InkSketch { .. } => "Ink Sketch",
             Self::Clouds { .. } => "Clouds",
             Self::DropShadow { .. } => "Drop Shadow",
+            Self::Outline { .. } => "Outline",
         }
     }
 
@@ -1999,6 +2099,10 @@ impl EffectSpec {
                 offset_y: sanitize_drop_shadow_offset(offset_y),
                 radius: sanitize_gaussian_radius(radius),
                 opacity: sanitize_drop_shadow_opacity(opacity),
+                color,
+            },
+            Self::Outline { width, color } => Self::Outline {
+                width: sanitize_outline_width(width),
                 color,
             },
             Self::Levels {
@@ -2324,6 +2428,8 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         EffectSpec::Clouds { .. } => (r, g, b),
         // Drop shadow needs the whole alpha mask: not pointwise.
         EffectSpec::DropShadow { .. } => (r, g, b),
+        // Outline needs the whole alpha mask: not pointwise.
+        EffectSpec::Outline { .. } => (r, g, b),
         EffectSpec::HueSaturation {
             hue,
             saturation,
@@ -2402,6 +2508,7 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         } => {
             return drop_shadow(input, offset_x, offset_y, radius, opacity, color);
         }
+        EffectSpec::Outline { width, color } => return outline(input, width, color),
         _ => {}
     }
     let mut out = input.clone();
@@ -2533,7 +2640,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(28), None);
+        assert_eq!(EffectSpec::from_mode_id(29), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -2707,6 +2814,10 @@ mod tests {
                 radius: 5.0,
                 opacity: 0.75,
                 color: Rgba8::new(10, 20, 30, 200),
+            },
+            EffectSpec::Outline {
+                width: 4,
+                color: Rgba8::new(1, 2, 3, 4),
             },
         ];
         for spec in specs {
@@ -4515,12 +4626,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 28);
+        assert_eq!(EffectSpec::COUNT, 29);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(28), None);
+        assert_eq!(EffectSpec::from_mode_id(29), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -4687,7 +4798,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 28);
+        assert_eq!(EffectSpec::COUNT, 29);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -4711,7 +4822,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(28), None);
+        assert_eq!(EffectSpec::from_mode_id(29), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -5137,13 +5248,21 @@ mod tests {
             .label(),
             "Drop Shadow"
         );
+        assert_eq!(
+            EffectSpec::Outline {
+                width: 3,
+                color: Rgba8::BLACK
+            }
+            .label(),
+            "Outline"
+        );
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 28);
+        assert_eq!(EffectSpec::COUNT, 29);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(28), None);
+        assert_eq!(EffectSpec::from_mode_id(29), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -5364,8 +5483,16 @@ mod tests {
             .label(),
             "Drop Shadow"
         );
+        assert_eq!(
+            EffectSpec::Outline {
+                width: 3,
+                color: Rgba8::BLACK
+            }
+            .label(),
+            "Outline"
+        );
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 28);
+        assert_eq!(EffectSpec::COUNT, 29);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -5379,7 +5506,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(28), None);
+        assert_eq!(EffectSpec::from_mode_id(29), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -5650,6 +5777,14 @@ mod tests {
             .label(),
             "Drop Shadow"
         );
+        assert_eq!(
+            EffectSpec::Outline {
+                width: 3,
+                color: Rgba8::BLACK
+            }
+            .label(),
+            "Outline"
+        );
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
         assert!(!EffectSpec::PencilSketch { strength: 0.0 }.is_identity());
         assert!(!EffectSpec::PencilSketch { strength: 4.0 }.is_identity());
@@ -5757,12 +5892,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 28);
+        assert_eq!(EffectSpec::COUNT, 29);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(28), None);
+        assert_eq!(EffectSpec::from_mode_id(29), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -6047,7 +6182,15 @@ mod tests {
             .label(),
             "Drop Shadow"
         );
-        assert_eq!(EffectSpec::COUNT, 28);
+        assert_eq!(
+            EffectSpec::Outline {
+                width: 3,
+                color: Rgba8::BLACK
+            }
+            .label(),
+            "Outline"
+        );
+        assert_eq!(EffectSpec::COUNT, 29);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -6066,7 +6209,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(28), None);
+        assert_eq!(EffectSpec::from_mode_id(29), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -6435,10 +6578,18 @@ mod tests {
             .label(),
             "Drop Shadow"
         );
+        assert_eq!(
+            EffectSpec::Outline {
+                width: 3,
+                color: Rgba8::BLACK
+            }
+            .label(),
+            "Outline"
+        );
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 28);
+        assert_eq!(EffectSpec::COUNT, 29);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(28), None);
+        assert_eq!(EffectSpec::from_mode_id(29), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -6620,7 +6771,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 28);
+        assert_eq!(EffectSpec::COUNT, 29);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -6628,7 +6779,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(28), None);
+        assert_eq!(EffectSpec::from_mode_id(29), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -6815,12 +6966,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 28);
+        assert_eq!(EffectSpec::COUNT, 29);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(28), None);
+        assert_eq!(EffectSpec::from_mode_id(29), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -6912,7 +7063,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 28);
+        assert_eq!(EffectSpec::COUNT, 29);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -7032,7 +7183,7 @@ mod tests {
             "Drop Shadow"
         );
         assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
-        assert_eq!(EffectSpec::COUNT, 28);
+        assert_eq!(EffectSpec::COUNT, 29);
         let defaults = EffectSpec::DropShadow {
             offset_x: DROP_SHADOW_DEFAULT_OFFSET,
             offset_y: DROP_SHADOW_DEFAULT_OFFSET,
@@ -7041,7 +7192,7 @@ mod tests {
             color: Rgba8::BLACK,
         };
         assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
-        assert_eq!(EffectSpec::from_mode_id(28), None);
+        assert_eq!(EffectSpec::from_mode_id(29), None);
         assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
 
         // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
@@ -7252,6 +7403,185 @@ mod tests {
         for (w, h) in [(0, 0), (0, 4), (4, 0)] {
             let empty = Surface::transparent(w, h);
             let out = apply_effect(&empty, &drop_shadow_spec(2, 2, 3.0, 1.0, Rgba8::BLACK));
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+    }
+    // -----------------------------------------------------------------------
+    // Outline
+    // -----------------------------------------------------------------------
+
+    fn outline_spec(width: u32, color: Rgba8) -> EffectSpec {
+        EffectSpec::Outline { width, color }
+    }
+
+    #[test]
+    fn outline_metadata_mode_and_serde() {
+        assert_eq!(outline_spec(3, Rgba8::BLACK).label(), "Outline");
+        assert_eq!(outline_spec(3, Rgba8::BLACK).mode_id(), 28);
+        assert_eq!(EffectSpec::COUNT, 29);
+        assert_eq!(
+            EffectSpec::from_mode_id(28),
+            Some(outline_spec(OUTLINE_DEFAULT_WIDTH, Rgba8::BLACK))
+        );
+        assert_eq!(EffectSpec::from_mode_id(29), None);
+        assert_eq!(OUTLINE_MIN_WIDTH, 1);
+        assert_eq!(OUTLINE_MAX_WIDTH, 64);
+        assert_eq!(OUTLINE_DEFAULT_WIDTH, 3);
+        // Sanitizing: [1,64], 0 -> 1.
+        assert_eq!(sanitize_outline_width(0), 1);
+        assert_eq!(sanitize_outline_width(1), 1);
+        assert_eq!(sanitize_outline_width(1000), 64);
+        assert_eq!(
+            outline_spec(0, Rgba8::RED).sanitized(),
+            outline_spec(1, Rgba8::RED)
+        );
+        assert_eq!(
+            outline_spec(500, Rgba8::RED).sanitized(),
+            outline_spec(64, Rgba8::RED)
+        );
+        // Never a parameter-level identity.
+        assert!(!outline_spec(0, Rgba8::BLACK).is_identity());
+        assert!(!outline_spec(64, Rgba8::TRANSPARENT).is_identity());
+
+        let spec = outline_spec(4, Rgba8::new(1, 2, 3, 4));
+        let json = serde_json::to_string(&spec).unwrap();
+        assert_eq!(
+            json,
+            "{\"outline\":{\"width\":4,\"color\":{\"r\":1,\"g\":2,\"b\":3,\"a\":4}}}"
+        );
+        assert_eq!(serde_json::from_str::<EffectSpec>(&json).unwrap(), spec);
+        // Not pointwise: the single-pixel helper is the identity.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &spec),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn outline_flat_and_transparent_images_are_unchanged() {
+        let opaque = Surface::new(6, 5, Rgba8::opaque(64, 128, 192));
+        let out = apply_effect(&opaque, &outline_spec(4, Rgba8::RED));
+        assert_eq!(out, opaque, "outline hidden under opaque flat source");
+        let transparent = Surface::transparent(6, 5);
+        let out = apply_effect(&transparent, &outline_spec(4, Rgba8::RED));
+        assert_eq!(out, transparent, "empty alpha mask has no outline");
+    }
+
+    #[test]
+    fn outline_wraps_a_single_pixel_with_a_circular_disk() {
+        let mut surface = Surface::transparent(7, 7);
+        surface
+            .set(Point::new(3, 3), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let out = apply_effect(&surface, &outline_spec(1, Rgba8::RED));
+        assert_eq!(out, outline(&surface, 1, Rgba8::RED));
+        // Source pixel stays white.
+        assert_eq!(out.get(Point::new(3, 3)).unwrap(), Rgba8::WHITE);
+        // Radius 1 disk (squared distance <= 1): 4-neighbours are outlined.
+        for (x, y) in [(2, 3), (4, 3), (3, 2), (3, 4)] {
+            assert_eq!(
+                out.get(Point::new(x, y)).unwrap(),
+                Rgba8::RED,
+                "outline at ({x},{y})"
+            );
+        }
+        // Diagonal neighbours are outside the circle (distance² == 2).
+        for (x, y) in [(2, 2), (4, 2), (2, 4), (4, 4)] {
+            assert_eq!(
+                out.get(Point::new(x, y)).unwrap().a,
+                0,
+                "no outline at ({x},{y})"
+            );
+        }
+        assert_eq!(out.get(Point::new(0, 0)).unwrap().a, 0);
+    }
+
+    #[test]
+    fn outline_width_scales_the_disk() {
+        let mut surface = Surface::transparent(9, 9);
+        surface
+            .set(Point::new(4, 4), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let narrow = apply_effect(&surface, &outline_spec(1, Rgba8::RED));
+        let wide = apply_effect(&surface, &outline_spec(3, Rgba8::RED));
+        // Radius 1 does not reach (5,4)... it does (distance 1); use (5,5).
+        assert_eq!(narrow.get(Point::new(5, 5)).unwrap().a, 0);
+        // Radius 3 covers (5,5) (distance² == 2) and (7,4) (distance == 3).
+        assert_eq!(wide.get(Point::new(5, 5)).unwrap(), Rgba8::RED);
+        assert_eq!(wide.get(Point::new(7, 4)).unwrap(), Rgba8::RED);
+        // ... but not (7,5) (distance² == 10 > 9).
+        assert_eq!(wide.get(Point::new(7, 5)).unwrap().a, 0);
+        // Wider outline has more covered pixels.
+        let count = |surface: &Surface| surface.pixels().iter().filter(|p| p.a > 0).count();
+        assert!(count(&wide) > count(&narrow));
+        // width 0 is clamped to 1.
+        assert_eq!(
+            outline(&surface, 0, Rgba8::RED),
+            outline(&surface, 1, Rgba8::RED)
+        );
+        // width 1000 is clamped to 64.
+        assert_eq!(
+            outline(&surface, 1000, Rgba8::RED),
+            outline(&surface, 64, Rgba8::RED)
+        );
+    }
+
+    #[test]
+    fn outline_uses_colour_and_colour_alpha() {
+        let mut surface = Surface::transparent(5, 5);
+        surface
+            .set(Point::new(2, 2), Rgba8::WHITE)
+            .then_some(())
+            .unwrap();
+        let green = apply_effect(&surface, &outline_spec(1, Rgba8::new(0, 255, 0, 128)));
+        let edge = green.get(Point::new(2, 3)).unwrap();
+        assert_eq!((edge.r, edge.g, edge.b), (0, 255, 0));
+        assert!((127..=128).contains(&edge.a), "colour alpha {edge:?}");
+        // Fully transparent colour -> no outline at all (source unchanged).
+        assert_eq!(
+            apply_effect(&surface, &outline_spec(2, Rgba8::TRANSPARENT)),
+            surface
+        );
+    }
+
+    #[test]
+    fn outline_composes_source_over_the_outline() {
+        // 50 % alpha white source over an opaque red outline.
+        let mut surface = Surface::transparent(5, 5);
+        surface
+            .set(Point::new(2, 2), Rgba8::new(255, 255, 255, 128))
+            .then_some(())
+            .unwrap();
+        let out = apply_effect(&surface, &outline_spec(1, Rgba8::RED));
+        // The outline alpha at the source pixel equals the (dilated) source alpha
+        // 0.502, so the composition is source 0.502 over outline 0.502:
+        // out.a = 0.752 -> 192, red saturates, green/blue = 0.502/0.752.
+        let centre = out.get(Point::new(2, 2)).unwrap();
+        assert!((191..=192).contains(&centre.a), "composed alpha {centre:?}");
+        assert_eq!(centre.r, 255);
+        assert!((169..=171).contains(&centre.g), "composed green {centre:?}");
+        assert_eq!(centre.g, centre.b);
+    }
+
+    #[test]
+    fn outline_handles_small_and_empty_surfaces() {
+        let opaque = Surface::from_pixels(1, 1, vec![Rgba8::RED]).unwrap();
+        assert_eq!(
+            apply_effect(&opaque, &outline_spec(3, Rgba8::BLACK)),
+            opaque,
+            "1x1 opaque source covers its own outline"
+        );
+        let transparent = Surface::transparent(1, 1);
+        assert_eq!(
+            apply_effect(&transparent, &outline_spec(3, Rgba8::BLACK)),
+            transparent
+        );
+        for (w, h) in [(0, 0), (0, 4), (4, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = apply_effect(&empty, &outline_spec(3, Rgba8::BLACK));
             assert_eq!(out.size(), empty.size());
             assert!(out.pixels().is_empty());
         }

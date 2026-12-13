@@ -223,3 +223,13 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - Identity `radius<0.5 && opacity<=0` byte-exakt
 - GPU: f32-Alpha-Blur + `drop_shadow.wgsl`-Combine → **0 LSB bit-exakt**
 - UI: „Schlagschatten…“ mit Offset/Radius/Opacity/Farbe + EffectPreview
+
+## Outline (v1.37)
+
+- `EffectSpec::Outline { width, color }`, mode 28, `COUNT = 29`
+- Breite 1–64, Farbe inkl. Alpha; Alpha-Maske kreisförmig dilatieren
+  (`dx²+dy² <= width²`, edge-repeat), einfärben, **hinter** die Quelle legen;
+  Alpha wird komponiert (Exception)
+- `is_identity()` immer false; Breite 0→1
+- GPU: Neighborhood-Max-Pass + DropShadow-Combine → **0 LSB bit-exakt**
+- UI: „Kontur…“ mit Breite/Farbe, EffectPreview

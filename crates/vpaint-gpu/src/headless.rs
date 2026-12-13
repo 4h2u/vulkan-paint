@@ -504,6 +504,14 @@ fn apply_effect_preserves_alpha_and_input() {
                         "{spec:?}: RGB von Pixel {index} veraendert"
                     );
                 }
+                // Outline composes the outline alpha behind the source, so the
+                // alpha only ever grows (source-over).
+                EffectSpec::Outline { .. } => {
+                    assert!(
+                        out_pixel.a >= input_pixel.a,
+                        "{spec:?}: Alpha von Pixel {index} wurde kleiner"
+                    );
+                }
                 _ => {
                     assert_eq!(
                         out_pixel.a, input_pixel.a,
@@ -765,7 +773,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_twenty_eight_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_twenty_nine_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -3509,5 +3517,182 @@ fn drop_shadow_gpu_matches_cpu() {
     assert!(
         (190..=193).contains(&alpha),
         "Compose-Alpha ~192, war {alpha}"
+    );
+}
+
+#[test]
+fn outline_gpu_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5)] {
+        let mut surface = Surface::new(width, height, Rgba8::TRANSPARENT);
+        for y in 0..height as i32 {
+            for x in 0..width as i32 {
+                surface.set(
+                    Point::new(x, y),
+                    Rgba8::new(
+                        ((x * 37 + y * 11) % 256) as u8,
+                        ((x * 13 + y * 29) % 256) as u8,
+                        ((x * 7 + y * 53) % 256) as u8,
+                        ((x * 31 + y * 17) % 256) as u8,
+                    ),
+                );
+            }
+        }
+        surfaces.push((format!("{width}x{height}"), surface));
+    }
+    surfaces.push((
+        "flat opaque".to_string(),
+        Surface::new(11, 6, Rgba8::opaque(90, 140, 200)),
+    ));
+    surfaces.push((
+        "flat transparent".to_string(),
+        Surface::new(11, 6, Rgba8::TRANSPARENT),
+    ));
+    let mut shape = Surface::new(17, 13, Rgba8::TRANSPARENT);
+    for y in 3..10i32 {
+        for x in 4..13i32 {
+            shape.set(Point::new(x, y), Rgba8::new(255, 200, 40, 255));
+        }
+    }
+    surfaces.push(("shape".to_string(), shape));
+
+    let widths = [0u32, 1, 2, 3, 4, 8, 16, 32, 64];
+    let colors = [
+        Rgba8::opaque(0, 0, 0),
+        Rgba8::opaque(255, 0, 0),
+        Rgba8::new(0, 0, 255, 128),
+        Rgba8::new(255, 255, 255, 64),
+        Rgba8::new(20, 200, 90, 0),
+    ];
+    for (_name, surface) in &surfaces {
+        for width in widths {
+            for color in colors {
+                let spec = EffectSpec::Outline { width, color };
+                assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+            }
+        }
+    }
+
+    // Reference: 7x7 transparent with a single white pixel at (3,3).
+    let mut single = Surface::new(7, 7, Rgba8::TRANSPARENT);
+    single.set(Point::new(3, 3), Rgba8::WHITE);
+    let spec = EffectSpec::Outline {
+        width: 1,
+        color: Rgba8::opaque(0, 0, 0),
+    };
+    let out = engine
+        .apply_effect(&single, &spec)
+        .expect("GPU outline reference");
+    assert_eq!(
+        out.get(Point::new(3, 3)).unwrap(),
+        Rgba8::WHITE,
+        "Quelle unveraendert"
+    );
+    for (x, y) in [(2, 3), (4, 3), (3, 2), (3, 4)] {
+        let pixel = out.get(Point::new(x, y)).unwrap();
+        assert_eq!(
+            (pixel.r, pixel.g, pixel.b, pixel.a),
+            (0, 0, 0, 255),
+            "Breite 1: Kontur bei ({x},{y})"
+        );
+    }
+    // The diagonal is outside the radius-1 circle.
+    assert_eq!(
+        out.get(Point::new(2, 2)).unwrap().a,
+        0,
+        "Diagonale bei Breite 1"
+    );
+    // Width 2 includes the diagonal (2 <= 4).
+    let out2 = engine
+        .apply_effect(
+            &single,
+            &EffectSpec::Outline {
+                width: 2,
+                color: Rgba8::opaque(0, 0, 0),
+            },
+        )
+        .expect("GPU outline width 2");
+    assert_eq!(
+        out2.get(Point::new(2, 2)).unwrap().a,
+        255,
+        "Breite 2: Diagonale ist Kontur"
+    );
+    // Width 3: (5,5) is dx=2, dy=2 (8 <= 9) and therefore part of the circle.
+    let out3 = engine
+        .apply_effect(
+            &single,
+            &EffectSpec::Outline {
+                width: 3,
+                color: Rgba8::opaque(0, 0, 0),
+            },
+        )
+        .expect("GPU outline width 3");
+    assert_eq!(
+        out3.get(Point::new(5, 5)).unwrap().a,
+        255,
+        "Breite 3: (5,5) liegt im Kreis (2^2+2^2 <= 3^2)"
+    );
+
+    // width 0 is clamped to 1, i.e. identical to width 1.
+    let clamped = engine
+        .apply_effect(
+            &single,
+            &EffectSpec::Outline {
+                width: 0,
+                color: Rgba8::opaque(0, 0, 0),
+            },
+        )
+        .expect("GPU outline width 0");
+    assert_eq!(clamped.pixels(), out.pixels(), "width 0 == width 1");
+    // color.a scales the outline alpha.
+    let translucent = engine
+        .apply_effect(
+            &single,
+            &EffectSpec::Outline {
+                width: 1,
+                color: Rgba8::new(0, 0, 0, 128),
+            },
+        )
+        .expect("GPU outline alpha");
+    let outline_alpha = translucent.get(Point::new(2, 3)).unwrap().a;
+    assert!(
+        (127..=128).contains(&outline_alpha),
+        "color.a 128 -> Kontur-Alpha 128, war {outline_alpha}"
+    );
+
+    // Flat transparent is unchanged; color alpha 0 copies the source.
+    let transparent = Surface::new(9, 4, Rgba8::TRANSPARENT);
+    let out = engine
+        .apply_effect(
+            &transparent,
+            &EffectSpec::Outline {
+                width: 4,
+                color: Rgba8::opaque(255, 0, 0),
+            },
+        )
+        .expect("GPU outline transparent");
+    assert_eq!(
+        out.pixels(),
+        transparent.pixels(),
+        "transparent bleibt transparent"
+    );
+    let pattern = effect_surface_of(13, 7);
+    let out = engine
+        .apply_effect(
+            &pattern,
+            &EffectSpec::Outline {
+                width: 4,
+                color: Rgba8::new(255, 0, 0, 0),
+            },
+        )
+        .expect("GPU outline no color alpha");
+    assert_eq!(
+        out.pixels(),
+        pattern.pixels(),
+        "color.a 0 -> Quelle unveraendert"
     );
 }

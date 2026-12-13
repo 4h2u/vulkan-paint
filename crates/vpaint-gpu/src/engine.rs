@@ -66,6 +66,10 @@ const EFFECT_PING_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::STORAGE_BIND
 // f32 blur accumulators for Glow (no copy needed).
 const GLOW_BLUR_USAGE: wgpu::TextureUsages =
     wgpu::TextureUsages::STORAGE_BINDING.union(wgpu::TextureUsages::TEXTURE_BINDING);
+// Outline dilation mask: written by the neighborhood pass, sampled by the
+// combine pass.
+const OUTLINE_MASK_USAGE: wgpu::TextureUsages =
+    wgpu::TextureUsages::STORAGE_BINDING.union(wgpu::TextureUsages::TEXTURE_BINDING);
 // `Rgba8UnormSrgb` is an egui requirement (see docs/API-CONTRACT.md).
 // `COPY_SRC` is only used by the headless read-back tests.
 const DISPLAY_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::TEXTURE_BINDING
@@ -1275,6 +1279,9 @@ impl GpuEngine {
                     [0.0, 0.0],
                 );
             }
+            EffectSpec::Outline { width, color } => {
+                return self.apply_outline_effect(input, target, mode, width, color);
+            }
             _ => {}
         }
 
@@ -2039,6 +2046,194 @@ impl GpuEngine {
         self.queue.submit(Some(encoder.finish()));
 
         self.read_texture_into_surface(&output.texture, width, height, padded_row, readback_size)
+    }
+
+    /// Outline: dilate the source alpha mask with a circular maximum filter
+    /// (neighborhood mode 28, edge-repeat) and compose the source Normal over
+    /// the tinted outline with the shared drop-shadow combine shader.
+    ///
+    /// Mirrors `vpaint_core::effects::outline`: the dilated mask value is
+    /// quantized exactly like `Rgba8::from_f32`, `outline_alpha =
+    /// clamp(dilated * color.a/255, 0, 1)`, pixels without outline copy the
+    /// source byte-exactly and the source is composed over the outline.
+    fn apply_outline_effect(
+        &mut self,
+        input: &Surface,
+        target: EffectTarget,
+        mode: u32,
+        width: u32,
+        color: Rgba8,
+    ) -> Result<Surface, GpuError> {
+        let EffectTarget {
+            width: canvas_width,
+            height,
+            padded_row,
+            readback_size,
+        } = target;
+        let extent = wgpu::Extent3d {
+            width: canvas_width,
+            height,
+            depth_or_array_layers: 1,
+        };
+
+        // Original pixels for the source-over combine.
+        let source = GpuTexture::new(
+            &self.device,
+            "vpaint outline source",
+            canvas_width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            EFFECT_SOURCE_USAGE,
+        );
+        self.queue.write_texture(
+            source.texture.as_image_copy(),
+            input.as_bytes(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(canvas_width * 4),
+                rows_per_image: None,
+            },
+            extent,
+        );
+        // Dilated alpha mask written by the neighborhood pass.
+        let mask = GpuTexture::new(
+            &self.device,
+            "vpaint outline mask",
+            canvas_width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            OUTLINE_MASK_USAGE,
+        );
+
+        let params = NeighborhoodParams {
+            mode,
+            block_size: width,
+            strength: 0.0,
+            _padding: 0,
+            direction: [0.0, 0.0],
+            _padding2: [0.0, 0.0],
+        };
+        self.queue.write_buffer(
+            &self.neighborhood_uniform_buffer,
+            0,
+            bytemuck::bytes_of(&params),
+        );
+        let dilate_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vpaint outline dilation bind group"),
+            layout: &self.neighborhood_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.neighborhood_uniform_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(NEIGHBORHOOD_PARAMS_SIZE),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&source.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&mask.view),
+                },
+            ],
+        });
+
+        let output = GpuTexture::new(
+            &self.device,
+            "vpaint outline output",
+            canvas_width,
+            height,
+            wgpu::TextureFormat::Rgba8Unorm,
+            EFFECT_OUTPUT_USAGE,
+        );
+        // Reuse the drop-shadow combine with offset (0,0) and opacity 1: its
+        // shadow alpha is exactly `dilated * color.a`.
+        let combine_params = DropShadowParams {
+            offset: [0, 0],
+            opacity: 1.0,
+            _padding: 0.0,
+            color: [
+                f32::from(color.r) / 255.0,
+                f32::from(color.g) / 255.0,
+                f32::from(color.b) / 255.0,
+                f32::from(color.a) / 255.0,
+            ],
+        };
+        self.queue.write_buffer(
+            &self.drop_shadow_uniform_buffer,
+            0,
+            bytemuck::bytes_of(&combine_params),
+        );
+        let combine_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vpaint outline combine bind group"),
+            layout: &self.drop_shadow_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &self.drop_shadow_uniform_buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(DROP_SHADOW_PARAMS_SIZE),
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&source.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&mask.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&output.view),
+                },
+            ],
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vpaint outline"),
+            });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("vpaint outline dilation pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.neighborhood_pipeline);
+            pass.set_bind_group(0, &dilate_bind_group, &[]);
+            pass.dispatch_workgroups(
+                canvas_width.div_ceil(WORKGROUP_SIZE),
+                height.div_ceil(WORKGROUP_SIZE),
+                1,
+            );
+        }
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("vpaint outline combine pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.drop_shadow_pipeline);
+            pass.set_bind_group(0, &combine_bind_group, &[]);
+            pass.dispatch_workgroups(
+                canvas_width.div_ceil(WORKGROUP_SIZE),
+                height.div_ceil(WORKGROUP_SIZE),
+                1,
+            );
+        }
+        self.queue.submit(Some(encoder.finish()));
+
+        self.read_texture_into_surface(
+            &output.texture,
+            canvas_width,
+            height,
+            padded_row,
+            readback_size,
+        )
     }
 
     /// Builds the per-pass blur bind group (uniform + taps + source + target).

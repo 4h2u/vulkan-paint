@@ -719,3 +719,15 @@ Zwei neue Effekte (Mode-IDs 25/26, `COUNT = 27`):
 - Identity: radius<0.5 und opacity<=0 (kein Schatten) → Original
 - GPU: Alpha-Blur-Pass + Combine-Pass; CPU/GPU ≤2 LSB
 - UI: „Schlagschatten…“ mit Offset X/Y, Radius, Deckkraft, Farbe, EffectPreview
+
+## Outline (v1.37)
+
+`EffectSpec::Outline { width: u32, color: Rgba8 }` (Mode 28, `COUNT = 29`):
+
+- width 1..=64 (0→1)
+- Alpha-Maske der Quelle mit Max-Filter (Dilatation) über einen Kreisradius
+  `width` verbreitern (edge-repeat), Outline-Farbe mit `color.a`; Outline hinter
+  der Quelle, Normal-Compose; Alpha-Ausgabe wird komponiert
+- Identity: width 0 (wird auf 1 geklemmt, also nie Identity)
+- GPU: Neighborhood-Max-Pass + Combine; CPU/GPU ≤2 LSB
+- UI: „Kontur…“ mit Breite 1–64 und Farbe+Alpha, EffectPreview

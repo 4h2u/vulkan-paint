@@ -19,8 +19,8 @@ use crate::{
         BlurParams, BrightnessContrastParams, CloudsParams, CurvesParams, DesaturateParams,
         DropShadowParams, EdgeDetectParams, EmbossParams, ExposureParams, GlowParams,
         HueSaturationParams, InkSketchParams, LevelsParams, MotionBlurParams, NoiseParams,
-        OilPaintParams, PencilSketchParams, PixelateParams, PosterizeParams, SharpenParams,
-        TemperatureTintParams, ThresholdParams, VignetteParams,
+        OilPaintParams, OutlineParams, PencilSketchParams, PixelateParams, PosterizeParams,
+        SharpenParams, TemperatureTintParams, ThresholdParams, VignetteParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -1165,6 +1165,9 @@ pub(crate) struct EditorApp {
     /// Schlagschatten-Dialog (Effekte-Menü).
     pub(crate) show_drop_shadow_dialog: bool,
     pub(crate) drop_shadow_params: DropShadowParams,
+    /// Kontur-Dialog (Effekte-Menü).
+    pub(crate) show_outline_dialog: bool,
+    pub(crate) outline_params: OutlineParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1376,6 +1379,8 @@ impl EditorApp {
             clouds_params: CloudsParams::default(),
             show_drop_shadow_dialog: false,
             drop_shadow_params: DropShadowParams::default(),
+            show_outline_dialog: false,
+            outline_params: OutlineParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -1657,6 +1662,7 @@ impl EditorApp {
             || self.show_ink_sketch_dialog
             || self.show_clouds_dialog
             || self.show_drop_shadow_dialog
+            || self.show_outline_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -1692,6 +1698,7 @@ impl EditorApp {
             self.show_ink_sketch_dialog = false;
             self.show_clouds_dialog = false;
             self.show_drop_shadow_dialog = false;
+            self.show_outline_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;

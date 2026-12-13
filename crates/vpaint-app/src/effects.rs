@@ -16,12 +16,13 @@ use vpaint_core::effects::{
     MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
     MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
     NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
-    OIL_PAINT_MIN_BRUSH_SIZE, PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX,
-    SHARPEN_DEFAULT_AMOUNT, TEMPERATURE_TINT_MAX, VIGNETTE_DEFAULT_AMOUNT,
-    VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, sanitize_clouds_scale,
-    sanitize_emboss_amount, sanitize_gaussian_radius, sanitize_ink_sketch_strength,
-    sanitize_noise_amount, sanitize_sharpen_amount, sanitize_vignette_amount,
-    sanitize_vignette_radius,
+    OIL_PAINT_MIN_BRUSH_SIZE, OUTLINE_DEFAULT_WIDTH as CORE_OUTLINE_DEFAULT_WIDTH,
+    OUTLINE_MAX_WIDTH, OUTLINE_MIN_WIDTH, PENCIL_SKETCH_DEFAULT_STRENGTH,
+    PENCIL_SKETCH_STRENGTH_MAX, SHARPEN_DEFAULT_AMOUNT, TEMPERATURE_TINT_MAX,
+    VIGNETTE_DEFAULT_AMOUNT, VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS,
+    sanitize_clouds_scale, sanitize_emboss_amount, sanitize_gaussian_radius,
+    sanitize_ink_sketch_strength, sanitize_noise_amount, sanitize_outline_width,
+    sanitize_sharpen_amount, sanitize_vignette_amount, sanitize_vignette_radius,
 };
 use vpaint_core::{
     EffectSpec, Rgba8, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -964,6 +965,50 @@ impl DropShadowParams {
     }
 }
 
+/// Breitenbereich der Kontur (1..=64).
+pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
+    OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
+/// Default-Breite der Kontur.
+pub(crate) const OUTLINE_DEFAULT_WIDTH: u32 = CORE_OUTLINE_DEFAULT_WIDTH;
+
+/// Parameter des Kontur-Dialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct OutlineParams {
+    pub(crate) width: u32,
+    pub(crate) color: Rgba8,
+}
+
+impl Default for OutlineParams {
+    fn default() -> Self {
+        Self {
+            width: OUTLINE_DEFAULT_WIDTH,
+            color: Rgba8::BLACK,
+        }
+    }
+}
+
+impl OutlineParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            width: sanitize_outline_width(self.width),
+            color: self.color,
+        }
+    }
+
+    /// `true`, wenn die Kontur unsichtbar ist (Farbe mit Alpha 0).
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().color.a == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Outline {
+            width: params.width,
+            color: params.color,
+        }
+    }
+}
+
 /// Maskierte Anwendung: außerhalb der Auswahl bleibt `base` erhalten, innerhalb
 /// wird per Coverage zwischen `base` und `effected` gemischt.
 ///
@@ -1004,6 +1049,7 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         EffectSpec::Vignette { amount, .. } => *amount < 1e-6,
         EffectSpec::InkSketch { strength } => *strength <= 0.0,
         EffectSpec::DropShadow { opacity, color, .. } => *opacity < 1e-6 || color.a == 0,
+        EffectSpec::Outline { color, .. } => color.a == 0,
         other => other.is_identity(),
     }
 }
@@ -1191,6 +1237,11 @@ impl EditorApp {
         self.show_drop_shadow_dialog = true;
     }
 
+    pub(crate) fn open_outline_dialog(&mut self) {
+        self.outline_params = OutlineParams::default();
+        self.show_outline_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -1263,6 +1314,9 @@ impl EditorApp {
         }
         if self.show_drop_shadow_dialog {
             self.show_drop_shadow_window(ctx);
+        }
+        if self.show_outline_dialog {
+            self.show_outline_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -2972,6 +3026,89 @@ impl EditorApp {
             self.show_drop_shadow_dialog = false;
         }
     }
+
+    /// Kontur-Dialog (Breite 1..=64, Farbe+Alpha).
+    fn show_outline_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Kontur")
+            .id(egui::Id::new("vpaint_effect_outline_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.outline_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.outline_params.width,
+                        OUTLINE_WIDTH_RANGE,
+                    )
+                    .text("Breite (px)"),
+                );
+                ui.horizontal(|ui| {
+                    ui.label("Konturfarbe:");
+                    let mut rgb = [
+                        self.outline_params.color.r,
+                        self.outline_params.color.g,
+                        self.outline_params.color.b,
+                    ];
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        let alpha = self.outline_params.color.a;
+                        self.outline_params.color =
+                            Rgba8::new(rgb[0], rgb[1], rgb[2], alpha);
+                    }
+                    let mut alpha = u32::from(self.outline_params.color.a);
+                    if ui
+                        .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
+                        .changed()
+                    {
+                        self.outline_params.color =
+                            self.outline_params.color.with_alpha(alpha as u8);
+                    }
+                });
+                if self.outline_params.is_noop() {
+                    ui.label("Alpha 0 = unsichtbare Kontur (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Alpha-Maske wird per Max-Filter verbreitert und als Kontur hinter die Quelle gelegt; die Alpha-Ausgabe wird komponiert.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.outline_params = OutlineParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_outline_dialog = false;
+            self.apply_effect_to_active_layer(self.outline_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_outline_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3848,5 +3985,55 @@ mod tests {
             }
             other => panic!("expected DropShadow, got {other:?}"),
         }
+    }
+    #[test]
+    fn outline_params_clamp_and_noop() {
+        let defaults = OutlineParams::default();
+        assert_eq!(defaults.width, OUTLINE_DEFAULT_WIDTH);
+        assert_eq!(defaults.color, Rgba8::BLACK);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        assert_eq!(defaults.sanitized(), defaults);
+
+        // 0 -> 1, zu groß -> 64, Alpha 0 = unsichtbar.
+        assert_eq!(
+            OutlineParams {
+                width: 0,
+                color: Rgba8::BLACK
+            }
+            .sanitized()
+            .width,
+            *OUTLINE_WIDTH_RANGE.start()
+        );
+        assert_eq!(
+            OutlineParams {
+                width: 999,
+                color: Rgba8::BLACK
+            }
+            .sanitized()
+            .width,
+            *OUTLINE_WIDTH_RANGE.end()
+        );
+        assert!(
+            OutlineParams {
+                width: 4,
+                color: Rgba8::new(1, 2, 3, 0)
+            }
+            .is_noop()
+        );
+
+        let spec = OutlineParams {
+            width: 12,
+            color: Rgba8::new(10, 20, 30, 200),
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::Outline { width, color } => {
+                assert_eq!(width, 12);
+                assert_eq!(color, Rgba8::new(10, 20, 30, 200));
+            }
+            other => panic!("expected Outline, got {other:?}"),
+        }
+        assert!(!effect_is_noop(&spec));
     }
 }

@@ -606,4 +606,37 @@ mod tests {
             small
         );
     }
+    #[test]
+    fn outline_preview_matches_cpu_reference_and_expands_alpha() {
+        let base = gradient_surface(64, 64);
+        let spec = EffectSpec::Outline {
+            width: 3,
+            color: vpaint_core::Rgba8::new(255, 0, 0, 255),
+        };
+        let preview = build_preview(&base, None, &spec).expect("preview");
+        let small = {
+            let (w, h) = preview_dimensions(base.width(), base.height());
+            base.resampled(w, h, ResampleFilter::Bilinear)
+        };
+        assert_eq!(preview, apply_effect(&small, &spec));
+
+        // Transparente Fläche mit opakem Zentrum: die Kontur erweitert das Alpha
+        // um das Zentrum herum (Alpha-Ausgabe wird komponiert).
+        let mut sparse = Surface::transparent(9, 9);
+        sparse.set(Point::new(4, 4), vpaint_core::Rgba8::opaque(200, 200, 200));
+        let outline = EffectSpec::Outline {
+            width: 2,
+            color: vpaint_core::Rgba8::new(255, 0, 0, 255),
+        };
+        let result = apply_effect(&sparse, &outline);
+        assert_eq!(result.get(Point::new(4, 4)), sparse.get(Point::new(4, 4)));
+        let ring = result.get(Point::new(4, 2)).expect("ring pixel im Canvas");
+        assert!(ring.a > 0, "Kontur muss Alpha erweitern");
+        assert!(ring.r > 0, "Konturfarbe muss sichtbar sein");
+        assert_eq!(
+            sparse.get(Point::new(4, 2)).map(|p| p.a),
+            Some(0),
+            "Quelle war dort transparent"
+        );
+    }
 }

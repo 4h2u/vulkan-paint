@@ -1,6 +1,6 @@
 // Neighborhood effects for Vulkan Paint: Pixelate (mode 7), EdgeDetect (mode 8),
-// Sharpen (11), Emboss (12), OilPaint (15), MotionBlur (16) and
-// PencilSketch (17).
+// Sharpen (11), Emboss (12), OilPaint (15), MotionBlur (16),
+// PencilSketch (17), InkSketch (25) and Outline mask dilation (28).
 //
 // Unlike the pointwise effects (effect.wgsl) these need to read neighbouring
 // pixels, so they run as their own compute pass with an input texture. Both
@@ -285,6 +285,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let edge = sobel_edge(center, max_coord, params.strength);
         let factor = 1.0 - edge;
         out = load_rgb(center) * factor;
+    } else if (params.mode == 28u) {
+        // Outline mask: maximum source alpha over the circle
+        // dx*dx + dy*dy <= radius*radius with edge-repeat, radius = block_size.
+        let radius = i32(params.block_size);
+        var dilated = 0.0;
+        for (var dy = -radius; dy <= radius; dy = dy + 1) {
+            let remaining = radius * radius - dy * dy;
+            let limit = i32(sqrt(f32(remaining)));
+            for (var dx = -limit; dx <= limit; dx = dx + 1) {
+                let p = clamp(center + vec2<i32>(dx, dy), vec2<i32>(0), max_coord);
+                dilated = max(dilated, textureLoad(src_tex, p, 0).a);
+            }
+        }
+        out = vec3<f32>(dilated, dilated, dilated);
     } else {
         // Unknown mode: leave the source pixels unchanged.
         out = load_rgb(center);
