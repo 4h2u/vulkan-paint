@@ -54,7 +54,7 @@ pub use effects::{
 };
 pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
-pub use history::History;
+pub use history::{DEFAULT_HISTORY_LABEL, History};
 pub use layer::{Layer, LayerId, LayerMeta};
 pub use selection::{MagicWandOptions, Selection, SelectionCombineMode, magic_wand};
 pub use shapes::{
@@ -127,6 +127,13 @@ mod api_contract {
         let _: fn(&mut History, &Document) -> Option<DocumentSnapshot> = History::redo;
         let _: fn(&History) -> bool = History::can_undo;
         let _: fn(&History) -> bool = History::can_redo;
+        let _: fn(&mut History, DocumentSnapshot, &str) =
+            |history, snapshot, label| history.record_labeled(snapshot, label);
+        let _: fn(&History) -> Option<&str> = History::undo_label;
+        let _: fn(&History) -> Option<&str> = History::redo_label;
+        let _: fn(&History) -> usize = |history| history.undo_labels().count();
+        let _: fn(&History) -> usize = |history| history.redo_labels().count();
+        assert_eq!(DEFAULT_HISTORY_LABEL, "Änderung");
 
         // Brush
         let _: fn(

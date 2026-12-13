@@ -1,7 +1,7 @@
 //! Dokument-Mutationen, Datei-I/O und History-Integration.
 //!
 //! Alle Mutationen laufen hier durch, damit die Regel „vor jeder Mutation
-//! `history.record(before)`" an einer Stelle durchgesetzt ist.
+//! `history.record_labeled(before, label)`" an einer Stelle durchgesetzt ist.
 
 use std::path::{Path, PathBuf};
 
@@ -75,11 +75,12 @@ pub(crate) fn shape_line(start: Point, current: Point) -> Option<(Point, Point)>
 pub(crate) fn apply_selection_change_with_history(
     doc: &mut Document,
     history: &mut History,
+    label: impl Into<String>,
     change: impl FnOnce(&mut Document) -> bool,
 ) -> bool {
     let before = doc.snapshot();
     if change(doc) {
-        history.record(before);
+        history.record_labeled(before, label);
         true
     } else {
         false
@@ -162,13 +163,14 @@ impl EditorApp {
     // ------------------------------------------------------------ History
 
     /// Snapshot vor einer Mutation ablegen und Dirty-Flags setzen.
-    pub(crate) fn record_before(&mut self) {
-        self.history.record(self.doc.snapshot());
+    pub(crate) fn record_before_labeled(&mut self, label: impl Into<String>) {
+        self.history.record_labeled(self.doc.snapshot(), label);
         self.dirty = true;
         self.gpu_dirty = true;
     }
 
     pub(crate) fn undo(&mut self) {
+        let label = self.history.undo_label().map(str::to_owned);
         let old_size = (self.doc.width(), self.doc.height());
         match self.history.undo(&self.doc) {
             Some(snapshot) => {
@@ -177,7 +179,10 @@ impl EditorApp {
                 self.dirty = true;
                 self.gpu_dirty = true;
                 self.fit_pending = old_size != (self.doc.width(), self.doc.height());
-                self.status = "Rückgängig".to_owned();
+                self.status = label.map_or_else(
+                    || "Rückgängig".to_owned(),
+                    |label| format!("Rückgängig: {label}"),
+                );
                 self.error = None;
             }
             None => self.status = "Nichts rückgängig zu machen.".to_owned(),
@@ -185,6 +190,7 @@ impl EditorApp {
     }
 
     pub(crate) fn redo(&mut self) {
+        let label = self.history.redo_label().map(str::to_owned);
         let old_size = (self.doc.width(), self.doc.height());
         match self.history.redo(&self.doc) {
             Some(snapshot) => {
@@ -193,10 +199,33 @@ impl EditorApp {
                 self.dirty = true;
                 self.gpu_dirty = true;
                 self.fit_pending = old_size != (self.doc.width(), self.doc.height());
-                self.status = "Wiederhergestellt".to_owned();
+                self.status = label.map_or_else(
+                    || "Wiederhergestellt".to_owned(),
+                    |label| format!("Wiederhergestellt: {label}"),
+                );
                 self.error = None;
             }
             None => self.status = "Nichts wiederherzustellen.".to_owned(),
+        }
+    }
+
+    /// Führt `steps` Undo-Schritte aus (Klick auf einen Verlauf-Eintrag).
+    pub(crate) fn jump_undo(&mut self, steps: usize) {
+        for _ in 0..steps {
+            if !self.history.can_undo() {
+                break;
+            }
+            self.undo();
+        }
+    }
+
+    /// Führt `steps` Redo-Schritte aus (Klick auf einen Verlauf-Eintrag).
+    pub(crate) fn jump_redo(&mut self, steps: usize) {
+        for _ in 0..steps {
+            if !self.history.can_redo() {
+                break;
+            }
+            self.redo();
         }
     }
 
@@ -206,7 +235,7 @@ impl EditorApp {
         if self.active_bitmap_layer_mut("Malen").is_none() {
             return;
         }
-        self.record_before();
+        self.record_before_labeled(crate::app::brush_history_label(kind));
         self.stroke = Some(crate::app::Stroke {
             last: p,
             kind,
@@ -275,7 +304,7 @@ impl EditorApp {
             self.status = "Füllen: Startpunkt liegt außerhalb der Auswahl.".to_owned();
             return;
         }
-        self.record_before();
+        self.record_before_labeled("Füllen");
         let selection = self.doc.selection().cloned();
         let changed = ops::flood_fill(
             &mut self.doc.active_layer_mut().surface,
@@ -332,7 +361,7 @@ impl EditorApp {
                 self.status = format!("Auswahl: {mode_label} ({shape}) — keine Auswahl");
                 return;
             }
-            self.record_before();
+            self.record_before_labeled("Auswahl: Form");
             self.doc.set_selection(None);
             self.status = format!("Auswahl: {mode_label} ({shape}) — aufgehoben");
             return;
@@ -341,7 +370,7 @@ impl EditorApp {
             self.status = format!("Auswahl: {mode_label} ({shape}) — unverändert");
             return;
         }
-        self.record_before();
+        self.record_before_labeled("Auswahl: Form");
         self.doc.set_selection(Some(combined));
         self.status = format!("Auswahl: {mode_label} ({shape})");
     }
@@ -394,7 +423,7 @@ impl EditorApp {
             return;
         }
         let feathered = selection_ui::feathered_selection(&current, radius);
-        self.record_before();
+        self.record_before_labeled("Auswahl weichzeichnen");
         if feathered.is_empty() {
             self.doc.set_selection(None);
             self.status = format!("Auswahl weichgezeichnet (Radius {radius:.1}) — leer");
@@ -444,7 +473,7 @@ impl EditorApp {
                     self.status = "Rechteck: leere Fläche — nichts gezeichnet.".to_owned();
                     return;
                 };
-                self.record_before();
+                self.record_before_labeled("Form: Rechteck");
                 let surface = &mut self.doc.active_layer_mut().surface;
                 paint_rect(surface, selection.as_ref(), rect, color, options);
                 self.status = format!(
@@ -457,7 +486,7 @@ impl EditorApp {
                     self.status = "Ellipse: leere Fläche — nichts gezeichnet.".to_owned();
                     return;
                 };
-                self.record_before();
+                self.record_before_labeled("Form: Ellipse");
                 let surface = &mut self.doc.active_layer_mut().surface;
                 paint_ellipse(surface, selection.as_ref(), rect, color, options);
                 self.status = format!(
@@ -471,7 +500,7 @@ impl EditorApp {
                     return;
                 };
                 let width = clamp_stroke_width(self.shape_stroke_width);
-                self.record_before();
+                self.record_before_labeled("Form: Linie");
                 let surface = &mut self.doc.active_layer_mut().surface;
                 paint_line_shape(surface, selection.as_ref(), from, to, color, width);
                 self.status = format!("Linie gezeichnet (Breite {width:.1})");
@@ -514,7 +543,7 @@ impl EditorApp {
             )
         };
         if painted {
-            self.history.record(snapshot);
+            self.history.record_labeled(snapshot, "Text");
             self.dirty = true;
             self.gpu_dirty = true;
             self.error = None;
@@ -548,7 +577,7 @@ impl EditorApp {
             end: self.color2,
         };
         let degenerate = crate::app::gradient_is_degenerate(from, to);
-        self.record_before();
+        self.record_before_labeled("Farbverlauf");
         let surface = &mut self.doc.active_layer_mut().surface;
         paint_gradient(surface, selection.as_ref(), from, to, options);
         self.dirty = true;
@@ -627,7 +656,7 @@ impl EditorApp {
             )
         };
         let pending_before = if rect.is_some() {
-            self.history.record(before);
+            self.history.record_labeled(before, "Kopierstempel");
             self.dirty = true;
             self.gpu_dirty = true;
             None
@@ -683,7 +712,7 @@ impl EditorApp {
                 .as_mut()
                 .and_then(|clone| clone.before.take());
             if let Some(before) = pending {
-                self.history.record(before);
+                self.history.record_labeled(before, "Kopierstempel");
             }
             self.dirty = true;
             self.gpu_dirty = true;
@@ -703,7 +732,7 @@ impl EditorApp {
 
     pub(crate) fn deselect(&mut self) {
         if self.doc.selection().is_some() {
-            self.record_before();
+            self.record_before_labeled("Auswahl aufheben");
             self.doc.set_selection(None);
             self.status = "Auswahl aufgehoben".to_owned();
         }
@@ -715,10 +744,15 @@ impl EditorApp {
             self.status = "Alles ist bereits ausgewählt.".to_owned();
             return;
         }
-        if apply_selection_change_with_history(&mut self.doc, &mut self.history, |doc| {
-            doc.select_all();
-            true
-        }) {
+        if apply_selection_change_with_history(
+            &mut self.doc,
+            &mut self.history,
+            "Auswahl: Alles auswählen",
+            |doc| {
+                doc.select_all();
+                true
+            },
+        ) {
             self.dirty = true;
             self.gpu_dirty = true;
             self.status = "Alles ausgewählt".to_owned();
@@ -727,9 +761,12 @@ impl EditorApp {
 
     /// Auswahl invertieren (Ctrl+I); ohne Auswahl wird alles ausgewählt.
     pub(crate) fn invert_selection(&mut self) {
-        if apply_selection_change_with_history(&mut self.doc, &mut self.history, |doc| {
-            doc.invert_selection()
-        }) {
+        if apply_selection_change_with_history(
+            &mut self.doc,
+            &mut self.history,
+            "Auswahl: Invertieren",
+            |doc| doc.invert_selection(),
+        ) {
             self.dirty = true;
             self.gpu_dirty = true;
             self.status = "Auswahl invertiert".to_owned();
@@ -768,7 +805,7 @@ impl EditorApp {
             self.status = "Löschen: nichts zu löschen.".to_owned();
             return;
         }
-        self.record_before();
+        self.record_before_labeled("Auswahl löschen");
         let changed =
             ops::clear_surface(&mut self.doc.active_layer_mut().surface, selection.as_ref());
         self.status = if changed {
@@ -820,7 +857,7 @@ impl EditorApp {
     }
 
     pub(crate) fn add_layer(&mut self) {
-        self.record_before();
+        self.record_before_labeled("Ebene: Neu");
         self.clear_collapsed_groups();
         let index = self.doc.add_layer("Ebene");
         self.doc.set_active_index(index);
@@ -828,7 +865,7 @@ impl EditorApp {
     }
 
     pub(crate) fn add_group(&mut self) {
-        self.record_before();
+        self.record_before_labeled("Ebene: Gruppe");
         self.clear_collapsed_groups();
         let index = self.doc.add_group("Gruppe");
         self.status = format!("Gruppe {} angelegt", index + 1);
@@ -842,7 +879,7 @@ impl EditorApp {
             return;
         }
         let top = path[0];
-        self.record_before();
+        self.record_before_labeled("Ebene: Kind");
         self.clear_collapsed_groups();
         if self.doc.add_layer_to_group(top, "Ebene").is_some() {
             self.status = "Kind in Gruppe hinzugefügt".to_owned();
@@ -858,7 +895,7 @@ impl EditorApp {
             return;
         }
         let top = path[0];
-        self.record_before();
+        self.record_before_labeled("Ebene: Gruppieren");
         self.clear_collapsed_groups();
         if self.doc.group_layer(top, "Gruppe").is_some() {
             self.status = "Ebene in neue Gruppe gewrappt".to_owned();
@@ -872,7 +909,7 @@ impl EditorApp {
             return;
         }
         let top = path[0];
-        self.record_before();
+        self.record_before_labeled("Ebene: Gruppe auflösen");
         self.clear_collapsed_groups();
         if self.doc.ungroup(top) {
             self.status = "Gruppe aufgelöst".to_owned();
@@ -897,7 +934,7 @@ impl EditorApp {
             self.status = "In Gruppe verschieben: ungültige Zielgruppe.".to_owned();
             return;
         }
-        self.record_before();
+        self.record_before_labeled("Ebene: In Gruppe verschieben");
         self.clear_collapsed_groups();
         if self.doc.move_layer_into_group(top, group_index) {
             self.status = "Ebene in Gruppe verschoben".to_owned();
@@ -923,7 +960,7 @@ impl EditorApp {
         } else {
             format!("{degrees:.0}°")
         };
-        self.record_before();
+        self.record_before_labeled("Ebene: Drehen");
         if self.doc.rotate_active_layer(degrees) {
             self.dirty = true;
             self.gpu_dirty = true;
@@ -941,7 +978,7 @@ impl EditorApp {
                 "Ebene spiegeln: aktive Auswahl ist eine Gruppe — nur Bitmap-Ebenen.".to_owned();
             return;
         }
-        self.record_before();
+        self.record_before_labeled("Ebene: Spiegeln");
         let ok = if horizontal {
             self.doc.flip_active_layer_horizontal()
         } else {
@@ -967,7 +1004,7 @@ impl EditorApp {
                 "Löschen nicht möglich: letzte Top-Level-Ebene oder ungültige Auswahl.".to_owned();
             return;
         }
-        self.record_before();
+        self.record_before_labeled("Ebene: Löschen");
         self.clear_collapsed_groups();
         match path.as_slice() {
             [top] => {
@@ -994,7 +1031,7 @@ impl EditorApp {
             self.status = "Duplizieren von Gruppen-Kindern wird nicht unterstützt.".to_owned();
             return;
         }
-        self.record_before();
+        self.record_before_labeled("Ebene: Duplizieren");
         self.clear_collapsed_groups();
         if let Some(new_index) = self.doc.duplicate_layer(path[0]) {
             self.doc.set_active_index(new_index);
@@ -1011,7 +1048,7 @@ impl EditorApp {
                 if to < 0 || to >= len {
                     return;
                 }
-                self.record_before();
+                self.record_before_labeled("Ebene: Verschieben");
                 self.clear_collapsed_groups();
                 if self.doc.move_layer(*top, to as usize) {
                     self.status = "Ebene verschoben".to_owned();
@@ -1023,7 +1060,7 @@ impl EditorApp {
                 if to < 0 || to >= len {
                     return;
                 }
-                self.record_before();
+                self.record_before_labeled("Ebene: Verschieben");
                 self.clear_collapsed_groups();
                 let group = &mut self.doc.layers_mut()[*top];
                 let moved = group.children_mut().remove(*child);
@@ -1040,7 +1077,7 @@ impl EditorApp {
             self.status = "Nur eine Ebene vorhanden.".to_owned();
             return;
         }
-        self.record_before();
+        self.record_before_labeled("Bild: Auf Hintergrund reduzieren");
         self.clear_collapsed_groups();
         self.doc.flatten();
         self.status = "Ebenen zusammengeführt".to_owned();
@@ -1087,7 +1124,7 @@ impl EditorApp {
             return;
         }
         let index = path[0];
-        self.record_before();
+        self.record_before_labeled("Ebene: Mit darunter zusammenführen");
         self.clear_collapsed_groups();
         if self.doc.merge_down(index) {
             self.status = format!(
@@ -1105,7 +1142,7 @@ impl EditorApp {
             self.status = "Zuschneiden: keine Auswahl vorhanden.".to_owned();
             return;
         }
-        self.record_before();
+        self.record_before_labeled("Bild: Zuschneiden");
         let old_size = (self.doc.width(), self.doc.height());
         if self.doc.crop_to_selection() {
             let new_size = (self.doc.width(), self.doc.height());
@@ -1121,7 +1158,7 @@ impl EditorApp {
 
     /// Alle Ebenen um 90° drehen; tauscht die Dokumentdimensionen.
     pub(crate) fn rotate_quarter(&mut self, clockwise: bool) {
-        self.record_before();
+        self.record_before_labeled("Bild: Drehen");
         let old_size = (self.doc.width(), self.doc.height());
         let ok = if clockwise {
             self.doc.rotate_90_cw()
@@ -1148,7 +1185,7 @@ impl EditorApp {
 
     /// Alle Ebenen horizontal oder vertikal spiegeln.
     pub(crate) fn flip_image(&mut self, horizontal: bool) {
-        self.record_before();
+        self.record_before_labeled("Bild: Spiegeln");
         let ok = if horizontal {
             self.doc.flip_horizontal()
         } else {
@@ -1174,7 +1211,7 @@ impl EditorApp {
             self.status = format!("Bild skalieren: Größe bleibt {}×{}.", width, height);
             return;
         }
-        self.record_before();
+        self.record_before_labeled("Bild: Größe ändern");
         if self.doc.resize_image(width, height, filter) {
             self.fit_pending = true;
             self.status = format!("Bild skaliert: {}×{} ({})", width, height, filter.label());
@@ -1205,7 +1242,7 @@ impl EditorApp {
             .doc
             .resize_canvas_anchored_with_fill(width, height, anchor, fill)
         {
-            self.history.record(before);
+            self.history.record_labeled(before, "Bild: Canvas-Größe");
             self.dirty = true;
             self.gpu_dirty = true;
             self.fit_pending = true;
@@ -1235,7 +1272,7 @@ impl EditorApp {
         let old_size = (self.doc.width(), self.doc.height());
         let before = self.doc.snapshot();
         if self.doc.rotate(degrees) {
-            self.history.record(before);
+            self.history.record_labeled(before, "Bild: Drehen");
             self.dirty = true;
             self.gpu_dirty = true;
             let new_size = (self.doc.width(), self.doc.height());
@@ -1278,7 +1315,8 @@ impl EditorApp {
         }
         if !*recorded {
             *recorded = true;
-            self.history.record(self.doc.snapshot());
+            self.history
+                .record_labeled(self.doc.snapshot(), "Ebene: Verschieben");
             self.dirty = true;
         }
         let Some(DragState::Move { base, path, .. }) = &self.drag else {
@@ -1398,7 +1436,7 @@ impl EditorApp {
             self.status = "Einfügen: Bild passt nicht auf den Canvas.".to_owned();
             return;
         };
-        self.record_before();
+        self.record_before_labeled("Einfügen");
         self.clear_collapsed_groups();
         let index = self.doc.add_layer("Eingefügt");
         if let Some(layer) = self.doc.layers_mut().get_mut(index) {
@@ -1500,7 +1538,7 @@ impl EditorApp {
                 let (source_width, source_height) = (source.width(), source.height());
                 let surface = centered_surface(&source, self.doc.width(), self.doc.height());
                 let name = import_layer_name(path);
-                self.record_before();
+                self.record_before_labeled("Import");
                 let index = insert_imported_layer(&mut self.doc, surface, name.clone());
                 self.doc.set_active_index(index);
                 self.dirty = true;
@@ -1765,7 +1803,7 @@ mod tests {
         assert_eq!(target.layers()[index].name, name);
         assert!(!target.layers()[index].is_group());
         let mut history = vpaint_core::History::new(16);
-        history.record(before);
+        history.record_labeled(before, "Import");
         let restored = history.undo(&target).expect("undo snapshot");
         target.restore(restored);
         assert_eq!(target.layers().len(), 1);
@@ -1834,6 +1872,7 @@ mod tests {
         assert!(apply_selection_change_with_history(
             &mut doc,
             &mut history,
+            "Auswahl: Alles auswählen",
             |doc| {
                 doc.select_all();
                 true
@@ -1846,6 +1885,7 @@ mod tests {
         assert!(!apply_selection_change_with_history(
             &mut doc,
             &mut history,
+            "Auswahl: Test",
             |_| false
         ));
         assert_eq!(history.undo_len(), 1);
@@ -1854,6 +1894,7 @@ mod tests {
         assert!(apply_selection_change_with_history(
             &mut doc,
             &mut history,
+            "Auswahl: Invertieren",
             |doc| doc.invert_selection()
         ));
         assert_eq!(history.undo_len(), 2);
@@ -1894,5 +1935,51 @@ mod tests {
         // Ohne Selection die ganze Composite-Größe.
         let full = crate::clipboard::copy_surface(&composite, None).expect("full");
         assert_eq!((full.width, full.height), (6, 4));
+    }
+    #[test]
+    fn labeled_history_navigation_and_jump_semantics() {
+        let mut doc = Document::new(3, 3);
+        let mut history = vpaint_core::History::new(16);
+        for (index, color) in [
+            Rgba8::opaque(10, 0, 0),
+            Rgba8::opaque(20, 0, 0),
+            Rgba8::opaque(30, 0, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let before = doc.snapshot();
+            doc.active_layer_mut().surface.fill(color);
+            history.record_labeled(before, format!("Schritt {}", index + 1));
+        }
+
+        // Undo-Liste: neueste zuerst.
+        let undo_labels: Vec<&str> = history.undo_labels().collect();
+        assert_eq!(undo_labels, vec!["Schritt 3", "Schritt 2", "Schritt 1"]);
+        assert_eq!(history.undo_label(), Some("Schritt 3"));
+
+        // Klick auf den zweitneuesten Eintrag = zwei Undo-Schritte.
+        let steps = crate::app::undo_steps_for_entry(1);
+        for _ in 0..steps {
+            let before = history.undo(&doc).expect("undo");
+            doc.restore(before);
+        }
+        assert_eq!(history.undo_len(), 1);
+        assert_eq!(history.redo_len(), 2);
+        let redo_labels: Vec<&str> = history.redo_labels().collect();
+        assert_eq!(redo_labels, vec!["Schritt 2", "Schritt 3"]);
+
+        // Zwei Redo-Schritte stellen den letzten Zustand wieder her.
+        let redo_steps = crate::app::redo_steps_for_entry(1);
+        for _ in 0..redo_steps {
+            let snapshot = history.redo(&doc).expect("redo");
+            doc.restore(snapshot);
+        }
+        assert_eq!(history.undo_len(), 3);
+        assert_eq!(history.redo_len(), 0);
+        assert_eq!(
+            doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(Rgba8::opaque(30, 0, 0))
+        );
     }
 }

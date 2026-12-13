@@ -662,7 +662,7 @@ impl EditorApp {
             return;
         };
 
-        self.record_before();
+        self.record_before_labeled(crate::app::effect_history_label(&spec));
         self.doc.active_layer_mut().surface = result;
         self.dirty = true;
         self.gpu_dirty = true;

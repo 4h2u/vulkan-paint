@@ -9,14 +9,14 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool),
 `task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow),
 `task-83` (neue Bildformate), `task-87` (Clone Stamp), `task-92`
-(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export)
-und den Integrationslauf (`task-14`).
+(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export), `task-111` (History-Labels/Verlauf) und den
+Integrationslauf (`task-14`).
 
 ## Testebenen
 
 | Ebene | Ort | Inhalt |
 |---|---|---|
-| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text/Effekt-Vorschau/Import-als-Ebene (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Invert/Copy-Merged/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io, inkl. TGA/TIFF/QOI/DDS-Export+DXT/AVIF), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
+| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text/Effekt-Vorschau/Import-als-Ebene (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Invert/Copy-Merged/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History+Labels/Document (core), Bild-/Projekt-IO (io, inkl. TGA/TIFF/QOI/DDS-Export+DXT/AVIF), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
 | Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Gradient/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation + Fill, aktive-Ebene-Rotation/Flip, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
 | Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
@@ -102,6 +102,7 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/motion_blur_pencil_sketch.rs` | MotionBlur: unabhängige Tap-Referenz (Taps `round(t·cos),round(t·sin)`, Duplikate, Edge-Repeat, RGB-Mittel, Alpha Zentrum) über Größen/Distanzen/Winkel inkl. NaN/Inf; Literal 7x1-Impuls `[0,51,51,51,51,51,0]`, 90°-vertikal, 45°-Diagonale 51/102; Distanz-Rundung half-away/Clamp 64, Identity `distance<0.5`, Winkelperiodizität. PencilSketch: Sobel-Referenz, 4x2-Kante (Kanten 0/flach 255, Strength 0.5 → 128, Strength 0 → weiß), Flatbild weiß, Strength-Clamp, nie Identity. Beide: Maskierung/Undo/Serde | 12 |
 | `tests/selection_invert_copy_merged.rs` | Selection-Invert: `inverted()` komplementiert jeden Coverage-Wert (255−v, Receiver unverändert, Involution), Empty↔Full, weiche Kanten bleiben weich, 0-Größe; `Document::invert_selection` (None→Full, komplementiert, stale Maße→Full, immer true, Undo-/History-Contract, Integration mit `apply_masked`); Copy-Merged-Contract (Composite als Quelle, Selection-Bounds + Alpha×Coverage, leere Selection→None, Composite/Doc unverändert) inkl. Ctrl+I/Ctrl+Shift+C-Mapping | 11 |
 | `tests/dds_export.rs` | DDS-Export: Header-Validierung (Magic/124-Byte/Flags `CAPS/HEIGHT/WIDTH/PITCH/PIXELFORMAT`/Pitch `w*4`/Mip 0/`DDPF_RGB+ALPHAPIXELS`/FourCC 0/32 bpp/BGRA-Masks/`DDSCAPS_TEXTURE`/128-Byte-Gesamtgröße), BGRA-Top-Down-Payload == Composite; Re-Import Pixel/Alpha/Größe/Name; 1x1/1xN/7x1/5x3/13x2; layered Composite; atomarer Overwrite ohne Temp-Reste; Content-Detection `.dat`; korrupt/truncated/bad-masks/Oversize → `IoError`/`DimensionTooLarge` vor Decode; DXT-Fixture-Regression; Case-Insensitive | 11 |
+| `tests/history_labels.rs` | History-Labels: Default-Label „Änderung“, `record_labeled`-Reihenfolge (neueste zuerst), Label-Wanderung Undo↔Redo inkl. gemischter Sequenz, Limit-Trim (alt → weg), `new(0)`→1/Default 64, `set_limit` sofort/≥1, `clear` behält Limit, neuer Record leert Redo-Labels, UTF-8/verbatim-Labels; Headless-Spiegel der Panel-Jumps (Eintrag `i` = `i+1` Schritte, Überlauf stoppt) | 12 |
 | `tests/oil_paint_tool.rs` | Oil Paint/Kuwahara: unabhängige Referenz (r=clamp 1..8, vier (r+1)²-Quadranten inkl. Zentrum/edge-repeat, Rec.601-Luma-Populationsvarianz, Epsilon-Tie-Break TL→TR→BL→BR, RGB-Mittel), Parity über Größen 1x1…12x7 × brush 0…10, Flatbild byte-exakt, Impuls 9x9 r2 Zentrum=28, 1×N TL-Sieg, brush-Clamp 0→1/9+→8, Alpha byte-identisch, Maskierung, Undo, Serde/Mode 15/COUNT | 9 |
 
 Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
@@ -109,7 +110,7 @@ Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **403 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **415 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -167,8 +168,8 @@ sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (E
 `task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow) und
 `task-83` (neue Bildformate), `task-87` (Clone Stamp), `task-92`
 (Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil
-Sketch), `task-104` (Selection-Invert/Copy-Merged) und `task-107`
-(DDS-Export).
+Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export)
+und `task-111` (History-Labels/Verlauf).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -180,8 +181,8 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **491 Tests grün, 0 rot** — `vpaint-app` 100 (9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-core` 295, `vpaint-gpu` 32 (6 Gruppen-Tests), `vpaint-io` 63 (Formate inkl. DDS-Export/AVIF-Fixtures) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **403 grün, 0 rot** (davon 20 GPU-vs-CPU-Paritätstests auf Vulkan: 13 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
+| `cargo test --workspace --no-fail-fast` | **497 Tests grün, 0 rot** — `vpaint-app` 102 (History-Panel/Jump, 9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test; Gesamtzahl app-spezifisch), `vpaint-core` 299 (inkl. History-Labels), `vpaint-gpu` 32 (6 Gruppen-Tests), `vpaint-io` 63 (Formate inkl. DDS-Export/AVIF-Fixtures) + 1 Doc-Test |
+| QA-Suite `tests/qa` | **415 grün, 0 rot** (davon 20 GPU-vs-CPU-Paritätstests auf Vulkan: 13 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **32/32 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -611,6 +612,16 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     Masks, Mip ≤1) und liest die BGRA-Pixel selbst; DXT-Dateien gehen weiterhin
     durch `image`. Oversize-Header werden vor jeder Pixel-Allokation abgelehnt.
 
+57. **History-Labels und Panel-Sprünge.** `record`/`record_labeled` legen den
+    **Pre-Mutation**-Snapshot mit Label ab (Default „Änderung“); Labels wandern
+    mit ihren Snapshots zwischen Undo- und Redo-Stack, `undo_label`/`redo_label`
+    bezeichnen den nächsten Schritt, `undo_labels`/`redo_labels` sind
+    neueste-zuerst. Limit ist ≥1 (Default 64), Trim entfernt die ältesten
+    Undo-Einträge, `set_limit` trimmt sofort, `clear` leert beide Stacks und
+    behält das Limit; jeder neue Record leert die Redo-Liste. Das Verlauf-Panel
+    springt beim Klick auf Eintrag `i` um `i+1` Schritte (`undo`/`redo` in
+    Schleife); jenseits des Stacks stoppt der Sprung ohne Fehler.
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -912,6 +923,21 @@ import-only.
 | Fehlerpfade: truncated Header/Payload, manipulierte Masks → `IoError` ohne Panic; Oversize-Header → `DimensionTooLarge` **vor** Decode; fehlende Datei → `ReadFile`; fehlendes Zielverzeichnis → `WriteFile` ohne Datei | `tests/dds_export.rs` | grün |
 | DXT-Regression: `tiny.dds` (DXT1, 4×4 rot) lädt weiterhin über den `image`-Decoder, auch als `.dat`; Fallback-Reader übernimmt nur das unkomprimierte BGRA-Layout | `tests/dds_export.rs` + `tests/image_formats.rs` | grün |
 
+## History-Labels & Verlauf-Panel (task-111)
+
+`History::record_labeled` speichert pro Snapshot ein Label (Default „Änderung“);
+Labels wandern mit ihren Snapshots zwischen Undo- und Redo-Stack,
+`undo_labels`/`redo_labels` liefern neueste zuerst. Das Panel zeigt beide Listen,
+Hover-Texte mit Labels und springt per Klick um `i+1` Schritte
+(`undo_steps_for_entry`/`redo_steps_for_entry`).
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Default-/Custom-Labels, Reihenfolge (neueste zuerst), Label-Wanderung bei Undo/Redo inkl. gemischter Sequenz, Labels bleiben an ihren Snapshots | `tests/history_labels.rs` | grün |
+| Limit: Trim der ältesten Undo-Labels, `new(0)`→1, Default 64, `set_limit` trimmt sofort und bleibt ≥1; `clear` leert beide Stacks, behält Limit; neuer Record leert die Redo-Labels | `tests/history_labels.rs` | grün |
+| Leere History (keine Labels/Jumps), UTF-8-/verbatim-Labels, Sprung-Logik: Eintrag `i` = `i+1` Schritte, Überlauf stoppt ohne Panic, Restore-Zustand nach Jump korrekt | `tests/history_labels.rs` | grün |
+| UI-nah: App-Tests `history_labels_and_navigation_steps`, `labeled_history_navigation_and_jump_semantics`; Panel-Hover/Undo-/Redo-Liste und Jump-Verdrahtung manuell im Smoke-Test | `cargo test -p vpaint-app` | grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -938,6 +964,7 @@ QA nachverifiziert):
 | Curves (task-72/73/74) | QA deckte keinen funktionalen Defekt auf; LUT == unabhängige Referenz (alle 256), S-Kurve/Spanne-63 korrekt, GPU bit-exakt, Alpha exakt | – | **grün ohne Befund**; 7 Curves-CPU-Tests + 1 GPU-Paritäts-/Ramp-Test; `EffectSpec::COUNT`/Label/GPU-Toleranz im Bestand nachgezogen |
 | Glow (task-77/78/79) | QA deckte keinen Core-Defekt auf; ein rotes QA-Testdetail (`intensity 0.001` „must change pixels“) war eine **zu strenge Erwartung** (≤0.255 LSB, rundet immer auf 0) — von core-dev bestätigt, Test auf sichtbare Intensität umgestellt | – | **grün**; 10 Glow-CPU-Tests + 1 GPU-Paritätstest (bit-exakt 0), `EffectSpec::COUNT=15`/Label/Mode 14 nachgezogen |
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
+| History-Labels/Verlauf (task-109/110) | QA deckte keinen Defekt auf: Label-Reihenfolge/-Wanderung, Trim/`set_limit`/`clear`, Sprung-Schritte korrekt. Ein Testdetail: Record speichert **Pre-Mutation**-Snapshots — Redo eines Schritts stellt den Zustand *nach* diesem Schritt wieder her (Erwartung präzisiert) | – | **grün ohne Befund**; 12 neue History-Label-Tests |
 | DDS-Export (task-106) | QA deckte keinen Defekt auf: Header byte-genau nach DDS-Spec, BGRA-Payload = Composite, Fallback-Reader und DXT-Pfad korrekt getrennt; erwartete Anpassung: alte „DDS ist import-only“-Erwartungen auf Export umgestellt | – | **grün ohne Befund**; 11 neue DDS-Tests, `vpaint-io` jetzt 63 Lib-Tests |
 | Selection-Invert/Copy-Merged (task-102/103) | QA deckte keinen Defekt auf: Komplement/Involution/stale Maße und Copy-Bounds/Coverage korrekt. Ein Testdetail: `apply_masked` nutzt einen straight-alpha `lerp` (nicht `blend_over`) — Erwartung entsprechend präzisiert | – | **grün ohne Befund**; 11 Contract-Tests + 2 App-Tests |
 | Motion Blur/Pencil Sketch (task-97/98/99) | QA deckte keinen Defekt auf: Taps/Rundung/Winkel und Sobel/Strength == unabhängige Referenz, Flatbild/Kante/Impuls korrekt, GPU bit-exakt (0 LSB gemessen) | – | **grün ohne Befund**; 12 CPU-Tests + 1 GPU-Paritätstest; ein Bestands-Pin (`from_mode_id(16) == None`) auf `COUNT` umgestellt (neue Modes) |

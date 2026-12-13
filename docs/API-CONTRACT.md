@@ -351,3 +351,21 @@ impl Document {
 - UI: **Strg+A** Auswahl alles, **Strg+I** Auswahl invertieren, **Esc** aufheben
 - Clipboard: **Ctrl+Shift+C** „Kopiert zusammengefügt“ (Composite statt aktive
   Ebene, Selection-Bounds/Coverage); Paste unverändert.
+
+## History-Labels (additiv, v1.8)
+
+```rust
+impl History {
+    pub fn record_labeled(&mut self, before: DocumentSnapshot, label: impl Into<String>);
+    pub fn undo_label(&self) -> Option<&str>;
+    pub fn redo_label(&self) -> Option<&str>;
+    pub fn undo_labels(&self) -> impl Iterator<Item = &str>; // neueste zuerst
+    pub fn redo_labels(&self) -> impl Iterator<Item = &str>;
+}
+```
+
+- `record` bleibt kompatibel (Label „Änderung“/None)
+- App übergibt sprechende Labels (Pinselstrich, Füllen, Effekt: X, Auswahl,
+  Ebene, Bild, Einfügen, Import …)
+- UI: Panel „Verlauf“ zeigt Undo-/Redo-Einträge; Klick auf Undo-Eintrag führt
+  entsprechend viele Undo-Schritte aus (bis zu diesem Zustand), Redo analog.

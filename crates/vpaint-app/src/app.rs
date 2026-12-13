@@ -548,6 +548,33 @@ pub(crate) fn clone_source_ready(anchor: Option<Point>) -> bool {
     anchor.is_some()
 }
 
+// -------------------------------------------------------- History-Labels
+
+/// History-Label für Pinsel-/Radierer-Striche.
+pub(crate) fn brush_history_label(kind: BrushKind) -> &'static str {
+    match kind {
+        BrushKind::Paint => "Pinselstrich",
+        BrushKind::Erase => "Radierer",
+    }
+}
+
+/// History-Label für einen Effekt: „Effekt: <Name>“.
+pub(crate) fn effect_history_label(spec: &EffectSpec) -> String {
+    format!("Effekt: {}", spec.label())
+}
+
+/// Anzahl Undo-Schritte für einen Klick auf den `index`-ten Eintrag
+/// (0 = neuester Eintrag der Liste).
+pub(crate) fn undo_steps_for_entry(index: usize) -> usize {
+    index.saturating_add(1)
+}
+
+/// Anzahl Redo-Schritte für einen Klick auf den `index`-ten Eintrag
+/// (0 = nächster Redo-Schritt).
+pub(crate) fn redo_steps_for_entry(index: usize) -> usize {
+    index.saturating_add(1)
+}
+
 // ------------------------------------------------------------ Kurven-Graph
 
 /// Bildschirmpositionen der fünf Kurven-Kontrollpunkte im Graph-Rechteck.
@@ -1695,5 +1722,25 @@ mod tests {
         assert_eq!(Tool::from_shortcut('s'), Some(Tool::CloneStamp));
         assert_eq!(tool_from_key(egui::Key::S), Some(Tool::CloneStamp));
         assert!(Tool::CloneStamp.is_paint());
+    }
+    #[test]
+    fn history_labels_and_navigation_steps() {
+        // Alle Effekt-Specs liefern ein nicht-leeres „Effekt: …“-Label.
+        for spec in EffectSpec::ALL {
+            let label = effect_history_label(&spec);
+            assert!(
+                label.starts_with("Effekt: "),
+                "Effekt-Label unerwartet: {label}"
+            );
+            assert!(label.len() > "Effekt: ".len());
+        }
+        assert_eq!(brush_history_label(BrushKind::Paint), "Pinselstrich");
+        assert_eq!(brush_history_label(BrushKind::Erase), "Radierer");
+
+        // Klick auf den index-ten Eintrag führt index+1 Schritte aus.
+        assert_eq!(undo_steps_for_entry(0), 1);
+        assert_eq!(undo_steps_for_entry(3), 4);
+        assert_eq!(redo_steps_for_entry(0), 1);
+        assert_eq!(redo_steps_for_entry(2), 3);
     }
 }

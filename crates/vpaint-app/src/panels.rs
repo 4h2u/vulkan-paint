@@ -618,6 +618,8 @@ impl super::app::EditorApp {
                     self.shape_section(ui);
                     ui.separator();
                     self.selection_section(ui);
+                    ui.separator();
+                    self.history_section(ui);
                 });
             });
     }
@@ -750,7 +752,7 @@ impl super::app::EditorApp {
                             .on_hover_text("Sichtbar")
                             .changed()
                         {
-                            self.record_before();
+                            self.record_before_labeled("Ebene: Sichtbarkeit");
                             self.set_layer_visible_at(&row.path, visible);
                         }
                         let label = if row.is_group {
@@ -797,7 +799,7 @@ impl super::app::EditorApp {
         );
         if response.changed() {
             if !self.opacity_edit {
-                self.record_before();
+                self.record_before_labeled("Ebene: Deckkraft");
                 self.opacity_edit = true;
             }
             self.set_active_layer_opacity(opacity);
@@ -816,8 +818,96 @@ impl super::app::EditorApp {
                 }
             });
         if blend != before {
-            self.record_before();
+            self.record_before_labeled("Ebene: Mischmodus");
             self.set_active_layer_blend(blend);
+        }
+    }
+
+    fn history_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Verlauf");
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(self.history.can_undo(), egui::Button::new("Undo"))
+                .on_hover_text(
+                    self.history
+                        .undo_label()
+                        .map_or("Rückgängig (Ctrl+Z)", |label| label),
+                )
+                .clicked()
+            {
+                self.undo();
+            }
+            if ui
+                .add_enabled(self.history.can_redo(), egui::Button::new("Redo"))
+                .on_hover_text(
+                    self.history
+                        .redo_label()
+                        .map_or("Wiederholen (Ctrl+Shift+Z)", |label| label),
+                )
+                .clicked()
+            {
+                self.redo();
+            }
+        });
+        if !self.history.can_undo() && !self.history.can_redo() {
+            ui.label("(kein Verlauf)");
+            return;
+        }
+
+        // Undo-Liste: neueste zuerst; Klick macht entsprechend viele Schritte.
+        ui.label("Rückgängig (neueste zuerst):");
+        let undo_labels: Vec<String> = self.history.undo_labels().map(str::to_owned).collect();
+        if undo_labels.is_empty() {
+            ui.label("(leer)");
+        }
+        let mut undo_steps = None;
+        egui::ScrollArea::vertical()
+            .id_salt("vpaint_history_undo")
+            .max_height(120.0)
+            .show(ui, |ui| {
+                for (index, label) in undo_labels.iter().enumerate() {
+                    if ui
+                        .selectable_label(false, label.as_str())
+                        .on_hover_text(format!(
+                            "{} Schritt(e) rückgängig",
+                            crate::app::undo_steps_for_entry(index)
+                        ))
+                        .clicked()
+                    {
+                        undo_steps = Some(crate::app::undo_steps_for_entry(index));
+                    }
+                }
+            });
+        if let Some(steps) = undo_steps {
+            self.jump_undo(steps);
+        }
+
+        ui.separator();
+        ui.label("Wiederholen:");
+        let redo_labels: Vec<String> = self.history.redo_labels().map(str::to_owned).collect();
+        if redo_labels.is_empty() {
+            ui.label("(leer)");
+        }
+        let mut redo_steps = None;
+        egui::ScrollArea::vertical()
+            .id_salt("vpaint_history_redo")
+            .max_height(120.0)
+            .show(ui, |ui| {
+                for (index, label) in redo_labels.iter().enumerate() {
+                    if ui
+                        .selectable_label(false, label.as_str())
+                        .on_hover_text(format!(
+                            "{} Schritt(e) wiederholen",
+                            crate::app::redo_steps_for_entry(index)
+                        ))
+                        .clicked()
+                    {
+                        redo_steps = Some(crate::app::redo_steps_for_entry(index));
+                    }
+                }
+            });
+        if let Some(steps) = redo_steps {
+            self.jump_redo(steps);
         }
     }
 
