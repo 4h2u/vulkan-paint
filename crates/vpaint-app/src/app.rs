@@ -2662,7 +2662,9 @@ impl EditorApp {
                 zoom_out: cmd && key(egui::Key::Minus),
                 copy: cmd && !shift && key(egui::Key::C),
                 cut: cmd && !shift && key(egui::Key::X),
-                paste: cmd && !shift && key(egui::Key::V),
+                paste: cmd && !shift && !alt && key(egui::Key::V),
+                paste_new_layer: cmd && shift && key(egui::Key::V),
+                paste_new_image: cmd && alt && key(egui::Key::V),
                 resize_image: cmd && !shift && key(egui::Key::R),
                 canvas_size: cmd && shift && key(egui::Key::R),
                 crop: cmd && shift && key(egui::Key::X),
@@ -2798,6 +2800,12 @@ impl EditorApp {
         }
         if shortcut.cut {
             self.cut_active_layer_to_clipboard();
+        }
+        if shortcut.paste_new_layer {
+            self.paste_layer_from_clipboard_centered();
+        }
+        if shortcut.paste_new_image {
+            self.paste_clipboard_as_new_image();
         }
         if shortcut.paste {
             self.paste_layer_from_clipboard();
@@ -3274,6 +3282,8 @@ pub(crate) const PAINTNET_MENU_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+X", "Ausschneiden"),
     ("Ctrl+C", "Kopieren"),
     ("Ctrl+V", "Einfügen"),
+    ("Ctrl+Shift+V", "In neue Ebene einfügen (zentriert)"),
+    ("Ctrl+Alt+V", "In neues Bild einfügen"),
     ("Ctrl+Shift+C", "Kopieren (zusammengeführt)"),
     ("Delete", "Auswahl löschen"),
     ("Backspace", "Auswahl mit Primärfarbe füllen"),
@@ -3355,6 +3365,8 @@ struct Shortcuts {
     copy: bool,
     cut: bool,
     paste: bool,
+    paste_new_layer: bool,
+    paste_new_image: bool,
     resize_image: bool,
     canvas_size: bool,
     crop: bool,

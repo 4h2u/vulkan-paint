@@ -204,6 +204,20 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
+                        .button("In neue Ebene einfügen (zentriert)    Ctrl+Shift+V")
+                        .clicked()
+                    {
+                        self.paste_layer_from_clipboard_centered();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button("In neues Bild einfügen    Ctrl+Alt+V")
+                        .clicked()
+                    {
+                        self.paste_clipboard_as_new_image();
+                        ui.close_menu();
+                    }
+                    if ui
                         .button("Kopieren (zusammengeführt)    Ctrl+Shift+C")
                         .clicked()
                     {

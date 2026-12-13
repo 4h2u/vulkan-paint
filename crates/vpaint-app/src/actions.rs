@@ -2619,6 +2619,94 @@ impl EditorApp {
     // ------------------------------------------------------------- Acquire
 
     /// Bildschirmfoto über ein externes Werkzeug aufnehmen und als Tab öffnen.
+    /// Liest ein Bild aus der System-Zwischenablage (Fehler als Klartext).
+    fn read_clipboard_image(&mut self) -> Result<crate::clipboard::ClipboardImage, String> {
+        let mut clipboard = arboard::Clipboard::new()
+            .map_err(|err| format!("Zwischenablage nicht verfügbar: {err}"))?;
+        let image = clipboard
+            .get_image()
+            .map_err(|err| format!("kein Bild in der Zwischenablage ({err})"))?;
+        crate::clipboard::ClipboardImage::from_arboard(&image)
+            .ok_or_else(|| "ungültige Bilddaten in der Zwischenablage".to_owned())
+    }
+
+    /// Fügt ein Clipboard-Bild als neue Top-Level-Ebene „Eingefügt“ über der
+    /// aktiven Ebene ein (ein History-Schritt, zentriert oder oben links).
+    pub(crate) fn insert_clipboard_image_as_layer(
+        &mut self,
+        image: &crate::clipboard::ClipboardImage,
+        centered: bool,
+    ) {
+        let surface = if centered {
+            crate::clipboard::paste_surface_centered(image, self.doc.width(), self.doc.height())
+        } else {
+            crate::clipboard::paste_surface(image, self.doc.width(), self.doc.height())
+        };
+        let Some(surface) = surface else {
+            self.status = "Einfügen: Bild passt nicht auf den Canvas.".to_owned();
+            return;
+        };
+        self.record_before_labeled(if centered {
+            "Einfügen (zentriert)"
+        } else {
+            "Einfügen"
+        });
+        self.clear_collapsed_groups();
+        let index = self.doc.add_layer("Eingefügt");
+        if let Some(layer) = self.doc.layers_mut().get_mut(index) {
+            layer.surface = surface;
+        }
+        self.dirty = true;
+        self.gpu_dirty = true;
+        self.error = None;
+        self.status = if centered {
+            format!(
+                "Eingefügt als neue Ebene „Eingefügt“ (zentriert, {}×{} → {}×{})",
+                image.width,
+                image.height,
+                self.doc.width(),
+                self.doc.height()
+            )
+        } else {
+            format!(
+                "Eingefügt als neue Ebene „Eingefügt“ ({}×{} → {}×{})",
+                image.width,
+                image.height,
+                self.doc.width(),
+                self.doc.height()
+            )
+        };
+    }
+
+    /// Ctrl+Shift+V: Clipboard-Bild zentriert als neue Ebene einfügen.
+    pub(crate) fn paste_layer_from_clipboard_centered(&mut self) {
+        match self.read_clipboard_image() {
+            Ok(image) => self.insert_clipboard_image_as_layer(&image, true),
+            Err(message) => {
+                self.status = format!("Einfügen (zentriert): {message}.");
+            }
+        }
+    }
+
+    /// Ctrl+Alt+V: Clipboard-Bild als neues Bild (neuer Tab) öffnen.
+    pub(crate) fn paste_clipboard_as_new_image(&mut self) {
+        match self.read_clipboard_image() {
+            Ok(image) => match crate::clipboard::document_from_image(&image) {
+                Some(document) => self.open_document_in_tab(
+                    document,
+                    None,
+                    "Bild aus Zwischenablage als neues Bild geöffnet".to_owned(),
+                ),
+                None => {
+                    self.status = "Einfügen als neues Bild: ungültige Bilddaten.".to_owned();
+                }
+            },
+            Err(message) => {
+                self.status = format!("Einfügen als neues Bild: {message}.");
+            }
+        }
+    }
+
     pub(crate) fn acquire_screenshot(&mut self) {
         match crate::acquire::capture_screenshot() {
             Ok(doc) => {
@@ -3825,5 +3913,82 @@ mod tests {
             )));
         app.apply_selection_transform();
         assert_eq!(app.history.undo_len(), 0);
+    }
+    fn colored_clipboard_image(width: usize, height: usize) -> crate::clipboard::ClipboardImage {
+        let mut bytes = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                bytes.extend_from_slice(&[x as u8, y as u8, 9, 255]);
+            }
+        }
+        crate::clipboard::ClipboardImage::new(width, height, bytes).expect("image")
+    }
+
+    #[test]
+    fn clipboard_paste_new_layer_is_centered_toplevel_and_one_history_step() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(10, 6));
+        let image = colored_clipboard_image(4, 2);
+        app.insert_clipboard_image_as_layer(&image, true);
+        assert_eq!(app.doc.layers().len(), 2);
+        assert_eq!(app.doc.layers().last().expect("layer").name, "Eingefügt");
+        assert_eq!(
+            app.doc.active_path(),
+            &[app.doc.layers().len() - 1],
+            "neue Ebene ist Top-Level und aktiv"
+        );
+        let added = app.doc.layers().last().expect("layer");
+        assert_eq!(
+            added
+                .surface
+                .get(vpaint_core::geom::Point::new(3, 2))
+                .map(|p| (p.r, p.g)),
+            Some((0, 0)),
+            "zentriert: Offset (3,2)"
+        );
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.gpu_dirty);
+        assert!(app.dirty);
+        assert!(app.status.contains("zentriert"));
+        app.undo();
+        assert_eq!(app.doc.layers().len(), 1);
+
+        // Nicht zentriert: oben links (bestehendes Verhalten).
+        let mut app = crate::app::EditorApp::test_new(Document::new(6, 4));
+        app.insert_clipboard_image_as_layer(&image, false);
+        let added = app.doc.layers().last().expect("layer");
+        assert_eq!(
+            added
+                .surface
+                .get(vpaint_core::geom::Point::new(0, 0))
+                .map(|p| (p.r, p.g)),
+            Some((0, 0))
+        );
+    }
+
+    #[test]
+    fn clipboard_new_image_opens_tab_and_error_without_image() {
+        let image = colored_clipboard_image(5, 3);
+        let document = crate::clipboard::document_from_image(&image).expect("document");
+        let mut app = crate::app::EditorApp::test_new(Document::new(2, 2));
+        app.record_before_labeled("Ausgangsbild");
+        app.open_document_in_tab(
+            document,
+            None,
+            "Bild aus Zwischenablage als neues Bild geöffnet".to_owned(),
+        );
+        assert_eq!(app.sessions.len(), 2);
+        assert_eq!((app.doc.width(), app.doc.height()), (5, 3));
+        assert_eq!(app.doc.name, "Eingefügt");
+
+        // Ohne Clipboard-Bild: Status statt Panik (headless).
+        let mut app = crate::app::EditorApp::test_new(Document::new(2, 2));
+        app.paste_clipboard_as_new_image();
+        assert!(
+            app.status.contains("Einfügen als neues Bild"),
+            "{}",
+            app.status
+        );
+        app.paste_layer_from_clipboard_centered();
+        assert!(app.status.contains("Einfügen (zentriert)"));
     }
 }

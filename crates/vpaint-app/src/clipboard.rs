@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use vpaint_core::{Rgba8, Selection, Surface, geom::Point};
+use vpaint_core::{Document, Rgba8, Selection, Surface, geom::Point};
 
 /// RGBA8-Bild für die Zwischenablage (testbar, ohne System-Zugriff).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +113,55 @@ pub(crate) fn paste_surface(
         }
     }
     Some(surface)
+}
+
+/// Zentriert das Clipboard-Bild in eine transparente Dokument-Surface; größere
+/// Bilder werden an den Rändern geclippt (negative Offsets).
+pub(crate) fn paste_surface_centered(
+    image: &ClipboardImage,
+    doc_width: u32,
+    doc_height: u32,
+) -> Option<Surface> {
+    if !image.validate() || doc_width == 0 || doc_height == 0 {
+        return None;
+    }
+    let mut surface = Surface::transparent(doc_width, doc_height);
+    let offset_x = (i64::from(doc_width) - image.width as i64) / 2;
+    let offset_y = (i64::from(doc_height) - image.height as i64) / 2;
+    let start_x = offset_x.max(0);
+    let start_y = offset_y.max(0);
+    let end_x = (offset_x + image.width as i64).min(i64::from(doc_width));
+    let end_y = (offset_y + image.height as i64).min(i64::from(doc_height));
+    for y in start_y..end_y {
+        for x in start_x..end_x {
+            let src_x = (x - offset_x) as usize;
+            let src_y = (y - offset_y) as usize;
+            let index = (src_y * image.width + src_x) * 4;
+            let color = Rgba8::new(
+                image.bytes[index],
+                image.bytes[index + 1],
+                image.bytes[index + 2],
+                image.bytes[index + 3],
+            );
+            surface.set(Point::new(x as i32, y as i32), color);
+        }
+    }
+    Some(surface)
+}
+
+/// Erzeugt ein neues Dokument aus einem Clipboard-Bild (1:1, neue Ebene).
+pub(crate) fn document_from_image(image: &ClipboardImage) -> Option<Document> {
+    if !image.validate() {
+        return None;
+    }
+    let width = image.width as u32;
+    let height = image.height as u32;
+    let surface = paste_surface(image, width, height)?;
+    let mut document = Document::new(width, height);
+    document.name = "Eingefügt".to_owned();
+    document.active_layer_mut().surface = surface;
+    document.active_layer_mut().name = "Eingefügt".to_owned();
+    Some(document)
 }
 
 #[cfg(test)]
@@ -267,5 +316,75 @@ mod tests {
             bytes: vec![0; 3],
         };
         assert!(paste_surface(&broken, 4, 4).is_none());
+    }
+    fn sample_image(width: usize, height: usize) -> ClipboardImage {
+        let mut bytes = Vec::with_capacity(width * height * 4);
+        for y in 0..height {
+            for x in 0..width {
+                bytes.extend_from_slice(&[x as u8, y as u8, 77, 255]);
+            }
+        }
+        ClipboardImage::new(width, height, bytes).expect("image")
+    }
+
+    #[test]
+    fn centered_paste_places_and_clips_correctly() {
+        // Kleineres Bild: zentriert auf (3,2) in 10×6.
+        let image = sample_image(4, 2);
+        let surface = paste_surface_centered(&image, 10, 6).expect("paste");
+        assert_eq!(
+            surface.get(Point::new(3, 2)).map(|p| (p.r, p.g)),
+            Some((0, 0))
+        );
+        assert_eq!(
+            surface.get(Point::new(6, 3)).map(|p| (p.r, p.g)),
+            Some((3, 1))
+        );
+        assert_eq!(
+            surface.get(Point::new(2, 2)).map(|p| p.a),
+            Some(0),
+            "links neben dem Bild transparent"
+        );
+        assert_eq!(
+            surface.get(Point::new(7, 4)).map(|p| p.a),
+            Some(0),
+            "rechts/unten transparent"
+        );
+
+        // Größeres Bild: negative Offsets, Ränder werden geclippt.
+        let big = sample_image(6, 4);
+        let clipped = paste_surface_centered(&big, 3, 2).expect("paste");
+        // offset = ((3-6)/2, (2-4)/2) = (-1,-1) [trunc] -> Quelle (1,1) oben links.
+        assert_eq!(
+            clipped.get(Point::new(0, 0)).map(|p| (p.r, p.g)),
+            Some((1, 1))
+        );
+        assert_eq!(
+            clipped.get(Point::new(0, 1)).map(|p| (p.r, p.g)),
+            Some((1, 2))
+        );
+        assert!(paste_surface_centered(&image, 0, 4).is_none());
+    }
+
+    #[test]
+    fn document_from_image_has_name_and_pixels() {
+        let image = sample_image(3, 2);
+        let doc = document_from_image(&image).expect("document");
+        assert_eq!((doc.width(), doc.height()), (3, 2));
+        assert_eq!(doc.name, "Eingefügt");
+        assert_eq!(doc.active_layer().name, "Eingefügt");
+        assert_eq!(
+            doc.active_layer()
+                .surface
+                .get(Point::new(2, 1))
+                .map(|p| (p.r, p.g)),
+            Some((2, 1))
+        );
+        let invalid = ClipboardImage {
+            width: 2,
+            height: 2,
+            bytes: vec![0; 3],
+        };
+        assert!(document_from_image(&invalid).is_none());
     }
 }

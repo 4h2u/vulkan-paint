@@ -56,3 +56,14 @@ Datei → **Zuletzt geöffnet**:
 - wirkt sofort über `egui::Visuals::dark()/light()`
 - wird in den Settings gespeichert und beim Start geladen
 - Dokument/History/Dirty bleiben unberührt
+
+## Paste-Varianten (v1.74)
+
+- **Ctrl+Shift+V** / Bearbeiten → „In neue Ebene einfügen“:
+  - Clipboard-Bild zentriert (größere Bilder an Rändern geclippt)
+  - neue **Top-Level-Bitmap-Ebene** „Eingefügt“ über der aktiven
+  - ein History-Schritt
+- **Ctrl+Alt+V** / „In neues Bild einfügen“:
+  - Clipboard-Bild als **neuer Tab**
+- ohne Bild: nur Statusmeldung
+- Copy/Cut/Paste/Copy-Flattened unverändert

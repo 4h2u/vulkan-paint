@@ -1263,3 +1263,14 @@ Zwei Effekte (Mode 48/49, `COUNT = 50`):
   `MIT OR Apache-2.0`.
 - Tests: Dateien vorhanden/Header, Paket enthält sie, README-Links, keine
   Widersprüche zur Cargo-Lizenz.
+
+## Clipboard: Paste New Layer/Image (v1.74)
+
+- **Ctrl+Shift+V / Bearbeiten → „In neue Ebene einfügen“**:
+  Zwischenablage-Bild laden, auf Dokumentgröße zentrieren/clippen, neue
+  Bitmap-Ebene über der aktiven (Top-Level), Name „Eingefügt“, ein
+  History-Schritt; Fehler als Status.
+- **Ctrl+Alt+V / „In neues Bild einfügen“**: Zwischenablage-Bild als neuer Tab.
+- Bestehende Copy/Cut/Paste/Copy-Flattened unverändert.
+- Tests: Zentrierung/Clipping-Offset, neue Ebene/Name/Top-Level, History,
+  neuer Tab, Fehler ohne Bild, Shortcuts.
