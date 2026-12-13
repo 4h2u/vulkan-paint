@@ -628,6 +628,60 @@ impl EditorApp {
         }
     }
 
+    /// Aktive Bitmap-Ebene um 90/180/270° drehen (Dokumentgröße bleibt).
+    pub(crate) fn rotate_active_layer(&mut self, degrees: f32) {
+        let path = self.active_path();
+        if !crate::app::can_transform_layer(self.doc.layers(), &path) {
+            self.status =
+                "Ebene drehen: aktive Auswahl ist eine Gruppe — nur Bitmap-Ebenen.".to_owned();
+            return;
+        }
+        let label = if (degrees - 90.0).abs() < 0.5 {
+            "90° im Uhrzeigersinn".to_owned()
+        } else if (degrees + 90.0).abs() < 0.5 {
+            "90° gegen den Uhrzeigersinn".to_owned()
+        } else if (degrees.abs() - 180.0).abs() < 0.5 {
+            "180°".to_owned()
+        } else {
+            format!("{degrees:.0}°")
+        };
+        self.record_before();
+        if self.doc.rotate_active_layer(degrees) {
+            self.dirty = true;
+            self.gpu_dirty = true;
+            self.status = format!("Ebene gedreht ({label})");
+        } else {
+            self.status = "Ebene drehen nicht möglich.".to_owned();
+        }
+    }
+
+    /// Aktive Bitmap-Ebene horizontal/vertikal spiegeln.
+    pub(crate) fn flip_active_layer(&mut self, horizontal: bool) {
+        let path = self.active_path();
+        if !crate::app::can_transform_layer(self.doc.layers(), &path) {
+            self.status =
+                "Ebene spiegeln: aktive Auswahl ist eine Gruppe — nur Bitmap-Ebenen.".to_owned();
+            return;
+        }
+        self.record_before();
+        let ok = if horizontal {
+            self.doc.flip_active_layer_horizontal()
+        } else {
+            self.doc.flip_active_layer_vertical()
+        };
+        if ok {
+            self.dirty = true;
+            self.gpu_dirty = true;
+            self.status = if horizontal {
+                "Ebene horizontal gespiegelt".to_owned()
+            } else {
+                "Ebene vertikal gespiegelt".to_owned()
+            };
+        } else {
+            self.status = "Ebene spiegeln nicht möglich.".to_owned();
+        }
+    }
+
     pub(crate) fn delete_active_layer(&mut self) {
         let path = self.active_path();
         if !crate::app::can_delete_path(self.doc.layers(), &path) {
@@ -852,7 +906,13 @@ impl EditorApp {
     }
 
     /// Canvas-Größe ändern; vorhandene Pixel bleiben am gewählten Anker.
-    pub(crate) fn resize_canvas_anchored(&mut self, width: u32, height: u32, anchor: CanvasAnchor) {
+    pub(crate) fn resize_canvas_anchored(
+        &mut self,
+        width: u32,
+        height: u32,
+        anchor: CanvasAnchor,
+        fill: Rgba8,
+    ) {
         let max = vpaint_io::MAX_IMAGE_DIMENSION;
         let width = width.clamp(1, max);
         let height = height.clamp(1, max);
@@ -863,16 +923,24 @@ impl EditorApp {
         // Snapshot erst nach erfolgreicher Änderung in die History legen, damit
         // ein `false` des Cores keinen leeren Undo-Schritt erzeugt.
         let before = self.doc.snapshot();
-        if self.doc.resize_canvas_anchored(width, height, anchor) {
+        if self
+            .doc
+            .resize_canvas_anchored_with_fill(width, height, anchor, fill)
+        {
             self.history.record(before);
             self.dirty = true;
             self.gpu_dirty = true;
             self.fit_pending = true;
             self.status = format!(
-                "Canvas-Größe: {}×{} (Anker: {})",
+                "Canvas-Größe: {}×{} (Anker: {}, neue Fläche: {})",
                 width,
                 height,
-                crate::app::canvas_anchor_label(anchor)
+                crate::app::canvas_anchor_label(anchor),
+                if fill.a == 0 {
+                    "transparent".to_owned()
+                } else {
+                    format!("RGBA({},{},{},{})", fill.r, fill.g, fill.b, fill.a)
+                }
             );
         } else {
             self.status = "Canvas-Größe ändern nicht möglich.".to_owned();

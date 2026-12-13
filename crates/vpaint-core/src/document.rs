@@ -198,6 +198,19 @@ fn rotate_surface_bilinear(
     out
 }
 
+/// Place `surface` centred inside a `width` x `height` canvas, cropping or
+/// padding with transparency as needed. Same-size input is returned unchanged.
+fn center_into(surface: Surface, width: u32, height: u32) -> Surface {
+    if surface.width() == width && surface.height() == height {
+        return surface;
+    }
+    let mut out = Surface::transparent(width, height);
+    let offset_x = (i64::from(width) - i64::from(surface.width())).div_euclid(2) as i32;
+    let offset_y = (i64::from(height) - i64::from(surface.height())).div_euclid(2) as i32;
+    out.copy_from(&surface, Point::new(offset_x, offset_y));
+    out
+}
+
 /// Composite a layer tree (bottom to top) into a fresh transparent surface.
 fn composite_layers(layers: &[Layer], width: u32, height: u32) -> Surface {
     let mut out = Surface::transparent(width, height);
@@ -1057,11 +1070,36 @@ impl Document {
     }
 
     /// Change the canvas size, keeping existing pixels aligned to `anchor`.
+    /// New canvas area is transparent.
     pub fn resize_canvas_anchored(
         &mut self,
         width: u32,
         height: u32,
         anchor: CanvasAnchor,
+    ) -> bool {
+        self.resize_canvas_anchored_internal(width, height, anchor, Rgba8::TRANSPARENT)
+    }
+
+    /// Same as [`Self::resize_canvas_anchored`], but pixels of the newly exposed
+    /// canvas area are filled with `fill` (including its alpha) instead of
+    /// transparent. Existing pixels are copied unchanged on top of the fill.
+    /// Works recursively for group children; the selection is cleared.
+    pub fn resize_canvas_anchored_with_fill(
+        &mut self,
+        width: u32,
+        height: u32,
+        anchor: CanvasAnchor,
+        fill: Rgba8,
+    ) -> bool {
+        self.resize_canvas_anchored_internal(width, height, anchor, fill)
+    }
+
+    fn resize_canvas_anchored_internal(
+        &mut self,
+        width: u32,
+        height: u32,
+        anchor: CanvasAnchor,
+        fill: Rgba8,
     ) -> bool {
         let width = width.clamp(1, MAX_IMAGE_DIMENSION);
         let height = height.clamp(1, MAX_IMAGE_DIMENSION);
@@ -1070,13 +1108,97 @@ impl Document {
         }
         let offset = anchor.offset(self.width, self.height, width, height);
         for_each_surface_mut(&mut self.layers, &mut |surface| {
-            let mut resized = Surface::transparent(width, height);
+            let mut resized = Surface::new(width, height, fill);
             resized.copy_from(surface, offset);
             *surface = resized;
         });
         self.width = width;
         self.height = height;
         self.selection = None;
+        true
+    }
+
+    /// Mutable surface of the active layer when it is a bitmap. Returns `None`
+    /// for a group (groups cannot be transformed as a single bitmap).
+    fn active_bitmap_surface_mut(&mut self) -> Option<&mut Surface> {
+        let top = self.active_path.first().copied().unwrap_or(0);
+        match self.active_path.get(1).copied() {
+            Some(child) => {
+                let group = self.layers.get_mut(top)?;
+                if !group.is_group() {
+                    return None;
+                }
+                let layer = group.children.get_mut(child)?;
+                if layer.is_group() {
+                    return None;
+                }
+                Some(&mut layer.surface)
+            }
+            None => {
+                let layer = self.layers.get_mut(top)?;
+                if layer.is_group() {
+                    None
+                } else {
+                    Some(&mut layer.surface)
+                }
+            }
+        }
+    }
+
+    /// Rotate only the active **bitmap** layer clockwise around its centre while
+    /// keeping the document size.
+    ///
+    /// NaN/infinities and normalized angle 0 return `false`. Multiples of 90 use
+    /// exact pixel permutations, centred into the document canvas (cropping or
+    /// padding transparently when the canvas is not square); every other angle
+    /// uses inverse bilinear sampling around the layer centre with transparent
+    /// outside. Groups (or no bitmap active layer) return `false`.
+    pub fn rotate_active_layer(&mut self, degrees: f32) -> bool {
+        let degrees = normalize_degrees(degrees);
+        if degrees == 0.0 {
+            return false;
+        }
+        let Some(current) = self
+            .active_bitmap_surface_mut()
+            .map(|surface| surface.clone())
+        else {
+            return false;
+        };
+        let width = self.width;
+        let height = self.height;
+        let rotated = if degrees == 90.0 {
+            center_into(current.rotated_90_cw(), width, height)
+        } else if degrees == 180.0 {
+            center_into(current.rotated_90_cw().rotated_90_cw(), width, height)
+        } else if degrees == 270.0 {
+            center_into(current.rotated_90_ccw(), width, height)
+        } else {
+            rotate_surface_bilinear(&current, degrees, width, height)
+        };
+        let Some(target) = self.active_bitmap_surface_mut() else {
+            return false;
+        };
+        *target = rotated;
+        true
+    }
+
+    /// Mirror only the active **bitmap** layer left/right. Groups return `false`.
+    pub fn flip_active_layer_horizontal(&mut self) -> bool {
+        let Some(surface) = self.active_bitmap_surface_mut() else {
+            return false;
+        };
+        let flipped = surface.flipped_horizontal();
+        *surface = flipped;
+        true
+    }
+
+    /// Mirror only the active **bitmap** layer top/bottom. Groups return `false`.
+    pub fn flip_active_layer_vertical(&mut self) -> bool {
+        let Some(surface) = self.active_bitmap_surface_mut() else {
+            return false;
+        };
+        let flipped = surface.flipped_vertical();
+        *surface = flipped;
         true
     }
 
@@ -2641,5 +2763,356 @@ mod tests {
         let bad_child = Layer::new(3, "Bad", Surface::new(3, 3, Rgba8::RED));
         let bad_group = Layer::group(1, "BadGroup", 2, 2, vec![bad_child]);
         assert!(Document::from_layers(2, 2, "bad", vec![bad_group]).is_none());
+    }
+    // -----------------------------------------------------------------------
+    // Canvas fill + active-layer transformations
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn resize_canvas_with_fill_fills_new_area_and_keeps_content() {
+        let mut doc = cleared_doc(2, 2);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(0, 0), Rgba8::RED);
+        doc.set_selection(Some(Selection::full(2, 2)));
+        let fill = Rgba8::opaque(10, 20, 30);
+        assert!(doc.resize_canvas_anchored_with_fill(4, 4, CanvasAnchor::TopLeft, fill));
+        assert_eq!(doc.size(), Size::new(4, 4));
+        assert!(doc.selection().is_none());
+        // Old content (including its transparent pixels) is copied unchanged on
+        // top of the fill; the fill only shows in the newly exposed area.
+        assert_eq!(pixel(&doc, 0, 0), Rgba8::RED);
+        assert_eq!(pixel(&doc, 1, 1), Rgba8::TRANSPARENT);
+        assert_eq!(pixel(&doc, 2, 0), fill);
+        assert_eq!(pixel(&doc, 3, 3), fill);
+
+        // Fill alpha is preserved in the newly exposed area.
+        let mut doc = cleared_doc(2, 1);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 0), Rgba8::new(5, 6, 7, 42));
+        let translucent = Rgba8::new(200, 100, 50, 128);
+        assert!(doc.resize_canvas_anchored_with_fill(3, 1, CanvasAnchor::BottomRight, translucent));
+        // BottomRight on 2 -> 3 puts the old content at x = 1.
+        assert_eq!(pixel(&doc, 0, 0), translucent);
+        assert_eq!(pixel(&doc, 1, 0), Rgba8::TRANSPARENT);
+        assert_eq!(pixel(&doc, 2, 0), Rgba8::new(5, 6, 7, 42));
+
+        // Same size is a no-op and keeps the selection.
+        doc.set_selection(Some(Selection::full(3, 1)));
+        assert!(!doc.resize_canvas_anchored_with_fill(3, 1, CanvasAnchor::Center, Rgba8::WHITE));
+        assert!(doc.selection().is_some());
+    }
+
+    #[test]
+    fn resize_canvas_with_fill_anchor_positions_and_limits() {
+        for anchor in CanvasAnchor::ALL {
+            let mut doc = cleared_doc(2, 2);
+            doc.active_layer_mut()
+                .surface
+                .set(Point::new(0, 0), Rgba8::RED);
+            let fill = Rgba8::opaque(1, 2, 3);
+            assert!(doc.resize_canvas_anchored_with_fill(5, 5, anchor, fill));
+            let offset = anchor.offset(2, 2, 5, 5);
+            assert_eq!(
+                doc.active_layer().surface.get(offset),
+                Some(Rgba8::RED),
+                "{anchor:?} keeps content at its offset"
+            );
+            // Outside the old 2x2 region the fill is visible; inside it the old
+            // pixels are copied (transparent except the marker).
+            for y in 0..5 {
+                for x in 0..5 {
+                    let inside_old = (offset.x..offset.x + 2).contains(&x)
+                        && (offset.y..offset.y + 2).contains(&y);
+                    let expected = if (x, y) == (offset.x, offset.y) {
+                        Rgba8::RED
+                    } else if inside_old {
+                        Rgba8::TRANSPARENT
+                    } else {
+                        fill
+                    };
+                    assert_eq!(
+                        doc.active_layer().surface.get(Point::new(x, y)),
+                        Some(expected),
+                        "{anchor:?} pixel ({x},{y})"
+                    );
+                }
+            }
+        }
+
+        // Zero/oversized dimensions are clamped like resize_canvas_anchored.
+        let mut doc = cleared_doc(2, 2);
+        assert!(doc.resize_canvas_anchored_with_fill(0, 0, CanvasAnchor::Center, Rgba8::WHITE));
+        assert_eq!(doc.size(), Size::new(1, 1));
+        assert!(!doc.resize_canvas_anchored_with_fill(0, 0, CanvasAnchor::Center, Rgba8::WHITE));
+        assert!(doc.resize_canvas_anchored_with_fill(
+            MAX_IMAGE_DIMENSION + 100,
+            1,
+            CanvasAnchor::TopLeft,
+            Rgba8::BLACK
+        ));
+        assert_eq!(doc.size(), Size::new(MAX_IMAGE_DIMENSION, 1));
+    }
+
+    #[test]
+    fn resize_canvas_with_fill_recurses_into_groups() {
+        let mut doc = cleared_doc(2, 2);
+        let group = doc.add_group("Group");
+        let child = doc.add_layer_to_group(group, "Child").unwrap();
+        doc.layers_mut()[group].children[child]
+            .surface
+            .set(Point::new(1, 1), Rgba8::RED);
+        let fill = Rgba8::opaque(9, 8, 7);
+        assert!(doc.resize_canvas_anchored_with_fill(4, 4, CanvasAnchor::Center, fill));
+        assert_eq!(doc.size(), Size::new(4, 4));
+        for layer in doc.layers() {
+            assert_eq!(layer.surface.size(), Size::new(4, 4));
+            for child in layer.children() {
+                assert_eq!(child.surface.size(), Size::new(4, 4));
+            }
+        }
+        // Child content moved from (1,1) to (2,2) over the fill.
+        assert_eq!(
+            doc.layers()[group].children[child]
+                .surface
+                .get(Point::new(2, 2)),
+            Some(Rgba8::RED)
+        );
+        assert_eq!(
+            doc.layers()[group].children[child]
+                .surface
+                .get(Point::new(0, 0)),
+            Some(fill)
+        );
+        // The group placeholder surface is filled as well.
+        assert_eq!(
+            doc.layers()[group].surface.get(Point::new(0, 0)),
+            Some(fill)
+        );
+    }
+
+    #[test]
+    fn rotate_active_layer_90_180_270_are_exact() {
+        let mut doc = cleared_doc(4, 4);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(0, 0), Rgba8::RED);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(3, 0), Rgba8::GREEN);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(0, 3), Rgba8::BLUE);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(3, 3), Rgba8::WHITE);
+        let source = doc.active_layer().surface.clone();
+        doc.set_selection(Some(Selection::full(4, 4)));
+
+        assert!(doc.rotate_active_layer(90.0));
+        assert_eq!(doc.size(), Size::new(4, 4));
+        assert_eq!(doc.active_layer().surface, source.rotated_90_cw());
+        assert!(
+            doc.selection().is_some(),
+            "layer rotation keeps the selection"
+        );
+
+        assert!(doc.rotate_active_layer(90.0));
+        assert_eq!(
+            doc.active_layer().surface,
+            source.rotated_90_cw().rotated_90_cw()
+        );
+        assert!(doc.rotate_active_layer(90.0));
+        assert_eq!(doc.active_layer().surface, source.rotated_90_ccw());
+        // One more 90 restores the original layer.
+        assert!(doc.rotate_active_layer(90.0));
+        assert_eq!(doc.active_layer().surface, source);
+
+        // 180 and 270 are exact permutations as well.
+        let mut doc = cleared_doc(4, 4);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 2), Rgba8::RED);
+        let source = doc.active_layer().surface.clone();
+        assert!(doc.rotate_active_layer(180.0));
+        assert_eq!(
+            doc.active_layer().surface,
+            source.rotated_90_cw().rotated_90_cw()
+        );
+        // 180 + 270 = 90 degrees clockwise.
+        assert!(doc.rotate_active_layer(270.0));
+        assert_eq!(doc.active_layer().surface, source.rotated_90_cw());
+        // Another 270 completes the full turn.
+        assert!(doc.rotate_active_layer(270.0));
+        assert_eq!(doc.active_layer().surface, source);
+    }
+
+    #[test]
+    fn rotate_active_layer_centers_non_square_content_in_the_canvas() {
+        // 4x3 canvas, marker near the centre so it survives the crop.
+        let mut doc = cleared_doc(4, 3);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 1), Rgba8::RED);
+        assert!(doc.rotate_active_layer(90.0));
+        assert_eq!(doc.size(), Size::new(4, 3), "document size never changes");
+        // rotated 3x4: old (1,1) -> (h-1-y=1, x=1) -> centred y-1 -> (1,0).
+        assert_eq!(
+            doc.active_layer().surface.get(Point::new(1, 0)),
+            Some(Rgba8::RED)
+        );
+        assert_eq!(
+            doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(Rgba8::TRANSPARENT)
+        );
+
+        let mut doc = cleared_doc(4, 3);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 1), Rgba8::RED);
+        assert!(doc.rotate_active_layer(270.0));
+        assert_eq!(doc.size(), Size::new(4, 3));
+        // CCW 3x4: old (1,1) -> (y=1, w-1-x=2) -> centred y-1 -> (1,1).
+        assert_eq!(
+            doc.active_layer().surface.get(Point::new(1, 1)),
+            Some(Rgba8::RED)
+        );
+
+        let mut doc = cleared_doc(4, 3);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 1), Rgba8::RED);
+        assert!(doc.rotate_active_layer(180.0));
+        assert_eq!(doc.size(), Size::new(4, 3));
+        // 180: old (1,1) -> (w-1-x=2, h-1-y=1).
+        assert_eq!(
+            doc.active_layer().surface.get(Point::new(2, 1)),
+            Some(Rgba8::RED)
+        );
+    }
+
+    #[test]
+    fn rotate_active_layer_45_rotates_around_the_centre() {
+        let mut doc = cleared_doc(9, 9);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(4, 4), Rgba8::WHITE);
+        assert!(doc.rotate_active_layer(45.0));
+        assert_eq!(doc.size(), Size::new(9, 9), "document size never changes");
+        let centre = doc.active_layer().surface.get(Point::new(4, 4)).unwrap();
+        assert!(centre.r >= 200, "centre stays bright: {centre:?}");
+        assert_eq!(centre.a, 255);
+        for (x, y) in [(0, 0), (8, 0), (0, 8), (8, 8)] {
+            assert_eq!(
+                doc.active_layer().surface.get(Point::new(x, y)),
+                Some(Rgba8::TRANSPARENT),
+                "corner ({x},{y}) is transparent"
+            );
+        }
+        let opaque = doc
+            .active_layer()
+            .surface
+            .pixels()
+            .iter()
+            .filter(|pixel| pixel.a > 0)
+            .count();
+        assert!(opaque <= 9, "rotated impulse covers {opaque} pixels");
+    }
+
+    #[test]
+    fn rotate_active_layer_noop_and_group_guard() {
+        let mut doc = cleared_doc(3, 3);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 1), Rgba8::RED);
+        let before = doc.active_layer().surface.clone();
+        for angle in [0.0f32, 360.0, -360.0, 720.0, f32::NAN, f32::INFINITY] {
+            assert!(!doc.rotate_active_layer(angle), "angle {angle}");
+            assert_eq!(doc.active_layer().surface, before);
+        }
+
+        // A top-level group cannot be rotated as a bitmap.
+        let group = doc.add_group("Group");
+        assert_eq!(doc.active_path(), &[group]);
+        assert!(!doc.rotate_active_layer(90.0));
+        assert!(!doc.flip_active_layer_horizontal());
+        assert!(!doc.flip_active_layer_vertical());
+        assert!(doc.layers()[group].is_group());
+
+        // A bitmap child inside a group can be rotated without touching the
+        // group placeholder or sibling layers.
+        let child = doc.add_layer_to_group(group, "Child").unwrap();
+        doc.layers_mut()[group].children[child]
+            .surface
+            .set(Point::new(0, 0), Rgba8::BLUE);
+        let group_surface_before = doc.layers()[group].surface.clone();
+        let child_before = doc.layers()[group].children[child].surface.clone();
+        assert!(doc.rotate_active_layer(90.0));
+        assert_eq!(
+            doc.layers()[group].children[child].surface,
+            child_before.rotated_90_cw()
+        );
+        assert_eq!(doc.layers()[group].surface, group_surface_before);
+    }
+
+    #[test]
+    fn flip_active_layer_is_an_involution_and_guards_groups() {
+        let mut doc = cleared_doc(3, 2);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(0, 1), Rgba8::RED);
+        let source = doc.active_layer().surface.clone();
+        assert!(doc.flip_active_layer_horizontal());
+        assert_eq!(pixel(&doc, 2, 1), Rgba8::RED);
+        assert_eq!(doc.size(), Size::new(3, 2));
+        assert!(doc.flip_active_layer_horizontal());
+        assert_eq!(doc.active_layer().surface, source);
+
+        assert!(doc.flip_active_layer_vertical());
+        assert_eq!(pixel(&doc, 0, 0), Rgba8::RED);
+        assert!(doc.flip_active_layer_vertical());
+        assert_eq!(doc.active_layer().surface, source);
+
+        let group = doc.add_group("Group");
+        assert_eq!(doc.active_path(), &[group]);
+        assert!(!doc.flip_active_layer_horizontal());
+        assert!(!doc.flip_active_layer_vertical());
+    }
+
+    #[test]
+    fn canvas_fill_and_layer_transforms_roundtrip_through_history() {
+        let mut doc = cleared_doc(3, 2);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(0, 0), Rgba8::RED);
+        let mut history = History::new(8);
+        let original_size = doc.size();
+
+        history.record(doc.snapshot());
+        assert!(doc.resize_canvas_anchored_with_fill(
+            6,
+            5,
+            CanvasAnchor::Center,
+            Rgba8::opaque(4, 5, 6)
+        ));
+        history.record(doc.snapshot());
+        assert!(doc.rotate_active_layer(90.0));
+        history.record(doc.snapshot());
+        assert!(doc.flip_active_layer_vertical());
+
+        for _ in 0..3 {
+            let snapshot = history.undo(&doc).expect("undo step");
+            doc.restore(snapshot);
+        }
+        assert_eq!(doc.size(), original_size);
+        assert_eq!(pixel(&doc, 0, 0), Rgba8::RED);
+        assert_eq!(doc.total_layer_count(), 1);
+
+        for _ in 0..3 {
+            let snapshot = history.redo(&doc).expect("redo step");
+            doc.restore(snapshot);
+        }
+        assert_eq!(doc.size(), Size::new(6, 5));
     }
 }

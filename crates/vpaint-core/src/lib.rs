@@ -210,6 +210,11 @@ mod api_contract {
         let _: fn(&mut Document, u32, u32, ResampleFilter) -> bool = Document::resize_image;
         let _: fn(&mut Document, u32, u32, CanvasAnchor) -> bool = Document::resize_canvas_anchored;
         let _: fn(&mut Document, f32) -> bool = Document::rotate;
+        let _: fn(&mut Document, u32, u32, CanvasAnchor, Rgba8) -> bool =
+            Document::resize_canvas_anchored_with_fill;
+        let _: fn(&mut Document, f32) -> bool = Document::rotate_active_layer;
+        let _: fn(&mut Document) -> bool = Document::flip_active_layer_horizontal;
+        let _: fn(&mut Document) -> bool = Document::flip_active_layer_vertical;
         let _: fn(u32, u32, f32) -> (u32, u32) = rotated_canvas_size;
         let _filters = [ResampleFilter::Nearest, ResampleFilter::Bilinear];
 

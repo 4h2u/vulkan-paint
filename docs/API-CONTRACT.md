@@ -85,10 +85,16 @@ impl Document {
     pub fn resize_image(&mut self, width: u32, height: u32, filter: ResampleFilter) -> bool;
     /// Change the canvas size, keeping existing pixels at `anchor`.
     pub fn resize_canvas_anchored(&mut self, width: u32, height: u32, anchor: CanvasAnchor) -> bool;
+    /// Same as `resize_canvas_anchored`, but new pixels use `fill` instead of transparent.
+    pub fn resize_canvas_anchored_with_fill(&mut self, width: u32, height: u32, anchor: CanvasAnchor, fill: Rgba8) -> bool;
     /// Arbitrary-angle rotation (degrees, clockwise positive), expanding the
     /// canvas to the rotated bounds; transparent outside. Multiples of 90 use
     /// exact pixel permutations.
     pub fn rotate(&mut self, degrees: f32) -> bool;
+    /// Rotate only the active bitmap layer around its center, keeping document size.
+    pub fn rotate_active_layer(&mut self, degrees: f32) -> bool;
+    pub fn flip_active_layer_horizontal(&mut self) -> bool;
+    pub fn flip_active_layer_vertical(&mut self) -> bool;
 }
 
 pub enum EffectSpec {

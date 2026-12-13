@@ -226,6 +226,35 @@ impl super::app::EditorApp {
                         self.add_layer_to_group();
                         ui.close_menu();
                     }
+                    let can_transform = crate::app::can_transform_layer(self.doc.layers(), &path);
+                    ui.add_enabled_ui(can_transform, |ui| {
+                        ui.menu_button("Ebene transformieren", |ui| {
+                            if ui.button("90° im Uhrzeigersinn").clicked() {
+                                self.rotate_active_layer(90.0);
+                                ui.close_menu();
+                            }
+                            if ui.button("90° gegen den Uhrzeigersinn").clicked() {
+                                self.rotate_active_layer(-90.0);
+                                ui.close_menu();
+                            }
+                            if ui.button("180° drehen").clicked() {
+                                self.rotate_active_layer(180.0);
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            if ui.button("Horizontal spiegeln").clicked() {
+                                self.flip_active_layer(true);
+                                ui.close_menu();
+                            }
+                            if ui.button("Vertikal spiegeln").clicked() {
+                                self.flip_active_layer(false);
+                                ui.close_menu();
+                            }
+                        });
+                    });
+                    if !can_transform {
+                        ui.label("(Gruppe ausgewählt: keine Bitmap-Transformationen)");
+                    }
                     ui.separator();
                     if ui
                         .add_enabled(
@@ -1270,6 +1299,40 @@ impl super::app::EditorApp {
                     });
                 }
 
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Hintergrundfarbe (neue Fläche):");
+                    let mut rgb = [
+                        self.canvas_size_state.fill.r,
+                        self.canvas_size_state.fill.g,
+                        self.canvas_size_state.fill.b,
+                    ];
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        let alpha = self.canvas_size_state.fill.a;
+                        self.canvas_size_state.fill =
+                            vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], alpha);
+                    }
+                    let mut alpha = u32::from(self.canvas_size_state.fill.a);
+                    if ui
+                        .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
+                        .changed()
+                    {
+                        self.canvas_size_state.fill =
+                            self.canvas_size_state.fill.with_alpha(alpha as u8);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.small_button("Transparent").clicked() {
+                        self.canvas_size_state.fill = vpaint_core::Rgba8::TRANSPARENT;
+                    }
+                    if ui.small_button("Weiß").clicked() {
+                        self.canvas_size_state.fill = vpaint_core::Rgba8::WHITE;
+                    }
+                    if ui.small_button("Aktuelle Farbe").clicked() {
+                        self.canvas_size_state.fill = self.color;
+                    }
+                });
+
                 let (new_width, new_height) =
                     (self.canvas_size_state.width, self.canvas_size_state.height);
                 let (old_width, old_height) = (self.doc.width(), self.doc.height());
@@ -1280,9 +1343,15 @@ impl super::app::EditorApp {
                 let grows = new_width > old_width || new_height > old_height;
                 let shrinks = new_width < old_width || new_height < old_height;
                 if grows && shrinks {
-                    ui.label("Gemischt: teils transparent aufgefüllt, teils abgeschnitten.");
+                    ui.label(
+                        "Gemischt: teils mit der Hintergrundfarbe aufgefüllt, teils abgeschnitten.",
+                    );
                 } else if grows {
-                    ui.label("Neue Fläche wird transparent aufgefüllt.");
+                    if self.canvas_size_state.fill.a == 0 {
+                        ui.label("Neue Fläche wird transparent aufgefüllt.");
+                    } else {
+                        ui.label("Neue Fläche wird mit der Hintergrundfarbe gefüllt.");
+                    }
                 } else if shrinks {
                     ui.label("Außerhalb liegende Pixel werden abgeschnitten.");
                 } else {
@@ -1311,8 +1380,8 @@ impl super::app::EditorApp {
         if apply {
             self.show_canvas_size_dialog = false;
             match self.canvas_size_state.request() {
-                Some((width, height, anchor)) => {
-                    self.resize_canvas_anchored(width, height, anchor);
+                Some((width, height, anchor, fill)) => {
+                    self.resize_canvas_anchored(width, height, anchor, fill);
                 }
                 None => {
                     self.error = Some("Canvas-Größe: ungültige Maße.".to_owned());

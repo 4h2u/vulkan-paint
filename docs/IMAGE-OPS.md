@@ -90,3 +90,26 @@ aufgefüllt/beschnitten wird.
 
 UI: **Bild → Drehen…** mit Winkel-Slider, Schnellbuttons ±90/0/180,
 Größenvorschau, Undo/Refit. Die bestehenden 90°-Menüpunkte bleiben.
+
+## Canvas-Füllfarbe (v0.5)
+
+`resize_canvas_anchored_with_fill(w,h,anchor,fill: Rgba8)` wie
+`resize_canvas_anchored`, aber die neu exponierte Fläche wird mit `fill`
+inklusive Alpha vorbelegt; alte Pixel (auch transparente) liegen darüber.
+Rekursiv über Gruppen, Selection wird geleert, Clamp 1..16384,
+Same-Size = `false`.
+
+UI: **Bild → Canvas-Größe…** mit Color-Picker + Alpha und Schnellwahl
+Transparent/Weiß/Aktuelle Farbe.
+
+## Aktive-Ebene-Transformationen (v0.5)
+
+- `rotate_active_layer(degrees)`: nur aktive Bitmap-Ebene (auch Kind einer
+  Gruppe), **Dokumentgröße bleibt**; 90/180/270 exakt und zentriert, sonst
+  bilineare Rotation um das Zentrum, außerhalb transparent; 0/360/NaN = No-op;
+  Gruppe -> `false`; Selection bleibt erhalten.
+- `flip_active_layer_horizontal/vertical`: nur aktive Bitmap, Involution,
+  Dokumentgröße/Selection/andere Layer unverändert.
+
+UI: **Ebene → Ebene transformieren** (90° CW/CCW, 180°, H/V spiegeln), aktiv
+nur für Bitmap-Ebenen/-Kinder; Gruppen-Auswahl deaktiviert das Untermenü.

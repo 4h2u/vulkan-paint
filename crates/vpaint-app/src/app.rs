@@ -441,6 +441,8 @@ pub(crate) struct CanvasSizeDialogState {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) anchor: CanvasAnchor,
+    /// Hintergrundfarbe für neu hinzukommende Fläche.
+    pub(crate) fill: Rgba8,
 }
 
 impl CanvasSizeDialogState {
@@ -449,6 +451,7 @@ impl CanvasSizeDialogState {
             width: Self::clamp_dimension(width),
             height: Self::clamp_dimension(height),
             anchor: CanvasAnchor::Center,
+            fill: Rgba8::TRANSPARENT,
         }
     }
 
@@ -461,9 +464,21 @@ impl CanvasSizeDialogState {
         (1..=max).contains(&self.width) && (1..=max).contains(&self.height)
     }
 
-    pub(crate) fn request(&self) -> Option<(u32, u32, CanvasAnchor)> {
+    pub(crate) fn request(&self) -> Option<(u32, u32, CanvasAnchor, Rgba8)> {
         self.is_valid()
-            .then_some((self.width, self.height, self.anchor))
+            .then_some((self.width, self.height, self.anchor, self.fill))
+    }
+}
+
+/// `true`, wenn der aktive Pfad auf eine Bitmap-Ebene zeigt (Layer-Transformation
+/// wie Drehen/Spiegeln erlaubt); Gruppen sind gesperrt.
+pub(crate) fn can_transform_layer(layers: &[Layer], path: &[usize]) -> bool {
+    match path {
+        [top] => layers.get(*top).is_some_and(|layer| !layer.is_group()),
+        [top, child] => layers
+            .get(*top)
+            .is_some_and(|group| group.is_group() && *child < group.children().len()),
+        _ => false,
     }
 }
 
@@ -1359,15 +1374,46 @@ mod tests {
         assert_eq!(state.width, 1);
         assert_eq!(state.height, vpaint_io::MAX_IMAGE_DIMENSION);
         assert_eq!(state.anchor, CanvasAnchor::Center);
+        assert_eq!(state.fill, Rgba8::TRANSPARENT);
         assert!(state.is_valid());
         assert_eq!(
             state.request(),
-            Some((1, vpaint_io::MAX_IMAGE_DIMENSION, CanvasAnchor::Center))
+            Some((
+                1,
+                vpaint_io::MAX_IMAGE_DIMENSION,
+                CanvasAnchor::Center,
+                Rgba8::TRANSPARENT
+            ))
+        );
+
+        // Gewählte Hintergrundfarbe wandert in den Request (inkl. Alpha).
+        let mut colored = CanvasSizeDialogState::new(10, 10);
+        colored.fill = Rgba8::new(1, 2, 3, 128);
+        colored.anchor = CanvasAnchor::TopLeft;
+        assert_eq!(
+            colored.request(),
+            Some((10, 10, CanvasAnchor::TopLeft, Rgba8::new(1, 2, 3, 128)))
         );
 
         let invalid = CanvasSizeDialogState { width: 0, ..state };
         assert!(!invalid.is_valid());
         assert!(invalid.request().is_none());
+    }
+
+    #[test]
+    fn layer_transform_enabled_logic() {
+        let doc = sample_group_document();
+        let layers = doc.layers();
+
+        // Bitmap-Ebenen (Top-Level und Gruppen-Kind) sind transformierbar.
+        assert!(can_transform_layer(layers, &[1]));
+        assert!(can_transform_layer(layers, &[2, 0]));
+        assert!(can_transform_layer(layers, &[2, 1]));
+        // Gruppen und ungültige Pfade nicht.
+        assert!(!can_transform_layer(layers, &[2]));
+        assert!(!can_transform_layer(layers, &[2, 9]));
+        assert!(!can_transform_layer(layers, &[9]));
+        assert!(!can_transform_layer(layers, &[]));
     }
 
     #[test]

@@ -6,14 +6,15 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-27` (Layer-/Canvas-Operationen), `task-32` (Levels/Posterize/Feather/Magic Wand),
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold),
 `task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56` (Layer-Gruppen),
-`task-59` (Settings/MRU/Clipboard) und den Integrationslauf (`task-14`).
+`task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen)
+und den Integrationslauf (`task-14`).
 
 ## Testebenen
 
 | Ebene | Ort | Inhalt |
 |---|---|---|
 | Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History/Document (core), Bild-/Projekt-IO (io), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
-| Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
+| Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation + Fill, aktive-Ebene-Rotation/Flip, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
 | Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
 
@@ -146,7 +147,8 @@ sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (E
 `task-23` (Blur/Selection-Combine), `task-32` (Levels/Posterize/Feather/Magic Wand)
 `task-36` (Canvas-Resize/Rotation), `task-41` (Pixelate/EdgeDetect/Threshold)
 `task-46` (Noise/Sharpen/Emboss), `task-50` (Shapes/Text), `task-56`
-(Layer-Gruppen) und `task-59` (Settings/MRU/Clipboard).
+(Layer-Gruppen), `task-59` (Settings/MRU/Clipboard) und `task-63`
+(Canvas-Fill/Layer-Transformationen).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -158,8 +160,8 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **379 Tests grün, 0 rot** — `vpaint-app` 72 (10 Text-, 8 Settings-, 9 Clipboard-Tests), `vpaint-core` 234, `vpaint-gpu` 27 (6 Gruppen-Tests), `vpaint-io` 45 + 1 Doc-Test |
-| QA-Suite `tests/qa` | **269 grün, 0 rot** (davon 16 GPU-vs-CPU-Paritätstests auf Vulkan: 9 Effekte inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
+| `cargo test --workspace --no-fail-fast` | **389 Tests grün, 0 rot** — `vpaint-app` 73 (10 Text-, 8 Settings-, 9 Clipboard-Tests), `vpaint-core` 243, `vpaint-gpu` 27 (6 Gruppen-Tests), `vpaint-io` 45 + 1 Doc-Test |
+| QA-Suite `tests/qa` | **282 grün, 0 rot** (davon 16 GPU-vs-CPU-Paritätstests auf Vulkan: 9 Effekte inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **27/27 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -413,6 +415,28 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     (Bin-Crate); QA prüft die zugrundeliegenden Helfer über die App-Tests und
     die Core-/Projekt-Contracts (z. B. Paste legt Layer/Surface konsistent an).
 
+34. **Canvas-Fill legt die Füllfarbe unter die kopierten Pixel.** Bei
+    `resize_canvas_anchored_with_fill` wird die neue Surface komplett mit
+    `fill` (inkl. Alpha) initialisiert und der alte Inhalt am Anker-Offset
+    darüber kopiert; nur die neu sichtbare Fläche zeigt die Füllung, bestehende
+    Pixel bleiben byte-genau inkl. Alpha. Das gilt rekursiv für Gruppen-Kinder
+    und den Gruppen-Platzhalter; Größen werden auf `[1, 16384]` geklemmt, die
+    Selection wird geleert, gleiche Größe ist ein No-Op.
+35. **Aktive-Ebene-Transformationen ändern die Dokumentgröße nicht.**
+    `rotate_active_layer` dreht nur die aktive **Bitmap**-Ebene: 90/180/270 sind
+    exakte Permutationen und werden bei nicht-quadratischer Canvas zentriert
+    (transparentes Crop/Pad), andere Winkel laufen über inverse bilineare
+    Premultiplied-Sampling in derselben Canvas-Größe. Winkel 0/NaN/Inf sind
+    No-Ops; Gruppen (Top-Level oder als Kind) werden abgelehnt. Die
+    Dokument-Selection bleibt bei Layer-Rotation/Flip erhalten (im Gegensatz zu
+    Canvas-/Dokument-Operationen, die sie leeren).
+36. **Layer-Flip betrifft nur die aktive Bitmap.** `flip_active_layer_*`
+    spiegelt ausschließlich die aktive Bitmap (Top-Level oder Kind einer
+    Gruppe), lässt Dokumentgröße, andere Ebenen und die Selection unverändert
+    und lehnt Gruppen ab; doppelter Flip ist die Identität. Beide
+    Transformationen werden von der UI über `can_transform_layer` freigeschaltet
+    (nur Bitmap-Ziele) und gehören in die `record_before`-History.
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -543,6 +567,18 @@ Externe QA-Tests für die Settings-Datei sind nicht sinnvoll möglich: Pfadwahl
 und Schreiblogik sind app-privat und werden erst beim GUI-Start/-Ende ausgelöst;
 headless lässt sich die Datei nicht beobachten, ohne die Bin-Crate zu importieren.
 
+## Canvas-Fill und Layer-Transformationen (task-63)
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| `resize_canvas_anchored_with_fill`: alle 9 Anker × Wachsen/Schrumpfen/ungerade Deltas × Fill-Alpha 0/128/255 gegen unabhängige Referenz (Fill unter kopierten Pixeln, bestehende Pixel+Alpha unverändert, neue Fläche exakt Fill inkl. Alpha) | `tests/layer_transform_ops.rs` | grün |
+| Fill rekursiv: Gruppen-Platzhalter und Bitmap-Kinder werden identisch reframed/gefüllt; `TRANSPARENT`-Fill == `resize_canvas_anchored`; Clamps `[1, 16384]`, Same-Size-No-Op, Selection wird geleert, Undo inkl. Kinder/Selection | `tests/layer_transform_ops.rs` | grün |
+| UI-Dialog-Contract: Apply nur bei geclamper Größenänderung; gewählte Fill-Farbe inkl. Alpha erscheint im neuen Rand (nur bei Vergrößerung) | `tests/layer_transform_ops.rs` | grün |
+| `rotate_active_layer`: 90/180/270/-90/450 als exakte Permutationen, bei Nicht-Quadrat-Canvas zentriert (crop/pad, Dokumentgröße bleibt); freie Winkel 30/45/135/200/300 gegen unabhängige inverse-bilineare Referenz in derselben Canvas-Größe; 45°-Zentrum deckend/Ecken transparent | `tests/layer_transform_ops.rs` | grün |
+| Guards/Selektion: Winkel 0/360/NaN/Inf = No-Op; Top-Level-Gruppe → `false`, Bitmap-Kind in Gruppe → nur Kind transformiert; Document-Selection bleibt erhalten; andere Layer unangetastet; Undo | `tests/layer_transform_ops.rs` | grün |
+| `flip_active_layer_horizontal/vertical`: nur die aktive Bitmap gespiegelt, Dokumentgröße/Selection/andere Layer unverändert, Doppel-Flip = Identität, Group-Guard + Bitmap-Kind, Undo | `tests/layer_transform_ops.rs` | grün |
+| UI-Enabled-Regel headless gespiegelt (`can_transform_layer`: nur Bitmap-Top-Level oder Bitmap-Kind, keine Gruppen/ungültigen Pfade) | `tests/layer_transform_ops.rs` + `cargo test -p vpaint-app transform` | grün (App-Test `layer_transform_enabled_logic`) |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -563,6 +599,7 @@ QA nachverifiziert):
 | Shapes/Text (task-48/49) | QA deckte keine Defekte auf: Rect/Ellipse/Line == unabhängige Coverage-Referenzen, Selection/Alpha/Clipping korrekt, Tool-Enum/Shortcuts/Serde konsistent, Text-Tests (fontdue, Wrap, Alpha, Selection) grün | – | **grün ohne Befund**; 22 neue Shape-/Tool-Tests + 10 App-Text-Tests |
 | Layer-Gruppen (task-52/53/54/55) | QA deckte keine Defekte auf: Gruppenkomposition == unabhängige rekursive Referenz, `render_layers()` flach/korrekt, Strukturops/Guards/Undo grün, Projekt-v2-Roundtrip inkl. v1-Kompatibilität und Nested-Rejection, GPU-Gruppenrender ±2 LSB | – | **grün ohne Befund**; 21 Gruppen- + 8 Projekt-v2-Tests; v2-Schema-Bump erforderte nur die erwartete Anpassung der alten Schema-Tests (flache Dokumente = v1, Version 3 unsupported) |
 | Settings/MRU/Clipboard (task-58) | QA deckte keinen funktionalen Defekt auf; App-Tests grün (Default/Corrupt/Roundtrip/MRU-Cap/Copy-Paste/Clipping). Einzige Lücke: XDG-Env-Auflösung ohne direkten Unit-Test | – | **behoben** (ui-dev): `xdg_config_dir_resolution` ergänzt (XDG-Vorrang/HOME-Fallback/None), verifiziert; damit 8 Settings-Tests grün |
+| Canvas-Fill + Layer-Transformationen (task-61/62) | QA deckte keine Defekte auf: Fill == unabhängige Anker-Referenz inkl. Alpha/Gruppen, Vierteldrehungen exakt/zentriert, freie Winkel == unabhängige bilineare Referenz, Selection-Erhalt und Group-Guards korrekt | – | **grün ohne Befund**; 13 neue Canvas-/Layer-Transform-Tests |
 
 ## Test-Metriken und Logs
 
