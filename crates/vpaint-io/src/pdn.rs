@@ -1,4 +1,4 @@
-//! Single-layer **Paint.NET 3 (`.pdn`)** import.
+//! **Paint.NET 3 (`.pdn`)** import, single- and multi-layer.
 //!
 //! A PDN3 container consists of:
 //!
@@ -10,28 +10,33 @@
 //! rest      gzip-compressed BGRA8 pixel data, one or more concatenated gzip streams
 //! ```
 //!
-//! PDN stores layer pixels as **BGRA**; this importer concatenates the
-//! decompressed bytes until `width * height * 4` are available and converts them
-//! to the editor's RGBA8 layout. Paint.NET's `BinaryFormatter` layer metadata is
-//! not parsed, so only **single-layer** files are supported: a `layers` attribute
-//! greater than 1 is rejected with [`IoError::PdnLayeredUnsupported`] instead of
-//! silently dropping layers.
+//! PDN stores layer pixels as **BGRA**, bottom layer first. This importer
+//! decompresses `layers × width × height × 4` bytes, splits them into one surface
+//! per layer, converts BGRA to the editor's RGBA8 layout and builds a
+//! [`Document`] with [`MAX_PDN_LAYERS`] layers at most. Each layer is named
+//! "Ebene 1"…"Ebene N", is visible, fully opaque and uses normal blending.
 //!
-//! Safety: the file size, XML size, dimensions and decoded byte count are all
-//! bounded; decompression is capped at the expected pixel buffer size, so a
-//! gzip bomb cannot allocate more than `width * height * 4` bytes. Gzip CRC and
-//! EOF errors surface as [`IoError::PdnPixels`].
+//! Per-layer metadata (real names, visibility, opacity, blend modes, groups)
+//! lives in Paint.NET's `BinaryFormatter` blobs, which are deliberately not
+//! parsed for security reasons; the importer is therefore a documented
+//! approximation of the original layer stack.
+//!
+//! Safety: the file size, XML size, layer count, dimensions and decoded byte
+//! count are all bounded; decompression is capped at the expected pixel buffer
+//! size, so a gzip bomb cannot allocate more than `layers × width × height × 4`
+//! bytes and is rejected as a length mismatch. Gzip CRC and EOF errors surface as
+//! [`IoError::PdnPixels`].
 
 use std::fs;
 use std::io::Read;
 use std::path::Path;
 
 use flate2::read::GzDecoder;
-use vpaint_core::{Document, Rgba8, Surface};
+use vpaint_core::{Document, Layer, Rgba8, Surface};
 
 use crate::error::IoError;
 use crate::image_io::document_name;
-use crate::limits::{MAX_PROJECT_FILE_BYTES, validate_dimensions};
+use crate::limits::{MAX_PROJECT_FILE_BYTES, validate_document};
 
 const PDN_MAGIC: [u8; 4] = *b"PDN3";
 /// Gzip stream header bytes (`ID1`, `ID2`, `CM = deflate`).
@@ -40,6 +45,8 @@ const GZIP_MAGIC: [u8; 3] = [0x1f, 0x8b, 0x08];
 const MAX_XML_BYTES: u32 = 1024 * 1024;
 /// Size of the fixed PDN3 file header: magic + u24 XML length.
 const FILE_HEADER_BYTES: usize = 7;
+/// Maximum number of layers imported from one PDN container.
+pub const MAX_PDN_LAYERS: u32 = 64;
 
 /// Whether `path` is a `.pdn` file (extension match, case-insensitive).
 pub(crate) fn is_pdn_path(path: &Path) -> bool {
@@ -48,40 +55,60 @@ pub(crate) fn is_pdn_path(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("pdn"))
 }
 
-/// Load a single-layer Paint.NET 3 (`.pdn`) image.
+/// Import a Paint.NET 3 (`.pdn`) image with up to [`MAX_PDN_LAYERS`] layers.
 ///
-/// Multi-layer containers are rejected with [`IoError::PdnLayeredUnsupported`]
-/// because their layer metadata is not parsed.
+/// Layer order follows the container (bottom layer first); per-layer metadata is
+/// approximated (see the module documentation).
 pub fn load_pdn(path: &Path) -> anyhow::Result<Document> {
     let data = read_pdn_file(path)?;
     let header = parse_header(&data)?;
     if header.layers == 0 {
         return Err(pdn_format("layers attribute must be at least 1").into());
     }
-    if header.layers > 1 {
-        return Err(IoError::PdnLayeredUnsupported {
+    if header.layers > MAX_PDN_LAYERS {
+        return Err(IoError::PdnTooManyLayers {
             layers: header.layers,
+            max: MAX_PDN_LAYERS,
         }
         .into());
     }
-    validate_dimensions(header.width, header.height)?;
+    // Per-surface limits plus the total budget over all layer surfaces.
+    validate_document(header.width, header.height, header.layers as usize)?;
 
-    let expected = expected_pixel_bytes(header.width, header.height)?;
+    let layer_bytes = expected_pixel_bytes(header.width, header.height)?;
+    let expected = (header.layers as usize)
+        .checked_mul(layer_bytes)
+        .ok_or_else(|| pdn_format("layer pixel buffer size overflows the platform size"))?;
     let pixels = decode_pixels(&data[header.payload_offset..], expected)?;
 
-    // PDN stores straight-alpha BGRA; the editor uses RGBA.
-    let rgba = pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|pixel| Rgba8::new(pixel[2], pixel[1], pixel[0], pixel[3]))
-        .collect::<Vec<_>>();
-    let surface = Surface::from_pixels(header.width, header.height, rgba).ok_or(
-        IoError::InvalidDocument {
-            reason: "PDN pixel buffer does not match its dimensions",
-        },
-    )?;
-    Ok(Document::from_surface(surface, document_name(path)))
+    let mut layers = Vec::with_capacity(header.layers as usize);
+    for index in 0..header.layers as usize {
+        let start = index * layer_bytes;
+        let layer_pixels = &pixels[start..start + layer_bytes];
+        // PDN stores straight-alpha BGRA; the editor uses RGBA.
+        let rgba = layer_pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| Rgba8::new(pixel[2], pixel[1], pixel[0], pixel[3]))
+            .collect::<Vec<_>>();
+        let surface = Surface::from_pixels(header.width, header.height, rgba).ok_or(
+            IoError::InvalidDocument {
+                reason: "PDN layer pixel buffer does not match its dimensions",
+            },
+        )?;
+        layers.push(Layer::new(
+            index as u64 + 1,
+            format!("Ebene {}", index + 1),
+            surface,
+        ));
+    }
+
+    let document = Document::from_layers(header.width, header.height, document_name(path), layers)
+        .ok_or(IoError::InvalidDocument {
+            reason: "PDN layers do not match the document size",
+        })?;
+    Ok(document)
 }
 
 fn read_pdn_file(path: &Path) -> anyhow::Result<Vec<u8>> {
@@ -213,7 +240,8 @@ fn expected_pixel_bytes(width: u32, height: u32) -> Result<usize, IoError> {
     })
 }
 
-/// Concatenate decompressed gzip chunks until `expected` BGRA bytes are available.
+/// Concatenate decompressed gzip chunks until exactly `expected` BGRA bytes are
+/// available; more or fewer bytes are a length mismatch.
 fn decode_pixels(payload: &[u8], expected: usize) -> Result<Vec<u8>, IoError> {
     let mut pixels: Vec<u8> = Vec::with_capacity(expected);
     let mut search_from = 0usize;
@@ -227,16 +255,24 @@ fn decode_pixels(payload: &[u8], expected: usize) -> Result<Vec<u8>, IoError> {
         let remaining = expected - pixels.len();
 
         let mut decoder = GzDecoder::new(&payload[chunk_offset..]);
-        // `remaining + 1` lets us detect over-long chunks while never allocating
+        // `remaining + 1` lets us detect over-long data while never allocating
         // more than the expected pixel buffer (gzip-bomb safe).
-        let mut chunk = Vec::new();
         let read_limit = u64::try_from(remaining)
             .unwrap_or(u64::MAX)
             .saturating_add(1);
-        match decoder.by_ref().take(read_limit).read_to_end(&mut chunk) {
+        let mut chunk = Vec::new();
+        let read_result = {
+            let mut limited = decoder.by_ref().take(read_limit);
+            limited.read_to_end(&mut chunk)
+        };
+
+        match read_result {
             Ok(_) => {
                 if chunk.len() > remaining {
-                    chunk.truncate(remaining);
+                    return Err(IoError::PdnLengthMismatch {
+                        expected,
+                        actual: pixels.len().saturating_add(chunk.len()),
+                    });
                 }
                 pixels.extend_from_slice(&chunk);
                 search_from = chunk_offset + GZIP_MAGIC.len();
@@ -255,11 +291,9 @@ fn decode_pixels(payload: &[u8], expected: usize) -> Result<Vec<u8>, IoError> {
     }
 
     if pixels.len() < expected {
-        return Err(first_error.unwrap_or(IoError::PdnPixels {
-            detail: format!(
-                "decompressed pixel data is incomplete: got {} of {expected} bytes",
-                pixels.len()
-            ),
+        return Err(first_error.unwrap_or(IoError::PdnLengthMismatch {
+            expected,
+            actual: pixels.len(),
         }));
     }
     Ok(pixels)
@@ -352,6 +386,51 @@ mod tests {
         }
     }
 
+    /// A 12-color palette that is distinct per layer seed (BGRA input, RGBA
+    /// expectation) so layer order can be verified.
+    fn palette(seed: u8) -> Vec<[u8; 4]> {
+        (0..SAMPLE_COLORS.len())
+            .map(|index| {
+                let base = SAMPLE_COLORS[index];
+                [
+                    base[0].wrapping_add(seed.wrapping_mul(17)),
+                    base[1].wrapping_add(seed.wrapping_mul(31)),
+                    base[2].wrapping_add(seed.wrapping_mul(7)),
+                    if index % 4 == 0 { seed } else { base[3] },
+                ]
+            })
+            .collect()
+    }
+
+    fn concat_layer_pixels(layers: &[Vec<[u8; 4]>]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for layer in layers {
+            out.extend_from_slice(&bgra_pixels(layer));
+        }
+        out
+    }
+
+    fn assert_layer_matches(doc: &Document, index: usize, expected: &[[u8; 4]]) {
+        let layer = &doc.layers()[index];
+        assert_eq!(layer.name, format!("Ebene {}", index + 1), "layer name");
+        assert!(layer.visible, "layer {index} is visible");
+        assert_eq!(layer.opacity, 1.0, "layer {index} opacity");
+        assert_eq!(
+            layer.blend_mode,
+            vpaint_core::BlendMode::Normal,
+            "layer {index} blend mode"
+        );
+        let pixels = layer.surface.pixels();
+        assert_eq!(pixels.len(), expected.len(), "layer {index} pixel count");
+        for (pixel_index, (actual, expected)) in pixels.iter().zip(expected).enumerate() {
+            assert_eq!(
+                actual.to_array(),
+                *expected,
+                "layer {index} pixel {pixel_index}"
+            );
+        }
+    }
+
     // ------------------------------------------------------------- success
 
     #[test]
@@ -366,6 +445,12 @@ mod tests {
         let doc = load_pdn(&path).expect("load one-chunk PDN");
         assert_eq!(doc.name, "image");
         assert_sample_surface(&doc);
+        // Single-layer behaviour is unchanged apart from the documented naming.
+        assert_eq!(doc.layers().len(), 1);
+        assert_eq!(doc.layers()[0].name, "Ebene 1");
+        assert!(doc.layers()[0].visible);
+        assert_eq!(doc.layers()[0].opacity, 1.0);
+        assert_eq!(doc.layers()[0].blend_mode, vpaint_core::BlendMode::Normal);
     }
 
     #[test]
@@ -419,14 +504,19 @@ mod tests {
     }
 
     #[test]
-    fn extra_pixel_data_is_truncated_to_the_surface_size() {
+    fn extra_pixel_data_is_a_length_mismatch() {
         let dir = TestDir::new("pdn-extra");
         let mut raw = sample_bgra();
         raw.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
         let path = write(&dir, "extra.pdn", &pdn_bytes(&xml(4, 3, 1), &[gzip(&raw)]));
 
-        let doc = load_pdn(&path).expect("extra bytes are ignored");
-        assert_sample_surface(&doc);
+        match io_error(load_pdn(&path).expect_err("extra bytes")) {
+            IoError::PdnLengthMismatch { expected, actual } => {
+                assert_eq!(expected, 4 * 3 * 4);
+                assert!(actual > expected, "actual {actual} vs expected {expected}");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
     }
 
     #[test]
@@ -457,22 +547,129 @@ mod tests {
         assert!(!path.exists(), "no file may be created on error");
     }
 
-    // ------------------------------------------------------------- rejection
+    // --------------------------------------------------------- multi-layer
 
     #[test]
-    fn multi_layer_pdn_is_rejected() {
-        let dir = TestDir::new("pdn-layers");
+    fn two_layer_pdn_is_split_in_container_order() {
+        let dir = TestDir::new("pdn-two-layers");
+        let layer1 = palette(1);
+        let layer2 = palette(2);
+        let payload = concat_layer_pixels(&[layer1.clone(), layer2.clone()]);
         let path = write(
             &dir,
-            "layers.pdn",
-            &pdn_bytes(&xml(4, 3, 2), &[gzip(&sample_bgra())]),
+            "two.pdn",
+            &pdn_bytes(&xml(4, 3, 2), &[gzip(&payload)]),
         );
-        let error = io_error(load_pdn(&path).expect_err("multi-layer must be rejected"));
-        match error {
-            IoError::PdnLayeredUnsupported { layers } => assert_eq!(layers, 2),
+
+        let doc = load_pdn(&path).expect("load two-layer PDN");
+        assert_eq!(doc.layers().len(), 2);
+        assert_eq!(doc.total_layer_count(), 2);
+        assert_layer_matches(&doc, 0, &layer1);
+        assert_layer_matches(&doc, 1, &layer2);
+    }
+
+    #[test]
+    fn three_layers_with_alpha_across_multiple_chunks() {
+        let dir = TestDir::new("pdn-three-layers");
+        let layer1 = palette(3);
+        let layer2 = palette(4);
+        let layer3 = palette(5);
+        let raw = concat_layer_pixels(&[layer1.clone(), layer2.clone(), layer3.clone()]);
+        // Split at arbitrary byte boundaries, including across layer borders.
+        let chunks = vec![
+            gzip(&raw[..11]),
+            gzip(&raw[11..57]),
+            gzip(&raw[57..raw.len() - 9]),
+            gzip(&raw[raw.len() - 9..]),
+        ];
+        let path = write(&dir, "three.pdn", &pdn_bytes(&xml(4, 3, 3), &chunks));
+
+        let doc = load_pdn(&path).expect("load three-layer PDN");
+        assert_eq!(doc.layers().len(), 3);
+        // Alpha varies per palette entry and must survive the BGRA→RGBA split.
+        assert_layer_matches(&doc, 0, &layer1);
+        assert_layer_matches(&doc, 1, &layer2);
+        assert_layer_matches(&doc, 2, &layer3);
+    }
+
+    #[test]
+    fn more_than_64_layers_is_rejected() {
+        let dir = TestDir::new("pdn-layer-cap");
+        for layers in [MAX_PDN_LAYERS + 1, 1_000] {
+            let path = write(
+                &dir,
+                &format!("layers-{layers}.pdn"),
+                &pdn_bytes(&xml(2, 2, layers), &[gzip(&[0u8; 16])]),
+            );
+            match io_error(load_pdn(&path).expect_err("layer cap")) {
+                IoError::PdnTooManyLayers { layers: found, max } => {
+                    assert_eq!(found, layers);
+                    assert_eq!(max, MAX_PDN_LAYERS);
+                }
+                other => panic!("{layers} layers: unexpected error: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn zero_layers_is_rejected() {
+        let dir = TestDir::new("pdn-zero-layers");
+        let path = write(
+            &dir,
+            "zero.pdn",
+            &pdn_bytes(&xml(2, 2, 0), &[gzip(&[0u8; 16])]),
+        );
+        assert!(matches!(
+            io_error(load_pdn(&path).expect_err("zero layers")),
+            IoError::PdnFormat { .. }
+        ));
+    }
+
+    #[test]
+    fn layer_length_mismatch_is_rejected() {
+        let dir = TestDir::new("pdn-length-mismatch");
+        let raw = sample_bgra();
+
+        // Two layers declared, only one layer of pixels supplied.
+        let path = write(&dir, "short.pdn", &pdn_bytes(&xml(4, 3, 2), &[gzip(&raw)]));
+        match io_error(load_pdn(&path).expect_err("short data")) {
+            IoError::PdnLengthMismatch { expected, actual } => {
+                assert_eq!(expected, 2 * 4 * 3 * 4);
+                assert_eq!(actual, 4 * 3 * 4);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+
+        // Too much pixel data for the declared two layers.
+        let mut long = raw.clone();
+        long.extend_from_slice(&raw);
+        long.extend_from_slice(&[0u8; 8]);
+        let path = write(&dir, "long.pdn", &pdn_bytes(&xml(4, 3, 2), &[gzip(&long)]));
+        match io_error(load_pdn(&path).expect_err("long data")) {
+            IoError::PdnLengthMismatch { expected, actual } => {
+                assert_eq!(expected, 2 * 4 * 3 * 4);
+                assert!(actual > expected);
+            }
             other => panic!("unexpected error: {other:?}"),
         }
     }
+
+    #[test]
+    fn gzip_bomb_is_rejected_without_growing_the_buffer() {
+        let dir = TestDir::new("pdn-bomb");
+        // 4 MiB of zeroes for a 2x2 layer (16 bytes): must not be accepted.
+        let bomb = vec![0xABu8; 4 * 1024 * 1024];
+        let path = write(&dir, "bomb.pdn", &pdn_bytes(&xml(2, 2, 1), &[gzip(&bomb)]));
+        match io_error(load_pdn(&path).expect_err("bomb")) {
+            IoError::PdnLengthMismatch { expected, actual } => {
+                assert_eq!(expected, 16);
+                assert!(actual > expected);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    // ------------------------------------------------------------- rejection
 
     #[test]
     fn bad_magic_is_rejected() {
@@ -568,16 +765,19 @@ mod tests {
             other => panic!("unexpected error: {other:?}"),
         }
 
-        // Payload without any gzip magic at all.
+        // Payload without any gzip magic at all: no pixel bytes available.
         let path = write(
             &dir,
             "no-gzip.pdn",
             &pdn_bytes(&xml(4, 3, 1), &[b"plain bytes".to_vec()]),
         );
-        assert!(matches!(
-            io_error(load_pdn(&path).expect_err("no gzip")),
-            IoError::PdnPixels { .. }
-        ));
+        match io_error(load_pdn(&path).expect_err("no gzip")) {
+            IoError::PdnLengthMismatch { expected, actual } => {
+                assert_eq!(expected, 4 * 3 * 4);
+                assert_eq!(actual, 0);
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
     }
 
     #[test]
@@ -591,7 +791,7 @@ mod tests {
         );
         assert!(matches!(
             io_error(load_pdn(&path).expect_err("incomplete")),
-            IoError::PdnPixels { .. }
+            IoError::PdnLengthMismatch { .. }
         ));
     }
 
@@ -607,6 +807,18 @@ mod tests {
         );
         assert!(matches!(
             io_error(load_pdn(&path).expect_err("budget")),
+            IoError::ByteBudgetExceeded { .. }
+        ));
+
+        // Per-layer limits are fine (256 MiB), but three layers exceed the
+        // total decoded budget of 512 MiB.
+        let path = write(
+            &dir,
+            "layer-budget.pdn",
+            &pdn_bytes(&xml(16_384, 4_096, 3), &[gzip(&[0u8; 64])]),
+        );
+        assert!(matches!(
+            io_error(load_pdn(&path).expect_err("layer budget")),
             IoError::ByteBudgetExceeded { .. }
         ));
 

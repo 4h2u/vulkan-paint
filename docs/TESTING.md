@@ -77,7 +77,7 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 |---|---|---|
 | `tests/core_blend_layers.rs` | `blend_over`-Referenz für alle 14 `BlendMode`s inkl. Transparenz-/Alpha-Regeln, Layer-Operationen (add/remove/move/duplicate/flatten), Composite-Reihenfolge/Opacity/Visibility, Snapshot-Tiefe, Serde-Schema der BlendModes | 20 |
 | `tests/blend_modes_extra.rs` | Sechs neue BlendModes (ColorBurn/ColorDodge/Reflect/Glow/Negation/Xor): Katalog 14/`COUNT`/IDs 0…13/`from_shader_id(14)=None`/Labels+Display; Serde snake_case aller 14 + unbekannter Name; unabhängige `blend_channel`-Referenz über 8×8-Wertegrid je Modus, Grenzfälle (Burn s=0→0, Dodge/Reflect s=1→1, Glow b=1→1, Negation/Xor symmetrisch/Clamp, NaN/Inf); Alpha-/Opacity-Vertrag aller 14 (transparenter Backdrop/Basis, α-Formel, 8-Bit-Wrapper==f32); Projekt-Roundtrip aller 14 inkl. On-Disk-`blend_mode`-Namen + Gruppen; UI-ComboBox-Quelle (`ALL`, eindeutige Labels) | 7 |
-| `tests/pdn_import.rs` | PDN3 (synthetisch selbst gebaut): einlagiger BGRA→RGBA-Import inkl. Alpha/Name/Blend-Mode, 1-/Mehr-Chunk mit Junk dazwischen, Extra-Pixel-Trunkierung + GZip-Bomb-Cap, XML-Varianten (Single-Quotes/Extra-Attribute); Mehr-Layer-Ablehnung (Layers 2/3/10/1000 mit Zähler), Magic/zu kurz/leer/XML-Länge 0/zu groß/über 1 MiB/UTF-8/Root/`pdnImageX`/fehlende Attribute/0-Layer/negative/ungültige Zahlen; GZip-Fehler (kein Magic, zu kurz, korrupt, abgeschnitten) → `PdnPixels`; Dimensions-/Datei-Limits (16385, u32::MAX, sparse >1 GiB) → `DimensionTooLarge`/`PdnTooLarge`; `.pdn`/`.PDN`-Routing, Export-Ablehnung ohne Datei; PNG/TGA/QOI/BMP/TIFF/.vpaint unberührt | 10 |
+| `tests/pdn_import.rs` | PDN3 (synthetisch selbst gebaut, **Mehr-Ebenen v1.29**): 1/2/3 Ebenen in Container-Reihenfolge mit Namen „Ebene 1…N“, sichtbar/opak/Normal, BGRA→RGBA + Alpha (auch über Ebenengrenzen gesplittete GZip-Chunks, Junk davor/dazwischen), 64-Ebenen-Grenzfall; `PdnLengthMismatch` bei zu wenigen/zu vielen Bytes (expected = Ebenen×w×h×4), GZip-Bomb → Mismatch ohne Buffer-Wachstum; Layer-Cap >64 → `PdnTooManyLayers`, 0 → `PdnFormat`; Dimensions-/Budget-Limits (16385, 16384² → `ByteBudgetExceeded`, 8192×8193×2, sparse >1 GiB); Magic/XML/UTF-8/Längen-/GZip-Fehler; `.pdn`/`.PDN`-Routing, Export-Ablehnung; andere Formate unberührt | 12 |
 | `tests/layer_properties_info.rs` | Layer Properties/Bild-Info: Namens-Sanitizing (Trim, Leer/Whitespace/NBSP→None, 128 **Zeichen** inkl. Multibyte, innere Spaces erhalten), Dialog-Defaults (leerer Pfad/Name, sichtbar, 100 %, Normal) und `from_layer`-Kopie; Apply aller vier Felder als **ein** History-Snapshot + Undo/Redo atomar, unveränderte Werte/leerer Name = No-Op; Opacity-Clamp 0…1, NaN→1 (Layer ignoriert NaN); Gruppen: Eigenschaften nur am Gruppenknoten (Kinder unverändert), Kind-Pfad editierbar, Gruppen-Metadaten-Projektroundtrip; Bild-Info read-only: Maße/Auflösung/Ebenen (Top-Level+gesamt)/Aktiver Pfad/Auswahl (keine/leer/rect)/GPU-Backend, DPI-/Pfad-Formatierung, Doc wird nicht mutiert | 8 |
 | `tests/core_history.rs` | Undo/Redo-Kette, Redo-Invalidierung bei neuem Edit, History-Limit/Eviction, Default-Limit 64, Canvas-/Selection-Restore, `clear` | 8 |
 | `tests/core_selection_brush.rs` | Rect-/Ellipse-/Polygon-Selection, Subtract/Invert, Brush-Kontinuität (horizontal/diagonal), Selection-Clipping, Erase/Opacity/Falloff, `fill_area`, Tool-Enum, `Document::paint_stroke` | 19 |
@@ -131,7 +131,7 @@ Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **581 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **583 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -193,8 +193,8 @@ Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export)
 , `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127`
 (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133`
 (Ebenen-Thumbnails), `task-136` (AVIF-Export), `task-139` (Text-Formatierung), `task-142` (Move Selected Pixels), `task-145` (Farbwahl HSV/Hex/Palette)
-, `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale), `task-158` (Linux-Packaging) und `task-163` (DPI), `task-167` (ICC-Farbmanagement), `task-171` (weitere Blend-Modi), `task-174` (PDN3-Import), `task-177` (Layer-Properties/Bildinfo), `task-182` (vier Farb-/Ton-Effekte)
-und den Integrationslauf (`task-14`).
+, `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads), `task-155` (Grid/Lineale), `task-158` (Linux-Packaging) und `task-163` (DPI), `task-167` (ICC-Farbmanagement), `task-171` (weitere Blend-Modi), `task-174` (PDN3-Import), `task-177` (Layer-Properties/Bildinfo), `task-182` (vier Farb-/Ton-Effekte), `task-185` (PDN-Mehr-Ebenen) und den
+Integrationslauf (`task-14`).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -206,8 +206,8 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **661 Tests grün, 0 rot** — `vpaint-app` 145 (4 Farb-/Ton-Parameter-/NoOp-Tests, 2 Layer-Properties-Tests, 4 DPI-Dialog-/History-Tests, 2 Grid-/Lineal-Tests, 2 Partial-Upload-Rect-Tests, 7 Farbwahl-Tests, 7 Lift/Move-Tests, 17 Text-Formatierungs-Tests, 5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-color` 8 (lcms2-Anbindung), `vpaint-core` 333 (inkl. 7 DPI-, 4 Blend-Modus-, 6 Farb-/Ton-Effekt- und API-Contract-Test), `vpaint-gpu` 47 (4 Blend-Modus- und 2 Farb-/Ton-Paritätstests, 6 Gruppen-, 5 Layer-Cache-, 5 Dirty-Rect-Tests), `vpaint-io` 127 (Formate inkl. PDN3/PNG-iCCP/Projekt-DPI/JXL/AVIF-Tools/PDF/DDS) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **581 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
+| `cargo test --workspace --no-fail-fast` | **666 Tests grün, 0 rot** — `vpaint-app` 145 (4 Farb-/Ton-Parameter-/NoOp-Tests, 2 Layer-Properties-Tests, 4 DPI-Dialog-/History-Tests, 2 Grid-/Lineal-Tests, 2 Partial-Upload-Rect-Tests, 7 Farbwahl-Tests, 7 Lift/Move-Tests, 17 Text-Formatierungs-Tests, 5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-color` 8 (lcms2-Anbindung), `vpaint-core` 333 (inkl. 7 DPI-, 4 Blend-Modus-, 6 Farb-/Ton-Effekt- und API-Contract-Test), `vpaint-gpu` 47 (4 Blend-Modus- und 2 Farb-/Ton-Paritätstests, 6 Gruppen-, 5 Layer-Cache-, 5 Dirty-Rect-Tests), `vpaint-io` 132 (Formate inkl. PDN3-Mehr-Ebenen/PNG-iCCP/Projekt-DPI/JXL/AVIF-Tools/PDF/DDS) + 1 Doc-Test |
+| QA-Suite `tests/qa` | **583 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **47/47 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -543,9 +543,9 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     (DXT **und** unkomprimiertes BGRA) und — bei aktivem Default-Feature `avif`
     über System-libdav1d — AVIF; zusätzlich JPEG XL, **falls** die externen
     libjxl-Tools `djxl`/`cjxl` installiert sind (`.jxl`, Extension-Routing; ohne
-    Tools schlägt nur `.jxl` strukturiert fehl). Paint.NET 3 (`.pdn`, einlagig, PDN3-Container mit gzip-BGRA) wird per
-    Endung importiert (Mehr-Layer-Dateien werden abgelehnt, Export nicht
-    unterstützt). PNG-`iCCP`-Profile werden beim Import best effort nach sRGB
+    Tools schlägt nur `.jxl` strukturiert fehl). Paint.NET 3 (`.pdn`, PDN3-Container mit gzip-BGRA, **bis zu 64 Ebenen**)
+    wird per Endung importiert (Layer-Metadaten approximiert: „Ebene 1…N“,
+    sichtbar/opak/Normal; Export nicht unterstützt). PNG-`iCCP`-Profile werden beim Import best effort nach sRGB
     konvertiert (ohne liblcms2 unverändert). Export: PNG, JPEG, WebP, BMP,
     TGA, TIFF, QOI, unkomprimiertes DDS, JXL (`cjxl -q 90`, lossy) und AVIF
     (`avifenc -q 90 --qalpha 100`, RGB lossy/Alpha lossless) — JXL/AVIF nur mit
@@ -869,45 +869,21 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     `BlendMode::ALL` vollständig.
 
 79. **PDN3-Import (Paint.NET 3).** `.pdn` wird über die Dateiendung
-    (case-insensitiv) an den Ein-Ebenen-Importer geroutet: 4 B Magic `PDN3`,
-    3 B XML-Länge (LE, ≤1 MiB), XML mit `<pdnImage width height layers …>`,
-    danach ein oder mehrere gzip-Streams (BGRA8, straight alpha; Scanner sucht
-    die nächste gzip-Magic, Junk davor/dazwischen wird übersprungen). Pixel
-    werden zu RGBA konvertiert, Alpha bleibt exakt, überzählige Bytes werden
-    verworfen, die Dekompression ist auf `w*h*4+1` B gecappt (GZip-Bomb-sicher).
-    Nur `layers == 1` wird importiert; Mehr-Layer-Dateien werden mit
-    `PdnLayeredUnsupported` abgelehnt (kein stiller Layer-Verlust). Grenzen:
+    (case-insensitiv) geroutet: 4 B Magic `PDN3`, 3 B XML-Länge (LE, ≤1 MiB),
+    XML mit `<pdnImage width height layers …>`, danach ein oder mehrere
+    gzip-Streams (BGRA8, straight alpha; Scanner sucht die nächste gzip-Magic,
+    Junk davor/dazwischen wird übersprungen). Die dekodierten Bytes werden in
+    **`layers` Ebenen** zu je `w×h×4` Bytes aufgeteilt (Container-Reihenfolge
+    = unterste zuerst), BGRA→RGBA konvertiert; jede Ebene heißt „Ebene 1…N“,
+    ist sichtbar, opak und Normal (echte Metadaten liegen in
+    BinaryFormatter-Blobs und werden nicht geparst). Erlaubt sind 1…**64**
+    Ebenen (`PdnTooManyLayers` sonst); die Gesamtlänge muss exakt
+    `layers×w×h×4` sein (`PdnLengthMismatch` bei zu wenig/zu viel, auch für
+    GZip-Bomben — der Puffer wächst nie über das erwartete Maß). Grenzen:
     Datei > 1 GiB (`PdnTooLarge`, nur Metadaten), Dimension > 16384
-    (`DimensionTooLarge`), XML > 1 MiB, kaputte gzip-Streams → `PdnPixels`.
+    (`DimensionTooLarge`), Gesamt-Dekodierbudget > 512 MiB
+    (`ByteBudgetExceeded`), XML > 1 MiB, kaputte gzip-Streams → `PdnPixels`.
     `.pdn`-Export ist nicht unterstützt (`UnsupportedExtension`, keine Datei).
-
-80. **Layer Properties & Bild-Informationen.** „Ebenen-Eigenschaften“ bearbeitet
-    Name, Sichtbarkeit, Deckkraft und Blend-Modus eines Baumknotens (Top-Level
-    oder Gruppen-Kind). Namen werden getrimmt, auf **128 Zeichen** begrenzt und
-    dürfen nicht leer sein (sonst Statusmeldung, keine Änderung); Deckkraft wird
-    auf `0…1` geklemmt, NaN→1. Sind alle Werte unverändert, entsteht **kein**
-    History-Eintrag; sonst genau **ein** Schritt mit Label
-    „Ebene: Eigenschaften“, Undo/Redo stellen alle vier Felder atomar wieder
-    her. Gruppen-Eigenschaften ändern nur den Gruppenknoten, Kinder bleiben
-    unangetastet; Abbrechen schließt den Dialog ohne Änderung. „Bild →
-    Informationen…“ ist read-only und zeigt Maße, DPI
-    (`96×96 DPI`, Dezimale nur bei Bedarf), Ebenen (Top-Level + rekursiv
-    gesamt), aktiven Pfad (`Ebene 2 / Kind 1`), Auswahl (`keine Auswahl`,
-    `leere Auswahl`, `W×H bei (x, y)`) und den GPU-Backend-String.
-
-81. **Vier Farb-/Ton-Effekte (COUNT = 23).** Modes 19…22:
-    **Exposure** `c' = clamp(c·2^amount)`, `amount` in `[-5, 5]` (NaN→0;
-    ±Inf saturiert), Referenz (100,200,50)@1→(200,255,100);
-    **TemperatureTint** `r·=1+0.3·t`, `b·=1−0.3·t`, `g·=1+0.3·tint`, beide in
-    `[-1,1]`, geklemmt; **Desaturate** `c' = lerp(c, Rec.601-Luma, amount)`,
-    `amount` in `[0,1]`; **InvertAlpha** `α' = 255−α`, RGB unverändert. Die
-    ersten drei sind Alpha-erhaltend und nur bei neutralen Parametern
-    Identitäten; InvertAlpha ist nie eine Identität und ändert Alpha absichtlich
-    (nicht in Alpha-Bit-Identitätslisten aufnehmen). GPU: CPU-vorberechnete
-    Faktoren, Parität ≤1 LSB (gemessen 0/0/0/1), Alpha byte-exakt bzw. exakt
-    invertiert. Serde-Namen `exposure`, `temperature_tint`, `desaturate`,
-    `invert_alpha`. Alle Helfer/Sanitizer/Konstanten sind crate-root erreichbar
-    (durch einen Compile-Time-Guard im Core abgesichert).
 
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
@@ -1508,22 +1484,24 @@ dieselben Formeln/Grenzfälle; der GPU-Pfad rundet Zwischenergebnisse CPU-identi
 | GPU-vs-CPU alle 14: `gpu_matches_cpu_for_every_blend_mode`, `all_fourteen_blend_modes_boundaries_and_padding_match_cpu` (Palette × Alpha × Opacity × Größen inkl. 256-B-Padding), `shader_and_blend_mode_ids_are_in_sync`; gemessene max. Abweichung 0 LSB, Alpha exakt | `cargo test -p vpaint-gpu` | **46/46 grün** auf RADV PHOENIX (Mesa 26.3.1) |
 | QA-Regression behoben: `io_roundtrip`-Test für alle 14 Modi hatte u8-Overflow (`index*20`) und Opacity > 1 (Projekt clampt) — Testformeln korrigiert, Roundtrip prüft jetzt echt alle 14 | `tests/io_roundtrip.rs` | grün |
 
-## PDN3-Import (task-174)
+## PDN3-Import (task-174/185)
 
-`.pdn` (Paint.NET 3) wird per Dateiendung an den Ein-Ebenen-Importer geroutet:
-Magic `PDN3`, u24-XML-Länge, `<pdnImage width height layers …>`, danach ein oder
-mehrere gzip-Streams mit **BGRA8**-Pixeln (wird zu RGBA konvertiert, Alpha
-erhalten). Nur `layers == 1` wird akzeptiert; größere Werte werden mit
-`PdnLayeredUnsupported { layers }` abgelehnt, Export bleibt unsupported.
+`.pdn` (Paint.NET 3) wird per Dateiendung geroutet: Magic `PDN3`, u24-XML-Länge,
+`<pdnImage width height layers …>`, danach ein oder mehrere gzip-Streams mit
+**BGRA8**-Pixeln. **Bis zu 64 Ebenen** werden importiert (Container-Reihenfolge,
+Namen „Ebene 1…N“, sichtbar/opak/Normal; echte Layer-Metadaten liegen in
+`BinaryFormatter`-Blobs und werden aus Sicherheitsgründen nicht geparst). Die
+dekomprimierte Länge muss exakt `layers × width × height × 4` sein; Abweichungen
+sind `PdnLengthMismatch`. Export bleibt unsupported.
 
 | Prüfung | Ort | Ergebnis |
 |---|---|---|
-| Einlagig: BGRA→RGBA, Alpha (inkl. 0) exakt, Name aus Dateiname, BlendMode Normal, 1 Chunk und mehrere Chunks mit Junk dazwischen (ungerade Grenzen) | `tests/pdn_import.rs` | grün |
-| Robustheit: Extra-Pixel werden auf `w*h*4` gekürzt, GZip-Bomb 4 MiB wird gecappt (kein OOM), XML-Varianten (Single-Quotes, Extra-Attribute, Reihenfolge) akzeptiert | `tests/pdn_import.rs` | grün |
-| Rejections: Mehr-Layer (2/3/10/1000) mit Zähler; Magic falsch/zu kurz/leer; XML-Länge 0/über Datei/über 1 MiB; UTF-8/Root/`pdnImageX`/fehlende Attribute/0 Layer/negative oder ungültige Zahlen | `tests/pdn_import.rs` | grün |
-| GZip/Pixel: kein Magic, zu kurze Daten, korrupter Deflate-Body, abgeschnittener Stream → `PdnPixels` | `tests/pdn_import.rs` | grün |
-| Limits: Dimension > 16384 bzw. `u32::MAX` → `DimensionTooLarge`; Datei > 1 GiB (sparse) → `PdnTooLarge` ohne Einlesen | `tests/pdn_import.rs` | grün |
-| Routing/Regression: `.pdn`/`.PDN`/`.Pdn` über `load_image`; `.pdn`-Export → `UnsupportedExtension` ohne Datei; PNG/TGA/QOI/BMP/TIFF und `.vpaint` unberührt | `tests/pdn_import.rs` | grün |
+| Einzel-Layer-Regression: BGRA→RGBA, Alpha (inkl. 0) exakt, Dokumentname aus Dateiname, Layer „Ebene 1“, sichtbar/opak/Normal | `tests/pdn_import.rs` | grün |
+| Mehr-Ebenen: 2 und 3 Ebenen in Container-Reihenfolge, Namen „Ebene 1…N“, Pixel/Alpha je Ebene, GZip-Chunks auch über Ebenengrenzen gesplittet; 64 Ebenen (Grenzfall) erfolgreich; Junk vor/zwischen Chunks wird übersprungen | `tests/pdn_import.rs` | grün |
+| Längenmismatch: zu wenige Bytes (2 deklariert/1 vorhanden), zu viele Bytes, leerer Payload → `PdnLengthMismatch { expected, actual }` (expected = Ebenen×w×h×4); 4-MiB-GZip-Bomb → Mismatch ohne Buffer-Wachstum | `tests/pdn_import.rs` | grün |
+| Layer-Cap: 0 → `PdnFormat`, 65/640/1000 → `PdnTooManyLayers { layers, max: 64 }` vor Dekompression; genau 64 accepted | `tests/pdn_import.rs` | grün |
+| Limits: Dimension >16384 bzw. `u32::MAX` → `DimensionTooLarge`; 16384² → `ByteBudgetExceeded` (1 GiB > 512 MiB), 8192×8193×2 ebenfalls; Datei >1 GiB (sparse) → `PdnTooLarge` ohne Einlesen | `tests/pdn_import.rs` | grün |
+| Magic/XML/GZip/UTF-8/Längen-Fehler und `.pdn`-/`.PDN`-Routing; `.pdn`-Export → `UnsupportedExtension` ohne Datei; PNG/TGA/QOI/BMP/TIFF/.vpaint unberührt | `tests/pdn_import.rs` | grün |
 
 ## Layer Properties & Image Info (task-177)
 
@@ -1591,6 +1569,7 @@ QA nachverifiziert):
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
 | Vier Farb-/Ton-Effekte (task-179/180) | QA musste Metadaten/Alpha-Tests auf 23 Modes aktualisieren (`effect_spec_identity…`, GPU-Alpha-Test: InvertAlpha invertiert α absichtlich). **API-Befund behoben:** neue Effekt-Helfer fehlten crate-root; core-dev ergänzte die Re-Exports + Compile-Time-Guard, QA importiert wieder `vpaint_core::…`; keine Produktdefekte in Formeln/GPU | `tests/effects_cpu.rs`, `tests/effects_gpu.rs`, `tests/effects_extra_cpu.rs` | **grün** (QA 581, gpu 47) |
 | Layer Properties/Bild-Info (task-176) | QA deckte keinen Defekt auf: Namens-Sanitizing, ein History-Schritt mit atomarem Undo, Gruppen-Isolation, Opacity-Clamp/NaN und read-only Bild-Info-Felder korrekt | – | **grün ohne Befund**; 8 neue Contract-Tests |
+| PDN3-Mehr-Ebenen (task-184) | QA-Tests von v1.26-Ein-Ebenen-Semantik auf v1.29 umgestellt (Multi-Layer-Erfolg, Längenmismatch statt Truncation/Bomb-Cap, Layer-Cap 64, Namens-/Reihenfolge-Asserts); keine Produktdefekte gefunden | – | **grün ohne Befund**; `pdn_import` 10→12 Tests |
 | PDN3-Import (task-173) | QA deckte keinen Defekt auf: BGRA/Alpha/Name, Mehr-Chunk/Junk, Multi-Layer-Ablehnung, Magic/XML/GZip/Längen-Fehler, Limits und `.pdn`-Routing korrekt; Export sauber abgelehnt | – | **grün ohne Befund**; 10 neue PDN-Tests (eigener Container-Builder) |
 | Blend-Modi (task-169/170) | QA-Test bug gemeldet: `project_roundtrip_preserves_every_blend_mode` crashte am u8-Overflow `index as u8 * 20` bei index 13; zusätzlich Opacity `0.25+index*0.1` > 1 (Projekt clampt) → Testformeln korrigiert, Roundtrip prüft echt alle 14 Modi. Produktdefekte: keine; QA deckt Katalog/Serde/Grenzen/Alpha/Projekt-Roundtrip | `tests/io_roundtrip.rs`, `tests/blend_modes_extra.rs` | **grün**; 7 neue Blend-Modus-Tests, QA 556 |
 | ICC-Farbmanagement (task-165/166) | QA deckte keinen Defekt auf: lcms2-Anbindung (Identität/Fehler/Threads), PNG-iCCP-Best-Effort inkl. korrupter/zu kurzer Profile und „ohne Profil unverändert“ korrekt; liblcms2 vorhanden | – | **grün ohne Befund**; 9 neue ICC-Tests (QA baut iCCP-Chunks mit eigenem CRC32/Zlib) |

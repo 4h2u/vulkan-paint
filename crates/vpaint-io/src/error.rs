@@ -285,10 +285,30 @@ pub enum IoError {
         detail: String,
     },
 
-    /// Multi-layer PDN files are not supported by the single-layer importer.
+    /// A PDN file declares more layers than the importer supports.
+    #[error("PDN has {layers} layers, the limit is {max}")]
+    PdnTooManyLayers {
+        /// Number of layers declared by the PDN XML header.
+        layers: u32,
+        /// Maximum supported layer count.
+        max: u32,
+    },
+
+    /// The decompressed PDN pixel data does not match the declared layer stack.
     #[error(
-        "layered PDN files are not supported ({layers} layers; only single-layer PDN3 can be imported)"
+        "PDN pixel data is {actual} bytes, expected exactly {expected} for the declared layers"
     )]
+    PdnLengthMismatch {
+        /// Required bytes (`layers × width × height × 4`).
+        expected: usize,
+        /// Decompressed bytes actually available (a lower bound when a gzip
+        /// stream was cut off at the expected size).
+        actual: usize,
+    },
+
+    /// Multi-layer PDN files used to be rejected. Kept for API compatibility; the
+    /// importer now supports up to 64 layers and no longer returns this variant.
+    #[error("layered PDN files are not supported ({layers} layers)")]
     PdnLayeredUnsupported {
         /// Number of layers declared by the PDN XML header.
         layers: u32,

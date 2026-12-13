@@ -12,7 +12,7 @@
 | DDS | ✅ (DXT + uncompressed BGRA) | ✅ (uncompressed BGRA) | `DDS ` |
 | AVIF | ✅ | ✅* | `ftypavif` |
 | JXL | ✅* | ✅* | Endung `.jxl` (kein Content-Sniff) |
-| PDN3 | ✅ (nur 1 Layer) | ❌ | Magic `PDN3` (Endung `.pdn`) |
+| PDN3 | ✅ (1–64 Layer) | ❌ | Magic `PDN3` (Endung `.pdn`) |
 
 - Import: Content-Detection, Header-Limits 16384² / 512 MiB vor Dekodierung
 - Export: atomar (Temp + fsync + Rename)
@@ -25,14 +25,16 @@
 - JXL ist optional über libjxl-CLI (`djxl`/`cjxl`); fehlt das Tool, kommt eine
   klare Fehlermeldung; Export q90, Alpha verlustfrei, temporäre Dateien werden
   aufgeräumt
-- PDN3: Magic + u24-XML-Länge + GZip-Chunks; BGRA→RGBA; **nur einlagige**
-  Dateien, `layers>1` → `PdnLayeredUnsupported`; Export nicht unterstützt
+- PDN3: Magic + u24-XML-Länge + GZip-Chunks; BGRA→RGBA; 1–64 Layer,
+  Container-Reihenfolge, Namen „Ebene i“, sichtbar/Normal/100 %;
+  Per-Layer-Metadaten (echte Namen/Opacity/Blend/Gruppen) werden approximiert;
+  Export nicht unterstützt
 - `.vpaint` weiterhin eigenes JSON-v2-Projektformat
 - TGA braucht zwingend die Endung `.tga`
 - JPEG hat kein Alpha: transparente Pixel werden über Weiß komponiert
 
 ## Verifikation
 
-- IO 127 Tests + 1 Doctest
+- IO 132 Tests + 1 Doctest
 - QA 17 Formattests (`tests/qa/tests/image_formats.rs`)
-- Gesamtstand: 649 Workspace + 566 QA, 46 Headless-Vulkan-Tests
+- Gesamtstand: 666 Workspace + 583 QA, 47 Headless-Vulkan-Tests

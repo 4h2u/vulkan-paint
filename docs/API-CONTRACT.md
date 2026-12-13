@@ -609,3 +609,15 @@ Vier neue pointwise Effekte (Mode-IDs 19–22, `COUNT = 23`):
 - `InvertAlpha` — `alpha' = 255−alpha`, RGB unverändert; nie Identity
 - Alpha bleibt bei Exposure/Temp/Desaturate byte-identisch
 - GPU pointwise, CPU/GPU-Parität ≤2 LSB; UI-Dialoge mit EffectPreview
+
+## PDN3 Mehr-Ebenen-Import (v1.29)
+
+- `layers` aus dem XML-Header; dekomprimierte GZip-Bytes werden in
+  `layers × width × height × 4` Bytes gelesen und in N BGRA-Surfaces gesplittet.
+- Jede Surface wird als Bitmap-Layer importiert (Name „Ebene 1…N“, sichtbar,
+  Opacity 1.0, Normal, Reihenfolge wie im Container gespeichert).
+- **Per-Layer-Metadaten** (echte Namen/Opacity/Blend/Visibility/Gruppen) werden
+  ohne BinaryFormatter-Parser nicht rekonstruiert; dokumentierte Näherung.
+- `layers == 0`/inkonsistente Länge → Fehler; Cap 64 Layer; Datei-/Pixel-Limits
+  bleiben.
+- Ein-Ebenen-Verhalten unverändert; Export weiterhin nein.
