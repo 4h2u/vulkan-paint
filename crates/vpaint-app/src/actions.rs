@@ -1575,6 +1575,7 @@ impl EditorApp {
                 .and_then(|p| p.parent())
                 .map(|dir| dir.join("").display().to_string())
                 .unwrap_or_default(),
+            FileDialog::ExportPdf => self.default_pdf_path(),
         };
         self.dialog = Some(kind);
     }
@@ -1608,6 +1609,44 @@ impl EditorApp {
         }
     }
 
+    fn default_pdf_path(&self) -> String {
+        match &self.path {
+            Some(path) => {
+                let stem = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| sanitize_stem(&self.doc.name));
+                let dir = path.parent().unwrap_or_else(|| Path::new(""));
+                dir.join(format!("{stem}_export.pdf")).display().to_string()
+            }
+            None => format!("{}.pdf", sanitize_stem(&self.doc.name)),
+        }
+    }
+
+    /// Exportiert das Composite als Ein-Seiten-PDF (keine History-Änderung).
+    pub(crate) fn export_pdf_to(&mut self, path: &Path, page: vpaint_io::PdfPageSize, margin: f32) {
+        let options = crate::app::pdf_options(page, margin);
+        match vpaint_io::save_pdf(&self.doc, path, options) {
+            Ok(()) => {
+                self.error = None;
+                self.remember_recent(path);
+                self.status = format!(
+                    "PDF exportiert: {} ({}, Rand {:.0} pt)",
+                    path.display(),
+                    crate::app::pdf_page_label(page),
+                    options.margin_pt
+                );
+            }
+            Err(err) => {
+                self.status = "PDF-Export fehlgeschlagen.".to_owned();
+                self.error = Some(format!(
+                    "PDF-Export fehlgeschlagen ({}): {err:#}",
+                    path.display()
+                ));
+            }
+        }
+    }
+
     pub(crate) fn perform_dialog(&mut self, kind: FileDialog) {
         let raw = self.path_input.trim().to_owned();
         if raw.is_empty() {
@@ -1632,6 +1671,16 @@ impl EditorApp {
             }
             FileDialog::ImportLayer => {
                 self.import_layer_from_path(&path);
+            }
+            FileDialog::ExportPdf => {
+                if path.extension().is_none() {
+                    path.set_extension("pdf");
+                }
+                self.pdf_page = vpaint_io::PdfPageSize::A4;
+                self.pdf_margin = crate::app::DEFAULT_PDF_MARGIN_PT;
+                self.pdf_path = Some(path);
+                self.show_pdf_dialog = true;
+                self.status = "PDF-Export: Seitenformat und Rand wählen.".to_owned();
             }
         }
     }

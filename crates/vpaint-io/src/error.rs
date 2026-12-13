@@ -188,6 +188,34 @@ pub enum IoError {
         path: String,
     },
 
+    /// A PDF page would exceed the PDF 1.4 coordinate limit.
+    #[error("PDF page is {width}pt x {height}pt, the limit is {max}pt per side")]
+    PdfPageTooLarge {
+        /// Page width in points.
+        width: f32,
+        /// Page height in points.
+        height: f32,
+        /// Configured maximum per side, in points.
+        max: f32,
+    },
+
+    /// PDF options are invalid (e.g. a margin that leaves no content area).
+    #[error("invalid PDF options: {reason}")]
+    InvalidPdfOptions {
+        /// Human readable explanation.
+        reason: &'static str,
+    },
+
+    /// Building or writing the PDF byte stream failed.
+    #[error("cannot build PDF for `{path:?}`: {source}")]
+    PdfWrite {
+        /// Target path.
+        path: PathBuf,
+        /// Underlying IO/compression error.
+        #[source]
+        source: std::io::Error,
+    },
+
     /// The decoded data does not form a valid document.
     #[error("invalid document: {reason}")]
     InvalidDocument {

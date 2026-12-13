@@ -7,6 +7,8 @@
 //!   JPEG, WebP, BMP, TGA, TIFF, QOI, DDS and (default `avif` feature) AVIF;
 //!   export writes PNG, JPEG, WebP, BMP, TGA, TIFF, QOI and uncompressed DDS.
 //!   AVIF is import-only (no enabled encoder) and is rejected by `save_image`.
+//! - [`save_pdf`]: single-page PDF 1.4 export of the composite (A4, Letter or
+//!   image-sized page, RGB over white, `FlateDecode` image XObject).
 //! - [`load_project`] / [`save_project`]: the native JSON project format with one
 //!   Base64 PNG per bitmap layer. [`PROJECT_FILE_VERSION_V1`] is the flat schema;
 //!   [`PROJECT_FILE_VERSION`] (2) adds one level of layer groups. Loading accepts
@@ -48,6 +50,7 @@ mod atomic;
 mod error;
 mod image_io;
 mod limits;
+mod pdf;
 mod project;
 #[cfg(test)]
 mod testutil;
@@ -55,4 +58,5 @@ mod testutil;
 pub use error::IoError;
 pub use image_io::{load_image, save_image};
 pub use limits::{MAX_DECODED_BYTES, MAX_IMAGE_DIMENSION, MAX_PROJECT_FILE_BYTES};
+pub use pdf::{MAX_PDF_PAGE_POINTS, PdfOptions, PdfPageSize, save_pdf};
 pub use project::{PROJECT_FILE_VERSION, PROJECT_FILE_VERSION_V1, load_project, save_project};

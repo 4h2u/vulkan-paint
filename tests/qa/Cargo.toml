@@ -18,6 +18,7 @@ description = "Cross-crate integration tests for the Vulkan Paint workspace (QA)
 
 [dev-dependencies]
 anyhow = "1.0.104"
+flate2 = "1.1"
 pollster = "1.0.1"
 serde_json = "1.0.157"
 vpaint-core = { path = "../../crates/vpaint-core" }

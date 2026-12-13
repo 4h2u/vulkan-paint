@@ -382,3 +382,17 @@ EffectSpec::HueSaturation { hue: f32, saturation: f32, lightness: f32 } // mode 
 - Identity: alle drei 0
 - CPU/GPU-Parität ≤2 LSB
 - UI: „Farbton/Sättigung…“ mit drei Slidern, EffectPreview
+
+## PDF-Export (additiv, v1.10)
+
+```rust
+pub enum PdfPageSize { A4, Letter, ImageSize }
+pub struct PdfOptions { pub page: PdfPageSize, pub margin_pt: f32 }
+pub fn save_pdf(doc: &Document, path: &Path, options: PdfOptions) -> anyhow::Result<()>;
+```
+
+- Ein-Seiten-PDF (PDF 1.4), RGB-Bild als FlateDecode-XObject, weißer Hintergrund
+- A4/Letter mit Rand, Bild proportional eingepasst; ImageSize = Seitenmaß =
+  Bildmaß in Punkten (1 px = 1 pt)
+- Composite (sichtbare Ebenen) wird eingebettet, Alpha über Weiß
+- Atomar (Temp + Rename); gültige xref/Trailer; keine externen Tools

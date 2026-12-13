@@ -36,6 +36,7 @@ pub(crate) enum FileDialog {
     SaveAs,
     Export,
     ImportLayer,
+    ExportPdf,
 }
 
 impl FileDialog {
@@ -45,6 +46,7 @@ impl FileDialog {
             Self::SaveAs => "Speichern unter",
             Self::Export => "Als Bild exportieren",
             Self::ImportLayer => "Bild als Ebene importieren",
+            Self::ExportPdf => "Als PDF exportieren",
         }
     }
 
@@ -57,6 +59,9 @@ impl FileDialog {
             Self::Export => "Zielpfad für ein Bild, Standardendung .png (Enter = exportieren)",
             Self::ImportLayer => {
                 "Pfad zu einem Bild (.png/.jpg/.jpeg/.webp/.bmp/.gif), das als neue Ebene oben eingefügt wird (Enter = importieren)"
+            }
+            Self::ExportPdf => {
+                "Zielpfad für ein PDF, Standardendung .pdf (Enter = weiter zu Seitenformat/Rand)"
             }
         }
     }
@@ -576,6 +581,45 @@ pub(crate) fn redo_steps_for_entry(index: usize) -> usize {
     index.saturating_add(1)
 }
 
+// ------------------------------------------------------------- PDF-Export
+
+/// Default-Rand für PDF-Export in Punkten (0,5 Zoll).
+pub(crate) const DEFAULT_PDF_MARGIN_PT: f32 = 36.0;
+/// Maximaler PDF-Rand in Punkten.
+pub(crate) const MAX_PDF_MARGIN_PT: f32 = 144.0;
+
+/// Rand (pt) klemmn; NaN -> Default.
+pub(crate) fn sanitize_pdf_margin(margin: f32) -> f32 {
+    if margin.is_nan() {
+        DEFAULT_PDF_MARGIN_PT
+    } else {
+        margin.clamp(0.0, MAX_PDF_MARGIN_PT)
+    }
+}
+
+/// Baut die `PdfOptions` aus den Dialogwerten; „Bildgröße“ nutzt keinen Rand.
+pub(crate) fn pdf_options(page: vpaint_io::PdfPageSize, margin: f32) -> vpaint_io::PdfOptions {
+    let margin_pt = match page {
+        vpaint_io::PdfPageSize::ImageSize => 0.0,
+        _ => sanitize_pdf_margin(margin),
+    };
+    vpaint_io::PdfOptions { page, margin_pt }
+}
+
+/// Anzeigename des PDF-Seitenformats.
+pub(crate) fn pdf_page_label(page: vpaint_io::PdfPageSize) -> &'static str {
+    match page {
+        vpaint_io::PdfPageSize::A4 => "A4",
+        vpaint_io::PdfPageSize::Letter => "Letter",
+        vpaint_io::PdfPageSize::ImageSize => "Bildgröße",
+    }
+}
+
+/// Export-Button aktiv? Pfad vorhanden und Dokument nicht leer.
+pub(crate) fn pdf_export_ready(path: Option<&Path>, doc: &Document) -> bool {
+    path.is_some_and(|path| !path.as_os_str().is_empty()) && doc.width() > 0 && doc.height() > 0
+}
+
 // ------------------------------------------------------------ Kurven-Graph
 
 /// Bildschirmpositionen der fünf Kurven-Kontrollpunkte im Graph-Rechteck.
@@ -652,6 +696,11 @@ pub(crate) struct EditorApp {
     pub(crate) effect_preview: crate::preview::EffectPreview,
     /// Direkt-Effekt (Invert/Graustufen/Sepia), der auf Bestätigung wartet.
     pub(crate) pending_direct_effect: Option<EffectSpec>,
+    /// PDF-Export: Seitenformat, Rand (pt), gewählter Zielpfad und Dialog.
+    pub(crate) show_pdf_dialog: bool,
+    pub(crate) pdf_page: vpaint_io::PdfPageSize,
+    pub(crate) pdf_margin: f32,
+    pub(crate) pdf_path: Option<PathBuf>,
     /// MRU-Dateien (neueste zuerst, max. 10).
     pub(crate) recent_files: Vec<PathBuf>,
     /// Zuletzt persistierte Einstellungen (Change-Erkennung für Autosave).
@@ -812,6 +861,10 @@ impl EditorApp {
             show_effect_preview: true,
             effect_preview: crate::preview::EffectPreview::default(),
             pending_direct_effect: None,
+            show_pdf_dialog: false,
+            pdf_page: vpaint_io::PdfPageSize::A4,
+            pdf_margin: DEFAULT_PDF_MARGIN_PT,
+            pdf_path: None,
             recent_files: settings.recent_files.clone(),
             saved_settings: settings,
             settings_dirty: false,
@@ -1042,7 +1095,8 @@ impl EditorApp {
             || self.show_canvas_size_dialog
             || self.show_rotate_dialog
             || self.show_text_dialog
-            || self.pending_direct_effect.is_some();
+            || self.pending_direct_effect.is_some()
+            || self.show_pdf_dialog;
         if any {
             self.show_brightness_contrast = false;
             self.show_blur_dialog = false;
@@ -1067,6 +1121,8 @@ impl EditorApp {
             self.show_rotate_dialog = false;
             self.show_text_dialog = false;
             self.pending_direct_effect = None;
+            self.show_pdf_dialog = false;
+            self.pdf_path = None;
         }
         any
     }
@@ -1750,5 +1806,49 @@ mod tests {
         assert_eq!(undo_steps_for_entry(3), 4);
         assert_eq!(redo_steps_for_entry(0), 1);
         assert_eq!(redo_steps_for_entry(2), 3);
+    }
+    #[test]
+    fn pdf_dialog_parameters_and_enabled() {
+        // Seitenformat-Labels.
+        assert_eq!(pdf_page_label(vpaint_io::PdfPageSize::A4), "A4");
+        assert_eq!(pdf_page_label(vpaint_io::PdfPageSize::Letter), "Letter");
+        assert_eq!(
+            pdf_page_label(vpaint_io::PdfPageSize::ImageSize),
+            "Bildgröße"
+        );
+
+        // Rand: NaN -> Default, geklemmt 0..=144 pt.
+        assert_eq!(sanitize_pdf_margin(f32::NAN), DEFAULT_PDF_MARGIN_PT);
+        assert_eq!(sanitize_pdf_margin(-10.0), 0.0);
+        assert_eq!(sanitize_pdf_margin(999.0), MAX_PDF_MARGIN_PT);
+
+        // Optionen: A4/Letter mit Rand, Bildgröße ohne Rand.
+        let options = pdf_options(vpaint_io::PdfPageSize::A4, 12.0);
+        assert_eq!(options.margin_pt, 12.0);
+        let options = pdf_options(vpaint_io::PdfPageSize::ImageSize, 30.0);
+        assert_eq!(options.margin_pt, 0.0);
+
+        // Export-Button: nur mit Pfad und nicht-leerem Dokument aktiv.
+        let doc = Document::new(4, 4);
+        assert!(!pdf_export_ready(None, &doc));
+        assert!(!pdf_export_ready(Some(Path::new("")), &doc));
+        assert!(pdf_export_ready(Some(Path::new("/tmp/export.pdf")), &doc));
+    }
+    #[test]
+    fn pdf_export_options_produce_valid_pdf() {
+        let mut doc = Document::new(4, 4);
+        doc.active_layer_mut()
+            .surface
+            .fill(Rgba8::opaque(10, 20, 30));
+        let dir = std::env::temp_dir().join(format!("vpaint-pdf-ui-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("test.pdf");
+        vpaint_io::save_pdf(&doc, &path, pdf_options(vpaint_io::PdfPageSize::A4, 12.0))
+            .expect("pdf export");
+        let bytes = std::fs::read(&path).expect("read pdf");
+        assert!(bytes.starts_with(b"%PDF-1.4"), "PDF-Header fehlt");
+        assert!(bytes.windows(5).any(|window| window == b"%%EOF"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -75,6 +75,10 @@ impl super::app::EditorApp {
                         self.export_dialog();
                         ui.close_menu();
                     }
+                    if ui.button("Als PDF exportieren…").clicked() {
+                        self.open_dialog(FileDialog::ExportPdf);
+                        ui.close_menu();
+                    }
                     ui.separator();
                     if ui.button("Beenden    Ctrl+Q").clicked() {
                         self.request_quit(ctx);
@@ -1143,6 +1147,9 @@ impl super::app::EditorApp {
         if let Some(kind) = self.dialog {
             self.path_dialog(ctx, kind);
         }
+        if self.show_pdf_dialog {
+            self.pdf_options_dialog(ctx);
+        }
         if self.show_new_dialog {
             self.new_document_dialog(ctx);
         }
@@ -1170,6 +1177,80 @@ impl super::app::EditorApp {
         }
         if self.show_shortcuts {
             self.shortcuts_window(ctx);
+        }
+    }
+
+    fn pdf_options_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut export = false;
+        let mut cancel = false;
+        egui::Window::new("PDF-Export")
+            .id(egui::Id::new("vpaint_pdf_export_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(440.0);
+                match &self.pdf_path {
+                    Some(path) => ui.label(format!("Ziel: {}", path.display())),
+                    None => ui.label("Kein Zielpfad gewählt."),
+                };
+                ui.add_space(4.0);
+                ui.label("Seitenformat:");
+                ui.horizontal(|ui| {
+                    for page in [
+                        vpaint_io::PdfPageSize::A4,
+                        vpaint_io::PdfPageSize::Letter,
+                        vpaint_io::PdfPageSize::ImageSize,
+                    ] {
+                        ui.radio_value(&mut self.pdf_page, page, crate::app::pdf_page_label(page));
+                    }
+                });
+                let image_size = self.pdf_page == vpaint_io::PdfPageSize::ImageSize;
+                ui.add_enabled(
+                    !image_size,
+                    egui::Slider::new(&mut self.pdf_margin, 0.0..=crate::app::MAX_PDF_MARGIN_PT)
+                        .text("Rand")
+                        .suffix(" pt")
+                        .fixed_decimals(0),
+                );
+                if image_size {
+                    ui.label("Bildgröße: Seite = Bildmaß (1 px = 1 pt), der Rand entfällt.");
+                } else {
+                    ui.label(
+                        "Das Bild wird proportional in die Seite eingepasst, weißer Hintergrund.",
+                    );
+                }
+                ui.label("Sichtbare Ebenen werden zusammengeführt; Alpha über Weiß.");
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            crate::app::pdf_export_ready(self.pdf_path.as_deref(), &self.doc),
+                            egui::Button::new("Exportieren"),
+                        )
+                        .clicked()
+                    {
+                        export = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if export {
+            if let Some(path) = self.pdf_path.clone() {
+                self.show_pdf_dialog = false;
+                self.pdf_path = None;
+                self.export_pdf_to(&path, self.pdf_page, self.pdf_margin);
+            }
+        } else if cancel || !window_open {
+            self.show_pdf_dialog = false;
+            self.pdf_path = None;
         }
     }
 

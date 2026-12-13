@@ -9,14 +9,14 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool),
 `task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow),
 `task-83` (neue Bildformate), `task-87` (Clone Stamp), `task-92`
-(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export), `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation) und den
+(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export), `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export) und den
 Integrationslauf (`task-14`).
 
 ## Testebenen
 
 | Ebene | Ort | Inhalt |
 |---|---|---|
-| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text/Effekt-Vorschau/Import-als-Ebene (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Invert/Copy-Merged/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History+Labels/Document (core), Bild-/Projekt-IO (io, inkl. TGA/TIFF/QOI/DDS-Export+DXT/AVIF), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
+| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Text/Effekt-Vorschau/Import-als-Ebene (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Invert/Copy-Merged/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Brush/History+Labels/Document (core), Bild-/Projekt-/PDF-IO (io, inkl. TGA/TIFF/QOI/DDS-Export+DXT/AVIF), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
 | Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Gradient/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation + Fill, aktive-Ebene-Rotation/Flip, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
 | Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
@@ -104,6 +104,7 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/dds_export.rs` | DDS-Export: Header-Validierung (Magic/124-Byte/Flags `CAPS/HEIGHT/WIDTH/PITCH/PIXELFORMAT`/Pitch `w*4`/Mip 0/`DDPF_RGB+ALPHAPIXELS`/FourCC 0/32 bpp/BGRA-Masks/`DDSCAPS_TEXTURE`/128-Byte-Gesamtgröße), BGRA-Top-Down-Payload == Composite; Re-Import Pixel/Alpha/Größe/Name; 1x1/1xN/7x1/5x3/13x2; layered Composite; atomarer Overwrite ohne Temp-Reste; Content-Detection `.dat`; korrupt/truncated/bad-masks/Oversize → `IoError`/`DimensionTooLarge` vor Decode; DXT-Fixture-Regression; Case-Insensitive | 11 |
 | `tests/history_labels.rs` | History-Labels: Default-Label „Änderung“, `record_labeled`-Reihenfolge (neueste zuerst), Label-Wanderung Undo↔Redo inkl. gemischter Sequenz, Limit-Trim (alt → weg), `new(0)`→1/Default 64, `set_limit` sofort/≥1, `clear` behält Limit, neuer Record leert Redo-Labels, UTF-8/verbatim-Labels; Headless-Spiegel der Panel-Jumps (Eintrag `i` = `i+1` Schritte, Überlauf stoppt) | 12 |
 | `tests/hue_saturation.rs` | Hue/Saturation: `rgb_to_hsl`/`hsl_to_rgb` gegen Primär-/Sekundärfarben + Grau (Roundtrip), unabhängige HSL-Referenz über Größen/Parameter inkl. NaN/Inf/Clamp; Literal-Referenzen (Rot+120→Grün, Blau+120→Rot, Rot−120→Blau, Rot sat−1→Grau 128, Rot light±0.5→Weiß/Schwarz, Grau+Sat→Rotstich, Grau hue-only unverändert, **+240 clamp→+180=Cyan**); Identity Early-Return byte-exakt, Sanitizing, Alpha byte-identisch, Maskierung, Undo, Serde/Mode 18/Label | 11 |
+| `tests/pdf_export.rs` | PDF-Export (unabhängig geparst): `%PDF-1.4`-Header/EOF, 5 indirekte Objekte, xref-Tabelle mit exakten Objekt-Offsets + Trailer `/Size`/`/Root`, `startxref` == xref-Offset; A4 595.28×841.89, Letter 612×792, ImageSize 1px=1pt (Rand ignoriert); Layout unabhängig (fit+center in Seite−Rand) über Größen/Ränder; Seiten-`/MediaBox`; Content-Stream `q/w 0 0 h x y cm/Im0 Do/Q`; Bild-XObject RGB8/FlateDecode via `flate2`-ZlibDecoder == Composite über Weiß (Alpha-Flattening), 1×1; atomarer, deterministischer Overwrite ohne Temp-Reste; Fehler (Margin NaN/Inf/negativ/zu groß → `InvalidPdfOptions`, ImageSize >14.400pt → `PdfPageTooLarge`, 0-Größe → `InvalidDimensions`, fehlendes Verzeichnis → `WriteFile`) | 10 |
 | `tests/oil_paint_tool.rs` | Oil Paint/Kuwahara: unabhängige Referenz (r=clamp 1..8, vier (r+1)²-Quadranten inkl. Zentrum/edge-repeat, Rec.601-Luma-Populationsvarianz, Epsilon-Tie-Break TL→TR→BL→BR, RGB-Mittel), Parity über Größen 1x1…12x7 × brush 0…10, Flatbild byte-exakt, Impuls 9x9 r2 Zentrum=28, 1×N TL-Sieg, brush-Clamp 0→1/9+→8, Alpha byte-identisch, Maskierung, Undo, Serde/Mode 15/COUNT | 9 |
 
 Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
@@ -111,7 +112,7 @@ Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **427 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **437 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -170,7 +171,8 @@ sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (E
 `task-83` (neue Bildformate), `task-87` (Clone Stamp), `task-92`
 (Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil
 Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export)
-, `task-111` (History-Labels/Verlauf) und `task-116` (Hue/Saturation).
+, `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation) und
+`task-120` (PDF-Export).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -182,8 +184,8 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **508 Tests grün, 0 rot** — `vpaint-app` 104 (History-Panel/Jump, 9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test; Gesamtzahl app-spezifisch), `vpaint-core` 307 (inkl. Hue/Saturation), `vpaint-gpu` 33 (6 Gruppen-Tests), `vpaint-io` 63 (Formate inkl. DDS-Export/AVIF-Fixtures) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **427 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
+| `cargo test --workspace --no-fail-fast` | **522 Tests grün, 0 rot** — `vpaint-app` 106 (2 PDF-Dialog-/Options-Tests, History-Panel/Jump, 9 Preview-, 10 Text-, 8 Settings-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test; Gesamtzahl app-spezifisch), `vpaint-core` 307, `vpaint-gpu` 33 (6 Gruppen-Tests), `vpaint-io` 75 (Formate inkl. PDF-Export/DDS/AVIF-Fixtures) + 1 Doc-Test |
+| QA-Suite `tests/qa` | **437 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **33/33 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -636,6 +638,22 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     `rem_euclid` nach und rundet am Ende wie die CPU; QA/GPU messen 1 LSB,
     Alpha ist byte-identisch.
 
+60. **PDF-Export ist ein einseitiges PDF 1.4 mit fünf Objekten.** Catalog →
+    Pages → Page (`/MediaBox`, `/Resources` mit `/XObject /Im0`) → Flate-loser
+    Content-Stream (`q … cm /Im0 Do Q`) → Bild-XObject (RGB8,
+    `/Filter /FlateDecode`). xref-Tabelle + Trailer (`/Size 6`, `/Root 1 0 R`)
+    und `startxref` sind konsistent; die Datei wird atomar (Temp + Rename)
+    geschrieben und ist bei gleicher Eingabe deterministisch.
+61. **PDF-Seiten und Bildplatzierung.** A4 = 595.28×841.89 pt, Letter =
+    612×792 pt; das Bild wird proportional skaliert (auch hochskaliert) und im
+    Bereich `Seite − 2·margin` zentriert; `ImageSize` macht die Seite exakt so
+    groß wie das Bild (1 px = 1 pt) und ignoriert den Rand. Seiten über
+    `MAX_PDF_PAGE_POINTS` (14.400 pt) werden abgelehnt. Das Bild ist das
+    Composite **über Weiß geflattet** (Alpha 0 → weiß), weil PDF-Druck keine
+    Transparenz zeigt; Fehler sind strukturierte `IoError`-Varianten
+    (`InvalidPdfOptions`, `PdfPageTooLarge`, `InvalidDimensions`, `WriteFile`,
+    `PdfWrite`).
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -963,6 +981,24 @@ Hover-Texte mit Labels und springt per Klick um `i+1` Schritte
 | **GPU-vs-CPU ≤1 LSB**: 11 Parameter-Sets auf 1x1/3x2/13x7/70x5 (Pad-Grenzen) plus Primärfarben-Referenzen (Rot+120→Grün etc.); pointwise HSL im Shader mit identischer `rem_euclid`/hue2rgb-Logik; Alpha exakt | `tests/effects_gpu.rs` | **33/33 GPU-Tests grün** auf RADV PHOENIX (Mesa 26.3.1), gemessen 1 LSB |
 | UI-nah: `HueSaturationParams`-Clamp/NoOp, Preview == CPU-Referenz | `cargo test -p vpaint-app hue` | 2 App-Tests grün |
 
+## PDF-Export (task-120)
+
+`save_pdf` schreibt ein einseitiges PDF 1.4 mit fünf indirekten Objekten
+(Catalog, Pages, Page, Contents, Bild-XObject), korrekter xref-Tabelle/Trailer
+und atomarem Write. Das Bild ist das Composite, **über Weiß geflattet** (Alpha
+geht in die RGB-Werte ein), als RGB8-XObject mit `FlateDecode`; A4/Letter
+platzieren es proportional zentriert im Randbereich, `ImageSize` nutzt
+1 px = 1 pt ohne Rand (Limit 14.400 pt/Seite).
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Container: `%PDF-1.4`-Header, 4-Byte-Binärmarker, 5 Objekte in Reihenfolge, xref-Tabelle (Einträge 0..5, `n`-Offsets zeigen exakt auf `N 0 obj`), Trailer `/Size 6 /Root 1 0 R`, `startxref` == xref-Offset, `%%EOF` | `tests/pdf_export.rs` | grün |
+| Seitengröße: A4 595.28×841.89, Letter 612×792, ImageSize = Bildgröße (Rand ignoriert); `/MediaBox`-Werte und Content-Stream-`cm` == unabhängige Fit+Center-Formel über Größen/Ränder; 1×1; Seite 1px=1pt | `tests/pdf_export.rs` | grün |
+| Bild-Payload: `FlateDecode` via `flate2` dekomprimiert == `composite` über Weiß (RGB8, W·H·3 Bytes), Transparenz → Weiß, halbtransparentes Rot korrekt; Bild-Dict (`/Subtype /Image`, `/DeviceRGB`, `/BitsPerComponent 8`, `/Filter /FlateDecode`) | `tests/pdf_export.rs` | grün |
+| Atomarer Overwrite (Garbage-Datei ersetzt, genau eine Datei), **deterministische** Bytes bei gleicher Eingabe; Extension-unabhängig (`.pdf`/`.dat`) | `tests/pdf_export.rs` | grün |
+| Fehlerpfade: Margin NaN/Inf/negativ/zu groß → `InvalidPdfOptions`; ImageSize > 14.400 pt → `PdfPageTooLarge`; 0-Größe → `InvalidDimensions`; fehlendes Zielverzeichnis → `WriteFile` (keine Datei) | `tests/pdf_export.rs` | grün |
+| UI-nah: PDF-Dialog-Parameter/Enabled + gültige PDF-Optionen | `cargo test -p vpaint-app pdf` | 2 App-Tests grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -989,6 +1025,7 @@ QA nachverifiziert):
 | Curves (task-72/73/74) | QA deckte keinen funktionalen Defekt auf; LUT == unabhängige Referenz (alle 256), S-Kurve/Spanne-63 korrekt, GPU bit-exakt, Alpha exakt | – | **grün ohne Befund**; 7 Curves-CPU-Tests + 1 GPU-Paritäts-/Ramp-Test; `EffectSpec::COUNT`/Label/GPU-Toleranz im Bestand nachgezogen |
 | Glow (task-77/78/79) | QA deckte keinen Core-Defekt auf; ein rotes QA-Testdetail (`intensity 0.001` „must change pixels“) war eine **zu strenge Erwartung** (≤0.255 LSB, rundet immer auf 0) — von core-dev bestätigt, Test auf sichtbare Intensität umgestellt | – | **grün**; 10 Glow-CPU-Tests + 1 GPU-Paritätstest (bit-exakt 0), `EffectSpec::COUNT=15`/Label/Mode 14 nachgezogen |
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
+| PDF-Export (task-118/119) | QA deckte keinen Defekt auf: Header/Objekte/xref/Trailer, A4/Letter/ImageSize, Fit+Center-Layout und Flate-Payload == Composite-über-Weiß korrekt. Testdetail: `/Type /Pages` enthält `/Type /Page` als Substring — Assertion auf `/Type /Page /Parent` präzisiert | – | **grün ohne Befund**; 10 neue PDF-Tests (QA nutzt `flate2` als Dev-Dependency), `vpaint-io` jetzt 75 Lib-Tests |
 | Hue/Saturation (task-113/114/115) | QA deckte keinen Core-Defekt auf; zwei **stale QA-Pins** aus der MotionBlur-Runde (`from_mode_id(18) == None`) brachen, weil Mode 18 jetzt HueSaturation ist → auf `from_mode_id(COUNT)` umgestellt. Hue-Clamp-Semantik (+240 wirkt wie +180 = Cyan) in Referenztests festgehalten | – | **grün ohne Befund**; 11 neue Hue/Saturation-Tests + 1 GPU-Paritätstest |
 | History-Labels/Verlauf (task-109/110) | QA deckte keinen Defekt auf: Label-Reihenfolge/-Wanderung, Trim/`set_limit`/`clear`, Sprung-Schritte korrekt. Ein Testdetail: Record speichert **Pre-Mutation**-Snapshots — Redo eines Schritts stellt den Zustand *nach* diesem Schritt wieder her (Erwartung präzisiert) | – | **grün ohne Befund**; 12 neue History-Label-Tests |
 | DDS-Export (task-106) | QA deckte keinen Defekt auf: Header byte-genau nach DDS-Spec, BGRA-Payload = Composite, Fallback-Reader und DXT-Pfad korrekt getrennt; erwartete Anpassung: alte „DDS ist import-only“-Erwartungen auf Export umgestellt | – | **grün ohne Befund**; 11 neue DDS-Tests, `vpaint-io` jetzt 63 Lib-Tests |

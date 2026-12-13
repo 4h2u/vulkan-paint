@@ -319,8 +319,9 @@ fn encode_surface(surface: &Surface, format: OutputFormat) -> image::ImageResult
 }
 
 /// Composite a straight-alpha surface over an opaque white background and
-/// return packed RGB8 bytes (for formats without an alpha channel).
-fn flatten_over_white(surface: &Surface) -> Vec<u8> {
+/// return packed RGB8 bytes (for formats without an alpha channel, e.g. JPEG and
+/// PDF).
+pub(crate) fn flatten_over_white(surface: &Surface) -> Vec<u8> {
     let mut out = Vec::with_capacity(surface.pixels().len() * 3);
     for &pixel in surface.pixels() {
         let flattened = blend_over(Rgba8::WHITE, pixel, BlendMode::Normal, 1.0);

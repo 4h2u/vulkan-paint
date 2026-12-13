@@ -1337,6 +1337,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64",
+ "flate2",
  "image",
  "serde",
  "serde_json",
@@ -1349,6 +1350,7 @@ name = "vpaint-qa"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "flate2",
  "pollster",
  "serde_json",
  "vpaint-core",
