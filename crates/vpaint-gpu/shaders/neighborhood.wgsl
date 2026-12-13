@@ -2,7 +2,8 @@
 // Sharpen (11), Emboss (12), OilPaint (15), MotionBlur (16),
 // PencilSketch (17), InkSketch (25), Outline mask dilation (28),
 // SharpenLaplacian (29), DirectionalEmboss (30), RadialBlur (31),
-// ZoomBlur (32), Bulge (33), Twist (34), SurfaceBlur (37).
+// ZoomBlur (32), Bulge (33), Twist (34), SurfaceBlur (37),
+// FragmentBlur (39) and Tile (40).
 //
 // Unlike the pointwise effects (effect.wgsl) these need to read neighbouring
 // pixels, so they run as their own compute pass with an input texture. Both
@@ -528,6 +529,37 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
         out = sum / max(count, 1.0);
+    } else if (params.mode == 39u) {
+        // Fragment blur: original pixel plus `block_size` offset copies, whose
+        // (dx, dy) offsets were CPU-precomputed (exact sin/cos values) and are
+        // stored in the auxiliary buffer. Nearest+bias+clamp, RGBA average.
+        let fragments = u32(params.block_size);
+        let sample_count = f32(fragments) + 1.0;
+        var sum = load_rgba_exact(center);
+        for (var fragment = 0u; fragment < fragments; fragment = fragment + 1u) {
+            let offset = vec2<f32>(
+                rotation[fragment * 2u],
+                rotation[fragment * 2u + 1u],
+            );
+            sum = sum + nearest_sample(vec2<f32>(f32(center.x), f32(center.y)) + offset);
+        }
+        let mean = sum / sample_count;
+        out = mean.rgb;
+        out_alpha = mean.a;
+    } else if (params.mode == 40u) {
+        // Tile: Pinta displacement with CPU-precomputed scale, rotation sin/cos
+        // and signed quadratic strength (strength, direction, _padding2.x).
+        let scale = params._padding2.x;
+        let sine_theta = params.direction.x;
+        let cosine_theta = params.direction.y;
+        let strength = params.strength;
+        let xf = f32(center.x);
+        let yf = f32(center.y);
+        let offset_x = strength * sin((xf * cosine_theta + yf * sine_theta) * scale);
+        let offset_y = strength * sin((-xf * sine_theta + yf * cosine_theta) * scale);
+        let sampled = nearest_sample(vec2<f32>(xf + offset_x, yf + offset_y));
+        out = sampled.rgb;
+        out_alpha = sampled.a;
     } else {
         // Unknown mode: leave the source pixels unchanged.
         out = load_rgb(center);

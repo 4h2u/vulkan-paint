@@ -16,10 +16,12 @@ use vpaint_core::effects::{
     DIRECTIONAL_EMBOSS_DEFAULT_ANGLE, DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH,
     DIRECTIONAL_EMBOSS_STRENGTH_MAX, DROP_SHADOW_DEFAULT_OFFSET, DROP_SHADOW_DEFAULT_OPACITY,
     DROP_SHADOW_DEFAULT_RADIUS, DROP_SHADOW_MAX_OFFSET, EXPOSURE_AMOUNT_MAX,
-    GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT, HUE_SATURATION_HUE_LIMIT,
-    INK_SKETCH_DEFAULT_STRENGTH as CORE_INK_SKETCH_DEFAULT_STRENGTH, LAPLACIAN_SHARPEN_AMOUNT_MAX,
-    LAPLACIAN_SHARPEN_DEFAULT_AMOUNT, MAX_GAUSSIAN_RADIUS, MEDIAN_BLUR_DEFAULT_RADIUS,
-    MEDIAN_BLUR_MAX_RADIUS, MEDIAN_BLUR_MIN_RADIUS,
+    FRAGMENT_BLUR_DEFAULT_DISTANCE, FRAGMENT_BLUR_DEFAULT_FRAGMENTS,
+    FRAGMENT_BLUR_DEFAULT_ROTATION, FRAGMENT_BLUR_MAX_DISTANCE, FRAGMENT_BLUR_MAX_FRAGMENTS,
+    FRAGMENT_BLUR_MIN_FRAGMENTS, GLOW_INTENSITY_DEFAULT, GLOW_INTENSITY_MAX, GLOW_RADIUS_DEFAULT,
+    HUE_SATURATION_HUE_LIMIT, INK_SKETCH_DEFAULT_STRENGTH as CORE_INK_SKETCH_DEFAULT_STRENGTH,
+    LAPLACIAN_SHARPEN_AMOUNT_MAX, LAPLACIAN_SHARPEN_DEFAULT_AMOUNT, MAX_GAUSSIAN_RADIUS,
+    MEDIAN_BLUR_DEFAULT_RADIUS, MEDIAN_BLUR_MAX_RADIUS, MEDIAN_BLUR_MIN_RADIUS,
     MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
     MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
     NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
@@ -30,15 +32,21 @@ use vpaint_core::effects::{
     RED_EYE_DEFAULT_AMOUNT as CORE_RED_EYE_DEFAULT_AMOUNT,
     SURFACE_BLUR_DEFAULT_RADIUS as CORE_SURFACE_BLUR_DEFAULT_RADIUS,
     SURFACE_BLUR_DEFAULT_THRESHOLD as CORE_SURFACE_BLUR_DEFAULT_THRESHOLD, SURFACE_BLUR_MAX_RADIUS,
-    SURFACE_BLUR_MIN_RADIUS, TEMPERATURE_TINT_MAX, TWIST_ANGLE_MAX,
+    SURFACE_BLUR_MIN_RADIUS, TEMPERATURE_TINT_MAX,
+    TILE_DEFAULT_INTENSITY as CORE_TILE_DEFAULT_INTENSITY,
+    TILE_DEFAULT_ROTATION as CORE_TILE_DEFAULT_ROTATION,
+    TILE_DEFAULT_SIZE as CORE_TILE_DEFAULT_SIZE, TILE_MAX_INTENSITY, TILE_MAX_ROTATION,
+    TILE_MAX_SIZE, TILE_MIN_INTENSITY, TILE_MIN_ROTATION, TILE_MIN_SIZE, TWIST_ANGLE_MAX,
     TWIST_DEFAULT_ANGLE as CORE_TWIST_DEFAULT_ANGLE, VIGNETTE_DEFAULT_AMOUNT,
     VIGNETTE_DEFAULT_RADIUS as CORE_VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX,
     ZOOM_BLUR_DEFAULT_AMOUNT as CORE_ZOOM_BLUR_DEFAULT_AMOUNT, sanitize_black_and_white_weight,
     sanitize_bulge_amount, sanitize_clouds_scale, sanitize_directional_emboss_angle,
-    sanitize_directional_emboss_strength, sanitize_gaussian_radius, sanitize_ink_sketch_strength,
-    sanitize_laplacian_sharpen_amount, sanitize_median_blur_radius, sanitize_noise_amount,
-    sanitize_outline_width, sanitize_radial_blur_angle, sanitize_red_eye_amount,
-    sanitize_surface_blur_radius, sanitize_twist_angle, sanitize_vignette_amount,
+    sanitize_directional_emboss_strength, sanitize_fragment_blur_count,
+    sanitize_fragment_blur_distance, sanitize_fragment_blur_rotation, sanitize_gaussian_radius,
+    sanitize_ink_sketch_strength, sanitize_laplacian_sharpen_amount, sanitize_median_blur_radius,
+    sanitize_noise_amount, sanitize_outline_width, sanitize_radial_blur_angle,
+    sanitize_red_eye_amount, sanitize_surface_blur_radius, sanitize_tile_intensity,
+    sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle, sanitize_vignette_amount,
     sanitize_vignette_radius, sanitize_zoom_blur_amount,
 };
 use vpaint_core::{
@@ -1308,6 +1316,114 @@ impl RedEyeParams {
     }
 }
 
+/// Fragment: Kopienbereich (2..=50).
+pub(crate) const FRAGMENT_COUNT_RANGE: std::ops::RangeInclusive<u32> =
+    FRAGMENT_BLUR_MIN_FRAGMENTS..=FRAGMENT_BLUR_MAX_FRAGMENTS;
+/// Fragment: Abstandsbereich in Pixeln (0..=100).
+pub(crate) const FRAGMENT_DISTANCE_RANGE: std::ops::RangeInclusive<f32> =
+    0.0..=FRAGMENT_BLUR_MAX_DISTANCE;
+/// Fragment: Winkelbereich (0..=360).
+pub(crate) const FRAGMENT_ROTATION_RANGE: std::ops::RangeInclusive<f32> = 0.0..=360.0;
+/// Defaults für den Fragment-Dialog.
+pub(crate) const FRAGMENT_DEFAULT_COUNT: u32 = FRAGMENT_BLUR_DEFAULT_FRAGMENTS;
+pub(crate) const FRAGMENT_DEFAULT_DISTANCE: f32 = FRAGMENT_BLUR_DEFAULT_DISTANCE;
+pub(crate) const FRAGMENT_DEFAULT_ROTATION: f32 = FRAGMENT_BLUR_DEFAULT_ROTATION;
+
+/// Parameter des Fragment-Dialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FragmentBlurParams {
+    pub(crate) fragments: u32,
+    pub(crate) distance: f32,
+    pub(crate) rotation_degrees: f32,
+}
+
+impl Default for FragmentBlurParams {
+    fn default() -> Self {
+        Self {
+            fragments: FRAGMENT_DEFAULT_COUNT,
+            distance: FRAGMENT_DEFAULT_DISTANCE,
+            rotation_degrees: FRAGMENT_DEFAULT_ROTATION,
+        }
+    }
+}
+
+impl FragmentBlurParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            fragments: sanitize_fragment_blur_count(self.fragments),
+            distance: sanitize_fragment_blur_distance(self.distance),
+            rotation_degrees: sanitize_fragment_blur_rotation(self.rotation_degrees),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().distance < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::FragmentBlur {
+            fragments: params.fragments,
+            distance: params.distance,
+            rotation_degrees: params.rotation_degrees,
+        }
+    }
+}
+
+/// Kacheln: Kachelgrößenbereich (2..=200).
+pub(crate) const TILE_SIZE_RANGE: std::ops::RangeInclusive<u32> = TILE_MIN_SIZE..=TILE_MAX_SIZE;
+/// Kacheln: Stärkebereich (−20..=20).
+pub(crate) const TILE_INTENSITY_RANGE: std::ops::RangeInclusive<f32> =
+    TILE_MIN_INTENSITY..=TILE_MAX_INTENSITY;
+/// Kacheln: Winkelbereich (−45..=45).
+pub(crate) const TILE_ROTATION_RANGE: std::ops::RangeInclusive<f32> =
+    TILE_MIN_ROTATION..=TILE_MAX_ROTATION;
+/// Defaults für den Kacheln-Dialog.
+pub(crate) const TILE_DEFAULT_SIZE: u32 = CORE_TILE_DEFAULT_SIZE;
+pub(crate) const TILE_DEFAULT_INTENSITY: f32 = CORE_TILE_DEFAULT_INTENSITY;
+pub(crate) const TILE_DEFAULT_ROTATION: f32 = CORE_TILE_DEFAULT_ROTATION;
+
+/// Parameter des Kacheln-Dialogs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TileParams {
+    pub(crate) tile_size: u32,
+    pub(crate) intensity: f32,
+    pub(crate) rotation_degrees: f32,
+}
+
+impl Default for TileParams {
+    fn default() -> Self {
+        Self {
+            tile_size: TILE_DEFAULT_SIZE,
+            intensity: TILE_DEFAULT_INTENSITY,
+            rotation_degrees: TILE_DEFAULT_ROTATION,
+        }
+    }
+}
+
+impl TileParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            tile_size: sanitize_tile_size(self.tile_size),
+            intensity: sanitize_tile_intensity(self.intensity),
+            rotation_degrees: sanitize_tile_rotation(self.rotation_degrees),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().intensity.abs() < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Tile {
+            tile_size: params.tile_size,
+            intensity: params.intensity,
+            rotation_degrees: params.rotation_degrees,
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -1398,6 +1514,8 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         EffectSpec::Bulge { amount } => amount.abs() < 1e-6,
         EffectSpec::Twist { angle_degrees } => angle_degrees.abs() < 1e-6,
         EffectSpec::RedEyeRemoval { amount } => *amount < 1e-6,
+        EffectSpec::FragmentBlur { distance, .. } => *distance < 1e-6,
+        EffectSpec::Tile { intensity, .. } => intensity.abs() < 1e-6,
         other => other.is_identity(),
     }
 }
@@ -1630,6 +1748,16 @@ impl EditorApp {
         self.show_red_eye_dialog = true;
     }
 
+    pub(crate) fn open_fragment_blur_dialog(&mut self) {
+        self.fragment_blur_params = FragmentBlurParams::default();
+        self.show_fragment_blur_dialog = true;
+    }
+
+    pub(crate) fn open_tile_dialog(&mut self) {
+        self.tile_params = TileParams::default();
+        self.show_tile_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -1729,6 +1857,12 @@ impl EditorApp {
         }
         if self.show_red_eye_dialog {
             self.show_red_eye_window(ctx);
+        }
+        if self.show_fragment_blur_dialog {
+            self.show_fragment_blur_window(ctx);
+        }
+        if self.show_tile_dialog {
+            self.show_tile_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -4051,6 +4185,162 @@ impl EditorApp {
             self.show_red_eye_dialog = false;
         }
     }
+
+    /// Fragment (Kopien 2..=50, Abstand 0..=100, Winkel 0..=360).
+    fn show_fragment_blur_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Fragment")
+            .id(egui::Id::new("vpaint_effect_fragment_blur_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.fragment_blur_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.fragment_blur_params.fragments,
+                        FRAGMENT_COUNT_RANGE,
+                    )
+                    .text("Kopien"),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.fragment_blur_params.distance,
+                        FRAGMENT_DISTANCE_RANGE,
+                    )
+                    .text("Abstand (px)")
+                    .step_by(0.1)
+                    .fixed_decimals(1),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.fragment_blur_params.rotation_degrees,
+                        FRAGMENT_ROTATION_RANGE,
+                    )
+                    .text("Winkel")
+                    .suffix("°")
+                    .step_by(1.0)
+                    .fixed_decimals(0),
+                );
+                if self.fragment_blur_params.is_noop() {
+                    ui.label("Abstand 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Original + Kopien kreisförmig versetzt; RGBA wird gemittelt (Alpha kann sich ändern).",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.fragment_blur_params = FragmentBlurParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_fragment_blur_dialog = false;
+            self.apply_effect_to_active_layer(self.fragment_blur_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_fragment_blur_dialog = false;
+        }
+    }
+
+    /// Kacheln (Kachelgröße 2..=200, Stärke −20..=20, Winkel −45..=45).
+    fn show_tile_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Kacheln")
+            .id(egui::Id::new("vpaint_effect_tile_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.tile_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.tile_params.tile_size, TILE_SIZE_RANGE)
+                        .text("Kachelgröße"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.tile_params.intensity, TILE_INTENSITY_RANGE)
+                        .text("Stärke")
+                        .step_by(0.1)
+                        .fixed_decimals(1),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.tile_params.rotation_degrees,
+                        TILE_ROTATION_RANGE,
+                    )
+                    .text("Winkel")
+                    .suffix("°")
+                    .step_by(1.0)
+                    .fixed_decimals(0),
+                );
+                if self.tile_params.is_noop() {
+                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Pinta-Displacement (sinusförmig, quadratisch/signiert); RGBA des Samples inkl. Alpha.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.tile_params = TileParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_tile_dialog = false;
+            self.apply_effect_to_active_layer(self.tile_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_tile_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -5257,6 +5547,122 @@ mod tests {
         match spec {
             EffectSpec::RedEyeRemoval { amount } => assert_eq!(amount, 0.5),
             other => panic!("expected RedEyeRemoval, got {other:?}"),
+        }
+    }
+    #[test]
+    fn fragment_and_tile_params_clamp_and_noop() {
+        // Fragment: Defaults 8/8/0, Clamps, NaN-Fälle, Abstand 0 = NoOp.
+        let defaults = FragmentBlurParams::default();
+        assert_eq!(defaults.fragments, FRAGMENT_DEFAULT_COUNT);
+        assert_eq!(defaults.distance, FRAGMENT_DEFAULT_DISTANCE);
+        assert_eq!(defaults.rotation_degrees, FRAGMENT_DEFAULT_ROTATION);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        let clamped = FragmentBlurParams {
+            fragments: 0,
+            distance: 999.0,
+            rotation_degrees: -5.0,
+        }
+        .sanitized();
+        assert_eq!(clamped.fragments, *FRAGMENT_COUNT_RANGE.start());
+        assert_eq!(clamped.distance, *FRAGMENT_DISTANCE_RANGE.end());
+        assert_eq!(clamped.rotation_degrees, 0.0);
+        assert_eq!(
+            FragmentBlurParams {
+                fragments: 999,
+                distance: f32::NAN,
+                rotation_degrees: f32::NAN,
+            }
+            .sanitized()
+            .distance,
+            FRAGMENT_DEFAULT_DISTANCE
+        );
+        assert_eq!(
+            FragmentBlurParams {
+                fragments: 999,
+                distance: 8.0,
+                rotation_degrees: 999.0,
+            }
+            .sanitized()
+            .fragments,
+            *FRAGMENT_COUNT_RANGE.end()
+        );
+        assert!(
+            FragmentBlurParams {
+                distance: 0.0,
+                ..FragmentBlurParams::default()
+            }
+            .is_noop()
+        );
+        let spec = FragmentBlurParams {
+            fragments: 12,
+            distance: 34.0,
+            rotation_degrees: 90.0,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::FragmentBlur {
+                fragments,
+                distance,
+                rotation_degrees,
+            } => {
+                assert_eq!(fragments, 12);
+                assert_eq!(distance, 34.0);
+                assert_eq!(rotation_degrees, 90.0);
+            }
+            other => panic!("expected FragmentBlur, got {other:?}"),
+        }
+
+        // Kacheln: Defaults 40/8/30, Clamps, NaN-Fälle, Stärke 0 = NoOp.
+        let defaults = TileParams::default();
+        assert_eq!(defaults.tile_size, TILE_DEFAULT_SIZE);
+        assert_eq!(defaults.intensity, TILE_DEFAULT_INTENSITY);
+        assert_eq!(defaults.rotation_degrees, TILE_DEFAULT_ROTATION);
+        assert!(!defaults.is_noop());
+        assert!(!effect_is_noop(&defaults.into_spec()));
+        let clamped = TileParams {
+            tile_size: 0,
+            intensity: -999.0,
+            rotation_degrees: 999.0,
+        }
+        .sanitized();
+        // 0 ist der Sentinel für den Default (40), nicht die Untergrenze.
+        assert_eq!(clamped.tile_size, TILE_DEFAULT_SIZE);
+        assert_eq!(clamped.intensity, *TILE_INTENSITY_RANGE.start());
+        assert_eq!(clamped.rotation_degrees, *TILE_ROTATION_RANGE.end());
+        let nan = TileParams {
+            tile_size: 999,
+            intensity: f32::NAN,
+            rotation_degrees: f32::NAN,
+        }
+        .sanitized();
+        assert_eq!(nan.tile_size, *TILE_SIZE_RANGE.end());
+        assert_eq!(nan.intensity, TILE_DEFAULT_INTENSITY);
+        assert_eq!(nan.rotation_degrees, TILE_DEFAULT_ROTATION);
+        assert!(
+            TileParams {
+                intensity: 0.0,
+                ..TileParams::default()
+            }
+            .is_noop()
+        );
+        let spec = TileParams {
+            tile_size: 64,
+            intensity: -5.0,
+            rotation_degrees: -20.0,
+        }
+        .into_spec();
+        match spec {
+            EffectSpec::Tile {
+                tile_size,
+                intensity,
+                rotation_degrees,
+            } => {
+                assert_eq!(tile_size, 64);
+                assert_eq!(intensity, -5.0);
+                assert_eq!(rotation_degrees, -20.0);
+            }
+            other => panic!("expected Tile, got {other:?}"),
         }
     }
 }

@@ -222,6 +222,21 @@
 //!   `redness > 0.15` then `t = clamp((redness-0.15)/0.85, 0, 1) * amount` and
 //!   `R' = R*(1-t) + ((G+B)/2)*t` (G, B and alpha are untouched). `amount` in
 //!   `[0, 1]` (NaN -> 1); `amount == 0` is a byte-exact identity.
+//! * `FragmentBlur { fragments, distance, rotation_degrees }`: the original plus
+//!   `fragments` copies, whose offset vectors are evenly spread over 360 degrees
+//!   (rotated by `rotation_degrees`) with length `distance`; each sample uses the
+//!   nearest neighbour ([`NEAREST_SAMPLE_BIAS`], clamped) and the RGBA channels
+//!   (alpha included) are averaged. `fragments` clamps to `[2, 50]` (0 -> 2),
+//!   `distance` to `[0, 100]` (NaN -> 8), `rotation` to `[0, 360]` (NaN -> 0);
+//!   `distance == 0` is a byte-exact identity.
+//! * `Tile { tile_size, intensity, rotation_degrees }`: Pinta-style displacement
+//!   `scale = pi / tile_size`, `theta = rotation`, `I = sign(intensity) *
+//!   intensity^2 / 10`, `dx = I * sin((x cos theta + y sin theta) * scale)`,
+//!   `dy = I * sin((-x sin theta + y cos theta) * scale)`; the sample `p + (dx, dy)`
+//!   uses the nearest neighbour (clamped) and its RGBA (alpha included) is
+//!   written. `tile_size` clamps to `[2, 200]` (0 -> 40), `intensity` to
+//!   `[-20, 20]` (NaN -> 8), `rotation` to `[-45, 45]` (NaN -> 30);
+//!   `intensity == 0` is a byte-exact identity.
 
 use serde::{Deserialize, Serialize};
 
@@ -312,6 +327,37 @@ pub const TEMPERATURE_TINT_MAX: f32 = 1.0;
 /// Minimum channel span for [`EffectSpec::AutoLevel`] to stretch a channel
 /// (`1/255`): a channel with a smaller range is copied unchanged.
 pub const AUTO_LEVEL_MIN_SPAN: f32 = 1.0 / 255.0;
+
+/// Smallest accepted [`EffectSpec::FragmentBlur`] fragment count.
+pub const FRAGMENT_BLUR_MIN_FRAGMENTS: u32 = 2;
+/// Largest accepted [`EffectSpec::FragmentBlur`] fragment count.
+pub const FRAGMENT_BLUR_MAX_FRAGMENTS: u32 = 50;
+/// Default [`EffectSpec::FragmentBlur`] fragment count.
+pub const FRAGMENT_BLUR_DEFAULT_FRAGMENTS: u32 = 8;
+/// Largest accepted [`EffectSpec::FragmentBlur`] distance in pixels.
+pub const FRAGMENT_BLUR_MAX_DISTANCE: f32 = 100.0;
+/// Default [`EffectSpec::FragmentBlur`] distance in pixels.
+pub const FRAGMENT_BLUR_DEFAULT_DISTANCE: f32 = 8.0;
+/// Default [`EffectSpec::FragmentBlur`] rotation in degrees.
+pub const FRAGMENT_BLUR_DEFAULT_ROTATION: f32 = 0.0;
+/// Smallest accepted [`EffectSpec::Tile`] tile size.
+pub const TILE_MIN_SIZE: u32 = 2;
+/// Largest accepted [`EffectSpec::Tile`] tile size.
+pub const TILE_MAX_SIZE: u32 = 200;
+/// Default [`EffectSpec::Tile`] tile size.
+pub const TILE_DEFAULT_SIZE: u32 = 40;
+/// Smallest accepted [`EffectSpec::Tile`] intensity.
+pub const TILE_MIN_INTENSITY: f32 = -20.0;
+/// Largest accepted [`EffectSpec::Tile`] intensity.
+pub const TILE_MAX_INTENSITY: f32 = 20.0;
+/// Default [`EffectSpec::Tile`] intensity.
+pub const TILE_DEFAULT_INTENSITY: f32 = 8.0;
+/// Smallest accepted [`EffectSpec::Tile`] rotation in degrees.
+pub const TILE_MIN_ROTATION: f32 = -45.0;
+/// Largest accepted [`EffectSpec::Tile`] rotation in degrees.
+pub const TILE_MAX_ROTATION: f32 = 45.0;
+/// Default [`EffectSpec::Tile`] rotation in degrees.
+pub const TILE_DEFAULT_ROTATION: f32 = 30.0;
 
 /// Smallest accepted [`EffectSpec::SurfaceBlur`] radius.
 pub const SURFACE_BLUR_MIN_RADIUS: u32 = 1;
@@ -1567,6 +1613,149 @@ pub fn red_eye_removal(input: &Surface, amount: f32) -> Surface {
     out
 }
 
+/// Clamp a [`EffectSpec::FragmentBlur`] fragment count into `[2, 50]`.
+pub fn sanitize_fragment_blur_count(fragments: u32) -> u32 {
+    fragments.clamp(FRAGMENT_BLUR_MIN_FRAGMENTS, FRAGMENT_BLUR_MAX_FRAGMENTS)
+}
+
+/// Clamp a [`EffectSpec::FragmentBlur`] distance into `[0, 100]`; NaN -> `8`.
+pub fn sanitize_fragment_blur_distance(distance: f32) -> f32 {
+    clamp_range_or(
+        distance,
+        0.0,
+        FRAGMENT_BLUR_MAX_DISTANCE,
+        FRAGMENT_BLUR_DEFAULT_DISTANCE,
+    )
+}
+
+/// Clamp a [`EffectSpec::FragmentBlur`] rotation into `[0, 360]`; NaN -> `0`.
+pub fn sanitize_fragment_blur_rotation(rotation_degrees: f32) -> f32 {
+    clamp_range_or(rotation_degrees, 0.0, 360.0, FRAGMENT_BLUR_DEFAULT_ROTATION)
+}
+
+/// Clamp a [`EffectSpec::Tile`] size into `[2, 200]`; `0` maps to the default
+/// `40` (the contract's documented `0 -> 40` rule), other values clamp normally.
+pub fn sanitize_tile_size(tile_size: u32) -> u32 {
+    if tile_size == 0 {
+        TILE_DEFAULT_SIZE
+    } else {
+        tile_size.clamp(TILE_MIN_SIZE, TILE_MAX_SIZE)
+    }
+}
+
+/// Clamp a [`EffectSpec::Tile`] intensity into `[-20, 20]`; NaN -> `8`.
+pub fn sanitize_tile_intensity(intensity: f32) -> f32 {
+    clamp_range_or(
+        intensity,
+        TILE_MIN_INTENSITY,
+        TILE_MAX_INTENSITY,
+        TILE_DEFAULT_INTENSITY,
+    )
+}
+
+/// Clamp a [`EffectSpec::Tile`] rotation into `[-45, 45]`; NaN -> `30`.
+pub fn sanitize_tile_rotation(rotation_degrees: f32) -> f32 {
+    clamp_range_or(
+        rotation_degrees,
+        TILE_MIN_ROTATION,
+        TILE_MAX_ROTATION,
+        TILE_DEFAULT_ROTATION,
+    )
+}
+
+/// Fragment blur: original plus rotated copies averaged over RGBA.
+///
+/// Each of the `fragments` copies gets the offset `(cos, sin) * distance` with
+/// an angle evenly spread over 360 degrees and rotated by `rotation_degrees`;
+/// every sample is a nearest neighbour ([`NEAREST_SAMPLE_BIAS`], clamped) and
+/// the average includes the original pixel. `distance == 0` returns a
+/// byte-exact clone; alpha is averaged as well.
+pub fn fragment_blur(
+    input: &Surface,
+    fragments: u32,
+    distance: f32,
+    rotation_degrees: f32,
+) -> Surface {
+    let fragments = sanitize_fragment_blur_count(fragments);
+    let distance = sanitize_fragment_blur_distance(distance);
+    let rotation_degrees = sanitize_fragment_blur_rotation(rotation_degrees);
+    let mut out = input.clone();
+    if input.is_empty() || distance <= 0.0 {
+        return out;
+    }
+    let width = input.width();
+    let height = input.height();
+    let rotation = rotation_degrees.to_radians();
+    let step = std::f32::consts::TAU / fragments as f32;
+    let sample_count = fragments as f32 + 1.0;
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0.0f32; 4];
+            let original = input.pixels()[y as usize * width as usize + x as usize].to_f32();
+            for channel in 0..4 {
+                sum[channel] += original[channel];
+            }
+            for fragment in 0..fragments {
+                let angle = rotation + step * fragment as f32;
+                let (sin, cos) = angle.sin_cos();
+                let sample_x = x as f32 + cos * distance;
+                let sample_y = y as f32 + sin * distance;
+                let [r, g, b, a] = sample_nearest_clamped(input, sample_x, sample_y).to_f32();
+                sum[0] += r;
+                sum[1] += g;
+                sum[2] += b;
+                sum[3] += a;
+            }
+            let index = y as usize * width as usize + x as usize;
+            out.pixels_mut()[index] = Rgba8::from_f32([
+                sum[0] / sample_count,
+                sum[1] / sample_count,
+                sum[2] / sample_count,
+                sum[3] / sample_count,
+            ]);
+        }
+    }
+    out
+}
+
+/// Tile displacement (Pinta semantics); the sampled RGBA (alpha included) is
+/// written.
+///
+/// `scale = pi / tile_size`, `theta = rotation_degrees`,
+/// `I = sign(intensity) * intensity^2 / 10`,
+/// `dx = I * sin((x cos theta + y sin theta) * scale)`,
+/// `dy = I * sin((-x sin theta + y cos theta) * scale)`; the sample `p + (dx, dy)`
+/// is a nearest neighbour ([`NEAREST_SAMPLE_BIAS`], clamped). `tile_size` clamps
+/// to `[2, 200]` (0 -> 40), `intensity` to `[-20, 20]` (NaN -> 8), `rotation` to
+/// `[-45, 45]` (NaN -> 30); `intensity == 0` returns a byte-exact clone.
+pub fn tile(input: &Surface, tile_size: u32, intensity: f32, rotation_degrees: f32) -> Surface {
+    let tile_size = sanitize_tile_size(tile_size);
+    let intensity = sanitize_tile_intensity(intensity);
+    let rotation_degrees = sanitize_tile_rotation(rotation_degrees);
+    let mut out = input.clone();
+    if input.is_empty() || intensity == 0.0 {
+        return out;
+    }
+    let width = input.width();
+    let height = input.height();
+    let scale = std::f32::consts::PI / tile_size as f32;
+    let rotation = rotation_degrees.to_radians();
+    let (sin_theta, cos_theta) = rotation.sin_cos();
+    let sign = if intensity < 0.0 { -1.0 } else { 1.0 };
+    let strength = intensity * intensity / 10.0 * sign;
+    for y in 0..height {
+        for x in 0..width {
+            let xf = x as f32;
+            let yf = y as f32;
+            let offset_x = strength * ((xf * cos_theta + yf * sin_theta) * scale).sin();
+            let offset_y = strength * ((-xf * sin_theta + yf * cos_theta) * scale).sin();
+            let index = y as usize * width as usize + x as usize;
+            out.pixels_mut()[index] = sample_nearest_clamped(input, xf + offset_x, yf + offset_y);
+        }
+    }
+    out
+}
+
 /// Clamp a [`EffectSpec::DropShadow`] offset into `[-4096, 4096]`.
 pub fn sanitize_drop_shadow_offset(offset: i32) -> i32 {
     offset.clamp(-DROP_SHADOW_MAX_OFFSET, DROP_SHADOW_MAX_OFFSET)
@@ -2461,6 +2650,18 @@ pub enum EffectSpec {
     RedEyeRemoval {
         amount: f32,
     },
+    /// Fragment blur: original plus evenly rotated copies; alpha is averaged.
+    FragmentBlur {
+        fragments: u32,
+        distance: f32,
+        rotation_degrees: f32,
+    },
+    /// Pinta-style tile displacement; `intensity == 0` is the identity.
+    Tile {
+        tile_size: u32,
+        intensity: f32,
+        rotation_degrees: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -2477,7 +2678,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 41] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -2599,6 +2800,16 @@ impl EffectSpec {
         Self::RedEyeRemoval {
             amount: RED_EYE_DEFAULT_AMOUNT,
         },
+        Self::FragmentBlur {
+            fragments: FRAGMENT_BLUR_DEFAULT_FRAGMENTS,
+            distance: FRAGMENT_BLUR_DEFAULT_DISTANCE,
+            rotation_degrees: FRAGMENT_BLUR_DEFAULT_ROTATION,
+        },
+        Self::Tile {
+            tile_size: TILE_DEFAULT_SIZE,
+            intensity: TILE_DEFAULT_INTENSITY,
+            rotation_degrees: TILE_DEFAULT_ROTATION,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -2612,7 +2823,7 @@ impl EffectSpec {
     /// 24 Vignette, 25 InkSketch, 26 Clouds, 27 DropShadow, 28 Outline,
     /// 29 SharpenLaplacian, 30 DirectionalEmboss, 31 RadialBlur, 32 ZoomBlur,
     /// 33 Bulge, 34 Twist, 35 BlackAndWhite, 36 MedianBlur, 37 SurfaceBlur,
-    /// 38 RedEyeRemoval.
+    /// 38 RedEyeRemoval, 39 FragmentBlur, 40 Tile.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -2654,6 +2865,8 @@ impl EffectSpec {
             Self::MedianBlur { .. } => 36,
             Self::SurfaceBlur { .. } => 37,
             Self::RedEyeRemoval { .. } => 38,
+            Self::FragmentBlur { .. } => 39,
+            Self::Tile { .. } => 40,
         }
     }
 
@@ -2781,6 +2994,16 @@ impl EffectSpec {
             38 => Some(Self::RedEyeRemoval {
                 amount: RED_EYE_DEFAULT_AMOUNT,
             }),
+            39 => Some(Self::FragmentBlur {
+                fragments: FRAGMENT_BLUR_DEFAULT_FRAGMENTS,
+                distance: FRAGMENT_BLUR_DEFAULT_DISTANCE,
+                rotation_degrees: FRAGMENT_BLUR_DEFAULT_ROTATION,
+            }),
+            40 => Some(Self::Tile {
+                tile_size: TILE_DEFAULT_SIZE,
+                intensity: TILE_DEFAULT_INTENSITY,
+                rotation_degrees: TILE_DEFAULT_ROTATION,
+            }),
             _ => None,
         }
     }
@@ -2826,6 +3049,8 @@ impl EffectSpec {
             Self::MedianBlur { .. } => "Median Blur",
             Self::SurfaceBlur { .. } => "Surface Blur",
             Self::RedEyeRemoval { .. } => "Red Eye Removal",
+            Self::FragmentBlur { .. } => "Fragment Blur",
+            Self::Tile { .. } => "Tile",
         }
     }
 
@@ -2940,6 +3165,24 @@ impl EffectSpec {
             Self::RedEyeRemoval { amount } => Self::RedEyeRemoval {
                 amount: sanitize_red_eye_amount(amount),
             },
+            Self::FragmentBlur {
+                fragments,
+                distance,
+                rotation_degrees,
+            } => Self::FragmentBlur {
+                fragments: sanitize_fragment_blur_count(fragments),
+                distance: sanitize_fragment_blur_distance(distance),
+                rotation_degrees: sanitize_fragment_blur_rotation(rotation_degrees),
+            },
+            Self::Tile {
+                tile_size,
+                intensity,
+                rotation_degrees,
+            } => Self::Tile {
+                tile_size: sanitize_tile_size(tile_size),
+                intensity: sanitize_tile_intensity(intensity),
+                rotation_degrees: sanitize_tile_rotation(rotation_degrees),
+            },
             Self::Levels {
                 black,
                 white,
@@ -3050,6 +3293,9 @@ impl EffectSpec {
             Self::MedianBlur { .. } => false,
             Self::SurfaceBlur { .. } => false,
             Self::RedEyeRemoval { amount } => amount <= 0.0,
+            Self::FragmentBlur { distance, .. } => distance <= 0.0,
+            // Intensity 0 produces no displacement; NaN -> 8 is not identity.
+            Self::Tile { intensity, .. } => intensity == 0.0,
             _ => false,
         }
     }
@@ -3307,6 +3553,8 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         }
         EffectSpec::MedianBlur { .. } => (r, g, b),
         EffectSpec::SurfaceBlur { .. } => (r, g, b),
+        EffectSpec::FragmentBlur { .. } => (r, g, b),
+        EffectSpec::Tile { .. } => (r, g, b),
         EffectSpec::RedEyeRemoval { amount } => {
             let amount = sanitize_red_eye_amount(amount);
             let red = f32::from(pixel.r);
@@ -3421,6 +3669,20 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
             return surface_blur(input, radius, threshold);
         }
         EffectSpec::RedEyeRemoval { amount } => return red_eye_removal(input, amount),
+        EffectSpec::FragmentBlur {
+            fragments,
+            distance,
+            rotation_degrees,
+        } => {
+            return fragment_blur(input, fragments, distance, rotation_degrees);
+        }
+        EffectSpec::Tile {
+            tile_size,
+            intensity,
+            rotation_degrees,
+        } => {
+            return tile(input, tile_size, intensity, rotation_degrees);
+        }
         _ => {}
     }
     let mut out = input.clone();
@@ -3552,7 +3814,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -3755,6 +4017,16 @@ mod tests {
                 threshold: 40,
             },
             EffectSpec::RedEyeRemoval { amount: 0.75 },
+            EffectSpec::FragmentBlur {
+                fragments: 6,
+                distance: 12.5,
+                rotation_degrees: 90.0,
+            },
+            EffectSpec::Tile {
+                tile_size: 64,
+                intensity: -4.0,
+                rotation_degrees: -15.0,
+            },
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -5572,12 +5844,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -5744,7 +6016,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -5768,7 +6040,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -6223,12 +6495,12 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -6478,7 +6750,7 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -6492,7 +6764,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -6898,12 +7170,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -7216,7 +7488,7 @@ mod tests {
             "Radial Blur"
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -7235,7 +7507,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -7633,9 +7905,9 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -7817,7 +8089,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -7825,7 +8097,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -8012,12 +8284,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -8109,7 +8381,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -8229,7 +8501,7 @@ mod tests {
             "Drop Shadow"
         );
         assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         let defaults = EffectSpec::DropShadow {
             offset_x: DROP_SHADOW_DEFAULT_OFFSET,
             offset_y: DROP_SHADOW_DEFAULT_OFFSET,
@@ -8238,7 +8510,7 @@ mod tests {
             color: Rgba8::BLACK,
         };
         assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
 
         // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
@@ -8465,12 +8737,12 @@ mod tests {
     fn outline_metadata_mode_and_serde() {
         assert_eq!(outline_spec(3, Rgba8::BLACK).label(), "Outline");
         assert_eq!(outline_spec(3, Rgba8::BLACK).mode_id(), 28);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(28),
             Some(outline_spec(OUTLINE_DEFAULT_WIDTH, Rgba8::BLACK))
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert_eq!(OUTLINE_MIN_WIDTH, 1);
         assert_eq!(OUTLINE_MAX_WIDTH, 64);
         assert_eq!(OUTLINE_DEFAULT_WIDTH, 3);
@@ -8648,12 +8920,12 @@ mod tests {
     fn laplacian_sharpen_metadata_mode_and_serde() {
         assert_eq!(laplacian_spec(1.0).label(), "Sharpen (Laplacian)");
         assert_eq!(laplacian_spec(1.0).mode_id(), 29);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(29),
             Some(laplacian_spec(LAPLACIAN_SHARPEN_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert_eq!(LAPLACIAN_SHARPEN_AMOUNT_MAX, 10.0);
         // Sanitizing: [0,10], NaN -> 0.
         assert_eq!(sanitize_laplacian_sharpen_amount(f32::NAN), 0.0);
@@ -8757,7 +9029,7 @@ mod tests {
     fn directional_emboss_metadata_mode_and_serde() {
         assert_eq!(directional_spec(45.0, 1.0).label(), "Emboss (Directional)");
         assert_eq!(directional_spec(45.0, 1.0).mode_id(), 30);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(30),
             Some(directional_spec(
@@ -8765,7 +9037,7 @@ mod tests {
                 DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert_eq!(DIRECTIONAL_EMBOSS_ANGLE_MAX, 360.0);
         assert_eq!(DIRECTIONAL_EMBOSS_STRENGTH_MAX, 10.0);
         // Sanitizing: angle [0,360] NaN->45; strength [0,10] NaN->1.
@@ -8949,7 +9221,7 @@ mod tests {
         assert_eq!(radial_spec(15.0).mode_id(), 31);
         assert_eq!(zoom_spec(0.1).label(), "Zoom Blur");
         assert_eq!(zoom_spec(0.1).mode_id(), 32);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(31),
             Some(radial_spec(RADIAL_BLUR_DEFAULT_ANGLE))
@@ -8958,7 +9230,7 @@ mod tests {
             EffectSpec::from_mode_id(32),
             Some(zoom_spec(ZOOM_BLUR_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert_eq!(BLUR_SAMPLE_COUNT, 16);
         assert_eq!(RADIAL_BLUR_ANGLE_MAX, 360.0);
         assert_eq!(ZOOM_BLUR_AMOUNT_MAX, 1.0);
@@ -9204,7 +9476,7 @@ mod tests {
         assert_eq!(bulge_spec(0.5).mode_id(), 33);
         assert_eq!(twist_spec(30.0).label(), "Twist");
         assert_eq!(twist_spec(30.0).mode_id(), 34);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(33),
             Some(bulge_spec(BULGE_DEFAULT_AMOUNT))
@@ -9213,7 +9485,7 @@ mod tests {
             EffectSpec::from_mode_id(34),
             Some(twist_spec(TWIST_DEFAULT_ANGLE))
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert_eq!(BULGE_AMOUNT_MAX, 1.0);
         assert_eq!(TWIST_ANGLE_MAX, 360.0);
         // Sanitizing.
@@ -9472,7 +9744,7 @@ mod tests {
         assert_eq!(median_spec(2).label(), "Median Blur");
         assert_eq!(bw_spec(1.0, 1.0, 1.0).mode_id(), 35);
         assert_eq!(median_spec(1).mode_id(), 36);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(35),
             Some(bw_spec(
@@ -9485,7 +9757,7 @@ mod tests {
             EffectSpec::from_mode_id(36),
             Some(median_spec(MEDIAN_BLUR_DEFAULT_RADIUS))
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert_eq!(BLACK_AND_WHITE_WEIGHT_MAX, 2.0);
         assert_eq!(MEDIAN_BLUR_MIN_RADIUS, 1);
         assert_eq!(MEDIAN_BLUR_MAX_RADIUS, 5);
@@ -9778,7 +10050,7 @@ mod tests {
         assert_eq!(surface_spec(2, 32).mode_id(), 37);
         assert_eq!(red_eye_spec(1.0).label(), "Red Eye Removal");
         assert_eq!(red_eye_spec(1.0).mode_id(), 38);
-        assert_eq!(EffectSpec::COUNT, 39);
+        assert_eq!(EffectSpec::COUNT, 41);
         assert_eq!(
             EffectSpec::from_mode_id(37),
             Some(surface_spec(
@@ -9790,7 +10062,7 @@ mod tests {
             EffectSpec::from_mode_id(38),
             Some(red_eye_spec(RED_EYE_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(39), None);
+        assert_eq!(EffectSpec::from_mode_id(41), None);
         assert_eq!(SURFACE_BLUR_MIN_RADIUS, 1);
         assert_eq!(SURFACE_BLUR_MAX_RADIUS, 5);
         assert_eq!(SURFACE_BLUR_DEFAULT_RADIUS, 2);
@@ -10026,5 +10298,381 @@ mod tests {
             assert_eq!(out.size(), empty.size());
             assert!(out.pixels().is_empty());
         }
+    }
+    // -----------------------------------------------------------------------
+    // Fragment Blur and Tile
+    // -----------------------------------------------------------------------
+
+    fn fragment_spec(fragments: u32, distance: f32, rotation_degrees: f32) -> EffectSpec {
+        EffectSpec::FragmentBlur {
+            fragments,
+            distance,
+            rotation_degrees,
+        }
+    }
+
+    fn tile_spec(tile_size: u32, intensity: f32, rotation_degrees: f32) -> EffectSpec {
+        EffectSpec::Tile {
+            tile_size,
+            intensity,
+            rotation_degrees,
+        }
+    }
+
+    /// f32 mirror of the fragment blur (same sample order and averaging).
+    fn reference_fragment_blur(
+        input: &Surface,
+        fragments: u32,
+        distance: f32,
+        rotation_degrees: f32,
+    ) -> Surface {
+        let fragments = sanitize_fragment_blur_count(fragments);
+        let distance = sanitize_fragment_blur_distance(distance);
+        let rotation = sanitize_fragment_blur_rotation(rotation_degrees).to_radians();
+        let width = input.width();
+        let height = input.height();
+        let step = std::f32::consts::TAU / fragments as f32;
+        let count = fragments as f32 + 1.0;
+        let mut out = input.clone();
+        for y in 0..height {
+            for x in 0..width {
+                let original = input.pixels()[y as usize * width as usize + x as usize].to_f32();
+                let mut sum = original;
+                for fragment in 0..fragments {
+                    let angle = rotation + step * fragment as f32;
+                    let (sin, cos) = angle.sin_cos();
+                    let sample = sample_nearest_clamped(
+                        input,
+                        x as f32 + cos * distance,
+                        y as f32 + sin * distance,
+                    )
+                    .to_f32();
+                    for channel in 0..4 {
+                        sum[channel] += sample[channel];
+                    }
+                }
+                out.set(
+                    Point::new(x as i32, y as i32),
+                    Rgba8::from_f32([
+                        sum[0] / count,
+                        sum[1] / count,
+                        sum[2] / count,
+                        sum[3] / count,
+                    ]),
+                );
+            }
+        }
+        out
+    }
+
+    /// f32 mirror of the tile displacement.
+    fn reference_tile(
+        input: &Surface,
+        tile_size: u32,
+        intensity: f32,
+        rotation_degrees: f32,
+    ) -> Surface {
+        let tile_size = sanitize_tile_size(tile_size);
+        let intensity = sanitize_tile_intensity(intensity);
+        let rotation = sanitize_tile_rotation(rotation_degrees).to_radians();
+        let scale = std::f32::consts::PI / tile_size as f32;
+        let (sin_theta, cos_theta) = rotation.sin_cos();
+        let sign = if intensity < 0.0 { -1.0 } else { 1.0 };
+        let strength = intensity * intensity / 10.0 * sign;
+        let width = input.width();
+        let height = input.height();
+        let mut out = input.clone();
+        for y in 0..height {
+            for x in 0..width {
+                let xf = x as f32;
+                let yf = y as f32;
+                let offset_x = strength * ((xf * cos_theta + yf * sin_theta) * scale).sin();
+                let offset_y = strength * ((-xf * sin_theta + yf * cos_theta) * scale).sin();
+                out.set(
+                    Point::new(x as i32, y as i32),
+                    sample_nearest_clamped(input, xf + offset_x, yf + offset_y),
+                );
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn fragment_tile_metadata_modes_and_serde() {
+        assert_eq!(fragment_spec(8, 8.0, 0.0).label(), "Fragment Blur");
+        assert_eq!(fragment_spec(8, 8.0, 0.0).mode_id(), 39);
+        assert_eq!(tile_spec(40, 8.0, 30.0).label(), "Tile");
+        assert_eq!(tile_spec(40, 8.0, 30.0).mode_id(), 40);
+        assert_eq!(EffectSpec::COUNT, 41);
+        assert_eq!(
+            EffectSpec::from_mode_id(39),
+            Some(fragment_spec(
+                FRAGMENT_BLUR_DEFAULT_FRAGMENTS,
+                FRAGMENT_BLUR_DEFAULT_DISTANCE,
+                FRAGMENT_BLUR_DEFAULT_ROTATION
+            ))
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(40),
+            Some(tile_spec(
+                TILE_DEFAULT_SIZE,
+                TILE_DEFAULT_INTENSITY,
+                TILE_DEFAULT_ROTATION
+            ))
+        );
+        assert_eq!(EffectSpec::from_mode_id(41), None);
+        // Sanitizing.
+        assert_eq!(sanitize_fragment_blur_count(0), 2);
+        assert_eq!(sanitize_fragment_blur_count(1), 2);
+        assert_eq!(sanitize_fragment_blur_count(1000), 50);
+        assert_eq!(sanitize_fragment_blur_distance(f32::NAN), 8.0);
+        assert_eq!(sanitize_fragment_blur_distance(-3.0), 0.0);
+        assert_eq!(sanitize_fragment_blur_distance(1000.0), 100.0);
+        assert_eq!(sanitize_fragment_blur_rotation(f32::NAN), 0.0);
+        assert_eq!(sanitize_fragment_blur_rotation(1000.0), 360.0);
+        assert_eq!(sanitize_tile_size(0), 40, "0 -> default 40");
+        assert_eq!(sanitize_tile_size(1), 2);
+        assert_eq!(sanitize_tile_size(1000), 200);
+        assert_eq!(sanitize_tile_intensity(f32::NAN), 8.0);
+        assert_eq!(sanitize_tile_intensity(-100.0), -20.0);
+        assert_eq!(sanitize_tile_intensity(100.0), 20.0);
+        assert_eq!(sanitize_tile_rotation(f32::NAN), 30.0);
+        assert_eq!(sanitize_tile_rotation(-100.0), -45.0);
+        assert_eq!(sanitize_tile_rotation(100.0), 45.0);
+        // Identity rules.
+        assert!(fragment_spec(8, 0.0, 45.0).is_identity());
+        assert!(!fragment_spec(8, 0.1, 45.0).is_identity());
+        assert!(!fragment_spec(8, f32::NAN, 45.0).is_identity(), "NaN -> 8");
+        assert!(tile_spec(40, 0.0, 30.0).is_identity());
+        assert!(!tile_spec(40, 1.0, 30.0).is_identity());
+        assert!(!tile_spec(40, f32::NAN, 30.0).is_identity(), "NaN -> 8");
+        // Serde.
+        assert_eq!(
+            serde_json::to_string(&fragment_spec(6, 12.5, 90.0)).unwrap(),
+            "{\"fragment_blur\":{\"fragments\":6,\"distance\":12.5,\"rotation_degrees\":90.0}}"
+        );
+        assert_eq!(
+            serde_json::to_string(&tile_spec(64, -4.0, -15.0)).unwrap(),
+            "{\"tile\":{\"tile_size\":64,\"intensity\":-4.0,\"rotation_degrees\":-15.0}}"
+        );
+        let json = serde_json::to_string(&tile_spec(64, -4.0, -15.0)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>(&json).unwrap(),
+            tile_spec(64, -4.0, -15.0)
+        );
+        // Not pointwise: helper is the identity.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &fragment_spec(8, 8.0, 0.0)),
+            pixel(1, 2, 3, 4)
+        );
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &tile_spec(40, 8.0, 30.0)),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn fragment_tile_identity_flat_and_small_surfaces() {
+        let pattern = oil_surface(7, 5, 81);
+        // Identity cases are byte-exact.
+        assert_eq!(
+            apply_effect(&pattern, &fragment_spec(8, 0.0, 45.0)),
+            pattern
+        );
+        assert_eq!(apply_effect(&pattern, &tile_spec(40, 0.0, 30.0)), pattern);
+        // Flat images stay unchanged for both effects.
+        for color in [
+            Rgba8::WHITE,
+            Rgba8::opaque(64, 128, 192),
+            Rgba8::TRANSPARENT,
+        ] {
+            let flat = Surface::new(5, 4, color);
+            for (fragments, distance, rotation) in [(2u32, 8.0f32, 0.0f32), (5, 3.0, 45.0)] {
+                assert_eq!(
+                    fragment_blur(&flat, fragments, distance, rotation),
+                    flat,
+                    "fragment flat {color:?}"
+                );
+            }
+            for (size, intensity, rotation) in [(2u32, 8.0f32, 0.0f32), (40, -12.0, 30.0)] {
+                assert_eq!(
+                    tile(&flat, size, intensity, rotation),
+                    flat,
+                    "tile flat {color:?}"
+                );
+            }
+        }
+        // 1x1 surfaces are unchanged (all samples hit the only pixel).
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        assert_eq!(fragment_blur(&single, 5, 10.0, 45.0), single);
+        assert_eq!(tile(&single, 40, 8.0, 30.0), single);
+        // 0 sizes.
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            for out in [
+                fragment_blur(&empty, 4, 8.0, 0.0),
+                tile(&empty, 40, 8.0, 30.0),
+            ] {
+                assert_eq!(out.size(), empty.size());
+                assert!(out.pixels().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn fragment_blur_averages_original_and_copies() {
+        // 9x9 black with a red centre.
+        let mut surface = Surface::new(9, 9, Rgba8::BLACK);
+        surface
+            .set(Point::new(4, 4), Rgba8::RED)
+            .then_some(())
+            .unwrap();
+        // 2 fragments at rotation 0: offsets (+2,0) and (-2,0) -> both black.
+        let two = fragment_blur(&surface, 2, 2.0, 0.0);
+        assert_eq!(two, apply_effect(&surface, &fragment_spec(2, 2.0, 0.0)));
+        assert_eq!(
+            two.get(Point::new(4, 4)).unwrap(),
+            Rgba8::new(85, 0, 0, 255),
+            "255/3 = 85"
+        );
+        // 4 fragments: offsets at 0/90/180/270 degrees -> four black neighbours.
+        let four = fragment_blur(&surface, 4, 2.0, 0.0);
+        assert_eq!(
+            four.get(Point::new(4, 4)).unwrap(),
+            Rgba8::new(51, 0, 0, 255),
+            "255/5 = 51"
+        );
+        // Distance and rotation change the sampled pixels.
+        let pattern = oil_surface(9, 7, 13);
+        assert_ne!(
+            fragment_blur(&pattern, 6, 2.0, 0.0),
+            fragment_blur(&pattern, 6, 4.0, 0.0)
+        );
+        assert_ne!(
+            fragment_blur(&pattern, 6, 3.0, 0.0),
+            fragment_blur(&pattern, 6, 3.0, 45.0)
+        );
+        assert_eq!(
+            fragment_blur(&pattern, 6, 3.0, 30.0),
+            fragment_blur(&pattern, 6, 3.0, 30.0)
+        );
+        // Fragment count influences the average (clamped 0 -> 2, 1000 -> 50).
+        assert_eq!(
+            fragment_blur(&pattern, 0, 3.0, 15.0),
+            fragment_blur(&pattern, 2, 3.0, 15.0)
+        );
+        assert_eq!(
+            fragment_blur(&pattern, 1000, 3.0, 15.0),
+            fragment_blur(&pattern, 50, 3.0, 15.0)
+        );
+        assert_eq!(
+            fragment_blur(&pattern, 5, 1000.0, 15.0),
+            fragment_blur(&pattern, 5, 100.0, 15.0)
+        );
+        assert_eq!(
+            fragment_blur(&pattern, 5, 3.0, f32::NAN),
+            fragment_blur(&pattern, 5, 3.0, 0.0)
+        );
+        assert_eq!(
+            fragment_blur(&pattern, 5, 3.0, 1000.0),
+            fragment_blur(&pattern, 5, 3.0, 360.0)
+        );
+        // Alpha is averaged (compose exception).
+        let mut alpha_pattern = Surface::transparent(5, 5);
+        for y in 0..5 {
+            for x in 0..5 {
+                alpha_pattern.set(
+                    Point::new(x, y),
+                    Rgba8::new(200, 100, 50, if (x + y) % 2 == 0 { 0 } else { 255 }),
+                );
+            }
+        }
+        let out = fragment_blur(&alpha_pattern, 4, 2.0, 0.0);
+        assert!(
+            out.pixels().iter().any(|p| p.a > 0 && p.a < 255),
+            "alpha is averaged"
+        );
+    }
+
+    #[test]
+    fn fragment_blur_matches_an_independent_mirror() {
+        let input = oil_surface(6, 5, 29);
+        for (fragments, distance, rotation) in [
+            (2u32, 4.5f32, 30.0f32),
+            (3, 2.0, 0.0),
+            (5, 7.25, 120.0),
+            (8, 1.0, 200.0),
+            (50, 3.0, 359.0),
+        ] {
+            let actual = fragment_blur(&input, fragments, distance, rotation);
+            let reference = reference_fragment_blur(&input, fragments, distance, rotation);
+            for (index, (left, right)) in actual.pixels().iter().zip(reference.pixels()).enumerate()
+            {
+                assert_eq!(
+                    left, right,
+                    "fragment {fragments} d{distance} r{rotation} pixel {index}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tile_displacement_matches_the_pinta_formula() {
+        let input = oil_surface(7, 5, 37);
+        // Reference mirror and parameter sensitivity.
+        for (size, intensity, rotation) in [
+            (40u32, 8.0f32, 30.0f32),
+            (10, 8.0, 0.0),
+            (2, 20.0, 0.0),
+            (64, -12.0, -15.0),
+            (200, 0.5, 45.0),
+        ] {
+            let actual = tile(&input, size, intensity, rotation);
+            let reference = reference_tile(&input, size, intensity, rotation);
+            for (index, (left, right)) in actual.pixels().iter().zip(reference.pixels()).enumerate()
+            {
+                assert_eq!(
+                    left, right,
+                    "tile size{size} i{intensity} r{rotation} pixel {index}"
+                );
+            }
+        }
+        // Positive vs negative intensity displace in opposite directions.
+        let positive = tile(&input, 40, 8.0, 0.0);
+        let negative = tile(&input, 40, -8.0, 0.0);
+        assert_ne!(positive, negative);
+        // Rotation and tile size change the result; determinism holds.
+        assert_ne!(tile(&input, 40, 8.0, 0.0), tile(&input, 40, 8.0, 30.0));
+        assert_ne!(tile(&input, 40, 8.0, 0.0), tile(&input, 20, 8.0, 0.0));
+        assert_eq!(tile(&input, 40, 8.0, 30.0), tile(&input, 40, 8.0, 30.0));
+        // Clamps: tile 0 == default 40, 1000 == 200; intensity NaN == 8;
+        // rotation 100 == 45.
+        assert_eq!(tile(&input, 0, 8.0, 30.0), tile(&input, 40, 8.0, 30.0));
+        assert_eq!(tile(&input, 1000, 8.0, 30.0), tile(&input, 200, 8.0, 30.0));
+        assert_eq!(
+            tile(&input, 40, f32::NAN, 30.0),
+            tile(&input, 40, 8.0, 30.0)
+        );
+        assert_eq!(tile(&input, 40, 100.0, 30.0), tile(&input, 40, 20.0, 30.0));
+        assert_eq!(tile(&input, 40, 8.0, f32::NAN), tile(&input, 40, 8.0, 30.0));
+        assert_eq!(tile(&input, 40, 8.0, 100.0), tile(&input, 40, 8.0, 45.0));
+        // The sampled alpha is written (nearest sampling can move alpha).
+        let mut alpha_pattern = Surface::transparent(6, 6);
+        for y in 0..6 {
+            for x in 0..6 {
+                alpha_pattern.set(
+                    Point::new(x, y),
+                    Rgba8::new((x * 30) as u8, (y * 30) as u8, 10, (x * 40) as u8),
+                );
+            }
+        }
+        let out = tile(&alpha_pattern, 10, 8.0, 20.0);
+        assert_eq!(out.size(), alpha_pattern.size());
+        assert_ne!(out, alpha_pattern);
+        // Dispatch matches the helper.
+        assert_eq!(
+            apply_effect(&input, &tile_spec(40, 8.0, 30.0)),
+            tile(&input, 40, 8.0, 30.0)
+        );
     }
 }

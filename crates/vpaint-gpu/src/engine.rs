@@ -1457,6 +1457,68 @@ impl GpuEngine {
                     [0.0, 0.0],
                 );
             }
+            EffectSpec::FragmentBlur {
+                fragments,
+                distance,
+                rotation_degrees,
+            } => {
+                if distance <= 0.0 {
+                    return Ok(input.clone());
+                }
+                // Precompute the original + fragments offset vectors exactly
+                // like the CPU (evenly spread angles rotated by rotation).
+                let rotation = rotation_degrees.to_radians();
+                let step = std::f32::consts::TAU / fragments as f32;
+                let mut offsets = vec![0.0f32; fragments as usize * 2];
+                for fragment in 0..fragments as usize {
+                    let angle = rotation + step * fragment as f32;
+                    let (sine, cosine) = angle.sin_cos();
+                    offsets[fragment * 2] = cosine * distance;
+                    offsets[fragment * 2 + 1] = sine * distance;
+                }
+                return self.run_neighborhood(
+                    input,
+                    target,
+                    NeighborhoodParams {
+                        mode,
+                        block_size: fragments,
+                        strength: distance,
+                        _padding: 0,
+                        direction: [0.0, 0.0],
+                        _padding2: [0.0, 0.0],
+                    },
+                    &offsets,
+                );
+            }
+            EffectSpec::Tile {
+                tile_size,
+                intensity,
+                rotation_degrees,
+            } => {
+                if intensity == 0.0 {
+                    return Ok(input.clone());
+                }
+                // CPU-precomputed Pinta parameters: scale, rotation sin/cos and
+                // the signed quadratic strength. `_padding2.x` carries scale.
+                let scale = std::f32::consts::PI / tile_size as f32;
+                let rotation = rotation_degrees.to_radians();
+                let (sine_theta, cosine_theta) = rotation.sin_cos();
+                let sign = if intensity < 0.0 { -1.0 } else { 1.0 };
+                let strength = intensity * intensity / 10.0 * sign;
+                return self.run_neighborhood(
+                    input,
+                    target,
+                    NeighborhoodParams {
+                        mode,
+                        block_size: 0,
+                        strength,
+                        _padding: 0,
+                        direction: [sine_theta, cosine_theta],
+                        _padding2: [scale, 0.0],
+                    },
+                    &[0.0f32; 32],
+                );
+            }
             EffectSpec::SurfaceBlur { radius, threshold } => {
                 // The CPU compares exact f32 `luma255` values; the GPU luma
                 // expression can round one ULP differently, which would flip

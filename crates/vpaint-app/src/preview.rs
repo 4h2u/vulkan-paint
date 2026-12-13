@@ -825,4 +825,52 @@ mod tests {
             small
         );
     }
+    #[test]
+    fn fragment_and_tile_previews_match_cpu_reference() {
+        let base = gradient_surface(300, 120);
+        let small = {
+            let (w, h) = preview_dimensions(base.width(), base.height());
+            base.resampled(w, h, ResampleFilter::Bilinear)
+        };
+
+        for spec in [
+            EffectSpec::FragmentBlur {
+                fragments: 8,
+                distance: 8.0,
+                rotation_degrees: 0.0,
+            },
+            EffectSpec::Tile {
+                tile_size: 40,
+                intensity: 8.0,
+                rotation_degrees: 30.0,
+            },
+        ] {
+            let preview = build_preview(&base, None, &spec).expect("preview");
+            assert_eq!(
+                preview,
+                apply_effect(&small, &spec),
+                "preview mismatch for {spec:?}"
+            );
+        }
+
+        // Neutrale Parameter -> reine Downscale-Basis.
+        for spec in [
+            EffectSpec::FragmentBlur {
+                fragments: 8,
+                distance: 0.0,
+                rotation_degrees: 0.0,
+            },
+            EffectSpec::Tile {
+                tile_size: 40,
+                intensity: 0.0,
+                rotation_degrees: 30.0,
+            },
+        ] {
+            assert_eq!(
+                build_preview(&base, None, &spec).expect("preview"),
+                small,
+                "neutral preview for {spec:?}"
+            );
+        }
+    }
 }

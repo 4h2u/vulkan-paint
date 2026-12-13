@@ -818,3 +818,21 @@ Zwei Effekte (Mode-IDs 37/38, `COUNT = 39`):
   Alpha exakt.
 - GPU/CPU ≤2 LSB; UI „Oberflächen-Weichzeichner…“ (Radius/Schwelle),
   „Rote Augen entfernen…“ (Stärke) mit Preview.
+
+## Fragment Blur / Tile (v1.44)
+
+Zwei Sampling-Effekte nach Paint.NET/Pinta-Semantik (Mode 39/40, `COUNT = 41`):
+
+- `FragmentBlur { fragments: u32, distance: f32, rotation_degrees: f32 }` —
+  fragments 2..=50 (0→2), distance 0..=100 px (NaN→8), rotation 0..360
+  (NaN→0); Original + `fragments` Kopien, Offsetvektoren gleichmäßig über
+  360° verteilt und um rotation gedreht, Länge distance; nearest+Bias+clamp,
+  RGBA-Mittel; distance 0 = Identity.
+- `Tile { tile_size: u32, intensity: f32, rotation_degrees: f32 }` —
+  tile_size 2..=200 (0→40), intensity −20..=20 (NaN→8, quadratisch/signiert
+  wie `intensity²/10·sign`), rotation −45..=45 (NaN→30); Pinta-Displacement:
+  `scale = π/tile_size`, `dx = I·sin((x·cosθ+y·sinθ)·scale)`,
+  `dy = I·sin((−x·sinθ+y·cosθ)·scale)`, Sample `p+(dx,dy)` nearest+clamp;
+  RGBA; intensity 0 = Identity.
+- GPU/CPU ≤2 LSB; UI „Fragment…“ (Kopien/Abstand/Winkel), „Kacheln…“
+  (Kachelgröße/Stärke/Winkel) mit Preview.

@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 39);
+    assert_eq!(EffectSpec::COUNT, 41);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -83,7 +83,9 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Black & White",
             "Median Blur",
             "Surface Blur",
-            "Red Eye Removal"
+            "Red Eye Removal",
+            "Fragment Blur",
+            "Tile"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -516,6 +518,65 @@ fn effect_spec_identity_and_metadata_are_stable() {
         }
         .is_identity()
     );
+    // FragmentBlur is an identity exactly at distance <= 0; Tile exactly at
+    // intensity 0 (NaN sanitizes to 8, which is not an identity). Both sample
+    // or average RGBA (compose exception), so they are not alpha-byte-identical.
+    assert!(
+        EffectSpec::FragmentBlur {
+            fragments: 8,
+            distance: 0.0,
+            rotation_degrees: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        EffectSpec::FragmentBlur {
+            fragments: 8,
+            distance: -1.0,
+            rotation_degrees: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::FragmentBlur {
+            fragments: 8,
+            distance: 0.01,
+            rotation_degrees: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::FragmentBlur {
+            fragments: 8,
+            distance: f32::NAN,
+            rotation_degrees: 0.0
+        }
+        .is_identity()
+    );
+    assert!(
+        EffectSpec::Tile {
+            tile_size: 40,
+            intensity: 0.0,
+            rotation_degrees: 30.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::Tile {
+            tile_size: 40,
+            intensity: 0.01,
+            rotation_degrees: 30.0
+        }
+        .is_identity()
+    );
+    assert!(
+        !EffectSpec::Tile {
+            tile_size: 40,
+            intensity: f32::NAN,
+            rotation_degrees: 30.0
+        }
+        .is_identity()
+    );
     // SurfaceBlur is never an identity; RedEyeRemoval is one for amount <= 0
     // (NaN sanitizes to 1, which is not an identity).
     assert!(
@@ -859,6 +920,22 @@ fn effect_spec_serialisation_schema_is_stable() {
         (
             EffectSpec::RedEyeRemoval { amount: 1.0 },
             "{\"red_eye_removal\":{\"amount\":1.0}}",
+        ),
+        (
+            EffectSpec::FragmentBlur {
+                fragments: 8,
+                distance: 8.0,
+                rotation_degrees: 0.0,
+            },
+            "{\"fragment_blur\":{\"fragments\":8,\"distance\":8.0,\"rotation_degrees\":0.0}}",
+        ),
+        (
+            EffectSpec::Tile {
+                tile_size: 40,
+                intensity: 8.0,
+                rotation_degrees: 30.0,
+            },
+            "{\"tile\":{\"tile_size\":40,\"intensity\":8.0,\"rotation_degrees\":30.0}}",
         ),
     ];
     for (spec, expected) in cases {

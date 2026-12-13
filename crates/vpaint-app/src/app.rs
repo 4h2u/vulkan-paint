@@ -18,11 +18,11 @@ use crate::{
     effects::{
         BlackAndWhiteParams, BlurParams, BrightnessContrastParams, BulgeParams, CloudsParams,
         CurvesParams, DesaturateParams, DropShadowParams, EdgeDetectParams, EmbossParams,
-        ExposureParams, GlowParams, HueSaturationParams, InkSketchParams, LevelsParams,
-        MedianBlurParams, MotionBlurParams, NoiseParams, OilPaintParams, OutlineParams,
-        PencilSketchParams, PixelateParams, PosterizeParams, RadialBlurParams, RedEyeParams,
-        SharpenParams, SurfaceBlurParams, TemperatureTintParams, ThresholdParams, TwistParams,
-        VignetteParams, ZoomBlurParams,
+        ExposureParams, FragmentBlurParams, GlowParams, HueSaturationParams, InkSketchParams,
+        LevelsParams, MedianBlurParams, MotionBlurParams, NoiseParams, OilPaintParams,
+        OutlineParams, PencilSketchParams, PixelateParams, PosterizeParams, RadialBlurParams,
+        RedEyeParams, SharpenParams, SurfaceBlurParams, TemperatureTintParams, ThresholdParams,
+        TileParams, TwistParams, VignetteParams, ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -1195,6 +1195,11 @@ pub(crate) struct EditorApp {
     pub(crate) surface_blur_params: SurfaceBlurParams,
     pub(crate) show_red_eye_dialog: bool,
     pub(crate) red_eye_params: RedEyeParams,
+    /// Fragment/Kacheln (Effekte-Menü).
+    pub(crate) show_fragment_blur_dialog: bool,
+    pub(crate) fragment_blur_params: FragmentBlurParams,
+    pub(crate) show_tile_dialog: bool,
+    pub(crate) tile_params: TileParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1424,6 +1429,10 @@ impl EditorApp {
             surface_blur_params: SurfaceBlurParams::default(),
             show_red_eye_dialog: false,
             red_eye_params: RedEyeParams::default(),
+            show_fragment_blur_dialog: false,
+            fragment_blur_params: FragmentBlurParams::default(),
+            show_tile_dialog: false,
+            tile_params: TileParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -1714,6 +1723,8 @@ impl EditorApp {
             || self.show_median_dialog
             || self.show_surface_blur_dialog
             || self.show_red_eye_dialog
+            || self.show_fragment_blur_dialog
+            || self.show_tile_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -1758,6 +1769,8 @@ impl EditorApp {
             self.show_median_dialog = false;
             self.show_surface_blur_dialog = false;
             self.show_red_eye_dialog = false;
+            self.show_fragment_blur_dialog = false;
+            self.show_tile_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;

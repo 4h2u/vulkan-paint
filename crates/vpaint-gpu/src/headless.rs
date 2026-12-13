@@ -517,7 +517,9 @@ fn apply_effect_preserves_alpha_and_input() {
                 EffectSpec::RadialBlur { .. }
                 | EffectSpec::ZoomBlur { .. }
                 | EffectSpec::Bulge { .. }
-                | EffectSpec::Twist { .. } => {}
+                | EffectSpec::Twist { .. }
+                | EffectSpec::FragmentBlur { .. }
+                | EffectSpec::Tile { .. } => {}
                 _ => {
                     assert_eq!(
                         out_pixel.a, input_pixel.a,
@@ -775,7 +777,10 @@ fn assert_effect_matches_cpu(
         // every other effect must keep it byte-identical.
         let alpha_allowed = matches!(
             spec,
-            EffectSpec::RadialBlur { .. } | EffectSpec::ZoomBlur { .. }
+            EffectSpec::RadialBlur { .. }
+                | EffectSpec::ZoomBlur { .. }
+                | EffectSpec::FragmentBlur { .. }
+                | EffectSpec::Tile { .. }
         );
         let alpha_difference = (i16::from(gpu_pixel.a) - i16::from(cpu_pixel.a)).abs();
         assert!(
@@ -793,7 +798,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_thirty_nine_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_forty_one_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -4866,4 +4871,275 @@ fn red_eye_reference_values() {
         .apply_effect(&not_red, &EffectSpec::RedEyeRemoval { amount: 1.0 })
         .expect("GPU red eye threshold");
     assert_eq!(out.pixels()[0].to_array(), [138, 100, 100, 77]);
+}
+
+#[test]
+fn fragment_blur_and_tile_gpu_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
+        surfaces.push((
+            format!("{width}x{height}"),
+            effect_surface_of(width, height),
+        ));
+    }
+    let mut alpha_surface = Surface::new(17, 9, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(("alpha".to_string(), alpha_surface));
+    surfaces.push((
+        "flat".to_string(),
+        Surface::new(11, 6, Rgba8::new(200, 100, 50, 128)),
+    ));
+
+    // FragmentBlur parameter sweeps.
+    for (_name, surface) in &surfaces {
+        for fragments in [0u32, 2, 3, 5, 10, 50] {
+            let spec = EffectSpec::FragmentBlur {
+                fragments,
+                distance: 8.0,
+                rotation_degrees: 45.0,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+        for distance in [
+            0.0f32,
+            1.0,
+            2.5,
+            8.0,
+            100.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -1.0,
+            200.0,
+        ] {
+            let spec = EffectSpec::FragmentBlur {
+                fragments: 5,
+                distance,
+                rotation_degrees: 45.0,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+        for rotation_degrees in [
+            0.0f32,
+            45.0,
+            90.0,
+            180.0,
+            360.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -45.0,
+            720.0,
+        ] {
+            let spec = EffectSpec::FragmentBlur {
+                fragments: 5,
+                distance: 8.0,
+                rotation_degrees,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+        for (fragments, distance, rotation_degrees) in
+            [(2u32, 3.0f32, 30.0f32), (50, 100.0, 300.0), (7, 2.5, -20.0)]
+        {
+            let spec = EffectSpec::FragmentBlur {
+                fragments,
+                distance,
+                rotation_degrees,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+
+        // Tile parameter sweeps.
+        for tile_size in [0u32, 2, 3, 5, 20, 100, 200, 500] {
+            let spec = EffectSpec::Tile {
+                tile_size,
+                intensity: 8.0,
+                rotation_degrees: 30.0,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+        for intensity in [
+            0.0f32,
+            5.0,
+            -5.0,
+            8.0,
+            -8.0,
+            20.0,
+            -20.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            40.0,
+        ] {
+            let spec = EffectSpec::Tile {
+                tile_size: 20,
+                intensity,
+                rotation_degrees: 30.0,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+        for rotation_degrees in [
+            0.0f32,
+            30.0,
+            -30.0,
+            45.0,
+            -45.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            90.0,
+        ] {
+            let spec = EffectSpec::Tile {
+                tile_size: 20,
+                intensity: 8.0,
+                rotation_degrees,
+            };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+    }
+
+    // Identities: distance 0 and intensity 0 are byte-exact.
+    let source = effect_surface_of(13, 7);
+    for spec in [
+        EffectSpec::FragmentBlur {
+            fragments: 5,
+            distance: 0.0,
+            rotation_degrees: 45.0,
+        },
+        EffectSpec::Tile {
+            tile_size: 20,
+            intensity: 0.0,
+            rotation_degrees: 30.0,
+        },
+    ] {
+        let out = engine
+            .apply_effect(&source, &spec)
+            .expect("GPU sampling identity");
+        assert_eq!(
+            out.pixels(),
+            source.pixels(),
+            "{spec:?} muss Identitaet sein"
+        );
+    }
+
+    // Alpha is averaged/sampled for both effects: a varying-alpha image changes.
+    for spec in [
+        EffectSpec::FragmentBlur {
+            fragments: 8,
+            distance: 5.0,
+            rotation_degrees: 45.0,
+        },
+        EffectSpec::Tile {
+            tile_size: 5,
+            intensity: 8.0,
+            rotation_degrees: 30.0,
+        },
+    ] {
+        let alpha_surface = &surfaces[4].1;
+        let out = engine
+            .apply_effect(alpha_surface, &spec)
+            .expect("GPU sampling alpha");
+        assert!(
+            out.pixels()
+                .iter()
+                .zip(alpha_surface.pixels())
+                .any(|(out_pixel, input_pixel)| out_pixel.a != input_pixel.a),
+            "{spec:?}: Alpha aendert sich"
+        );
+    }
+}
+
+#[test]
+fn fragment_blur_tile_reference_values() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    // 9x9 black with a red centre: FragmentBlur averages the original plus the
+    // (black) copies, so the centre becomes 255/(fragments+1).
+    let mut surface = Surface::new(9, 9, Rgba8::BLACK);
+    surface.set(Point::new(4, 4), Rgba8::opaque(255, 0, 0));
+    for (fragments, expected) in [(2u32, 85u8), (4, 51)] {
+        let out = engine
+            .apply_effect(
+                &surface,
+                &EffectSpec::FragmentBlur {
+                    fragments,
+                    distance: 2.0,
+                    rotation_degrees: 0.0,
+                },
+            )
+            .expect("GPU fragment blur reference");
+        let centre = out.get(Point::new(4, 4)).unwrap();
+        assert!(
+            (i16::from(centre.r) - i16::from(expected)).abs() <= 1,
+            "fragments {fragments}: R {} erwartet {expected}",
+            centre.r
+        );
+        assert_eq!((centre.g, centre.b), (0, 0));
+        assert_eq!(centre.a, 255);
+    }
+
+    // Tile: tile_size 0 is clamped to the default 40; +8 and -8 displace in
+    // opposite directions; intensity 0 is the identity (checked above).
+    let pattern = effect_surface_of(17, 9);
+    let zero_size = engine
+        .apply_effect(
+            &pattern,
+            &EffectSpec::Tile {
+                tile_size: 0,
+                intensity: 8.0,
+                rotation_degrees: 30.0,
+            },
+        )
+        .expect("GPU tile size 0");
+    let default_size = engine
+        .apply_effect(
+            &pattern,
+            &EffectSpec::Tile {
+                tile_size: 40,
+                intensity: 8.0,
+                rotation_degrees: 30.0,
+            },
+        )
+        .expect("GPU tile size 40");
+    assert_eq!(
+        zero_size.pixels(),
+        default_size.pixels(),
+        "tile_size 0 == 40"
+    );
+    let positive = engine
+        .apply_effect(
+            &pattern,
+            &EffectSpec::Tile {
+                tile_size: 10,
+                intensity: 8.0,
+                rotation_degrees: 0.0,
+            },
+        )
+        .expect("GPU tile positive");
+    let negative = engine
+        .apply_effect(
+            &pattern,
+            &EffectSpec::Tile {
+                tile_size: 10,
+                intensity: -8.0,
+                rotation_degrees: 0.0,
+            },
+        )
+        .expect("GPU tile negative");
+    assert_ne!(
+        positive.pixels(),
+        negative.pixels(),
+        "+8 und -8 muessen entgegengesetzt verschieben"
+    );
 }

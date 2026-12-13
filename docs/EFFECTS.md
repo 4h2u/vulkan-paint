@@ -287,3 +287,15 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
   `t=clamp((redness−0.15)/0.85)·amount`, `R'=R(1−t)+((G+B)/2)t`;
   G/B/Alpha byte-identisch; amount 0 Identity; GPU **0 LSB**
 - UI: „Oberflächen-Weichzeichner…“, „Rote Augen entfernen…“ mit Preview
+
+## Fragment Blur / Tile (v1.44)
+
+- **FragmentBlur** `{ fragments, distance, rotation_degrees }`, mode 39:
+  Original + fragments Kopien auf einem Kreis (distance, rotation),
+  nearest+Bias+clamp, RGBA-Mittel inkl. Alpha; distance 0 Identity;
+  GPU ≤1 LSB
+- **Tile** `{ tile_size, intensity, rotation_degrees }`, mode 40:
+  Pinta-Displacement `scale=π/tile_size`, `I=sign·intensity²/10`,
+  `dx/dy=I·sin(...)`, nearest+Bias+clamp, RGBA; intensity 0 Identity;
+  GPU **0 LSB**
+- UI: „Fragment…“, „Kacheln…“ mit EffectPreview

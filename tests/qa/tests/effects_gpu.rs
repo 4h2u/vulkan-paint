@@ -2837,6 +2837,251 @@ fn gpu_surface_blur_and_red_eye_match_cpu() {
 }
 
 #[test]
+fn gpu_fragment_blur_and_tile_match_cpu() {
+    let Some(mut engine) = headless_engine("fragment-tile") else {
+        return;
+    };
+    let fragment_specs = [
+        EffectSpec::FragmentBlur {
+            fragments: 0,
+            distance: 0.0,
+            rotation_degrees: 0.0,
+        },
+        EffectSpec::FragmentBlur {
+            fragments: 2,
+            distance: 2.0,
+            rotation_degrees: 0.0,
+        },
+        EffectSpec::FragmentBlur {
+            fragments: 4,
+            distance: 2.0,
+            rotation_degrees: 0.0,
+        },
+        EffectSpec::FragmentBlur {
+            fragments: 8,
+            distance: 8.0,
+            rotation_degrees: 45.0,
+        },
+        EffectSpec::FragmentBlur {
+            fragments: 3,
+            distance: 0.5,
+            rotation_degrees: 30.0,
+        },
+        EffectSpec::FragmentBlur {
+            fragments: 50,
+            distance: 100.0,
+            rotation_degrees: 360.0,
+        },
+        EffectSpec::FragmentBlur {
+            fragments: 100,
+            distance: 100.0,
+            rotation_degrees: 720.0,
+        },
+        EffectSpec::FragmentBlur {
+            fragments: 8,
+            distance: f32::NAN,
+            rotation_degrees: f32::NAN,
+        },
+        EffectSpec::FragmentBlur {
+            fragments: 8,
+            distance: f32::INFINITY,
+            rotation_degrees: f32::NEG_INFINITY,
+        },
+        EffectSpec::FragmentBlur {
+            fragments: 8,
+            distance: -1.0,
+            rotation_degrees: -45.0,
+        },
+    ];
+    let tile_specs = [
+        EffectSpec::Tile {
+            tile_size: 0,
+            intensity: 0.0,
+            rotation_degrees: 30.0,
+        },
+        EffectSpec::Tile {
+            tile_size: 2,
+            intensity: 8.0,
+            rotation_degrees: 30.0,
+        },
+        EffectSpec::Tile {
+            tile_size: 40,
+            intensity: 8.0,
+            rotation_degrees: 30.0,
+        },
+        EffectSpec::Tile {
+            tile_size: 100,
+            intensity: -12.0,
+            rotation_degrees: -20.0,
+        },
+        EffectSpec::Tile {
+            tile_size: 200,
+            intensity: 20.0,
+            rotation_degrees: 45.0,
+        },
+        EffectSpec::Tile {
+            tile_size: 1000,
+            intensity: -20.0,
+            rotation_degrees: -45.0,
+        },
+        EffectSpec::Tile {
+            tile_size: 40,
+            intensity: f32::NAN,
+            rotation_degrees: f32::NAN,
+        },
+        EffectSpec::Tile {
+            tile_size: 40,
+            intensity: f32::INFINITY,
+            rotation_degrees: f32::NEG_INFINITY,
+        },
+    ];
+    for (width, height) in [(1u32, 1u32), (3, 2), (5, 5), (13, 7), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        for spec in fragment_specs.iter().chain(tile_specs.iter()) {
+            let gpu = engine
+                .apply_effect(&surface, spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, spec);
+            assert_eq!(gpu.size(), cpu.size(), "{spec:?} size");
+            for (index, (cpu_pixel, gpu_pixel)) in cpu.pixels().iter().zip(gpu.pixels()).enumerate()
+            {
+                // Measured: FragmentBlur <=1 LSB, Tile 0 LSB (RGB).
+                let rgb_tolerance = if matches!(spec, EffectSpec::Tile { .. }) {
+                    0
+                } else {
+                    1
+                };
+                for channel in 0..3 {
+                    assert!(
+                        cpu_pixel.to_array()[channel].abs_diff(gpu_pixel.to_array()[channel])
+                            <= rgb_tolerance,
+                        "{spec:?} RGB pixel {index} channel {channel}: GPU {:?} CPU {:?}",
+                        gpu_pixel,
+                        cpu_pixel
+                    );
+                }
+                // Both sample/average RGBA; allow 2 LSB on alpha.
+                assert!(
+                    cpu_pixel.a.abs_diff(gpu_pixel.a) <= 2,
+                    "{spec:?} alpha pixel {index}: GPU {} CPU {}",
+                    gpu_pixel.a,
+                    cpu_pixel.a
+                );
+            }
+        }
+    }
+    // Fragment reference: 9x9 red centre, 2/4 fragments -> 85/51.
+    let mut dots = Surface::new(9, 9, Rgba8::BLACK);
+    dots.set(vpaint_core::Point::new(4, 4), Rgba8::RED);
+    for (fragments, expected) in [(2u32, 85u8), (4, 51)] {
+        let gpu = engine
+            .apply_effect(
+                &dots,
+                &EffectSpec::FragmentBlur {
+                    fragments,
+                    distance: 2.0,
+                    rotation_degrees: 0.0,
+                },
+            )
+            .expect("gpu fragment reference");
+        assert_eq!(
+            gpu.get(vpaint_core::Point::new(4, 4)),
+            Some(Rgba8::new(expected, 0, 0, 255))
+        );
+    }
+    // Tile: flat byte-exact; intensity 0 identity; tile 0 == 40, 1000 == 200.
+    let flat = Surface::new(7, 5, Rgba8::new(64, 100, 200, 77));
+    assert_eq!(
+        engine
+            .apply_effect(
+                &flat,
+                &EffectSpec::Tile {
+                    tile_size: 40,
+                    intensity: 8.0,
+                    rotation_degrees: 30.0
+                }
+            )
+            .expect("gpu tile flat"),
+        flat
+    );
+    let gradient = gradient_surface(9, 7);
+    assert_eq!(
+        engine
+            .apply_effect(
+                &gradient,
+                &EffectSpec::Tile {
+                    tile_size: 40,
+                    intensity: 0.0,
+                    rotation_degrees: 30.0
+                }
+            )
+            .expect("gpu tile identity"),
+        gradient
+    );
+    let spec_40 = EffectSpec::Tile {
+        tile_size: 40,
+        intensity: 8.0,
+        rotation_degrees: 30.0,
+    };
+    let expected = engine
+        .apply_effect(&gradient, &spec_40)
+        .expect("gpu tile 40");
+    assert_eq!(
+        engine
+            .apply_effect(
+                &gradient,
+                &EffectSpec::Tile {
+                    tile_size: 0,
+                    intensity: 8.0,
+                    rotation_degrees: 30.0
+                }
+            )
+            .expect("gpu tile 0"),
+        expected
+    );
+    let spec_200 = EffectSpec::Tile {
+        tile_size: 200,
+        intensity: 8.0,
+        rotation_degrees: 30.0,
+    };
+    let expected = engine
+        .apply_effect(&gradient, &spec_200)
+        .expect("gpu tile 200");
+    assert_eq!(
+        engine
+            .apply_effect(
+                &gradient,
+                &EffectSpec::Tile {
+                    tile_size: 1000,
+                    intensity: 8.0,
+                    rotation_degrees: 30.0
+                }
+            )
+            .expect("gpu tile 1000"),
+        expected
+    );
+    // Determinism for both effects.
+    for spec in [
+        EffectSpec::FragmentBlur {
+            fragments: 8,
+            distance: 8.0,
+            rotation_degrees: 45.0,
+        },
+        EffectSpec::Tile {
+            tile_size: 100,
+            intensity: -12.0,
+            rotation_degrees: -20.0,
+        },
+    ] {
+        assert_eq!(
+            engine.apply_effect(&gradient, &spec).expect("gpu repeat"),
+            engine.apply_effect(&gradient, &spec).expect("gpu first"),
+            "{spec:?} must be deterministic"
+        );
+    }
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -2885,6 +3130,8 @@ fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
                     | EffectSpec::ZoomBlur { .. }
                     | EffectSpec::Bulge { .. }
                     | EffectSpec::Twist { .. }
+                    | EffectSpec::FragmentBlur { .. }
+                    | EffectSpec::Tile { .. }
             ) {
                 // Radial/Zoom average RGBA over 16 samples; Bulge/Twist sample RGBA
                 // from other positions. Alpha may change/differ by up to 2 LSB.
