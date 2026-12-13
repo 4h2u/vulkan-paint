@@ -2961,6 +2961,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vpaint-color"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "vpaint-core"
 version = "0.1.0"
 dependencies = [
@@ -2991,6 +2999,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "vpaint-color",
  "vpaint-core",
 ]
 

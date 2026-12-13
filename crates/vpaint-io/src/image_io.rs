@@ -16,8 +16,10 @@
 //!   external `djxl`/`cjxl` tools; no other format depends on them.
 //!
 //! Import always yields a single-layer [`Document`] with straight-alpha RGBA8
-//! pixels; metadata such as ICC profiles or EXIF is ignored. Export writes the
-//! document composite (what the user sees) and therefore flattens layers.
+//! pixels. A PNG `iCCP` ICC profile is converted to sRGB on a best-effort basis
+//! via the system liblcms2 (`vpaint_color`); EXIF metadata is ignored. Export
+//! writes the document composite (what the user sees) and therefore flattens
+//! layers.
 //!
 //! JPEG has no alpha channel: transparent areas are composited over white so
 //! they do not turn black.
@@ -142,6 +144,7 @@ fn load_image_with_image_crate(path: &Path) -> anyhow::Result<Document> {
     validate_dimensions(width, height)?;
 
     let mut reader = open_supported_reader(path)?;
+    let is_png = reader.format() == Some(ImageFormat::Png);
     let mut limits = Limits::default();
     limits.max_image_width = Some(width);
     limits.max_image_height = Some(height);
@@ -158,7 +161,15 @@ fn load_image_with_image_crate(path: &Path) -> anyhow::Result<Document> {
         .into());
     }
 
-    let surface = surface_from_rgba(width, height, image.into_rgba8().into_raw())?;
+    let mut rgba = image.into_rgba8().into_raw();
+    if is_png {
+        // Best effort: an embedded ICC profile is converted to sRGB. Missing
+        // liblcms2, malformed profiles or transform failures keep the pixels.
+        if let Some(profile) = crate::png_icc::read_icc_profile(path) {
+            let _ = vpaint_color::convert_to_srgb(&profile, &mut rgba);
+        }
+    }
+    let surface = surface_from_rgba(width, height, rgba)?;
     Ok(Document::from_surface(surface, document_name(path)))
 }
 
@@ -504,11 +515,12 @@ fn load_uncompressed_dds(path: &Path) -> anyhow::Result<Document> {
 mod tests {
     use std::fs;
 
-    use vpaint_core::{Point, Rgba8};
+    use vpaint_core::{Point, Rgba8, Surface};
 
     use super::*;
     use crate::testutil::{
-        AVIF_FIXTURE, DDS_FIXTURE, SAMPLE_COLORS, TestDir, pixel_document, png_header, qoi_header,
+        AVIF_FIXTURE, DDS_FIXTURE, LINEAR_RGB_ICC, SAMPLE_COLORS, TestDir, pixel_document,
+        png_bytes, png_header, png_with_chunk_after_ihdr, png_with_icc_profile, qoi_header,
         tga_header,
     };
 
@@ -1067,6 +1079,147 @@ mod tests {
         }
         let entries = fs::read_dir(dir.path()).expect("read dir").count();
         assert_eq!(entries, 4, "no temp files may be left behind");
+    }
+
+    // ------------------------------------------------------------ PNG iCCP
+
+    fn write_png(dir: &TestDir, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let path = dir.file(name);
+        fs::write(&path, bytes).expect("write png");
+        path
+    }
+
+    #[test]
+    fn png_linear_icc_profile_is_converted_to_srgb() {
+        if !vpaint_color::available() {
+            eprintln!("skipping PNG iCCP test: liblcms2 is not available");
+            return;
+        }
+        let dir = TestDir::new("png-icc-linear");
+        let surface = Surface::from_pixels(
+            3,
+            1,
+            vec![
+                // Stored as linear light: 128/255 linear encodes to ~188 sRGB.
+                Rgba8::opaque(128, 128, 128),
+                // 64/255 linear encodes to ~138 sRGB.
+                Rgba8::opaque(64, 64, 64),
+                // Endpoints and alpha must survive the transform.
+                Rgba8::new(255, 0, 0, 77),
+            ],
+        )
+        .expect("surface");
+        let path = write_png(
+            &dir,
+            "linear.png",
+            &png_with_icc_profile(&surface, "linear-rgb", LINEAR_RGB_ICC),
+        );
+
+        let loaded = load_image(&path).expect("load PNG with iCCP");
+        let pixels = loaded.layers()[0].surface.pixels();
+        assert_eq!(pixels.len(), 3);
+        assert_eq!(pixels[0].r, pixels[0].g, "gray stays gray");
+        assert!(
+            (175..=200).contains(&pixels[0].r),
+            "linear 128 -> sRGB ~188, got {}",
+            pixels[0].r
+        );
+        assert!(
+            (125..=150).contains(&pixels[1].r),
+            "linear 64 -> sRGB ~138, got {}",
+            pixels[1].r
+        );
+        assert_eq!(pixels[2].r, 255, "linear endpoint 255 stays 255");
+        assert_eq!(pixels[2].g, 0);
+        assert_eq!(pixels[2].a, 77, "alpha is preserved");
+    }
+
+    #[test]
+    fn png_srgb_icc_profile_stays_close_to_original() {
+        if !vpaint_color::available() {
+            eprintln!("skipping PNG iCCP test: liblcms2 is not available");
+            return;
+        }
+        let Some(profile) = vpaint_color::srgb_profile_bytes() else {
+            eprintln!("skipping PNG iCCP test: lcms2 did not serialize sRGB");
+            return;
+        };
+        let dir = TestDir::new("png-icc-srgb");
+        let doc = pixel_document("icc");
+        let surface = doc.layers()[0].surface.clone();
+        let path = write_png(
+            &dir,
+            "srgb.png",
+            &png_with_icc_profile(&surface, "sRGB", &profile),
+        );
+
+        let loaded = load_image(&path).expect("load PNG with sRGB profile");
+        let pixels = loaded.layers()[0].surface.pixels();
+        for (index, (before, after)) in surface.pixels().iter().zip(pixels).enumerate() {
+            assert_eq!(before.a, after.a, "alpha at pixel {index}");
+            for channel in 0..3 {
+                let (before, after) = (before.to_array()[channel], after.to_array()[channel]);
+                assert!(
+                    before.abs_diff(after) <= 1,
+                    "pixel {index} channel {channel}: {before} vs {after}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn png_without_icc_profile_is_unchanged() {
+        let dir = TestDir::new("png-icc-none");
+        let doc = pixel_document("plain");
+        let surface = doc.layers()[0].surface.clone();
+        let path = write_png(&dir, "plain.png", &png_bytes(&surface));
+
+        let loaded = load_image(&path).expect("load plain PNG");
+        assert_eq!(&loaded.layers()[0].surface, &surface);
+    }
+
+    #[test]
+    fn invalid_icc_profile_keeps_original_pixels() {
+        let dir = TestDir::new("png-icc-invalid");
+        let doc = pixel_document("invalid");
+        let surface = doc.layers()[0].surface.clone();
+        let path = write_png(
+            &dir,
+            "invalid.png",
+            &png_with_icc_profile(&surface, "broken", b"this is not an ICC profile"),
+        );
+
+        let loaded = load_image(&path).expect("invalid profile must not fail the load");
+        assert_eq!(
+            &loaded.layers()[0].surface,
+            &surface,
+            "pixels stay unchanged on color-management errors"
+        );
+    }
+
+    #[test]
+    fn malformed_iccp_chunks_keep_original_pixels() {
+        let dir = TestDir::new("png-icc-malformed");
+        let doc = pixel_document("malformed");
+        let surface = doc.layers()[0].surface.clone();
+        let cases: [(&str, Vec<u8>); 3] = [
+            // Compression method 1 is not defined by the PNG spec.
+            ("bad-method.png", b"name\0\x01payload".to_vec()),
+            // Compression method 0 but the payload is not a zlib stream.
+            ("bad-zlib.png", b"name\0\x00payload".to_vec()),
+            // No keyword terminator at all.
+            ("no-nul.png", b"no terminator".to_vec()),
+        ];
+        for (name, data) in cases {
+            let png = png_with_chunk_after_ihdr(&surface, b"iCCP", &data);
+            let path = write_png(&dir, name, &png);
+            let loaded = load_image(&path).expect("malformed iCCP must be ignored");
+            assert_eq!(
+                &loaded.layers()[0].surface,
+                &surface,
+                "{name}: pixels stay unchanged"
+            );
+        }
     }
 
     #[test]

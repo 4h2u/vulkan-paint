@@ -59,7 +59,9 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Mauspositions-Marker
 - **DPI/Auflösung:** neue Dokumente und Bild-Skalierung mit DPI, Statusbar,
   Projektformat v2
-- 1147 automatisierte Tests (607 Workspace + 540 QA), Clippy/Fmt clean
+- **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
+  (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
+- 1177 automatisierte Tests (628 Workspace + 549 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -180,7 +182,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **607 Workspace-Tests + 540 QA-Tests grün**, 45 Headless-Vulkan-Tests,
+Aktuell: **628 Workspace-Tests + 549 QA-Tests grün**, 45 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

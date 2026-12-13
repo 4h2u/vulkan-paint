@@ -1,9 +1,12 @@
 //! Shared helpers for the crate's unit tests.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
 use vpaint_core::{BlendMode, Document, Layer, Rgba8, Surface};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -267,6 +270,58 @@ pub(crate) fn png_bytes(surface: &Surface) -> Vec<u8> {
     crate::image_io::encode_png(surface).expect("encode png")
 }
 
+/// Linear-RGB ICC profile (gamma 1.0, sRGB primaries) generated with liblcms2.
+///
+/// Used to prove that PNG `iCCP` profiles are actually converted to sRGB: values
+/// stored as linear light become visibly brighter when encoded to sRGB.
+pub(crate) const LINEAR_RGB_ICC: &[u8] = include_bytes!("testdata/linear-rgb.icc");
+
+/// zlib-compress `data` (the compression used inside PNG `iCCP` chunks).
+pub(crate) fn zlib_compress(data: &[u8]) -> Vec<u8> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(data).expect("zlib write");
+    encoder.finish().expect("zlib finish")
+}
+
+/// Encode `surface` as PNG and insert a raw chunk (with correct CRC) right after
+/// the IHDR chunk.
+pub(crate) fn png_with_chunk_after_ihdr(surface: &Surface, kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let png = png_bytes(surface);
+    let ihdr_length = u32::from_be_bytes([png[8], png[9], png[10], png[11]]) as usize;
+    let insert_at = 8 + 12 + ihdr_length;
+    let mut out = Vec::with_capacity(png.len() + data.len() + 12);
+    out.extend_from_slice(&png[..insert_at]);
+    out.extend_from_slice(&png_chunk(kind, data));
+    out.extend_from_slice(&png[insert_at..]);
+    out
+}
+
+/// Encode `surface` as PNG with a well-formed `iCCP` chunk (`name` + zlib
+/// compressed `profile`).
+pub(crate) fn png_with_icc_profile(surface: &Surface, name: &str, profile: &[u8]) -> Vec<u8> {
+    let mut data = Vec::with_capacity(name.len() + 2 + profile.len());
+    data.extend_from_slice(name.as_bytes());
+    data.push(0); // keyword terminator
+    data.push(0); // compression method 0 = zlib
+    data.extend_from_slice(&zlib_compress(profile));
+    png_with_chunk_after_ihdr(surface, b"iCCP", &data)
+}
+
+/// Encode `surface` as PNG and insert a raw chunk immediately before IEND.
+pub(crate) fn png_with_chunk_before_iend(
+    surface: &Surface,
+    kind: &[u8; 4],
+    data: &[u8],
+) -> Vec<u8> {
+    let png = png_bytes(surface);
+    let iend_start = png.len() - 12;
+    let mut out = Vec::with_capacity(png.len() + data.len() + 12);
+    out.extend_from_slice(&png[..iend_start]);
+    out.extend_from_slice(&png_chunk(kind, data));
+    out.extend_from_slice(&png[iend_start..]);
+    out
+}
+
 /// A structurally valid PNG header plus an empty IDAT and IEND chunk.
 ///
 /// Header parsing (and therefore our pre-decode limits) only needs those
@@ -286,7 +341,7 @@ pub(crate) fn png_header(width: u32, height: u32) -> Vec<u8> {
     png
 }
 
-fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+pub(crate) fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut chunk = Vec::with_capacity(12 + data.len());
     chunk.extend_from_slice(&(data.len() as u32).to_be_bytes());
     chunk.extend_from_slice(kind);

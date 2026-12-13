@@ -1314,6 +1314,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "vpaint-color"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "vpaint-core"
 version = "0.1.0"
 dependencies = [
@@ -1342,6 +1350,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "vpaint-color",
  "vpaint-core",
 ]
 
@@ -1353,6 +1362,7 @@ dependencies = [
  "flate2",
  "pollster",
  "serde_json",
+ "vpaint-color",
  "vpaint-core",
  "vpaint-gpu",
  "vpaint-io",

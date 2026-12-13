@@ -20,3 +20,4 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 vpaint-core = { path = "../vpaint-core" }
+vpaint-color = { path = "../vpaint-color" }

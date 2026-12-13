@@ -5,6 +5,7 @@ members = [
     "crates/vpaint-gpu",
     "crates/vpaint-io",
     "crates/vpaint-app",
+    "crates/vpaint-color",
 ]
 
 [workspace.package]
@@ -23,6 +24,7 @@ egui = "0.31.1"
 env_logger = "0.11.11"
 fontdue = "0.9.4"
 flate2 = "1.1.11"
+libloading = "0.8.9"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
 log = "0.4.35"
 serde = { version = "1.0.230", features = ["derive"] }

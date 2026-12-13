@@ -545,3 +545,17 @@ pub fn Document::new_with_dpi(width, height, dpi_x, dpi_y) -> Self;
 - UI: Neues-Dokument-Dialog DPI-Felder; Bild-skalieren-Dialog zeigt/setzt DPI;
   Statusbar zeigt DPI. PDF bleibt bei 1 px = 1 pt für `ImageSize`.
 - Tests: Defaults/Clamp/NaN/Snapshot/Projekt-Roundtrip/UI-Dialogparameter.
+
+## ICC-Farbmanagement (v1.24)
+
+Neue Crate `vpaint-color` (dynamisches Laden von `liblcms2.so.2`, kein Link-Zwang):
+
+```rust
+pub fn convert_to_srgb(profile: &[u8], rgba: &mut [u8]) -> Result<(), ColorError>;
+pub fn srgb_profile_bytes() -> Option<Vec<u8>>; // lcms2-generiert, für Tests/Export
+```
+
+- ICC-Profil (Memory) → sRGB, RGBA8 in-place; Fehler/fehlende liblcms2 → `ColorError`, Aufrufer behält Originalpixel.
+- `.png` Import: iCCP-Chunk (keyword, zlib) wird extrahiert; wenn vorhanden und konvertierbar, werden Pixel nach sRGB konvertiert; sonst unverändert.
+- Kein Embedded-Profile-Roundtrip beim Export (Dokument ist sRGB).
+- Tests: sRGB-Profil-Identität ±Toleranz, ungültiges Profil, fehlende lib, PNG-iCCP-Pfad.

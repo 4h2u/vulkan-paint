@@ -33,6 +33,10 @@
 //! | AVIF | yes via `image`/avif-native if the default `avif` feature is enabled (system libdav1d) | yes via external `avifenc` at q90 (alpha q100) |
 //! | JXL | yes via external `djxl` (optional, libjxl-tools) | yes via external `cjxl` at quality 90 |
 //!
+//! PNG files with an embedded `iCCP` ICC profile are converted to sRGB on import
+//! through the optional system liblcms2 (`vpaint_color`). If the library or the
+//! profile is unusable, the decoded pixels are kept unchanged (best effort).
+//!
 //! Building with `--no-default-features` disables AVIF decoding and drops the
 //! libdav1d build dependency.
 //!
@@ -61,6 +65,7 @@ mod image_io;
 mod jxl;
 mod limits;
 mod pdf;
+mod png_icc;
 mod project;
 #[cfg(test)]
 mod testutil;
