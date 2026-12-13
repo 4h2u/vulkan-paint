@@ -9,6 +9,7 @@ mod actions;
 mod app;
 mod canvas;
 mod clipboard;
+mod color_ui;
 mod effects;
 mod gpu;
 mod ops;

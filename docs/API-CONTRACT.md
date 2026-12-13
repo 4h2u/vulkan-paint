@@ -468,3 +468,13 @@ Schachbrett.
 - Drag: Base + Floating am Offset neu komponieren; Release committet, ein
   History-Schritt, GPU dirty. Ohne Auswahl bleibt das bisherige Ebenen-Verschieben.
 - Gruppen-Auswahl blockt wie bisher; leere Auswahl = Ebenen-Verschieben.
+
+## Erweiterte Farbwahl (UI-only, v1.18)
+
+- Farb-Panel: zusätzlich **HSV-Slider** (H 0–360, S/V 0–100), **Hex-Feld**
+  `#RRGGBB`/`RRGGBB` (+ Alpha separat) und **Standardpalette** (24 Farben).
+- Hex-Parsing case-insensitiv, optional `#`, 3-stellige Kurzform wird akzeptiert
+  (auf 6 Stellen expandiert); ungültige Eingabe bleibt ohne Änderung.
+- HSV↔RGB-Referenz: H in Grad, S/V 0..1; Grau hat H=0.
+- Primär- und Sekundärfarbe nutzen denselben Picker; Palette setzt Primär,
+  Rechtsklick/Modifier setzt Sekundär.

@@ -762,6 +762,12 @@ pub(crate) struct EditorApp {
     pub(crate) brush: BrushSettings,
     pub(crate) color: Rgba8,
     pub(crate) color2: Rgba8,
+    /// Ziel des Farb-Pickers (Primär/Sekundär).
+    pub(crate) color_target: crate::color_ui::ColorTarget,
+    /// Hex-Eingabefeld (wird bei externen Änderungen nachgezogen).
+    pub(crate) color_hex_input: String,
+    /// Letzte Hex-Eingabe war ungültig (Farbe bleibt unverändert).
+    pub(crate) color_hex_invalid: bool,
 
     /// Form-Optionen für Rechteck/Ellipse/Linie.
     pub(crate) shape_style: ShapeStyle,
@@ -963,6 +969,7 @@ impl EditorApp {
         settings: PersistedSettings,
         ctx: &egui::Context,
     ) -> Self {
+        let color_hex_input = crate::color_ui::format_hex(settings.color());
         Self {
             doc,
             history: History::new(settings.undo_limit.max(1)),
@@ -977,6 +984,9 @@ impl EditorApp {
             },
             color: settings.color(),
             color2: settings.secondary_color(),
+            color_target: crate::color_ui::ColorTarget::Primary,
+            color_hex_input,
+            color_hex_invalid: false,
             shape_style: settings.shape_style,
             shape_stroke_width: settings.shape_stroke_width,
             gradient_kind: settings.gradient_kind,

@@ -2,7 +2,7 @@
 
 use eframe::egui;
 use vpaint_core::{
-    EffectSpec, GradientKind, ShapeStyle, Tool, blend::BlendMode, surface::ResampleFilter,
+    EffectSpec, GradientKind, Rgba8, ShapeStyle, Tool, blend::BlendMode, surface::ResampleFilter,
 };
 
 use crate::app::{FileDialog, PendingAction, ResizeDialogState};
@@ -961,15 +961,42 @@ impl super::app::EditorApp {
         }
     }
 
+    fn target_color(&self, target: crate::color_ui::ColorTarget) -> Rgba8 {
+        match target {
+            crate::color_ui::ColorTarget::Primary => self.color,
+            crate::color_ui::ColorTarget::Secondary => self.color2,
+        }
+    }
+
+    fn set_target_color(&mut self, target: crate::color_ui::ColorTarget, color: Rgba8) {
+        match target {
+            crate::color_ui::ColorTarget::Primary => self.color = color,
+            crate::color_ui::ColorTarget::Secondary => self.color2 = color,
+        }
+    }
+
     fn color_section(&mut self, ui: &mut egui::Ui) {
         ui.heading("Farbe");
+        ui.horizontal(|ui| {
+            ui.label("Picker für:");
+            ui.radio_value(
+                &mut self.color_target,
+                crate::color_ui::ColorTarget::Primary,
+                "Primär",
+            );
+            ui.radio_value(
+                &mut self.color_target,
+                crate::color_ui::ColorTarget::Secondary,
+                "Sekundär",
+            );
+        });
         ui.horizontal(|ui| {
             ui.label("Primär:");
             let mut rgb = [self.color.r, self.color.g, self.color.b];
             if ui.color_edit_button_srgb(&mut rgb).changed() {
-                self.color = vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], self.color.a);
+                self.color = Rgba8::new(rgb[0], rgb[1], rgb[2], self.color.a);
             }
-            let mut alpha = self.color.a as u32;
+            let mut alpha = u32::from(self.color.a);
             if ui
                 .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
                 .changed()
@@ -981,13 +1008,125 @@ impl super::app::EditorApp {
             ui.label("Sekundär:");
             let mut rgb = [self.color2.r, self.color2.g, self.color2.b];
             if ui.color_edit_button_srgb(&mut rgb).changed() {
-                self.color2 = vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], 255);
+                self.color2 = Rgba8::new(rgb[0], rgb[1], rgb[2], self.color2.a);
+            }
+            let mut alpha = u32::from(self.color2.a);
+            if ui
+                .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
+                .changed()
+            {
+                self.color2 = self.color2.with_alpha(alpha as u8);
             }
         });
+
+        let target = self.color_target;
+        let target_color = self.target_color(target);
+        let alpha = target_color.a;
+
+        // HSV-Slider für die gewählte Zielfarbe.
+        let mut hsv = crate::color_ui::rgb_to_hsv(target_color);
+        let mut hsv_changed = false;
+        hsv_changed |= ui
+            .add(
+                egui::Slider::new(&mut hsv.h, 0.0..=360.0)
+                    .text("H")
+                    .suffix("°")
+                    .fixed_decimals(0),
+            )
+            .changed();
+        let mut saturation = hsv.s * 100.0;
+        if ui
+            .add(
+                egui::Slider::new(&mut saturation, 0.0..=100.0)
+                    .text("S")
+                    .fixed_decimals(0),
+            )
+            .changed()
+        {
+            hsv.s = saturation / 100.0;
+            hsv_changed = true;
+        }
+        let mut value = hsv.v * 100.0;
+        if ui
+            .add(
+                egui::Slider::new(&mut value, 0.0..=100.0)
+                    .text("V")
+                    .fixed_decimals(0),
+            )
+            .changed()
+        {
+            hsv.v = value / 100.0;
+            hsv_changed = true;
+        }
+        if hsv_changed {
+            self.set_target_color(target, crate::color_ui::hsv_to_rgb(hsv, alpha));
+        }
+
+        // Hex-Feld: ungültige Eingabe ändert nichts.
+        ui.horizontal(|ui| {
+            ui.label("Hex:");
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.color_hex_input)
+                    .desired_width(90.0)
+                    .hint_text("#RRGGBB"),
+            );
+            if response.changed() {
+                if let Some(parsed) = crate::color_ui::parse_hex(&self.color_hex_input) {
+                    self.color_hex_invalid = false;
+                    self.set_target_color(target, parsed.with_alpha(alpha));
+                } else {
+                    self.color_hex_invalid = true;
+                }
+            }
+            if self.color_hex_invalid {
+                ui.colored_label(
+                    egui::Color32::from_rgb(230, 120, 90),
+                    "ungültig (unverändert)",
+                );
+            } else if !response.has_focus() {
+                let expected = crate::color_ui::format_hex(self.target_color(target));
+                if self.color_hex_input != expected {
+                    self.color_hex_input = expected;
+                    self.color_hex_invalid = false;
+                }
+            }
+        });
+
+        // Standardpalette: Klick = Primär, Rechtsklick/Strg/Shift = Sekundär.
+        ui.label("Palette (Klick = Primär, Rechtsklick/Strg = Sekundär):");
+        for row in crate::color_ui::PALETTE.chunks(12) {
+            ui.horizontal(|ui| {
+                for color in row {
+                    let response = ui
+                        .add(
+                            egui::Button::new(" ")
+                                .fill(egui::Color32::from_rgba_unmultiplied(
+                                    color.r, color.g, color.b, color.a,
+                                ))
+                                .min_size(egui::vec2(20.0, 20.0)),
+                        )
+                        .on_hover_text(crate::color_ui::format_hex(*color));
+                    let modifier =
+                        ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift);
+                    if response.secondary_clicked() || (response.clicked() && modifier) {
+                        self.color2 = color.with_alpha(self.color2.a);
+                    } else if response.clicked() {
+                        self.color = color.with_alpha(self.color.a);
+                    }
+                }
+            });
+        }
+
+        let selected = self.target_color(self.color_target);
         ui.label(
             egui::RichText::new(format!(
-                "RGBA {},{},{},{}",
-                self.color.r, self.color.g, self.color.b, self.color.a
+                "{}: {} · RGBA {},{},{},{}",
+                self.color_target.label(),
+                crate::color_ui::format_hex(selected),
+                selected.r,
+                selected.g,
+                selected.b,
+                selected.a
             ))
             .monospace(),
         );
