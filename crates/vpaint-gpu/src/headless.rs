@@ -521,7 +521,8 @@ fn apply_effect_preserves_alpha_and_input() {
                 | EffectSpec::FragmentBlur { .. }
                 | EffectSpec::Tile { .. }
                 | EffectSpec::Lens { .. }
-                | EffectSpec::Dents { .. } => {}
+                | EffectSpec::Dents { .. }
+                | EffectSpec::PolarInversion { .. } => {}
                 _ => {
                     assert_eq!(
                         out_pixel.a, input_pixel.a,
@@ -785,6 +786,7 @@ fn assert_effect_matches_cpu(
                 | EffectSpec::Tile { .. }
                 | EffectSpec::Lens { .. }
                 | EffectSpec::Dents { .. }
+                | EffectSpec::PolarInversion { .. }
         );
         let alpha_difference = (i16::from(gpu_pixel.a) - i16::from(cpu_pixel.a)).abs();
         assert!(
@@ -802,7 +804,7 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
-fn all_forty_eight_effect_specs_gpu_match_cpu_on_padding_sizes() {
+fn all_fifty_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
     };
@@ -6152,4 +6154,208 @@ fn bevel_reference_values() {
         )
         .expect("GPU bevel negative strength");
     assert_eq!(out.pixels(), gradient.pixels(), "strength -1 -> Identity");
+}
+
+#[test]
+fn polar_inversion_and_soften_gpu_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surfaces = Vec::new();
+    for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (33, 21), (70, 5)] {
+        surfaces.push((
+            format!("{width}x{height}"),
+            effect_surface_of(width, height),
+        ));
+    }
+    let mut alpha_surface = Surface::new(13, 5, Rgba8::TRANSPARENT);
+    for (index, pixel) in alpha_surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 7) as u8,
+            (index * 13) as u8,
+            (index * 29) as u8,
+            (index * 37) as u8,
+        );
+    }
+    surfaces.push(("alpha".to_string(), alpha_surface));
+    surfaces.push((
+        "flat".to_string(),
+        Surface::new(11, 6, Rgba8::new(200, 100, 50, 128)),
+    ));
+
+    for (_name, surface) in &surfaces {
+        for amount in [
+            0.0f32,
+            0.25,
+            -0.25,
+            0.5,
+            -0.5,
+            1.0,
+            -1.0,
+            2.0,
+            -2.0,
+            4.0,
+            -4.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            5.0,
+            -5.0,
+        ] {
+            let spec = EffectSpec::PolarInversion { amount };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+        for amount in [
+            0.0f32,
+            0.01,
+            0.0625,
+            0.1,
+            0.25,
+            0.5,
+            0.75,
+            1.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -1.0,
+            2.0,
+        ] {
+            let spec = EffectSpec::Soften { amount };
+            assert_effect_matches_cpu(&mut engine, surface, &spec, 2);
+        }
+    }
+
+    // Identities are byte-exact.
+    let source = effect_surface_of(13, 7);
+    for spec in [
+        EffectSpec::PolarInversion { amount: 0.0 },
+        EffectSpec::Soften { amount: 0.0 },
+    ] {
+        let out = engine
+            .apply_effect(&source, &spec)
+            .expect("GPU soften identity");
+        assert_eq!(
+            out.pixels(),
+            source.pixels(),
+            "{spec:?} muss Identitaet sein"
+        );
+    }
+    // Flat surfaces stay unchanged for both effects.
+    let flat = Surface::new(11, 6, Rgba8::new(200, 100, 50, 128));
+    for spec in [
+        EffectSpec::PolarInversion { amount: 1.0 },
+        EffectSpec::Soften { amount: 1.0 },
+    ] {
+        let out = engine.apply_effect(&flat, &spec).expect("GPU soften flat");
+        assert_eq!(
+            out.pixels(),
+            flat.pixels(),
+            "{spec:?}: Flatbild unveraendert"
+        );
+    }
+    // 1x1 is unchanged.
+    let single = Surface::new(1, 1, Rgba8::new(10, 20, 30, 42));
+    for spec in [
+        EffectSpec::PolarInversion { amount: 2.0 },
+        EffectSpec::Soften { amount: 0.5 },
+    ] {
+        let out = engine.apply_effect(&single, &spec).expect("GPU soften 1x1");
+        assert_eq!(out.pixels()[0].to_array(), [10, 20, 30, 42]);
+    }
+    // Polar inversion: centre and corners are fixed points.
+    let canvas = effect_surface_of(31, 21);
+    for amount in [-1.0f32, 0.5, 2.0, 4.0] {
+        let out = engine
+            .apply_effect(&canvas, &EffectSpec::PolarInversion { amount })
+            .expect("GPU polar inversion stability");
+        for point in [(15, 10), (0, 0), (30, 0), (0, 20), (30, 20)] {
+            assert_eq!(
+                out.get(Point::new(point.0, point.1)).unwrap(),
+                canvas.get(Point::new(point.0, point.1)).unwrap(),
+                "PolarInversion amount {amount}: {point:?} muss fix bleiben"
+            );
+        }
+    }
+    // Soften is a blur: a sharp impulse spreads.
+    let mut impulse = Surface::new(9, 9, Rgba8::BLACK);
+    impulse.set(Point::new(4, 4), Rgba8::WHITE);
+    let out = engine
+        .apply_effect(&impulse, &EffectSpec::Soften { amount: 1.0 })
+        .expect("GPU soften impulse");
+    let centre = out.get(Point::new(4, 4)).unwrap();
+    assert!(centre.r < 255, "Impuls muss verwischen, war {}", centre.r);
+    assert_eq!(centre.a, 255);
+    assert!(
+        out.get(Point::new(3, 4)).unwrap().r > 0,
+        "Nachbar aufgehellt"
+    );
+}
+
+#[test]
+fn polar_soften_reference_values() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let source = effect_surface_of(13, 7);
+    // PolarInversion clamps: 100 == 4, -100 == -4, NaN == 0 (identity).
+    let pairs = [
+        (
+            EffectSpec::PolarInversion { amount: 100.0 },
+            EffectSpec::PolarInversion { amount: 4.0 },
+        ),
+        (
+            EffectSpec::PolarInversion { amount: -100.0 },
+            EffectSpec::PolarInversion { amount: -4.0 },
+        ),
+    ];
+    for (a, b) in pairs {
+        let first = engine.apply_effect(&source, &a).expect("GPU polar clamp a");
+        let second = engine.apply_effect(&source, &b).expect("GPU polar clamp b");
+        assert_eq!(first.pixels(), second.pixels(), "{a:?} == {b:?}");
+    }
+    let identity = engine
+        .apply_effect(&source, &EffectSpec::PolarInversion { amount: f32::NAN })
+        .expect("GPU polar NaN");
+    assert_eq!(
+        identity.pixels(),
+        source.pixels(),
+        "NaN -> amount 0 -> Identity"
+    );
+    let positive = engine
+        .apply_effect(&source, &EffectSpec::PolarInversion { amount: 1.0 })
+        .expect("GPU polar +1");
+    let negative = engine
+        .apply_effect(&source, &EffectSpec::PolarInversion { amount: -1.0 })
+        .expect("GPU polar -1");
+    assert_ne!(
+        positive.pixels(),
+        negative.pixels(),
+        "+1 und -1 unterschiedlich"
+    );
+
+    // Soften(amount) == GaussianBlur(amount*8).
+    for (amount, radius) in [(1.0f32, 8.0f32), (0.5, 4.0), (0.25, 2.0), (0.125, 1.0)] {
+        let softened = engine
+            .apply_effect(&source, &EffectSpec::Soften { amount })
+            .expect("GPU soften");
+        let blurred = engine
+            .apply_effect(&source, &EffectSpec::GaussianBlur { radius })
+            .expect("GPU gaussian");
+        assert_eq!(
+            softened.pixels(),
+            blurred.pixels(),
+            "Soften {amount} == GaussianBlur {radius}"
+        );
+    }
+    let clamped = engine
+        .apply_effect(&source, &EffectSpec::Soften { amount: 100.0 })
+        .expect("GPU soften clamp");
+    let full = engine
+        .apply_effect(&source, &EffectSpec::Soften { amount: 1.0 })
+        .expect("GPU soften full");
+    assert_eq!(clamped.pixels(), full.pixels(), "amount 100 == 1");
+    let nan = engine
+        .apply_effect(&source, &EffectSpec::Soften { amount: f32::NAN })
+        .expect("GPU soften NaN");
+    assert_eq!(nan.pixels(), source.pixels(), "NaN -> 0 -> Identity");
 }

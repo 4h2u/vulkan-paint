@@ -89,7 +89,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Parameter-Dialoge, Sample-Plugin Sepia
 - **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
   (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
-- 1693 automatisierte Tests (925 Workspace + 768 QA), Clippy/Fmt clean
+- 1706 automatisierte Tests (934 Workspace + 772 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -210,7 +210,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **925 Workspace-Tests + 768 QA-Tests grün**, 74 Headless-Vulkan-Tests,
+Aktuell: **934 Workspace-Tests + 772 QA-Tests grün**, 76 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

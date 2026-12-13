@@ -575,6 +575,31 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         ));
         out = sampled.rgb;
         out_alpha = sampled.a;
+    } else if (params.mode == 48u) {
+        // Polar inversion: factor = lerp(1, radius2/max(|d|^2, eps), amount);
+        // centre and corners are fixed points. nearest+bias+clamp, RGBA.
+        let size = vec2<f32>(textureDimensions(src_tex));
+        let centre = (size - vec2<f32>(1.0)) / 2.0;
+        let radius2 = centre.x * centre.x + centre.y * centre.y;
+        if (radius2 <= 0.0) {
+            out = vec3<f32>(
+                exact_channel(c.r),
+                exact_channel(c.g),
+                exact_channel(c.b),
+            );
+        } else {
+            let dx = f32(coord.x) - centre.x;
+            let dy = f32(coord.y) - centre.y;
+            let distance_sq = dx * dx + dy * dy;
+            let inverted = radius2 / max(distance_sq, 1e-6);
+            let factor = 1.0 + (inverted - 1.0) * params.p0;
+            let sampled = nearest_sample_rgba(vec2<f32>(
+                centre.x + dx * factor,
+                centre.y + dy * factor,
+            ));
+            out = sampled.rgb;
+            out_alpha = sampled.a;
+        }
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
         // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so

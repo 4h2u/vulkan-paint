@@ -1021,4 +1021,35 @@ mod tests {
             assert_eq!(before.a, after.a);
         }
     }
+    #[test]
+    fn polar_inversion_and_soften_previews_match_cpu_reference() {
+        let base = gradient_surface(300, 120);
+        let small = {
+            let (w, h) = preview_dimensions(base.width(), base.height());
+            base.resampled(w, h, ResampleFilter::Bilinear)
+        };
+
+        // Soften: CPU-Referenz, Alpha bleibt byte-identisch.
+        let soften = EffectSpec::Soften { amount: 0.5 };
+        let soften_preview = build_preview(&base, None, &soften).expect("preview");
+        assert_eq!(soften_preview, apply_effect(&small, &soften));
+        for (before, after) in small.pixels().iter().zip(soften_preview.pixels().iter()) {
+            assert_eq!(before.a, after.a);
+        }
+        assert_eq!(
+            build_preview(&base, None, &EffectSpec::Soften { amount: 0.0 }).expect("preview"),
+            small
+        );
+
+        // Polare Inversion: CPU-Referenz; Stärke 0 = reine Basis.
+        let polar = EffectSpec::PolarInversion { amount: 1.0 };
+        let polar_preview = build_preview(&base, None, &polar).expect("preview");
+        assert_eq!(polar_preview, apply_effect(&small, &polar));
+        assert_ne!(polar_preview, small);
+        assert_eq!(
+            build_preview(&base, None, &EffectSpec::PolarInversion { amount: 0.0 })
+                .expect("preview"),
+            small
+        );
+    }
 }

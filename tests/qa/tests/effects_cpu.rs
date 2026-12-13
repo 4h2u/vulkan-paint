@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 48);
+    assert_eq!(EffectSpec::COUNT, 50);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -92,7 +92,9 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Mandelbrot",
             "Lens",
             "Dents",
-            "Bevel"
+            "Bevel",
+            "Polar Inversion",
+            "Soften"
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
@@ -525,6 +527,13 @@ fn effect_spec_identity_and_metadata_are_stable() {
         }
         .is_identity()
     );
+    // PolarInversion and Soften are identities exactly at amount 0 (NaN
+    // sanitizes to 0 internally; the raw identity check compares 0.0).
+    assert!(EffectSpec::PolarInversion { amount: 0.0 }.is_identity());
+    assert!(!EffectSpec::PolarInversion { amount: 0.01 }.is_identity());
+    assert!(EffectSpec::Soften { amount: 0.0 }.is_identity());
+    assert!(!EffectSpec::Soften { amount: 0.01 }.is_identity());
+    assert!(EffectSpec::Soften { amount: f32::NAN }.is_identity());
     // Bevel is an identity exactly at strength 0 (NaN-strength sanitizes to 0.5,
     // so the raw NaN is not an identity). Alpha stays byte-identical.
     assert!(
@@ -1102,6 +1111,14 @@ fn effect_spec_serialisation_schema_is_stable() {
                 strength: 1.5,
             },
             "{\"bevel\":{\"angle_degrees\":120.0,\"strength\":1.5}}",
+        ),
+        (
+            EffectSpec::PolarInversion { amount: 1.5 },
+            "{\"polar_inversion\":{\"amount\":1.5}}",
+        ),
+        (
+            EffectSpec::Soften { amount: 0.5 },
+            "{\"soften\":{\"amount\":0.5}}",
         ),
     ];
     for (spec, expected) in cases {

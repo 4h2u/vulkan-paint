@@ -281,6 +281,18 @@
 //!   `[0, 360]` (NaN -> 45), `strength` in `[0, 2]` (NaN -> 0.5);
 //!   `strength == 0` is a byte-exact identity. Flat/opaque alpha has no gradient
 //!   and therefore leaves the image unchanged.
+//! * `PolarInversion { amount }`: radial inversion around the centre
+//!   `((w-1)/2, (h-1)/2)` with `radius2 = half_diag^2` (centre-to-corner
+//!   distance squared); with `d = p - centre` the sampling factor is
+//!   `factor = lerp(1, radius2 / max(|d|^2, POLAR_INVERSION_EPSILON), amount)`
+//!   and the sample `centre + d * factor` uses the nearest neighbour
+//!   ([`NEAREST_SAMPLE_BIAS`], clamped), RGBA including alpha. `amount` in
+//!   `[-4, 4]` (NaN -> 0); `amount == 0` is a byte-exact identity (the centre
+//!   and corners are fixed points of the mapping).
+//! * `Soften { amount }`: Gaussian blur with radius `amount * 8` using the
+//!   existing separable kernel and edge-repeat rule; alpha byte-identical.
+//!   `amount` in `[0, 1]` (NaN -> 0); `amount == 0` is a byte-exact identity
+//!   (the kernel radius rounds, so amounts below `1/16` are no-ops too).
 
 use serde::{Deserialize, Serialize};
 
@@ -413,6 +425,16 @@ pub const DENTS_DEFAULT_DEPTH: f32 = 4.0;
 pub const DENTS_SEED_X: u32 = 0;
 /// Seed of the y-displacement Clouds noise for [`EffectSpec::Dents`].
 pub const DENTS_SEED_Y: u32 = 1;
+
+/// Largest accepted [`EffectSpec::PolarInversion`] strength.
+pub const POLAR_INVERSION_AMOUNT_MAX: f32 = 4.0;
+/// Singularity guard for the polar inversion radius (`max(|d|^2, eps)`).
+pub const POLAR_INVERSION_EPSILON: f32 = 1e-6;
+/// Largest accepted [`EffectSpec::Soften`] amount.
+pub const SOFTEN_AMOUNT_MAX: f32 = 1.0;
+/// Largest Gaussian radius (pixels) used by [`EffectSpec::Soften`]
+/// (`amount * 8`).
+pub const SOFTEN_MAX_RADIUS: f32 = 8.0;
 
 /// Largest accepted [`EffectSpec::Bevel`] angle in degrees.
 pub const BEVEL_ANGLE_MAX: f32 = 360.0;
@@ -2237,6 +2259,76 @@ pub fn bevel(input: &Surface, angle_degrees: f32, strength: f32) -> Surface {
     out
 }
 
+/// Clamp a [`EffectSpec::PolarInversion`] amount into `[-4, 4]`; NaN -> `0`.
+pub fn sanitize_polar_inversion_amount(amount: f32) -> f32 {
+    clamp_range_or(
+        amount,
+        -POLAR_INVERSION_AMOUNT_MAX,
+        POLAR_INVERSION_AMOUNT_MAX,
+        0.0,
+    )
+}
+
+/// Clamp a [`EffectSpec::Soften`] amount into `[0, 1]`; NaN -> `0`.
+pub fn sanitize_soften_amount(amount: f32) -> f32 {
+    clamp_range_or(amount, 0.0, SOFTEN_AMOUNT_MAX, 0.0)
+}
+
+/// Polar inversion around the image centre; the sampled RGBA (alpha included)
+/// is written.
+///
+/// Centre `((w-1)/2, (h-1)/2)`, `radius2 = half_diag^2`, `d = p - centre` and
+/// `factor = lerp(1, radius2 / max(|d|^2, POLAR_INVERSION_EPSILON), amount)`;
+/// the sample `centre + d*factor` uses the nearest neighbour
+/// ([`NEAREST_SAMPLE_BIAS`], clamped). The centre and the corners are fixed
+/// points of the mapping. `amount == 0` returns a byte-exact clone; NaN -> 0.
+pub fn polar_inversion(input: &Surface, amount: f32) -> Surface {
+    let amount = sanitize_polar_inversion_amount(amount);
+    let mut out = input.clone();
+    if input.is_empty() || amount == 0.0 {
+        return out;
+    }
+    let width = input.width();
+    let height = input.height();
+    if width <= 1 && height <= 1 {
+        return out;
+    }
+    let centre_x = (width as f32 - 1.0) / 2.0;
+    let centre_y = (height as f32 - 1.0) / 2.0;
+    let radius2 = centre_x * centre_x + centre_y * centre_y;
+    if radius2 <= 0.0 {
+        return out;
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let dx = x as f32 - centre_x;
+            let dy = y as f32 - centre_y;
+            let distance_sq = dx * dx + dy * dy;
+            let inverted = radius2 / distance_sq.max(POLAR_INVERSION_EPSILON);
+            let factor = 1.0 + (inverted - 1.0) * amount;
+            let index = y as usize * width as usize + x as usize;
+            out.pixels_mut()[index] =
+                sample_nearest_clamped(input, centre_x + dx * factor, centre_y + dy * factor);
+        }
+    }
+    out
+}
+
+/// Gaussian soften: blur with radius `amount * 8`; alpha is byte-identical.
+///
+/// Uses the existing separable Gaussian kernel and edge-repeat rule of
+/// [`gaussian_blur`]. `amount` clamps to `[0, 1]` (NaN -> 0); `amount == 0`
+/// returns a byte-exact clone. The kernel radius is rounded, so very small
+/// amounts (`< 1/16`) are no-ops as well.
+pub fn soften(input: &Surface, amount: f32) -> Surface {
+    let amount = sanitize_soften_amount(amount);
+    if input.is_empty() || amount == 0.0 {
+        return input.clone();
+    }
+    let radius = amount * SOFTEN_MAX_RADIUS;
+    gaussian_blur(input, radius)
+}
+
 /// Clamp a [`EffectSpec::DropShadow`] offset into `[-4096, 4096]`.
 pub fn sanitize_drop_shadow_offset(offset: i32) -> i32 {
     offset.clamp(-DROP_SHADOW_MAX_OFFSET, DROP_SHADOW_MAX_OFFSET)
@@ -3180,6 +3272,14 @@ pub enum EffectSpec {
         angle_degrees: f32,
         strength: f32,
     },
+    /// Radial inversion around the image centre.
+    PolarInversion {
+        amount: f32,
+    },
+    /// Gaussian soften (`radius = amount * 8`).
+    Soften {
+        amount: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -3196,7 +3296,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 50] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -3356,6 +3456,8 @@ impl EffectSpec {
             angle_degrees: BEVEL_DEFAULT_ANGLE,
             strength: BEVEL_DEFAULT_STRENGTH,
         },
+        Self::PolarInversion { amount: 0.0 },
+        Self::Soften { amount: 0.0 },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -3371,7 +3473,7 @@ impl EffectSpec {
     /// 33 Bulge, 34 Twist, 35 BlackAndWhite, 36 MedianBlur, 37 SurfaceBlur,
     /// 38 RedEyeRemoval, 39 FragmentBlur, 40 Tile, 41 ColorBalance,
     /// 42 HighlightsShadows, 43 JuliaFractal, 44 Mandelbrot, 45 Lens, 46 Dents,
-    /// 47 Bevel.
+    /// 47 Bevel, 48 PolarInversion, 49 Soften.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -3422,6 +3524,8 @@ impl EffectSpec {
             Self::Lens { .. } => 45,
             Self::Dents { .. } => 46,
             Self::Bevel { .. } => 47,
+            Self::PolarInversion { .. } => 48,
+            Self::Soften { .. } => 49,
         }
     }
 
@@ -3587,6 +3691,8 @@ impl EffectSpec {
                 angle_degrees: BEVEL_DEFAULT_ANGLE,
                 strength: BEVEL_DEFAULT_STRENGTH,
             }),
+            48 => Some(Self::PolarInversion { amount: 0.0 }),
+            49 => Some(Self::Soften { amount: 0.0 }),
             _ => None,
         }
     }
@@ -3641,6 +3747,8 @@ impl EffectSpec {
             Self::Lens { .. } => "Lens",
             Self::Dents { .. } => "Dents",
             Self::Bevel { .. } => "Bevel",
+            Self::PolarInversion { .. } => "Polar Inversion",
+            Self::Soften { .. } => "Soften",
         }
     }
 
@@ -3821,6 +3929,12 @@ impl EffectSpec {
                 angle_degrees: sanitize_bevel_angle(angle_degrees),
                 strength: sanitize_bevel_strength(strength),
             },
+            Self::PolarInversion { amount } => Self::PolarInversion {
+                amount: sanitize_polar_inversion_amount(amount),
+            },
+            Self::Soften { amount } => Self::Soften {
+                amount: sanitize_soften_amount(amount),
+            },
             Self::Levels {
                 black,
                 white,
@@ -3949,6 +4063,8 @@ impl EffectSpec {
             Self::Lens { amount } => amount == 0.0,
             Self::Dents { depth, .. } => depth == 0.0,
             Self::Bevel { strength, .. } => strength == 0.0,
+            Self::PolarInversion { amount } => amount == 0.0,
+            Self::Soften { amount } => amount == 0.0,
             _ => false,
         }
     }
@@ -4213,6 +4329,8 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         EffectSpec::Lens { .. } => (r, g, b),
         EffectSpec::Dents { .. } => (r, g, b),
         EffectSpec::Bevel { .. } => (r, g, b),
+        EffectSpec::PolarInversion { .. } => (r, g, b),
+        EffectSpec::Soften { .. } => (r, g, b),
         EffectSpec::ColorBalance {
             cyan_red,
             magenta_green,
@@ -4398,6 +4516,8 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
             angle_degrees,
             strength,
         } => return bevel(input, angle_degrees, strength),
+        EffectSpec::PolarInversion { amount } => return polar_inversion(input, amount),
+        EffectSpec::Soften { amount } => return soften(input, amount),
         _ => {}
     }
     let mut out = input.clone();
@@ -4529,7 +4649,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -4770,6 +4890,8 @@ mod tests {
                 angle_degrees: 120.0,
                 strength: 1.5,
             },
+            EffectSpec::PolarInversion { amount: -2.5 },
+            EffectSpec::Soften { amount: 0.25 },
         ];
         for spec in specs {
             let json = serde_json::to_string(&spec).unwrap();
@@ -6587,12 +6709,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -6759,7 +6881,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -6783,7 +6905,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -7238,12 +7360,12 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -7493,7 +7615,7 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -7507,7 +7629,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -7913,12 +8035,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -8231,7 +8353,7 @@ mod tests {
             "Radial Blur"
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -8250,7 +8372,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -8648,9 +8770,9 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -8832,7 +8954,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -8840,7 +8962,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -9027,12 +9149,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -9124,7 +9246,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -9244,7 +9366,7 @@ mod tests {
             "Drop Shadow"
         );
         assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         let defaults = EffectSpec::DropShadow {
             offset_x: DROP_SHADOW_DEFAULT_OFFSET,
             offset_y: DROP_SHADOW_DEFAULT_OFFSET,
@@ -9253,7 +9375,7 @@ mod tests {
             color: Rgba8::BLACK,
         };
         assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
 
         // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
@@ -9480,12 +9602,12 @@ mod tests {
     fn outline_metadata_mode_and_serde() {
         assert_eq!(outline_spec(3, Rgba8::BLACK).label(), "Outline");
         assert_eq!(outline_spec(3, Rgba8::BLACK).mode_id(), 28);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(28),
             Some(outline_spec(OUTLINE_DEFAULT_WIDTH, Rgba8::BLACK))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert_eq!(OUTLINE_MIN_WIDTH, 1);
         assert_eq!(OUTLINE_MAX_WIDTH, 64);
         assert_eq!(OUTLINE_DEFAULT_WIDTH, 3);
@@ -9663,12 +9785,12 @@ mod tests {
     fn laplacian_sharpen_metadata_mode_and_serde() {
         assert_eq!(laplacian_spec(1.0).label(), "Sharpen (Laplacian)");
         assert_eq!(laplacian_spec(1.0).mode_id(), 29);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(29),
             Some(laplacian_spec(LAPLACIAN_SHARPEN_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert_eq!(LAPLACIAN_SHARPEN_AMOUNT_MAX, 10.0);
         // Sanitizing: [0,10], NaN -> 0.
         assert_eq!(sanitize_laplacian_sharpen_amount(f32::NAN), 0.0);
@@ -9772,7 +9894,7 @@ mod tests {
     fn directional_emboss_metadata_mode_and_serde() {
         assert_eq!(directional_spec(45.0, 1.0).label(), "Emboss (Directional)");
         assert_eq!(directional_spec(45.0, 1.0).mode_id(), 30);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(30),
             Some(directional_spec(
@@ -9780,7 +9902,7 @@ mod tests {
                 DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert_eq!(DIRECTIONAL_EMBOSS_ANGLE_MAX, 360.0);
         assert_eq!(DIRECTIONAL_EMBOSS_STRENGTH_MAX, 10.0);
         // Sanitizing: angle [0,360] NaN->45; strength [0,10] NaN->1.
@@ -9964,7 +10086,7 @@ mod tests {
         assert_eq!(radial_spec(15.0).mode_id(), 31);
         assert_eq!(zoom_spec(0.1).label(), "Zoom Blur");
         assert_eq!(zoom_spec(0.1).mode_id(), 32);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(31),
             Some(radial_spec(RADIAL_BLUR_DEFAULT_ANGLE))
@@ -9973,7 +10095,7 @@ mod tests {
             EffectSpec::from_mode_id(32),
             Some(zoom_spec(ZOOM_BLUR_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert_eq!(BLUR_SAMPLE_COUNT, 16);
         assert_eq!(RADIAL_BLUR_ANGLE_MAX, 360.0);
         assert_eq!(ZOOM_BLUR_AMOUNT_MAX, 1.0);
@@ -10219,7 +10341,7 @@ mod tests {
         assert_eq!(bulge_spec(0.5).mode_id(), 33);
         assert_eq!(twist_spec(30.0).label(), "Twist");
         assert_eq!(twist_spec(30.0).mode_id(), 34);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(33),
             Some(bulge_spec(BULGE_DEFAULT_AMOUNT))
@@ -10228,7 +10350,7 @@ mod tests {
             EffectSpec::from_mode_id(34),
             Some(twist_spec(TWIST_DEFAULT_ANGLE))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert_eq!(BULGE_AMOUNT_MAX, 1.0);
         assert_eq!(TWIST_ANGLE_MAX, 360.0);
         // Sanitizing.
@@ -10487,7 +10609,7 @@ mod tests {
         assert_eq!(median_spec(2).label(), "Median Blur");
         assert_eq!(bw_spec(1.0, 1.0, 1.0).mode_id(), 35);
         assert_eq!(median_spec(1).mode_id(), 36);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(35),
             Some(bw_spec(
@@ -10500,7 +10622,7 @@ mod tests {
             EffectSpec::from_mode_id(36),
             Some(median_spec(MEDIAN_BLUR_DEFAULT_RADIUS))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert_eq!(BLACK_AND_WHITE_WEIGHT_MAX, 2.0);
         assert_eq!(MEDIAN_BLUR_MIN_RADIUS, 1);
         assert_eq!(MEDIAN_BLUR_MAX_RADIUS, 5);
@@ -10793,7 +10915,7 @@ mod tests {
         assert_eq!(surface_spec(2, 32).mode_id(), 37);
         assert_eq!(red_eye_spec(1.0).label(), "Red Eye Removal");
         assert_eq!(red_eye_spec(1.0).mode_id(), 38);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(37),
             Some(surface_spec(
@@ -10805,7 +10927,7 @@ mod tests {
             EffectSpec::from_mode_id(38),
             Some(red_eye_spec(RED_EYE_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         assert_eq!(SURFACE_BLUR_MIN_RADIUS, 1);
         assert_eq!(SURFACE_BLUR_MAX_RADIUS, 5);
         assert_eq!(SURFACE_BLUR_DEFAULT_RADIUS, 2);
@@ -11146,7 +11268,7 @@ mod tests {
         assert_eq!(fragment_spec(8, 8.0, 0.0).mode_id(), 39);
         assert_eq!(tile_spec(40, 8.0, 30.0).label(), "Tile");
         assert_eq!(tile_spec(40, 8.0, 30.0).mode_id(), 40);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(39),
             Some(fragment_spec(
@@ -11163,7 +11285,7 @@ mod tests {
                 TILE_DEFAULT_ROTATION
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         // Sanitizing.
         assert_eq!(sanitize_fragment_blur_count(0), 2);
         assert_eq!(sanitize_fragment_blur_count(1), 2);
@@ -11443,7 +11565,7 @@ mod tests {
         assert_eq!(balance_spec(0.1, 0.2, -0.3).mode_id(), 41);
         assert_eq!(highlights_spec(0.1, -0.2).label(), "Highlights & Shadows");
         assert_eq!(highlights_spec(0.1, -0.2).mode_id(), 42);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(41),
             Some(balance_spec(0.0, 0.0, 0.0))
@@ -11452,7 +11574,7 @@ mod tests {
             EffectSpec::from_mode_id(42),
             Some(highlights_spec(0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         // Sanitizing: [-1, 1], NaN -> 0 (both effects).
         assert_eq!(
             balance_spec(f32::NAN, 5.0, -5.0).sanitized(),
@@ -11703,7 +11825,7 @@ mod tests {
         assert_eq!(julia_spec(1.0, 45.0, 64).mode_id(), 43);
         assert_eq!(mandelbrot_spec(1.0, -0.5, 0.0).label(), "Mandelbrot");
         assert_eq!(mandelbrot_spec(1.0, -0.5, 0.0).mode_id(), 44);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(43),
             Some(julia_spec(
@@ -11720,7 +11842,7 @@ mod tests {
                 MANDELBROT_DEFAULT_CENTER_Y
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         // Sanitizing.
         assert_eq!(sanitize_fractal_zoom(f32::NAN), 1.0);
         assert_eq!(sanitize_fractal_zoom(0.0), 0.1);
@@ -12006,7 +12128,7 @@ mod tests {
         assert_eq!(lens_spec(0.5).mode_id(), 45);
         assert_eq!(dents_spec(32.0, 4.0).label(), "Dents");
         assert_eq!(dents_spec(32.0, 4.0).mode_id(), 46);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(45),
             Some(EffectSpec::Lens { amount: 0.0 })
@@ -12015,7 +12137,7 @@ mod tests {
             EffectSpec::from_mode_id(46),
             Some(dents_spec(DENTS_DEFAULT_SCALE, DENTS_DEFAULT_DEPTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         // Sanitizing.
         assert_eq!(sanitize_lens_amount(f32::NAN), 0.0);
         assert_eq!(sanitize_lens_amount(-100.0), -1.0);
@@ -12250,12 +12372,12 @@ mod tests {
     fn bevel_metadata_modes_and_serde() {
         assert_eq!(bevel_spec(45.0, 0.5).label(), "Bevel");
         assert_eq!(bevel_spec(45.0, 0.5).mode_id(), 47);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(
             EffectSpec::from_mode_id(47),
             Some(bevel_spec(BEVEL_DEFAULT_ANGLE, BEVEL_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         // Sanitizing.
         assert_eq!(sanitize_bevel_angle(f32::NAN), 45.0);
         assert_eq!(sanitize_bevel_angle(-10.0), 0.0);
@@ -12500,5 +12622,311 @@ mod tests {
             }
         }
         out
+    }
+
+    // -----------------------------------------------------------------------
+    // Polar inversion and Soften
+    // -----------------------------------------------------------------------
+
+    fn polar_spec(amount: f32) -> EffectSpec {
+        EffectSpec::PolarInversion { amount }
+    }
+
+    fn soften_spec(amount: f32) -> EffectSpec {
+        EffectSpec::Soften { amount }
+    }
+
+    /// f32 mirror of the polar inversion mapping.
+    fn reference_polar_inversion(input: &Surface, amount: f32) -> Surface {
+        let amount = sanitize_polar_inversion_amount(amount);
+        let width = input.width();
+        let height = input.height();
+        let mut out = input.clone();
+        if input.is_empty() || amount == 0.0 || (width <= 1 && height <= 1) {
+            return out;
+        }
+        let centre_x = (width as f32 - 1.0) / 2.0;
+        let centre_y = (height as f32 - 1.0) / 2.0;
+        let radius2 = centre_x * centre_x + centre_y * centre_y;
+        for y in 0..height {
+            for x in 0..width {
+                let dx = x as f32 - centre_x;
+                let dy = y as f32 - centre_y;
+                let inverted = radius2 / (dx * dx + dy * dy).max(POLAR_INVERSION_EPSILON);
+                let factor = 1.0 + (inverted - 1.0) * amount;
+                out.set(
+                    Point::new(x as i32, y as i32),
+                    sample_nearest_clamped(input, centre_x + dx * factor, centre_y + dy * factor),
+                );
+            }
+        }
+        out
+    }
+
+    fn radial_pattern(width: u32, height: u32) -> Surface {
+        // Colour depends only on the squared distance from the centre.
+        let centre_x = (width as f32 - 1.0) / 2.0;
+        let centre_y = (height as f32 - 1.0) / 2.0;
+        let mut surface = Surface::transparent(width, height);
+        for y in 0..height {
+            for x in 0..width {
+                let dx = x as f32 - centre_x;
+                let dy = y as f32 - centre_y;
+                let d = (dx * dx + dy * dy) as u32;
+                surface.set(
+                    Point::new(x as i32, y as i32),
+                    Rgba8::new((d * 17) as u8, (d * 31) as u8, (d * 53) as u8, 200),
+                );
+            }
+        }
+        surface
+    }
+
+    #[test]
+    fn polar_soften_metadata_modes_and_serde() {
+        assert_eq!(polar_spec(1.0).label(), "Polar Inversion");
+        assert_eq!(polar_spec(1.0).mode_id(), 48);
+        assert_eq!(soften_spec(0.5).label(), "Soften");
+        assert_eq!(soften_spec(0.5).mode_id(), 49);
+        assert_eq!(EffectSpec::COUNT, 50);
+        assert_eq!(EffectSpec::from_mode_id(48), Some(polar_spec(0.0)));
+        assert_eq!(EffectSpec::from_mode_id(49), Some(soften_spec(0.0)));
+        assert_eq!(EffectSpec::from_mode_id(50), None);
+        // Sanitizing.
+        assert_eq!(sanitize_polar_inversion_amount(f32::NAN), 0.0);
+        assert_eq!(sanitize_polar_inversion_amount(-100.0), -4.0);
+        assert_eq!(sanitize_polar_inversion_amount(100.0), 4.0);
+        assert_eq!(sanitize_soften_amount(f32::NAN), 0.0);
+        assert_eq!(sanitize_soften_amount(-1.0), 0.0);
+        assert_eq!(sanitize_soften_amount(100.0), 1.0);
+        // Identity rules.
+        assert!(polar_spec(0.0).is_identity());
+        assert!(!polar_spec(0.1).is_identity());
+        assert!(polar_spec(f32::NAN).is_identity());
+        assert!(soften_spec(0.0).is_identity());
+        assert!(!soften_spec(0.1).is_identity());
+        assert!(soften_spec(f32::NAN).is_identity());
+        // Serde.
+        assert_eq!(
+            serde_json::to_string(&polar_spec(-2.5)).unwrap(),
+            "{\"polar_inversion\":{\"amount\":-2.5}}"
+        );
+        assert_eq!(
+            serde_json::to_string(&soften_spec(0.25)).unwrap(),
+            "{\"soften\":{\"amount\":0.25}}"
+        );
+        let json = serde_json::to_string(&soften_spec(0.25)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>(&json).unwrap(),
+            soften_spec(0.25)
+        );
+        // Not pointwise.
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &polar_spec(1.0)),
+            pixel(1, 2, 3, 4)
+        );
+        assert_eq!(
+            apply_effect_pixel(pixel(1, 2, 3, 4), &soften_spec(0.5)),
+            pixel(1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn polar_inversion_identity_flat_center_and_corners() {
+        let pattern = oil_surface(9, 7, 101);
+        // Identity byte-exact.
+        assert_eq!(apply_effect(&pattern, &polar_spec(0.0)), pattern);
+        assert_eq!(apply_effect(&pattern, &polar_spec(f32::NAN)), pattern);
+        // Flat images stay flat.
+        let flat = Surface::new(7, 5, Rgba8::opaque(40, 80, 120));
+        for amount in [-4.0f32, -1.0, 1.0, 4.0] {
+            assert_eq!(polar_inversion(&flat, amount), flat, "flat amount {amount}");
+        }
+        // Centre and corners are fixed points of the mapping.
+        let centre = Point::new(4, 3);
+        for amount in [-4.0f32, -1.0, 0.5, 1.0, 4.0] {
+            let out = polar_inversion(&pattern, amount);
+            assert_eq!(
+                out.get(centre),
+                pattern.get(centre),
+                "centre amount {amount}"
+            );
+            for corner in [
+                Point::new(0, 0),
+                Point::new(8, 0),
+                Point::new(0, 6),
+                Point::new(8, 6),
+            ] {
+                assert_eq!(
+                    out.get(corner),
+                    pattern.get(corner),
+                    "corner {corner:?} amount {amount}"
+                );
+            }
+        }
+        // Positive and negative amounts differ, clamps and determinism hold.
+        assert_ne!(
+            polar_inversion(&pattern, 1.0),
+            polar_inversion(&pattern, -1.0)
+        );
+        assert_eq!(
+            polar_inversion(&pattern, 1.0),
+            polar_inversion(&pattern, 1.0)
+        );
+        assert_eq!(
+            polar_inversion(&pattern, 100.0),
+            polar_inversion(&pattern, 4.0)
+        );
+        assert_eq!(
+            polar_inversion(&pattern, -100.0),
+            polar_inversion(&pattern, -4.0)
+        );
+        // 1x1 / empty surfaces.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        assert_eq!(polar_inversion(&single, 4.0), single);
+        for (w, h) in [(0, 0), (0, 3), (3, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = polar_inversion(&empty, 2.0);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+    }
+
+    #[test]
+    fn polar_inversion_matches_its_mirror_and_keeps_radial_symmetry() {
+        let input = oil_surface(8, 6, 103);
+        for amount in [-4.0f32, -2.5, -0.5, 0.25, 1.0, 2.0, 4.0] {
+            let actual = polar_inversion(&input, amount);
+            let reference = reference_polar_inversion(&input, amount);
+            for (index, (left, right)) in actual.pixels().iter().zip(reference.pixels()).enumerate()
+            {
+                assert_eq!(left, right, "polar amount {amount} pixel {index}");
+            }
+        }
+        // A radially symmetric input stays radially symmetric: points with the
+        // same squared distance from the centre keep the same output.
+        let radial = radial_pattern(9, 9);
+        let out = polar_inversion(&radial, 1.0);
+        for y in 0..9 {
+            for x in 0..9 {
+                // 90-degree rotation about the centre (4, 4).
+                let rotated = (8 - y) * 9 + x;
+                let original = y * 9 + x;
+                assert_eq!(
+                    out.pixels()[original],
+                    out.pixels()[rotated],
+                    "radial symmetry ({x},{y})"
+                );
+            }
+        }
+        // RGBA is sampled together (alpha moves with the sampled pixel).
+        let mut alpha_input = Surface::transparent(9, 9);
+        for y in 0..9 {
+            for x in 0..9 {
+                alpha_input.set(
+                    Point::new(x, y),
+                    Rgba8::new(
+                        (x * 20) as u8,
+                        (y * 20) as u8,
+                        30,
+                        if x < 4 { 0 } else { 255 },
+                    ),
+                );
+            }
+        }
+        let out = polar_inversion(&alpha_input, 1.0);
+        assert_ne!(out, alpha_input);
+        assert!(out.pixels().iter().any(|p| p.a == 0));
+        assert!(out.pixels().iter().any(|p| p.a == 255));
+    }
+
+    #[test]
+    fn soften_uses_the_gaussian_kernel_radius_amount_times_eight() {
+        let input = oil_surface(7, 5, 107);
+        // Exact radius mapping: amount * 8, same kernel/edge-repeat as the
+        // existing Gaussian blur.
+        for amount in [0.125f32, 0.25, 0.5, 0.75, 1.0] {
+            assert_eq!(
+                soften(&input, amount),
+                gaussian_blur(&input, amount * 8.0),
+                "amount {amount}"
+            );
+        }
+        // Identity and NaN identity.
+        assert_eq!(apply_effect(&input, &soften_spec(0.0)), input);
+        assert_eq!(apply_effect(&input, &soften_spec(f32::NAN)), input);
+        // Small amounts whose kernel radius rounds to 0 are no-ops.
+        assert_eq!(soften(&input, 0.05), input);
+        // Flat images stay flat.
+        let flat = Surface::new(6, 4, Rgba8::opaque(40, 80, 120));
+        assert_eq!(soften(&flat, 1.0), flat);
+        // Clamps: amount > 1 behaves like 1; deterministic.
+        assert_eq!(soften(&input, 100.0), soften(&input, 1.0));
+        assert_eq!(soften(&input, 0.5), soften(&input, 0.5));
+        // 1x1 / empty surfaces.
+        let single = Surface::from_pixels(1, 1, vec![Rgba8::new(10, 20, 30, 77)]).unwrap();
+        assert_eq!(soften(&single, 1.0), single);
+        for (w, h) in [(0, 0), (0, 2), (2, 0)] {
+            let empty = Surface::transparent(w, h);
+            let out = soften(&empty, 1.0);
+            assert_eq!(out.size(), empty.size());
+            assert!(out.pixels().is_empty());
+        }
+    }
+
+    #[test]
+    fn soften_smooths_and_preserves_alpha() {
+        // 8x8 block checkerboard: radius 2 barely touches it, radius 8 smooths
+        // the block edges.
+        let mut checker = Surface::transparent(32, 32);
+        for y in 0..32 {
+            for x in 0..32 {
+                let value = if ((x / 8) + (y / 8)) % 2 == 0 { 0 } else { 255 };
+                checker.set(Point::new(x, y), Rgba8::opaque(value, value, value));
+            }
+        }
+        let roughness = |surface: &Surface| -> u64 {
+            let width = surface.width() as usize;
+            let height = surface.height() as usize;
+            let mut total = 0u64;
+            for y in 0..height {
+                for x in 0..width {
+                    let value = u64::from(surface.pixels()[y * width + x].r);
+                    if x + 1 < width {
+                        total += value.abs_diff(u64::from(surface.pixels()[y * width + x + 1].r));
+                    }
+                    if y + 1 < height {
+                        total += value.abs_diff(u64::from(surface.pixels()[(y + 1) * width + x].r));
+                    }
+                }
+            }
+            total
+        };
+        let light = soften(&checker, 0.25);
+        let strong = soften(&checker, 1.0);
+        assert!(
+            roughness(&strong) < roughness(&light),
+            "stronger soften is smoother"
+        );
+        assert!(
+            roughness(&light) < roughness(&checker),
+            "soften reduces roughness"
+        );
+        assert_ne!(strong, checker);
+        // Alpha is byte-identical through the Gaussian (compose exception:
+        // existing Gaussian preserves alpha).
+        let mut alpha_input = Surface::transparent(9, 7);
+        for y in 0..7 {
+            for x in 0..9 {
+                alpha_input.set(
+                    Point::new(x, y),
+                    Rgba8::new((x * 20) as u8, (y * 20) as u8, 30, (x * 25) as u8),
+                );
+            }
+        }
+        let softened = soften(&alpha_input, 1.0);
+        for (src, dst) in alpha_input.pixels().iter().zip(softened.pixels()) {
+            assert_eq!(src.a, dst.a, "alpha byte-identical");
+        }
     }
 }

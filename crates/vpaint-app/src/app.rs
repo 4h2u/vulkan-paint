@@ -22,9 +22,9 @@ use crate::{
         GlowParams, HighlightsShadowsParams, HueSaturationParams, InkSketchParams,
         JuliaFractalParams, LensParams, LevelsParams, MandelbrotParams, MedianBlurParams,
         MotionBlurParams, NoiseParams, OilPaintParams, OutlineParams, PencilSketchParams,
-        PixelateParams, PosterizeParams, RadialBlurParams, RedEyeParams, SharpenParams,
-        SurfaceBlurParams, TemperatureTintParams, ThresholdParams, TileParams, TwistParams,
-        VignetteParams, ZoomBlurParams,
+        PixelateParams, PolarInversionParams, PosterizeParams, RadialBlurParams, RedEyeParams,
+        SharpenParams, SoftenParams, SurfaceBlurParams, TemperatureTintParams, ThresholdParams,
+        TileParams, TwistParams, VignetteParams, ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -1609,6 +1609,11 @@ pub(crate) struct EditorApp {
     /// Bevel-Dialog (Effekte-Menü).
     pub(crate) show_bevel_dialog: bool,
     pub(crate) bevel_params: BevelParams,
+    /// Polare Inversion/Weichzeichnen (Effekte-Menü).
+    pub(crate) show_polar_inversion_dialog: bool,
+    pub(crate) polar_inversion_params: PolarInversionParams,
+    pub(crate) show_soften_dialog: bool,
+    pub(crate) soften_params: SoftenParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1900,6 +1905,10 @@ impl EditorApp {
             dents_params: DentsParams::default(),
             show_bevel_dialog: false,
             bevel_params: BevelParams::default(),
+            show_polar_inversion_dialog: false,
+            polar_inversion_params: PolarInversionParams::default(),
+            show_soften_dialog: false,
+            soften_params: SoftenParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -2301,6 +2310,8 @@ impl EditorApp {
             || self.show_lens_dialog
             || self.show_dents_dialog
             || self.show_bevel_dialog
+            || self.show_polar_inversion_dialog
+            || self.show_soften_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -2461,6 +2472,8 @@ impl EditorApp {
             self.show_lens_dialog = false;
             self.show_dents_dialog = false;
             self.show_bevel_dialog = false;
+            self.show_polar_inversion_dialog = false;
+            self.show_soften_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;

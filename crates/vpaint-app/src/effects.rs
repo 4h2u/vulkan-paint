@@ -36,9 +36,9 @@ use vpaint_core::effects::{
     NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
     OIL_PAINT_MIN_BRUSH_SIZE, OUTLINE_DEFAULT_WIDTH as CORE_OUTLINE_DEFAULT_WIDTH,
     OUTLINE_MAX_WIDTH, OUTLINE_MIN_WIDTH, PENCIL_SKETCH_DEFAULT_STRENGTH,
-    PENCIL_SKETCH_STRENGTH_MAX, RADIAL_BLUR_ANGLE_MAX,
+    PENCIL_SKETCH_STRENGTH_MAX, POLAR_INVERSION_AMOUNT_MAX, RADIAL_BLUR_ANGLE_MAX,
     RADIAL_BLUR_DEFAULT_ANGLE as CORE_RADIAL_BLUR_DEFAULT_ANGLE,
-    RED_EYE_DEFAULT_AMOUNT as CORE_RED_EYE_DEFAULT_AMOUNT,
+    RED_EYE_DEFAULT_AMOUNT as CORE_RED_EYE_DEFAULT_AMOUNT, SOFTEN_AMOUNT_MAX,
     SURFACE_BLUR_DEFAULT_RADIUS as CORE_SURFACE_BLUR_DEFAULT_RADIUS,
     SURFACE_BLUR_DEFAULT_THRESHOLD as CORE_SURFACE_BLUR_DEFAULT_THRESHOLD, SURFACE_BLUR_MAX_RADIUS,
     SURFACE_BLUR_MIN_RADIUS, TEMPERATURE_TINT_MAX,
@@ -56,10 +56,11 @@ use vpaint_core::effects::{
     sanitize_gaussian_radius, sanitize_ink_sketch_strength, sanitize_julia_angle,
     sanitize_julia_iterations, sanitize_laplacian_sharpen_amount, sanitize_lens_amount,
     sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y, sanitize_median_blur_radius,
-    sanitize_noise_amount, sanitize_outline_width, sanitize_radial_blur_angle,
-    sanitize_red_eye_amount, sanitize_surface_blur_radius, sanitize_tile_intensity,
-    sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle, sanitize_vignette_amount,
-    sanitize_vignette_radius, sanitize_zoom_blur_amount,
+    sanitize_noise_amount, sanitize_outline_width, sanitize_polar_inversion_amount,
+    sanitize_radial_blur_angle, sanitize_red_eye_amount, sanitize_soften_amount,
+    sanitize_surface_blur_radius, sanitize_tile_intensity, sanitize_tile_rotation,
+    sanitize_tile_size, sanitize_twist_angle, sanitize_vignette_amount, sanitize_vignette_radius,
+    sanitize_zoom_blur_amount,
 };
 use vpaint_core::{
     EffectSpec, Rgba8, apply_effect as cpu_apply_effect, apply_masked, selection::Selection,
@@ -1760,6 +1761,73 @@ impl BevelParams {
     }
 }
 
+/// Polare Inversion: Stärkebereich (−4..=4).
+pub(crate) const POLAR_INVERSION_AMOUNT_RANGE: std::ops::RangeInclusive<f32> =
+    -POLAR_INVERSION_AMOUNT_MAX..=POLAR_INVERSION_AMOUNT_MAX;
+
+/// Parameter „Polare Inversion“ (0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PolarInversionParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for PolarInversionParams {
+    fn default() -> Self {
+        Self { amount: 0.0 }
+    }
+}
+
+impl PolarInversionParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_polar_inversion_amount(self.amount),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount.abs() < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::PolarInversion {
+            amount: self.sanitized().amount,
+        }
+    }
+}
+
+/// Weichzeichnen: Stärkebereich (0..=1).
+pub(crate) const SOFTEN_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=SOFTEN_AMOUNT_MAX;
+
+/// Parameter „Weichzeichnen“ (0 = neutral).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SoftenParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for SoftenParams {
+    fn default() -> Self {
+        Self { amount: 0.0 }
+    }
+}
+
+impl SoftenParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_soften_amount(self.amount),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount < 1e-6
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Soften {
+            amount: self.sanitized().amount,
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -1853,6 +1921,8 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
         EffectSpec::Lens { amount } => amount.abs() < 1e-6,
         EffectSpec::Dents { depth, .. } => *depth < 1e-6,
         EffectSpec::Bevel { strength, .. } => *strength < 1e-6,
+        EffectSpec::PolarInversion { amount } => amount.abs() < 1e-6,
+        EffectSpec::Soften { amount } => *amount < 1e-6,
         EffectSpec::FragmentBlur { distance, .. } => *distance < 1e-6,
         EffectSpec::Tile { intensity, .. } => intensity.abs() < 1e-6,
         other => other.is_identity(),
@@ -2154,6 +2224,16 @@ impl EditorApp {
         self.show_bevel_dialog = true;
     }
 
+    pub(crate) fn open_polar_inversion_dialog(&mut self) {
+        self.polar_inversion_params = PolarInversionParams::default();
+        self.show_polar_inversion_dialog = true;
+    }
+
+    pub(crate) fn open_soften_dialog(&mut self) {
+        self.soften_params = SoftenParams::default();
+        self.show_soften_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -2280,6 +2360,12 @@ impl EditorApp {
         }
         if self.show_bevel_dialog {
             self.show_bevel_window(ctx);
+        }
+        if self.show_polar_inversion_dialog {
+            self.show_polar_inversion_window(ctx);
+        }
+        if self.show_soften_dialog {
+            self.show_soften_window(ctx);
         }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -5263,6 +5349,131 @@ impl EditorApp {
             self.show_bevel_dialog = false;
         }
     }
+
+    /// Polare Inversion (Stärke −4..=4).
+    fn show_polar_inversion_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Polare Inversion")
+            .id(egui::Id::new("vpaint_effect_polar_inversion_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.polar_inversion_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.polar_inversion_params.amount,
+                        POLAR_INVERSION_AMOUNT_RANGE,
+                    )
+                    .text("Stärke")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+                );
+                if self.polar_inversion_params.is_noop() {
+                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Radiale Inversion um die Bildmitte; RGBA inkl. Alpha wird gesampelt.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.polar_inversion_params = PolarInversionParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_polar_inversion_dialog = false;
+            self.apply_effect_to_active_layer(self.polar_inversion_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_polar_inversion_dialog = false;
+        }
+    }
+
+    /// Weichzeichnen (Stärke 0..=1).
+    fn show_soften_window(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Weichzeichnen")
+            .id(egui::Id::new("vpaint_effect_soften_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label(format!(
+                    "Ziel: aktive Ebene {} von {}",
+                    self.doc.active_index() + 1,
+                    self.doc.layers().len()
+                ));
+                if self.doc.selection().is_some() {
+                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                } else {
+                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                }
+                self.effect_preview_section(ui, self.soften_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.soften_params.amount, SOFTEN_AMOUNT_RANGE)
+                        .text("Stärke")
+                        .step_by(0.01)
+                        .fixed_decimals(2),
+                );
+                if self.soften_params.is_noop() {
+                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                } else {
+                    ui.label(
+                        "Gauß-Weichzeichnen mit Radius Stärke×8; Alpha bleibt byte-identisch.",
+                    );
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Zurücksetzen").clicked() {
+                        self.soften_params = SoftenParams::default();
+                    }
+                    if ui.button("Anwenden").clicked() {
+                        apply = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if apply {
+            self.show_soften_dialog = false;
+            self.apply_effect_to_active_layer(self.soften_params.into_spec());
+        } else if cancel || !window_open {
+            self.show_soften_dialog = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -6883,6 +7094,48 @@ mod tests {
                 assert_eq!(strength, 1.25);
             }
             other => panic!("expected Bevel, got {other:?}"),
+        }
+    }
+    #[test]
+    fn polar_inversion_and_soften_params() {
+        // Polare Inversion: Default 0 = NoOp, NaN -> 0, Clamp ±4.
+        let defaults = PolarInversionParams::default();
+        assert_eq!(defaults.amount, 0.0);
+        assert!(defaults.is_noop());
+        assert!(effect_is_noop(&defaults.into_spec()));
+        assert_eq!(
+            PolarInversionParams { amount: f32::NAN }.sanitized().amount,
+            0.0
+        );
+        assert_eq!(
+            PolarInversionParams { amount: 99.0 }.sanitized().amount,
+            *POLAR_INVERSION_AMOUNT_RANGE.end()
+        );
+        assert_eq!(
+            PolarInversionParams { amount: -99.0 }.sanitized().amount,
+            *POLAR_INVERSION_AMOUNT_RANGE.start()
+        );
+        let spec = PolarInversionParams { amount: 1.5 }.into_spec();
+        match spec {
+            EffectSpec::PolarInversion { amount } => assert_eq!(amount, 1.5),
+            other => panic!("expected PolarInversion, got {other:?}"),
+        }
+        assert!(!effect_is_noop(&spec));
+
+        // Weichzeichnen: Default 0 = NoOp, NaN -> 0, Clamp 0..=1.
+        let defaults = SoftenParams::default();
+        assert!(defaults.is_noop());
+        assert!(effect_is_noop(&defaults.into_spec()));
+        assert_eq!(SoftenParams { amount: f32::NAN }.sanitized().amount, 0.0);
+        assert_eq!(
+            SoftenParams { amount: 99.0 }.sanitized().amount,
+            *SOFTEN_AMOUNT_RANGE.end()
+        );
+        assert_eq!(SoftenParams { amount: -3.0 }.sanitized().amount, 0.0);
+        let spec = SoftenParams { amount: 0.5 }.into_spec();
+        match spec {
+            EffectSpec::Soften { amount } => assert_eq!(amount, 0.5),
+            other => panic!("expected Soften, got {other:?}"),
         }
     }
 }

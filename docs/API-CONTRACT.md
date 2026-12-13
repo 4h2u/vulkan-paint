@@ -1159,3 +1159,17 @@ Zwei Distortion-Effekte (Mode 45/46, `COUNT = 47`):
 - `packaging/appimage/AppRun` (exec binary), AppImage-Desktop-Datei.
 - Tests: XML/Desktop-Einträge, Script-Syntax/Help/Pfade, AppRun executable,
   kein Build ohne Tools (Exit != 0, klare Meldung).
+
+## Polar Inversion / Soften (v1.66)
+
+Zwei Effekte (Mode 48/49, `COUNT = 50`):
+
+- `PolarInversion { amount: f32 }` — amount −4..=4 (NaN→0), Identity 0;
+  Zentrum `((w−1)/2,(h−1)/2)`, `radius2 = (half_diag)²`, `d=p−center`;
+  `factor = lerp(1, radius2 / max(|d|², eps), amount)`;
+  Sample `center + d·factor`, nearest+Bias+clamp; RGBA inkl. Alpha.
+- `Soften { amount: f32 }` — amount 0..=1 (NaN→0), Identity 0;
+  Gauß-Blur mit Radius `amount·8`, bestehende Kernel/Edge-Repeat-Regel,
+  Alpha byte-identisch.
+- GPU/CPU ≤2 LSB; UI „Polare Inversion…“ (Stärke), „Weichzeichnen…“ (Stärke)
+  mit Live-Preview.

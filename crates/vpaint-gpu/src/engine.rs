@@ -18,7 +18,8 @@ use vpaint_core::{
     auto_level_channel_stats, curves_lut, gaussian_kernel, levels_lut, luma, posterize_lut,
     sanitize_bevel_angle, sanitize_bevel_strength, sanitize_dents_depth, sanitize_dents_scale,
     sanitize_fractal_zoom, sanitize_julia_angle, sanitize_julia_iterations, sanitize_lens_amount,
-    sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y,
+    sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y, sanitize_polar_inversion_amount,
+    sanitize_soften_amount,
 };
 
 use crate::error::GpuError;
@@ -247,6 +248,9 @@ impl EffectParams {
             EffectSpec::Dents { scale, depth } => {
                 params.p0 = sanitize_dents_scale(scale);
                 params.p1 = sanitize_dents_depth(depth);
+            }
+            EffectSpec::PolarInversion { amount } => {
+                params.p0 = sanitize_polar_inversion_amount(amount);
             }
             _ => {}
         };
@@ -1532,6 +1536,22 @@ impl GpuEngine {
                     0,
                     strength,
                     [cosine, sine],
+                );
+            }
+            EffectSpec::Soften { amount } => {
+                let amount = sanitize_soften_amount(amount);
+                if amount == 0.0 {
+                    return Ok(input.clone());
+                }
+                // Same separable Gaussian path as the GaussianBlur effect.
+                let radius = amount * vpaint_core::SOFTEN_MAX_RADIUS;
+                return self.apply_gaussian_blur(
+                    input,
+                    width,
+                    height,
+                    padded_row,
+                    readback_size,
+                    radius,
                 );
             }
             EffectSpec::MedianBlur { radius } => {

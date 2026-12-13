@@ -62,9 +62,10 @@ pub use effects::{
     NOISE_DEFAULT_AMOUNT, NOISE_SEED_MONO, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
     OIL_PAINT_MIN_BRUSH_SIZE, OIL_PAINT_VARIANCE_EPSILON, OUTLINE_DEFAULT_WIDTH, OUTLINE_MAX_WIDTH,
     OUTLINE_MIN_WIDTH, PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX,
-    PIXELATE_DEFAULT_SIZE, PIXELATE_MAX_SIZE, POSTERIZE_DEFAULT_LEVELS, POSTERIZE_MAX_LEVELS,
-    POSTERIZE_MIN_LEVELS, RADIAL_BLUR_ANGLE_MAX, RADIAL_BLUR_DEFAULT_ANGLE, RED_EYE_DEFAULT_AMOUNT,
-    SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT, SURFACE_BLUR_DEFAULT_RADIUS,
+    PIXELATE_DEFAULT_SIZE, PIXELATE_MAX_SIZE, POLAR_INVERSION_AMOUNT_MAX, POLAR_INVERSION_EPSILON,
+    POSTERIZE_DEFAULT_LEVELS, POSTERIZE_MAX_LEVELS, POSTERIZE_MIN_LEVELS, RADIAL_BLUR_ANGLE_MAX,
+    RADIAL_BLUR_DEFAULT_ANGLE, RED_EYE_DEFAULT_AMOUNT, SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT,
+    SOFTEN_AMOUNT_MAX, SOFTEN_MAX_RADIUS, SURFACE_BLUR_DEFAULT_RADIUS,
     SURFACE_BLUR_DEFAULT_THRESHOLD, SURFACE_BLUR_MAX_RADIUS, SURFACE_BLUR_MIN_RADIUS,
     TEMPERATURE_TINT_MAX, THRESHOLD_LEVEL_DEFAULT, TILE_DEFAULT_INTENSITY, TILE_DEFAULT_ROTATION,
     TILE_DEFAULT_SIZE, TILE_MAX_INTENSITY, TILE_MAX_ROTATION, TILE_MAX_SIZE, TILE_MIN_INTENSITY,
@@ -77,26 +78,27 @@ pub use effects::{
     gaussian_kernel, gaussian_radius, gaussian_sigma, glow, highlights_shadows, hsl_to_rgb,
     hue_saturation, ink_sketch, invert_alpha, julia_fractal, lens, levels_channel, levels_lut,
     luma, mandelbrot, median_blur, motion_blur, noise, noise_hash, noise_unit, oil_paint, outline,
-    pencil_sketch, pixelate, posterize_channel, posterize_lut, radial_blur, red_eye_removal,
-    rgb_to_hsl, sanitize_bevel_angle, sanitize_bevel_strength, sanitize_black_and_white_weight,
-    sanitize_bulge_amount, sanitize_clouds_scale, sanitize_dents_depth, sanitize_dents_scale,
-    sanitize_desaturate_amount, sanitize_directional_emboss_angle,
-    sanitize_directional_emboss_strength, sanitize_drop_shadow_offset,
-    sanitize_drop_shadow_opacity, sanitize_edge_strength, sanitize_emboss_amount,
-    sanitize_exposure_amount, sanitize_fractal_zoom, sanitize_fragment_blur_count,
-    sanitize_fragment_blur_distance, sanitize_fragment_blur_rotation, sanitize_gaussian_radius,
-    sanitize_glow_intensity, sanitize_hue, sanitize_ink_sketch_strength, sanitize_julia_angle,
-    sanitize_julia_iterations, sanitize_laplacian_sharpen_amount, sanitize_lens_amount,
-    sanitize_levels, sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y,
-    sanitize_median_blur_radius, sanitize_motion_blur_angle, sanitize_motion_blur_distance,
-    sanitize_noise_amount, sanitize_oil_brush_size, sanitize_outline_width,
-    sanitize_pencil_sketch_strength, sanitize_pixelate_size, sanitize_posterize_levels,
-    sanitize_radial_blur_angle, sanitize_red_eye_amount, sanitize_sharpen_amount,
+    pencil_sketch, pixelate, polar_inversion, posterize_channel, posterize_lut, radial_blur,
+    red_eye_removal, rgb_to_hsl, sanitize_bevel_angle, sanitize_bevel_strength,
+    sanitize_black_and_white_weight, sanitize_bulge_amount, sanitize_clouds_scale,
+    sanitize_dents_depth, sanitize_dents_scale, sanitize_desaturate_amount,
+    sanitize_directional_emboss_angle, sanitize_directional_emboss_strength,
+    sanitize_drop_shadow_offset, sanitize_drop_shadow_opacity, sanitize_edge_strength,
+    sanitize_emboss_amount, sanitize_exposure_amount, sanitize_fractal_zoom,
+    sanitize_fragment_blur_count, sanitize_fragment_blur_distance, sanitize_fragment_blur_rotation,
+    sanitize_gaussian_radius, sanitize_glow_intensity, sanitize_hue, sanitize_ink_sketch_strength,
+    sanitize_julia_angle, sanitize_julia_iterations, sanitize_laplacian_sharpen_amount,
+    sanitize_lens_amount, sanitize_levels, sanitize_mandelbrot_center_x,
+    sanitize_mandelbrot_center_y, sanitize_median_blur_radius, sanitize_motion_blur_angle,
+    sanitize_motion_blur_distance, sanitize_noise_amount, sanitize_oil_brush_size,
+    sanitize_outline_width, sanitize_pencil_sketch_strength, sanitize_pixelate_size,
+    sanitize_polar_inversion_amount, sanitize_posterize_levels, sanitize_radial_blur_angle,
+    sanitize_red_eye_amount, sanitize_sharpen_amount, sanitize_soften_amount,
     sanitize_surface_blur_radius, sanitize_temperature_tint, sanitize_threshold_level,
     sanitize_tile_intensity, sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle,
     sanitize_vignette_amount, sanitize_vignette_radius, sanitize_zoom_blur_amount, sharpen,
-    sharpen_laplacian, surface_blur, temperature_tint, threshold_luma, tile, twist, vignette,
-    vignette_factor, zoom_blur,
+    sharpen_laplacian, soften, surface_blur, temperature_tint, threshold_luma, tile, twist,
+    vignette, vignette_factor, zoom_blur,
 };
 pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
@@ -412,7 +414,23 @@ mod api_contract {
                 strength: 0.5
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        let _: fn(&Surface, f32) -> Surface = crate::polar_inversion;
+        let _: fn(&Surface, f32) -> Surface = crate::soften;
+        let _: fn(f32) -> f32 = crate::sanitize_polar_inversion_amount;
+        let _: fn(f32) -> f32 = crate::sanitize_soften_amount;
+        assert_eq!(crate::POLAR_INVERSION_AMOUNT_MAX, 4.0);
+        assert_eq!(crate::POLAR_INVERSION_EPSILON, 1e-6);
+        assert_eq!(crate::SOFTEN_AMOUNT_MAX, 1.0);
+        assert_eq!(crate::SOFTEN_MAX_RADIUS, 8.0);
+        assert_eq!(
+            EffectSpec::from_mode_id(48),
+            Some(EffectSpec::PolarInversion { amount: 0.0 })
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(49),
+            Some(EffectSpec::Soften { amount: 0.0 })
+        );
+        assert_eq!(EffectSpec::from_mode_id(50), None);
         let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
         let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
@@ -698,7 +716,23 @@ mod api_contract {
                 strength: 0.5
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(48), None);
+        let _: fn(&Surface, f32) -> Surface = crate::polar_inversion;
+        let _: fn(&Surface, f32) -> Surface = crate::soften;
+        let _: fn(f32) -> f32 = crate::sanitize_polar_inversion_amount;
+        let _: fn(f32) -> f32 = crate::sanitize_soften_amount;
+        assert_eq!(crate::POLAR_INVERSION_AMOUNT_MAX, 4.0);
+        assert_eq!(crate::POLAR_INVERSION_EPSILON, 1e-6);
+        assert_eq!(crate::SOFTEN_AMOUNT_MAX, 1.0);
+        assert_eq!(crate::SOFTEN_MAX_RADIUS, 8.0);
+        assert_eq!(
+            EffectSpec::from_mode_id(48),
+            Some(EffectSpec::PolarInversion { amount: 0.0 })
+        );
+        assert_eq!(
+            EffectSpec::from_mode_id(49),
+            Some(EffectSpec::Soften { amount: 0.0 })
+        );
+        assert_eq!(EffectSpec::from_mode_id(50), None);
     }
 
     /// Compile-time check that every signature promised by
@@ -1000,7 +1034,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 14);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 48);
+        assert_eq!(EffectSpec::COUNT, 50);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

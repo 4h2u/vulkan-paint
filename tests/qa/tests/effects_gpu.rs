@@ -3839,6 +3839,178 @@ fn gpu_bevel_matches_cpu() {
 }
 
 #[test]
+fn gpu_polar_inversion_and_soften_match_cpu() {
+    let Some(mut engine) = headless_engine("polar-soften") else {
+        return;
+    };
+    for (width, height) in [(1u32, 1u32), (3, 2), (9, 7), (13, 5), (70, 5)] {
+        let surface = gradient_surface(width, height);
+        // PolarInversion: RGBA (alpha included) is sampled; measured 0 LSB.
+        for amount in [
+            0.0f32,
+            0.25,
+            -0.25,
+            0.5,
+            -0.5,
+            1.0,
+            -1.0,
+            2.0,
+            -2.0,
+            4.0,
+            -4.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            5.0,
+            -5.0,
+        ] {
+            let spec = EffectSpec::PolarInversion { amount };
+            let gpu = engine
+                .apply_effect(&surface, &spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, &spec);
+            assert_eq!(gpu.size(), cpu.size(), "{spec:?} size");
+            for (index, (cpu, gpu)) in cpu.pixels().iter().zip(gpu.pixels()).enumerate() {
+                for channel in 0..3 {
+                    assert!(
+                        cpu.to_array()[channel].abs_diff(gpu.to_array()[channel]) <= 2,
+                        "{spec:?} RGB pixel {index}: GPU {:?} CPU {:?}",
+                        gpu,
+                        cpu
+                    );
+                }
+                assert!(
+                    cpu.a.abs_diff(gpu.a) <= 2,
+                    "{spec:?} sampled alpha at pixel {index}: GPU {} CPU {}",
+                    gpu.a,
+                    cpu.a
+                );
+            }
+        }
+        // Soften: same gaussian path; measured 1 LSB RGB, alpha byte-exact.
+        for (amount, equivalences) in [
+            (0.0f32, Vec::new()),
+            (0.01, Vec::new()),
+            (0.0625, Vec::new()),
+            (0.1, Vec::new()),
+            (0.25, vec![2.0f32]),
+            (0.5, vec![4.0]),
+            (0.75, vec![6.0]),
+            (1.0, vec![8.0]),
+            (f32::NAN, Vec::new()),
+            (f32::INFINITY, Vec::new()),
+            (f32::NEG_INFINITY, Vec::new()),
+            (-1.0, Vec::new()),
+            (2.0, Vec::new()),
+        ] {
+            let spec = EffectSpec::Soften { amount };
+            let gpu = engine
+                .apply_effect(&surface, &spec)
+                .unwrap_or_else(|error| panic!("{width}x{height} {spec:?}: {error}"));
+            let cpu = apply_effect(&surface, &spec);
+            for (index, (cpu_pixel, gpu_pixel)) in cpu.pixels().iter().zip(gpu.pixels()).enumerate()
+            {
+                for channel in 0..3 {
+                    assert!(
+                        cpu_pixel.to_array()[channel].abs_diff(gpu_pixel.to_array()[channel]) <= 1,
+                        "{spec:?} RGB pixel {index}: GPU {:?} CPU {:?}",
+                        gpu_pixel,
+                        cpu_pixel
+                    );
+                }
+                assert_eq!(cpu_pixel.a, gpu_pixel.a, "{spec:?} alpha pixel {index}");
+            }
+            // Soften(amount) == gaussian_blur(amount*8) byte-exactly on the GPU.
+            for radius in &equivalences {
+                let blurred = engine
+                    .apply_effect(&surface, &EffectSpec::GaussianBlur { radius: *radius })
+                    .expect("gpu gaussian blur");
+                assert_eq!(gpu, blurred, "{spec:?} != gaussian_blur({radius})");
+                // GPU GaussianBlur vs CPU reference may differ by 1 LSB.
+                assert_effect_parity(
+                    &gpu,
+                    &vpaint_core::gaussian_blur(&surface, *radius),
+                    2,
+                    &format!("{spec:?} gaussian_blur CPU reference"),
+                );
+            }
+        }
+    }
+    // Reference values / properties.
+    let flat = Surface::new(7, 5, Rgba8::new(64, 100, 200, 77));
+    for amount in [0.0f32, 0.5, 1.0, -1.0, 100.0, f32::NAN] {
+        assert_eq!(
+            engine
+                .apply_effect(&flat, &EffectSpec::PolarInversion { amount })
+                .expect("polar flat"),
+            flat
+        );
+    }
+    for amount in [0.0f32, 0.05, 0.5, 1.0, 100.0, f32::NAN] {
+        assert_eq!(
+            engine
+                .apply_effect(&flat, &EffectSpec::Soften { amount })
+                .expect("soften flat"),
+            flat
+        );
+    }
+    let image = gradient_surface(9, 7);
+    // Polar centre is a fixed point.
+    let polar = engine
+        .apply_effect(&image, &EffectSpec::PolarInversion { amount: 1.0 })
+        .expect("polar");
+    assert_eq!(
+        polar.get(vpaint_core::Point::new(4, 3)),
+        image.get(vpaint_core::Point::new(4, 3))
+    );
+    // +1 and -1 differ; identity/clamps.
+    let plus = engine
+        .apply_effect(&image, &EffectSpec::PolarInversion { amount: 1.0 })
+        .expect("plus");
+    let minus = engine
+        .apply_effect(&image, &EffectSpec::PolarInversion { amount: -1.0 })
+        .expect("minus");
+    assert_ne!(plus, minus);
+    for (spec, expected) in [
+        (EffectSpec::PolarInversion { amount: 0.0 }, image.clone()),
+        (EffectSpec::Soften { amount: 0.0 }, image.clone()),
+        (EffectSpec::Soften { amount: f32::NAN }, image.clone()),
+        (
+            EffectSpec::PolarInversion { amount: f32::NAN },
+            image.clone(),
+        ),
+    ] {
+        assert_eq!(
+            engine.apply_effect(&image, &spec).expect("identity"),
+            expected,
+            "{spec:?}"
+        );
+    }
+    assert_eq!(
+        engine
+            .apply_effect(&image, &EffectSpec::PolarInversion { amount: 100.0 })
+            .expect("clamp"),
+        engine
+            .apply_effect(&image, &EffectSpec::PolarInversion { amount: 4.0 })
+            .expect("clamp 4")
+    );
+    assert_eq!(
+        engine
+            .apply_effect(&image, &EffectSpec::Soften { amount: 100.0 })
+            .expect("clamp"),
+        engine
+            .apply_effect(&image, &EffectSpec::Soften { amount: 1.0 })
+            .expect("clamp 1")
+    );
+    // Determinism.
+    let spec = EffectSpec::PolarInversion { amount: 0.75 };
+    assert_eq!(
+        engine.apply_effect(&image, &spec).expect("repeat"),
+        engine.apply_effect(&image, &spec).expect("first")
+    );
+}
+
+#[test]
 fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
     let Some(mut engine) = headless_engine("effects") else {
         return;
@@ -3891,6 +4063,7 @@ fn gpu_effect_preserves_alpha_and_does_not_touch_the_input() {
                     | EffectSpec::Tile { .. }
                     | EffectSpec::Lens { .. }
                     | EffectSpec::Dents { .. }
+                    | EffectSpec::PolarInversion { .. }
             ) {
                 // Radial/Zoom average RGBA over 16 samples; Bulge/Twist sample RGBA
                 // from other positions. Alpha may change/differ by up to 2 LSB.

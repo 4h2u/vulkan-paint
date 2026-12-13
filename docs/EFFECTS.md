@@ -352,3 +352,13 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - Winkel 0–360°, Stärke 0–2
 - GPU ≤1 LSB
 - UI: „Abgeschrägt…“ mit Live-Preview
+
+## Polar Inversion / Soften (v1.66)
+
+- **PolarInversion** `{ amount }`, mode 48: radiale Inversion um die Mitte,
+  `factor = lerp(1, radius2/|d|², amount)`, nearest+Bias+clamp, RGBA inkl.
+  Alpha; amount −4..4, Identity 0; GPU **0 LSB**
+- **Soften** `{ amount }`, mode 49: Gauß-Blur mit Radius `amount·8`, Alpha
+  byte-identisch; amount 0–1, Identity 0; GPU ≤1 LSB
+- UI: „Polare Inversion…“, „Weichzeichnen…“ mit Live-Preview
+- **Meilenstein: 50 Effekte**
