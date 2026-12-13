@@ -1784,6 +1784,55 @@ impl EditorApp {
 
     // ------------------------------------------------------- Move-Werkzeug
 
+    // -------------------------------------------------- Ebenen-Sichtbarkeit
+
+    /// Schaltet die aktive Ebene sichtbar/unsichtbar (Ctrl+,).
+    pub(crate) fn toggle_active_layer_visibility(&mut self) {
+        let path = self.active_path();
+        let Some(visible) = crate::app::layer_at_path(&self.doc, &path).map(|layer| !layer.visible)
+        else {
+            return;
+        };
+        self.record_before_labeled("Ebene: Sichtbarkeit");
+        self.set_layer_visible_at(&path, visible);
+        self.status = format!(
+            "Ebene {}: {}",
+            if path.is_empty() { 0 } else { path[0] + 1 },
+            if visible { "sichtbar" } else { "unsichtbar" }
+        );
+    }
+
+    // -------------------------------------------------- Auswahl füllen
+
+    /// Füllt die aktive Auswahl mit der Primärfarbe (Backspace).
+    pub(crate) fn fill_selection_with_primary(&mut self) {
+        if self.active_bitmap_layer_mut("Auswahl füllen").is_none() {
+            return;
+        }
+        let Some(selection) = self.doc.selection().cloned() else {
+            self.status = "Auswahl füllen: keine Auswahl vorhanden.".to_owned();
+            return;
+        };
+        let Some(bounds) = selection.bounds() else {
+            self.status = "Auswahl füllen: leere Auswahl.".to_owned();
+            return;
+        };
+        let color = self.color;
+        let options = ShapeOptions {
+            style: vpaint_core::ShapeStyle::Filled,
+            stroke_width: 1.0,
+        };
+        self.record_before_labeled("Auswahl füllen");
+        let surface = &mut self.doc.active_layer_mut().surface;
+        paint_rect(surface, Some(&selection), bounds, color, options);
+        self.dirty = true;
+        self.gpu_dirty = true;
+        self.status = format!(
+            "Auswahl mit Primärfarbe gefüllt ({}×{})",
+            bounds.width, bounds.height
+        );
+    }
+
     // -------------------------------------------------- Werkzeug/Ansicht
 
     /// Wechselt das Werkzeug inkl. Aufräumen (offenes Polygon/Bleistift).
@@ -3360,5 +3409,67 @@ mod tests {
             "Repeat muss einen Schritt anlegen"
         );
         assert!(app.status.contains("Effekt"));
+    }
+    #[test]
+    fn backspace_fill_uses_primary_color_and_selection() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        app.color = Rgba8::opaque(30, 180, 90);
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                8,
+                8,
+                Rect::new(2, 2, 3, 2),
+            )));
+        app.fill_selection_with_primary();
+        let surface = app.doc.active_layer().surface.clone();
+        for y in 2..4 {
+            for x in 2..5 {
+                assert_eq!(
+                    surface.get(Point::new(x, y)),
+                    Some(Rgba8::opaque(30, 180, 90)),
+                    "Füllung bei ({x},{y})"
+                );
+            }
+        }
+        assert_eq!(surface.get(Point::new(0, 0)), Some(Rgba8::WHITE));
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.gpu_dirty);
+        assert!(app.status.contains("Primärfarbe"));
+
+        // Ohne Auswahl: Status, keine History.
+        let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
+        app.fill_selection_with_primary();
+        assert!(app.status.contains("keine Auswahl"));
+        assert_eq!(app.history.undo_len(), 0);
+    }
+    #[test]
+    fn toggle_layer_visibility_and_direct_invert_sepia() {
+        let doc = Document::new(4, 4);
+        let mut app = crate::app::EditorApp::test_new(doc);
+        assert!(app.doc.active_layer().visible);
+        app.toggle_active_layer_visibility();
+        assert!(!app.doc.active_layer().visible);
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.gpu_dirty);
+        app.toggle_active_layer_visibility();
+        assert!(app.doc.active_layer().visible);
+        assert_eq!(app.history.undo_len(), 2);
+
+        // Invertieren direkt (Ctrl+Shift+I).
+        let mut doc = Document::new(2, 1);
+        doc.active_layer_mut().surface = Surface::new(2, 1, Rgba8::opaque(10, 20, 30));
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.apply_effect_to_active_layer(vpaint_core::EffectSpec::Invert);
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(Rgba8::opaque(245, 235, 225))
+        );
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.dirty);
+
+        // Sepia direkt (Ctrl+Shift+E) erzeugt einen Schritt.
+        let steps = app.history.undo_len();
+        app.apply_effect_to_active_layer(vpaint_core::EffectSpec::Sepia);
+        assert_eq!(app.history.undo_len(), steps + 1);
     }
 }

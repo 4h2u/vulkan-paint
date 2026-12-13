@@ -960,3 +960,18 @@ Zwei neue Werkzeuge (`Tool::COUNT = 18`):
   Ctrl+0, Ctrl+ +/-, X, [ ].
 - Nicht vorhandene Features (Tabs, Print, Acquire, Zoom-to-Selection etc.)
   werden dokumentiert, nicht still ignoriert.
+
+## Live-Effektvorschau (v1.52)
+
+- Während ein Effekt-Dialog offen ist, wird die Wirkung **live auf der aktiven
+  Bitmap-Ebene im Canvas** angezeigt (statt nur Thumbnail).
+- `LiveEffectPreview { base: Document, last_spec }`: Basis-Snapshot beim ersten
+  Dialog-Frame; bei Spec-Änderung Basis klonen, Effekt GPU-first/CPU-Fallback
+  anwenden, Selection maskieren, in `doc` einsetzen, `gpu_dirty`; kein
+  History-Eintrag, kein Dirty-Flag.
+- **Anwenden** verwirft die Vorschau, stellt die Basis wieder her und nutzt den
+  bestehenden Apply-Pfad (genau ein Undo-Schritt).
+- **Abbrechen/Esc/Fenster schließen** stellt die Basis wieder her.
+- Effekt-Dialoge behalten das Thumbnail optional; Canvas ist maßgeblich.
+- Tests: Live-Anwendung/Reset/Cancel, History unverändert während Vorschau,
+  Apply genau ein Schritt, Gruppen/leere Specs, Throttle.

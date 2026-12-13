@@ -162,6 +162,26 @@ pub(crate) enum DragState {
     },
 }
 
+/// Live-Effektvorschau: Basis-Dokument + zuletzt angewendete Spec.
+pub(crate) struct LiveEffectPreview {
+    /// Zustand vor der Vorschau; wird bei Apply/Cancel wiederhergestellt.
+    pub(crate) base: Document,
+    pub(crate) last_spec: EffectSpec,
+    pub(crate) last_update: std::time::Instant,
+}
+
+/// Mindestabstand zwischen zwei Live-Vorschau-Updates.
+pub(crate) const LIVE_EFFECT_PREVIEW_INTERVAL: std::time::Duration =
+    std::time::Duration::from_millis(50);
+
+/// `true`, wenn seit `last_update` genug Zeit für ein Update vergangen ist.
+pub(crate) fn live_effect_preview_due(
+    last_update: std::time::Instant,
+    now: std::time::Instant,
+) -> bool {
+    now.duration_since(last_update) >= LIVE_EFFECT_PREVIEW_INTERVAL
+}
+
 /// Parameter des Text-Dialogs; Rasterisierung siehe [`crate::text`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TextParams {
@@ -1262,6 +1282,8 @@ pub(crate) struct EditorApp {
     pub(crate) last_tool_shortcut: Option<(char, std::time::Instant)>,
     /// Zuletzt angewendeter Effekt für „Letzten Effekt wiederholen“ (Ctrl+F).
     pub(crate) last_effect: Option<EffectSpec>,
+    /// Aktive Live-Vorschau (Canvas) mit Basis-Dokument.
+    pub(crate) live_effect_preview: Option<LiveEffectPreview>,
     /// Dialog „Ebenen-Eigenschaften“ und „Bild-Informationen“.
     pub(crate) show_layer_properties_dialog: bool,
     pub(crate) layer_properties: LayerPropertiesState,
@@ -1548,6 +1570,7 @@ impl EditorApp {
             freeform_cursor: None,
             last_tool_shortcut: None,
             last_effect: None,
+            live_effect_preview: None,
             show_layer_properties_dialog: false,
             layer_properties: LayerPropertiesState::default(),
             show_image_info_dialog: false,
@@ -1755,6 +1778,49 @@ impl EditorApp {
         self.offset = egui::vec2(offset.0, offset.1);
     }
 
+    /// Passt das Dokument beim nächsten Frame ins Canvas ein (Ctrl+B).
+    pub(crate) fn zoom_to_window(&mut self) {
+        self.fit_pending = true;
+        self.status = "Zoom auf Fenster".to_owned();
+    }
+
+    /// Zoomt auf die aktive Auswahl (Ctrl+Shift+B).
+    pub(crate) fn zoom_to_selection(&mut self) -> bool {
+        let Some(bounds) = self
+            .doc
+            .selection()
+            .and_then(|selection| selection.bounds())
+        else {
+            self.status = "Zoom auf Auswahl: keine Auswahl vorhanden.".to_owned();
+            return false;
+        };
+        let rect = self.canvas_rect;
+        let margin = 24.0f32;
+        let avail = egui::vec2(
+            (rect.width() - margin * 2.0).max(16.0),
+            (rect.height() - margin * 2.0).max(16.0),
+        );
+        let width = bounds.width.max(1) as f32;
+        let height = bounds.height.max(1) as f32;
+        let zoom = (avail.x / width)
+            .min(avail.y / height)
+            .clamp(MIN_ZOOM, MAX_ZOOM);
+        self.zoom = zoom;
+        let center_x = (bounds.x as f32 + width * 0.5) * zoom;
+        let center_y = (bounds.y as f32 + height * 0.5) * zoom;
+        self.offset = egui::vec2(
+            rect.width() * 0.5 - center_x,
+            rect.height() * 0.5 - center_y,
+        );
+        self.status = format!(
+            "Zoom auf Auswahl: {}×{} bei {:.0} %",
+            bounds.width,
+            bounds.height,
+            zoom * 100.0
+        );
+        true
+    }
+
     /// Verschiebt die Canvas-Ansicht (Pan-Tool/H-Mittelmaustaste).
     pub(crate) fn pan_by(&mut self, delta: egui::Vec2) {
         self.offset += delta;
@@ -1915,6 +1981,111 @@ impl EditorApp {
 
     /// Schließt alle transienten (nicht-modalen) Dialoge; `true`, wenn einer
     /// offen war. Genutzt von Esc.
+    /// `true`, solange ein Effekt-Dialog (inkl. Direkt-Effekt) offen ist.
+    pub(crate) fn any_effect_dialog_open(&self) -> bool {
+        self.show_brightness_contrast
+            || self.show_blur_dialog
+            || self.show_levels_dialog
+            || self.show_posterize_dialog
+            || self.show_pixelate_dialog
+            || self.show_edge_detect_dialog
+            || self.show_threshold_dialog
+            || self.show_noise_dialog
+            || self.show_sharpen_dialog
+            || self.show_emboss_dialog
+            || self.show_curves_dialog
+            || self.show_glow_dialog
+            || self.show_oil_paint_dialog
+            || self.show_motion_blur_dialog
+            || self.show_pencil_sketch_dialog
+            || self.show_hue_saturation_dialog
+            || self.show_vignette_dialog
+            || self.show_ink_sketch_dialog
+            || self.show_clouds_dialog
+            || self.show_drop_shadow_dialog
+            || self.show_outline_dialog
+            || self.show_radial_blur_dialog
+            || self.show_zoom_blur_dialog
+            || self.show_bulge_dialog
+            || self.show_twist_dialog
+            || self.show_black_and_white_dialog
+            || self.show_median_dialog
+            || self.show_surface_blur_dialog
+            || self.show_red_eye_dialog
+            || self.show_fragment_blur_dialog
+            || self.show_tile_dialog
+            || self.show_color_balance_dialog
+            || self.show_highlights_shadows_dialog
+            || self.show_julia_dialog
+            || self.show_mandelbrot_dialog
+            || self.show_exposure_dialog
+            || self.show_temperature_tint_dialog
+            || self.show_desaturate_dialog
+            || self.pending_direct_effect.is_some()
+    }
+
+    /// Verwirft die Live-Vorschau und stellt das Basis-Dokument wieder her.
+    pub(crate) fn discard_live_effect_preview(&mut self) {
+        if let Some(preview) = self.live_effect_preview.take() {
+            let old_size = (self.doc.width(), self.doc.height());
+            self.doc = preview.base;
+            self.fit_pending = old_size != (self.doc.width(), self.doc.height());
+            self.gpu_dirty = true;
+            self.effect_preview.clear();
+        }
+    }
+
+    /// Zentraler Hook nach dem Zeichnen: ohne offenen Effekt-Dialog wird eine
+    /// verbliebene Live-Vorschau zurückgesetzt (Esc/Fenster schließen).
+    pub(crate) fn finish_live_effect_preview(&mut self) {
+        if !self.any_effect_dialog_open() && self.live_effect_preview.is_some() {
+            self.discard_live_effect_preview();
+        }
+    }
+
+    /// Wendet `spec` als Live-Vorschau auf einer Kopie des Basis-Dokuments an.
+    pub(crate) fn update_live_effect_preview(&mut self, spec: EffectSpec) {
+        if !self.show_effect_preview || self.doc.active_layer().is_group() {
+            self.discard_live_effect_preview();
+            return;
+        }
+        let spec = spec.sanitized();
+        let now = std::time::Instant::now();
+        let base_doc = match &mut self.live_effect_preview {
+            Some(preview) => {
+                if preview.last_spec == spec {
+                    return;
+                }
+                if !live_effect_preview_due(preview.last_update, now) {
+                    return;
+                }
+                preview.last_spec = spec;
+                preview.last_update = now;
+                preview.base.clone()
+            }
+            None => {
+                let base = self.doc.clone();
+                self.live_effect_preview = Some(LiveEffectPreview {
+                    base: base.clone(),
+                    last_spec: spec,
+                    last_update: now,
+                });
+                base
+            }
+        };
+        let Some((result, _gpu_error)) = self.compute_effect_surface_for(
+            &base_doc.active_layer().surface,
+            &spec,
+            base_doc.selection(),
+        ) else {
+            return;
+        };
+        let mut doc = base_doc;
+        doc.active_layer_mut().surface = result;
+        self.doc = doc;
+        self.gpu_dirty = true;
+    }
+
     fn close_transient_dialogs(&mut self) -> bool {
         let any = self.show_brightness_contrast
             || self.show_blur_dialog
@@ -2078,7 +2249,9 @@ impl EditorApp {
                 open: cmd && !shift && key(egui::Key::O),
                 new: cmd && !shift && key(egui::Key::N),
                 quit: ctrl && (key(egui::Key::W) || key(egui::Key::Q)),
-                delete: key(egui::Key::Delete) || key(egui::Key::Backspace),
+                delete: !cmd && !ctrl && !alt && !shift && key(egui::Key::Delete),
+                delete_layer: cmd && shift && key(egui::Key::Delete),
+                fill_selection_primary: !cmd && !ctrl && !alt && key(egui::Key::Backspace),
                 escape: key(egui::Key::Escape),
                 select_all: cmd && !shift && key(egui::Key::A),
                 deselect: cmd && !shift && key(egui::Key::D),
@@ -2093,26 +2266,32 @@ impl EditorApp {
                 resize_image: cmd && !shift && key(egui::Key::R),
                 canvas_size: cmd && shift && key(egui::Key::R),
                 crop: cmd && shift && key(egui::Key::X),
-                flip_horizontal: ctrl && !shift && key(egui::Key::H),
-                flip_vertical: ctrl && shift && key(egui::Key::H),
-                rotate_cw: cmd && !shift && key(egui::Key::G),
-                rotate_ccw: cmd && shift && key(egui::Key::G),
+                rotate_cw: ctrl && !shift && key(egui::Key::H),
+                rotate_ccw: ctrl && !shift && key(egui::Key::G),
                 flatten: cmd && shift && key(egui::Key::F),
                 new_layer: cmd && shift && key(egui::Key::N),
                 duplicate_layer: cmd && shift && key(egui::Key::D),
                 merge_down: cmd && !shift && key(egui::Key::M),
                 layer_up: alt && !ctrl && !shift && key(egui::Key::PageUp),
                 layer_down: alt && !ctrl && !shift && key(egui::Key::PageDown),
-                layer_top: alt && ctrl && !shift && key(egui::Key::PageUp),
-                layer_bottom: alt && ctrl && !shift && key(egui::Key::PageDown),
-                image_info: key(egui::Key::F4),
-                settings_dialog: ctrl && key(egui::Key::Comma),
+                layer_top: alt && ctrl && shift && key(egui::Key::PageUp),
+                layer_bottom: alt && ctrl && shift && key(egui::Key::PageDown),
+                layer_properties: key(egui::Key::F4),
+                settings_dialog: alt && key(egui::Key::X),
                 repeat_effect: cmd && key(egui::Key::F),
                 levels_dialog: ctrl && !shift && key(egui::Key::L),
-                brightness_contrast_dialog: ctrl && !shift && key(egui::Key::B),
-                hue_saturation_dialog: ctrl && !shift && key(egui::Key::U),
+                brightness_contrast_dialog: ctrl && shift && key(egui::Key::T),
+                hue_saturation_dialog: ctrl && shift && key(egui::Key::U),
                 auto_level: ctrl && shift && key(egui::Key::L),
-                black_and_white_dialog: ctrl && shift && key(egui::Key::U),
+                black_and_white_dialog: ctrl && shift && key(egui::Key::G),
+                curves_dialog: ctrl && shift && key(egui::Key::M),
+                posterize_dialog: ctrl && shift && key(egui::Key::P),
+                sepia: ctrl && shift && key(egui::Key::E),
+                invert_colors: ctrl && shift && key(egui::Key::I),
+                invert_alpha: ctrl && alt && key(egui::Key::I),
+                zoom_window: ctrl && !shift && key(egui::Key::B),
+                zoom_to_selection: ctrl && shift && key(egui::Key::B),
+                toggle_layer_visible: ctrl && key(egui::Key::Comma),
                 swap_colors: !cmd && !ctrl && !alt && key(egui::Key::X),
                 brush_smaller: !cmd && !ctrl && !alt && key(egui::Key::OpenBracket),
                 brush_larger: !cmd && !ctrl && !alt && key(egui::Key::CloseBracket),
@@ -2175,6 +2354,21 @@ impl EditorApp {
         if shortcut.delete {
             self.delete_selection();
         }
+        if shortcut.fill_selection_primary {
+            self.fill_selection_with_primary();
+        }
+        if shortcut.delete_layer {
+            self.delete_active_layer();
+        }
+        if shortcut.zoom_to_selection {
+            self.zoom_to_selection();
+        }
+        if shortcut.invert_alpha {
+            self.request_direct_effect(EffectSpec::InvertAlpha);
+        }
+        if shortcut.curves_dialog {
+            self.open_curves_dialog();
+        }
         if shortcut.copy {
             self.copy_active_layer_to_clipboard();
         }
@@ -2208,12 +2402,6 @@ impl EditorApp {
         if shortcut.canvas_size {
             self.open_canvas_size_dialog();
         }
-        if shortcut.flip_horizontal {
-            self.flip_image(true);
-        }
-        if shortcut.flip_vertical {
-            self.flip_image(false);
-        }
         if shortcut.rotate_cw {
             self.rotate_quarter(true);
         }
@@ -2244,11 +2432,26 @@ impl EditorApp {
         if shortcut.layer_bottom {
             self.move_active_layer_edge(false);
         }
-        if shortcut.image_info {
-            self.open_image_info_dialog();
+        if shortcut.layer_properties {
+            self.open_layer_properties_dialog();
         }
         if shortcut.settings_dialog {
             self.show_settings_dialog = true;
+        }
+        if shortcut.zoom_window {
+            self.zoom_to_window();
+        }
+        if shortcut.toggle_layer_visible {
+            self.toggle_active_layer_visibility();
+        }
+        if shortcut.posterize_dialog {
+            self.open_posterize_dialog();
+        }
+        if shortcut.sepia {
+            self.apply_effect_to_active_layer(EffectSpec::Sepia);
+        }
+        if shortcut.invert_colors {
+            self.apply_effect_to_active_layer(EffectSpec::Invert);
         }
         if shortcut.repeat_effect {
             self.repeat_last_effect();
@@ -2332,24 +2535,71 @@ impl EditorApp {
 /// Paint.NET-Hotkeys, deren Features (noch) nicht existieren — bewusst
 /// dokumentiert statt still ignoriert:
 ///
-/// * Tabs, Drucken, Acquire/Scanner-Import (Ctrl+P, Ctrl+Shift+P, Datei-Menü).
-/// * Zoom auf Auswahl zoomen, Auswahl füllen (Shift+Delete / Backspace-Varianten).
-/// * Alt+Shift+PgUp/PgDn und Ctrl+Alt+Shift+PgUp/PgDn (Auswahl-Ebene verschieben).
-/// * Ctrl+Shift+Delete (Füllen/Transparent schneiden ohne passende Aktion).
-/// * Ctrl+Shift+G / Ctrl+Shift+T / Ctrl+Shift+M (nicht implementierte
-///   Anpassungen: Farbton-Drehung, Sepia, Auto-Kontrast-Varianten).
-/// * Ctrl+Alt+I (Bild-Info: bei uns F4), Ctrl+E (Effekt-Editor).
+/// * Tabs, Drucken, Acquire/Scanner-Import.
+/// * F5–F8 (Panel-Toggles: es gibt keine andockbaren Panels).
+/// * Alt-Menüzugriff (Alt+Unterstrich-Buchstaben der Menüs).
 pub(crate) const UNSUPPORTED_HOTKEY_FEATURES: &[&str] = &[
     "Tabs",
     "Drucken",
     "Acquire/Scanner",
-    "Zoom auf Auswahl",
-    "Auswahl füllen (Shift+Delete)",
-    "Auswahl-Ebene verschieben (Alt+Shift+PgUp/PgDn)",
-    "Ctrl+Shift+Delete",
-    "Ctrl+Shift+G/T/M",
-    "Ctrl+Alt+I",
-    "Ctrl+E",
+    "F5–F8 (Panel-Toggles)",
+    "Alt-Menüzugriff",
+];
+
+/// Paint.NET-Menü-Shortcut-Tabelle (v1.51, korrigiertes Mapping).
+pub(crate) const PAINTNET_MENU_SHORTCUTS: &[(&str, &str)] = &[
+    ("Ctrl+N", "Neues Dokument"),
+    ("Ctrl+O", "Öffnen"),
+    ("Ctrl+S", "Speichern"),
+    ("Ctrl+Shift+S", "Speichern unter"),
+    ("Ctrl+W", "Beenden"),
+    ("Ctrl+Z", "Rückgängig"),
+    ("Ctrl+Y", "Wiederholen"),
+    ("Ctrl+X", "Ausschneiden"),
+    ("Ctrl+C", "Kopieren"),
+    ("Ctrl+V", "Einfügen"),
+    ("Ctrl+Shift+C", "Kopieren (zusammengeführt)"),
+    ("Delete", "Auswahl löschen"),
+    ("Backspace", "Auswahl mit Primärfarbe füllen"),
+    ("Ctrl+A", "Alles auswählen"),
+    ("Ctrl+D", "Auswahl aufheben"),
+    ("Ctrl+I", "Auswahl umkehren"),
+    ("Ctrl+Shift+X", "Auf Auswahl zuschneiden"),
+    ("Ctrl+R", "Bild skalieren"),
+    ("Ctrl+Shift+R", "Canvas-Größe"),
+    ("Ctrl+H", "Bild 90° im Uhrzeigersinn"),
+    ("Ctrl+G", "Bild 90° gegen den Uhrzeigersinn"),
+    ("Ctrl+Shift+F", "Auf Hintergrund reduzieren"),
+    ("Ctrl+Shift+N", "Neue Ebene"),
+    ("Ctrl+Shift+D", "Ebene duplizieren"),
+    ("Ctrl+M", "Mit darunterliegender zusammenführen"),
+    ("Ctrl+Shift+Delete", "Ebene löschen"),
+    ("Alt+PgUp", "Ebene nach oben"),
+    ("Alt+PgDn", "Ebene nach unten"),
+    ("Ctrl+Alt+Shift+PgUp", "Ebene ganz nach oben"),
+    ("Ctrl+Alt+Shift+PgDn", "Ebene ganz nach unten"),
+    ("F4", "Ebenen-Eigenschaften"),
+    ("Alt+X", "Einstellungen"),
+    ("Ctrl+,", "Aktive Ebene sichtbar/unsichtbar"),
+    ("Ctrl+F", "Letzten Effekt wiederholen"),
+    ("Ctrl+L", "Levels"),
+    ("Ctrl+Shift+L", "Auto-Level"),
+    ("Ctrl+Shift+G", "Schwarzweiß"),
+    ("Ctrl+Shift+T", "Helligkeit/Kontrast"),
+    ("Ctrl+Shift+U", "Farbton/Sättigung"),
+    ("Ctrl+Shift+M", "Kurven"),
+    ("Ctrl+Shift+P", "Posterize"),
+    ("Ctrl+Shift+E", "Sepia"),
+    ("Ctrl+Shift+I", "Farben invertieren"),
+    ("Ctrl+Alt+I", "Alpha invertieren"),
+    ("Ctrl+B", "Zoom auf Fenster"),
+    ("Ctrl+Shift+B", "Zoom auf Auswahl"),
+    ("Ctrl+0", "Zoom 100 %"),
+    ("Ctrl++", "Vergrößern"),
+    ("Ctrl+-", "Verkleinern"),
+    ("X", "Primär/Sekundärfarbe tauschen"),
+    ("[", "Pinsel kleiner"),
+    ("]", "Pinsel größer"),
 ];
 
 #[derive(Default)]
@@ -2362,6 +2612,8 @@ struct Shortcuts {
     new: bool,
     quit: bool,
     delete: bool,
+    delete_layer: bool,
+    fill_selection_primary: bool,
     escape: bool,
     select_all: bool,
     deselect: bool,
@@ -2376,8 +2628,6 @@ struct Shortcuts {
     resize_image: bool,
     canvas_size: bool,
     crop: bool,
-    flip_horizontal: bool,
-    flip_vertical: bool,
     rotate_cw: bool,
     rotate_ccw: bool,
     flatten: bool,
@@ -2388,7 +2638,7 @@ struct Shortcuts {
     layer_down: bool,
     layer_top: bool,
     layer_bottom: bool,
-    image_info: bool,
+    layer_properties: bool,
     settings_dialog: bool,
     repeat_effect: bool,
     levels_dialog: bool,
@@ -2396,6 +2646,14 @@ struct Shortcuts {
     hue_saturation_dialog: bool,
     auto_level: bool,
     black_and_white_dialog: bool,
+    curves_dialog: bool,
+    posterize_dialog: bool,
+    sepia: bool,
+    invert_colors: bool,
+    invert_alpha: bool,
+    zoom_window: bool,
+    zoom_to_selection: bool,
+    toggle_layer_visible: bool,
     swap_colors: bool,
     brush_smaller: bool,
     brush_larger: bool,
@@ -2426,6 +2684,7 @@ impl eframe::App for EditorApp {
         self.status_bar(ctx);
         self.canvas(ctx);
         self.show_windows(ctx);
+        self.finish_live_effect_preview();
         self.update_title(ctx);
         self.persist_settings_if_needed();
     }
@@ -3519,5 +3778,210 @@ mod tests {
         assert!(!UNSUPPORTED_HOTKEY_FEATURES.is_empty());
         assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Tabs"));
         assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Acquire/Scanner"));
+    }
+    #[test]
+    fn zoom_to_selection_and_remaining_hotkey_support() {
+        let mut app = EditorApp::test_new(Document::new(200, 100));
+        app.canvas_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        app.zoom = 1.0;
+        app.offset = egui::Vec2::ZERO;
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                200,
+                100,
+                Rect::new(50, 20, 40, 20),
+            )));
+        assert!(app.zoom_to_selection());
+        assert!(app.zoom > 1.0, "Auswahl muss herangezoomt werden");
+        assert!(app.status.contains("Zoom auf Auswahl"));
+        // Auswahlmitte landet in der Canvas-Mitte.
+        let center = egui::pos2(400.0, 300.0);
+        let mapped = app.doc_to_screen(Point::new(70, 30));
+        assert!(
+            (mapped.x - center.x).abs() <= app.zoom,
+            "x-Mitte: {mapped:?}"
+        );
+        assert!(
+            (mapped.y - center.y).abs() <= app.zoom,
+            "y-Mitte: {mapped:?}"
+        );
+
+        // Ohne Auswahl: kein Zoom, Status.
+        let mut app = EditorApp::test_new(Document::new(10, 10));
+        assert!(!app.zoom_to_selection());
+        assert!(app.status.contains("keine Auswahl"));
+
+        // Gekürzte Unsupported-Liste: neue Hotkeys gelten als unterstützt.
+        for removed in [
+            "Zoom auf Auswahl",
+            "Ctrl+Shift+Delete",
+            "Ctrl+Shift+G/T/M",
+            "Ctrl+Alt+I",
+            "Alt+Shift+PgUp/PgDn",
+        ] {
+            assert!(
+                !UNSUPPORTED_HOTKEY_FEATURES.contains(&removed),
+                "{removed} darf nicht mehr als un-supported gelten"
+            );
+        }
+        assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Tabs"));
+        assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Drucken"));
+    }
+    #[test]
+    fn live_effect_preview_updates_restores_and_applies_once() {
+        // Throttle-Helfer: 30 fps (~50 ms).
+        let now = std::time::Instant::now();
+        assert!(!live_effect_preview_due(
+            now,
+            now + std::time::Duration::from_millis(49)
+        ));
+        assert!(live_effect_preview_due(
+            now,
+            now + LIVE_EFFECT_PREVIEW_INTERVAL
+        ));
+
+        let mut doc = Document::new(8, 8);
+        doc.active_layer_mut().surface = Surface::new(8, 8, Rgba8::opaque(120, 120, 120));
+        let mut app = EditorApp::test_new(doc);
+        assert!(app.show_effect_preview);
+        let base = app.doc.active_layer().surface.clone();
+        let history_before = app.history.undo_len();
+
+        let spec1 = EffectSpec::BrightnessContrast {
+            brightness: 0.3,
+            contrast: 1.0,
+        };
+        app.update_live_effect_preview(spec1);
+        assert!(app.live_effect_preview.is_some());
+        assert_ne!(
+            app.doc.active_layer().surface,
+            base,
+            "Live-Vorschau muss das Canvas ändern"
+        );
+        assert_eq!(
+            app.history.undo_len(),
+            history_before,
+            "kein History-Eintrag"
+        );
+        assert!(
+            !app.dirty,
+            "Vorschau darf nicht als gespeichert-abweichend gelten"
+        );
+        assert!(app.gpu_dirty, "Canvas muss neu komponiert werden");
+
+        // Gleiche Spec: kein weiteres Update.
+        let surface_after_first = app.doc.active_layer().surface.clone();
+        app.update_live_effect_preview(spec1);
+        assert_eq!(app.doc.active_layer().surface, surface_after_first);
+
+        // Andere Spec innerhalb des Throttle-Fensters wird verworfen.
+        let spec2 = EffectSpec::BrightnessContrast {
+            brightness: -0.4,
+            contrast: 1.0,
+        };
+        app.update_live_effect_preview(spec2);
+        assert_eq!(app.doc.active_layer().surface, surface_after_first);
+
+        // Nach Wartezeit wird die neue Spec auf der Basis angewendet.
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        app.update_live_effect_preview(spec2);
+        assert_ne!(app.doc.active_layer().surface, base);
+        assert_ne!(app.doc.active_layer().surface, surface_after_first);
+        assert_eq!(app.history.undo_len(), history_before);
+
+        // Verwerfen stellt die Basis wieder her.
+        app.discard_live_effect_preview();
+        assert!(app.live_effect_preview.is_none());
+        assert_eq!(app.doc.active_layer().surface, base);
+        assert_eq!(app.history.undo_len(), history_before);
+
+        // Explain hook: offener Dialog + Escape/Fenster-Close stellt zurück.
+        app.update_live_effect_preview(spec1);
+        app.show_brightness_contrast = true;
+        app.finish_live_effect_preview();
+        assert!(app.live_effect_preview.is_some());
+        app.show_brightness_contrast = false;
+        app.finish_live_effect_preview();
+        assert!(app.live_effect_preview.is_none());
+        assert_eq!(app.doc.active_layer().surface, base);
+
+        // Apply: Vorschau verwerfen, dann genau ein History-Schritt.
+        app.update_live_effect_preview(spec1);
+        app.apply_effect_to_active_layer(spec1);
+        assert!(app.live_effect_preview.is_none());
+        assert_eq!(app.history.undo_len(), history_before + 1);
+        assert!(app.dirty);
+        assert_ne!(app.doc.active_layer().surface, base);
+
+        // Vorschau aus: keine Live-Änderung.
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        app.show_effect_preview = false;
+        let base = app.doc.active_layer().surface.clone();
+        app.update_live_effect_preview(spec1);
+        assert!(app.live_effect_preview.is_none());
+        assert_eq!(app.doc.active_layer().surface, base);
+    }
+    #[test]
+    fn paint_dotnet_shortcut_table_is_corrected_and_conflict_free() {
+        // Keine doppelten Kombinationen.
+        let mut combos: Vec<&str> = PAINTNET_MENU_SHORTCUTS
+            .iter()
+            .map(|(combo, _)| *combo)
+            .collect();
+        combos.sort_unstable();
+        let unique = combos.len();
+        combos.dedup();
+        assert_eq!(
+            combos.len(),
+            unique,
+            "Shortcut-Kombinationen müssen eindeutig sein"
+        );
+
+        let action = |combo: &str| {
+            PAINTNET_MENU_SHORTCUTS
+                .iter()
+                .find(|(keys, _)| *keys == combo)
+                .map(|(_, action)| *action)
+        };
+        // Korrigierte Rotation: Ctrl+H/Ctrl+G statt Flip.
+        assert_eq!(action("Ctrl+H"), Some("Bild 90° im Uhrzeigersinn"));
+        assert_eq!(action("Ctrl+G"), Some("Bild 90° gegen den Uhrzeigersinn"));
+        assert_eq!(
+            action("Ctrl+Shift+H"),
+            None,
+            "Flip hat keinen Shortcut mehr"
+        );
+        // Anpassungen.
+        assert_eq!(action("Ctrl+Shift+G"), Some("Schwarzweiß"));
+        assert_eq!(action("Ctrl+Shift+T"), Some("Helligkeit/Kontrast"));
+        assert_eq!(action("Ctrl+Shift+U"), Some("Farbton/Sättigung"));
+        assert_eq!(action("Ctrl+Shift+L"), Some("Auto-Level"));
+        assert_eq!(action("Ctrl+Shift+M"), Some("Kurven"));
+        assert_eq!(action("Ctrl+Shift+P"), Some("Posterize"));
+        assert_eq!(action("Ctrl+Shift+E"), Some("Sepia"));
+        assert_eq!(action("Ctrl+Shift+I"), Some("Farben invertieren"));
+        assert_eq!(action("Ctrl+Alt+I"), Some("Alpha invertieren"));
+        assert_eq!(action("Ctrl+L"), Some("Levels"));
+        // Zoom/Fenster/Layer.
+        assert_eq!(action("Ctrl+B"), Some("Zoom auf Fenster"));
+        assert_eq!(action("Ctrl+Shift+B"), Some("Zoom auf Auswahl"));
+        assert_eq!(action("F4"), Some("Ebenen-Eigenschaften"));
+        assert_eq!(action("Alt+X"), Some("Einstellungen"));
+        assert_eq!(action("Ctrl+,"), Some("Aktive Ebene sichtbar/unsichtbar"));
+        assert_eq!(action("Ctrl+Alt+Shift+PgUp"), Some("Ebene ganz nach oben"));
+        assert_eq!(action("Ctrl+Alt+Shift+PgDn"), Some("Ebene ganz nach unten"));
+        assert_eq!(action("Ctrl+Shift+Delete"), Some("Ebene löschen"));
+
+        // Zoom-Fenster-Helfer.
+        let mut app = EditorApp::test_new(Document::new(8, 8));
+        app.fit_pending = false;
+        app.zoom_to_window();
+        assert!(app.fit_pending);
+        assert!(app.status.contains("Zoom auf Fenster"));
+
+        // Unsupported-Liste exakt: Tabs, Druck, Acquire, F5–F8, Alt-Menüs.
+        assert_eq!(UNSUPPORTED_HOTKEY_FEATURES.len(), 5);
+        assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Tabs"));
+        assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"F5–F8 (Panel-Toggles)"));
     }
 }

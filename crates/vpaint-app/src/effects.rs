@@ -1727,7 +1727,26 @@ impl EditorApp {
     /// [`crate::gpu::GpuBridge::apply_effect`] versuchen, sonst/bei Fehler die
     /// CPU-Referenz nutzen, mit der aktuellen Auswahl maskieren, DANN
     /// `record_before` und den Layer ersetzen.
+    /// Berechnet das maskierte Effekt-Ergebnis für eine Surface (GPU-first,
+    /// CPU-Fallback). `None` bei Größen-Mismatch.
+    pub(crate) fn compute_effect_surface_for(
+        &mut self,
+        base: &Surface,
+        spec: &EffectSpec,
+        selection: Option<&Selection>,
+    ) -> Option<(Surface, Option<String>)> {
+        let (effected, gpu_error) = match self.gpu.apply_effect(base, spec) {
+            Some(Ok(surface)) => (surface, None),
+            Some(Err(message)) => (cpu_apply_effect(base, spec), Some(message)),
+            None => (cpu_apply_effect(base, spec), None),
+        };
+        compose_masked_effect(base, &effected, selection).map(|result| (result, gpu_error))
+    }
+
     pub(crate) fn apply_effect_to_active_layer(&mut self, spec: EffectSpec) {
+        // Eine laufende Live-Vorschau zuerst verwerfen: Basis wiederherstellen,
+        // damit genau ein History-Schritt aus dem echten Ausgangszustand entsteht.
+        self.discard_live_effect_preview();
         if !effect_is_noop(&spec) {
             self.last_effect = Some(spec);
         }
@@ -2117,9 +2136,10 @@ impl EditorApp {
     /// CPU-Vorschau-Toggle + Thumbnail (max. 256 px) für einen Effekt-Dialog.
     fn effect_preview_section(&mut self, ui: &mut egui::Ui, spec: EffectSpec) {
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.show_effect_preview, "Vorschau (CPU, max. 256 px)");
+            ui.checkbox(&mut self.show_effect_preview, "Live-Vorschau auf Canvas");
         });
         if !self.show_effect_preview {
+            self.discard_live_effect_preview();
             self.effect_preview.clear();
             return;
         }
@@ -2127,35 +2147,41 @@ impl EditorApp {
             ui.label("Gruppe ausgewählt: keine Vorschau (nur Bitmap-Ebenen).");
             return;
         }
-        let selection = self.doc.selection();
-        let (preview_width, preview_height) =
-            crate::preview::preview_dimensions(self.doc.width(), self.doc.height());
-        let texture = self.effect_preview.texture(
-            ui.ctx(),
-            &self.doc.active_layer().surface,
-            selection,
-            &spec,
+        let spec = spec.sanitized();
+        self.update_live_effect_preview(spec);
+        ui.label(
+            "Live-Vorschau aktiv: Canvas zeigt die aktuelle Wirkung — kein Verlaufseintrag, bis „Anwenden“ gedrückt wird.",
         );
+
+        // Optionale Mini-Vorschau aus dem Basis-Dokument (stabile Surface,
+        // damit der Thumbnail-Cache greift).
+        let (base_surface, base_selection) = match &self.live_effect_preview {
+            Some(preview) => (
+                &preview.base.active_layer().surface,
+                preview.base.selection(),
+            ),
+            None => (&self.doc.active_layer().surface, self.doc.selection()),
+        };
+        let (preview_width, preview_height) =
+            crate::preview::preview_dimensions(base_surface.width(), base_surface.height());
+        let texture = self
+            .effect_preview
+            .texture(ui.ctx(), base_surface, base_selection, &spec);
         match texture {
             Some(texture) if preview_width > 0 && preview_height > 0 => {
                 let texture_size = egui::vec2(preview_width as f32, preview_height as f32);
-                let max_size = egui::vec2(240.0, 160.0);
+                let max_size = egui::vec2(200.0, 130.0);
                 let scale = (max_size.x / texture_size.x)
                     .min(max_size.y / texture_size.y)
                     .min(1.0);
                 let size = texture_size * scale;
                 ui.add(egui::Image::new((texture, size)));
                 ui.label(format!(
-                    "Vorschau: {preview_width}×{preview_height} (CPU, aktive Ebene{})",
-                    if selection.is_some() {
-                        ", maskiert"
-                    } else {
-                        ""
-                    }
+                    "Mini-Vorschau: {preview_width}×{preview_height} (CPU, optional)"
                 ));
             }
             _ => {
-                ui.label("Vorschau nicht verfügbar (leere Ebene?).");
+                ui.label("Mini-Vorschau nicht verfügbar (leere Ebene?).");
             }
         }
     }

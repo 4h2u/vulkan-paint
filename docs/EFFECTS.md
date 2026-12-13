@@ -320,3 +320,14 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - FMA-Kontraktion (nested FMA real, plain imag) an ACO/RADV gebunden;
   bei anderen Backends neu verifizieren
 - UI: „Julia-Fraktal…“, „Mandelbrot…“ mit EffectPreview
+
+## Live-Vorschau im Canvas (v1.52)
+
+- Während ein Effekt-Dialog offen ist, zeigt der Canvas die Wirkung auf der
+  aktiven Bitmap-Ebene (50-ms-Throttle) statt nur eines Thumbnails.
+- Basis-Dokument wird beim ersten Frame gemerkt; Parameteränderungen wirken
+  auf eine Kopie, ohne History-/Dirty-Eintrag.
+- **Anwenden** verwirft die Vorschau, stellt die Basis wieder her und wendet den
+  Effekt regulär an → genau **ein** Undo-Schritt.
+- **Abbrechen/Esc/Fenster schließen** stellt die Basis wieder her.
+- Thumbnail bleibt optional; Checkbox „Live-Vorschau auf Canvas“.

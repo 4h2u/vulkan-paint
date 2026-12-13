@@ -1,4 +1,4 @@
-# Paint.NET-Hotkeys (v1.51)
+# Paint.NET-Hotkeys (v1.52, korrigiertes Mapping)
 
 ## Werkzeuge
 
@@ -24,18 +24,30 @@
 ## Menü-Shortcuts (implementiert)
 
 - **Datei:** Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, Ctrl+W
-- **Bearbeiten:** Ctrl+Z/Y, Ctrl+X/C/V, Ctrl+Shift+C, Shift+Delete,
-  Delete, Backspace, Ctrl+A/D/I, Enter, Ctrl+F
-- **Ansicht:** Ctrl+0, Ctrl+ +/- , Ctrl+B, Mausrad/Pan
-- **Bild:** Ctrl+Shift+X, Ctrl+R, Ctrl+Shift+R, Ctrl+H/G, Ctrl+Shift+F
-- **Ebenen:** Ctrl+Shift+N, Ctrl+Shift+D, Ctrl+M, Ctrl+Shift+Delete,
-  Ctrl+, , F4, Alt+PgUp/PgDn, Ctrl+Alt+PgUp/PgDn, Alt+Shift+PgUp/PgDn
-- **Anpassungen:** Ctrl+Shift+L/G/T/M/U, Ctrl+L/P/E/I, Ctrl+Alt+I
-- **Farbe/Pinsel:** X (tauschen), `[`/`]` Pinselbreite
+- **Bearbeiten:** Ctrl+Z/Y, Ctrl+X/C/V, Ctrl+Shift+C, Delete (löschen),
+  Backspace (Auswahl mit Primärfarbe füllen), Ctrl+A/D/I,
+  Ctrl+Shift+X (zuschneiden), Ctrl+F (letzten Effekt wiederholen)
+- **Bild:** Ctrl+R (skalieren), Ctrl+Shift+R (Canvas), Ctrl+H (90° im
+  Uhrzeigersinn), Ctrl+G (90° gegen den Uhrzeigersinn),
+  Ctrl+Shift+F (auf Hintergrund reduzieren); Spiegeln nur im Menü
+- **Ansicht:** Ctrl+B (Zoom auf Fenster), Ctrl+Shift+B (Zoom auf Auswahl),
+  Ctrl+0, Ctrl+ +/-, Mausrad/Pan
+- **Ebene:** Ctrl+Shift+N (neu), Ctrl+Shift+D (duplizieren), Ctrl+M
+  (zusammenführen), Ctrl+Shift+Delete (löschen), F4 (Eigenschaften),
+  Ctrl+, (aktive Ebene sichtbar/unsichtbar), Alt+PgUp/PgDn (verschieben),
+  Ctrl+Alt+Shift+PgUp/PgDn (ganz nach oben/unten)
+- **Anpassungen:** Ctrl+L (Levels), Ctrl+Shift+L (Auto-Level),
+  Ctrl+Shift+G (Schwarzweiß), Ctrl+Shift+T (Helligkeit/Kontrast),
+  Ctrl+Shift+U (Farbton/Sättigung), Ctrl+Shift+M (Kurven),
+  Ctrl+Shift+P (Posterize), Ctrl+Shift+E (Sepia),
+  Ctrl+Shift+I (Farben invertieren), Ctrl+Alt+I (Alpha invertieren)
+- **Farbe/Pinsel:** X (Primär/Sekundär tauschen), `[`/`]` Pinselbreite
+- **Einstellungen:** Alt+X
 
 ## Noch nicht vorhanden
 
-- Tabs, Drucken, Acquire/Scanner
-- Zoom auf Auswahl (Ctrl+Shift+B)
-- Auswahl füllen (Backspace als Füllung statt Löschen)
-- Ctrl+Shift+Delete, Ctrl+Shift+G/T/M, Ctrl+Alt+I (in Arbeit)
+- Tabs
+- Drucken
+- Acquire/Scanner-Import
+- F5–F8 (Panel-Toggles)
+- Alt-Menüzugriff (Alt+Unterstrich-Buchstaben der Menüs)

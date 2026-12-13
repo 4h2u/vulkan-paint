@@ -131,8 +131,12 @@ impl super::app::EditorApp {
                         self.deselect();
                         ui.close_menu();
                     }
-                    if ui.button("Auswahl löschen    Entf/Backspace").clicked() {
+                    if ui.button("Auswahl löschen    Entf").clicked() {
                         self.delete_selection();
+                        ui.close_menu();
+                    }
+                    if ui.button("Auswahl füllen (Primärfarbe)    Backspace").clicked() {
+                        self.fill_selection_with_primary();
                         ui.close_menu();
                     }
                     if ui
@@ -173,7 +177,7 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Einstellungen…    Ctrl+,").clicked() {
+                    if ui.button("Einstellungen…    Alt+X").clicked() {
                         self.show_settings_dialog = true;
                         ui.close_menu();
                     }
@@ -198,11 +202,11 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("90° im Uhrzeigersinn drehen    Ctrl+G").clicked() {
+                    if ui.button("90° im Uhrzeigersinn drehen    Ctrl+H").clicked() {
                         self.rotate_quarter(true);
                         ui.close_menu();
                     }
-                    if ui.button("90° gegen den Uhrzeigersinn drehen    Ctrl+Shift+G").clicked() {
+                    if ui.button("90° gegen den Uhrzeigersinn drehen    Ctrl+G").clicked() {
                         self.rotate_quarter(false);
                         ui.close_menu();
                     }
@@ -211,16 +215,16 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Horizontal spiegeln    Ctrl+H").clicked() {
+                    if ui.button("Horizontal spiegeln").clicked() {
                         self.flip_image(true);
                         ui.close_menu();
                     }
-                    if ui.button("Vertikal spiegeln    Ctrl+Shift+H").clicked() {
+                    if ui.button("Vertikal spiegeln").clicked() {
                         self.flip_image(false);
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Informationen…    F4").clicked() {
+                    if ui.button("Informationen…").clicked() {
                         self.open_image_info_dialog();
                         ui.close_menu();
                     }
@@ -304,7 +308,7 @@ impl super::app::EditorApp {
                         self.open_layer_transform_dialog();
                         ui.close_menu();
                     }
-                    if ui.button("Eigenschaften…").clicked() {
+                    if ui.button("Eigenschaften…    F4").clicked() {
                         self.open_layer_properties_dialog();
                         ui.close_menu();
                     }
@@ -322,7 +326,7 @@ impl super::app::EditorApp {
                     if ui
                         .add_enabled(
                             crate::app::can_delete_path(self.doc.layers(), &path),
-                            egui::Button::new("Ebene/Kind löschen"),
+                            egui::Button::new("Ebene/Kind löschen    Ctrl+Shift+Delete"),
                         )
                         .clicked()
                     {
@@ -413,7 +417,7 @@ impl super::app::EditorApp {
                     }
                     ui.separator();
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Invertieren"))
+                        .add_enabled(has_active, egui::Button::new("Invertieren    Ctrl+Shift+I"))
                         .clicked()
                     {
                         self.request_direct_effect(EffectSpec::Invert);
@@ -428,7 +432,7 @@ impl super::app::EditorApp {
                     }
                     ui.separator();
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Helligkeit / Kontrast…    Ctrl+B"))
+                        .add_enabled(has_active, egui::Button::new("Helligkeit / Kontrast…    Ctrl+Shift+T"))
                         .clicked()
                     {
                         self.open_brightness_contrast_dialog();
@@ -436,7 +440,7 @@ impl super::app::EditorApp {
                     }
                     ui.separator();
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Sepia"))
+                        .add_enabled(has_active, egui::Button::new("Sepia    Ctrl+Shift+E"))
                         .clicked()
                     {
                         self.request_direct_effect(EffectSpec::Sepia);
@@ -458,14 +462,14 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Posterize…"))
+                        .add_enabled(has_active, egui::Button::new("Posterize…    Ctrl+Shift+P"))
                         .clicked()
                     {
                         self.open_posterize_dialog();
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Kurven…"))
+                        .add_enabled(has_active, egui::Button::new("Kurven…    Ctrl+Shift+M"))
                         .clicked()
                     {
                         self.open_curves_dialog();
@@ -500,7 +504,7 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Farbton/Sättigung…    Ctrl+U"))
+                        .add_enabled(has_active, egui::Button::new("Farbton/Sättigung…    Ctrl+Shift+U"))
                         .clicked()
                     {
                         self.open_hue_saturation_dialog();
@@ -528,7 +532,7 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Alpha invertieren"))
+                        .add_enabled(has_active, egui::Button::new("Alpha invertieren    Ctrl+Alt+I"))
                         .clicked()
                     {
                         self.request_direct_effect(EffectSpec::InvertAlpha);
@@ -608,7 +612,7 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(has_active, egui::Button::new("Schwarzweiß…    Ctrl+Shift+U"))
+                        .add_enabled(has_active, egui::Button::new("Schwarzweiß…    Ctrl+Shift+G"))
                         .clicked()
                     {
                         self.open_black_and_white_dialog();
@@ -791,8 +795,12 @@ impl super::app::EditorApp {
                         self.set_zoom(1.0);
                         ui.close_menu();
                     }
-                    if ui.button("Einpassen").clicked() {
+                    if ui.button("Einpassen    Ctrl+B").clicked() {
                         self.fit_pending = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("Auf Auswahl zoomen    Ctrl+Shift+B").clicked() {
+                        self.zoom_to_selection();
                         ui.close_menu();
                     }
                     ui.separator();
@@ -2994,35 +3002,47 @@ impl super::app::EditorApp {
             .open(&mut window_open)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                for (keys, action) in [
-                    ("B", "Pinsel"),
-                    ("E", "Radierer"),
-                    ("M", "Verschieben"),
-                    ("F", "Füllen"),
-                    ("I", "Pipette"),
-                    ("Ctrl+Z", "Rückgängig"),
-                    ("Ctrl+Shift+Z / Ctrl+Y", "Wiederholen"),
-                    ("Ctrl+S", "Speichern"),
-                    ("Ctrl+Shift+S", "Speichern unter"),
-                    ("Ctrl+O", "Öffnen"),
-                    ("Ctrl+N", "Neu"),
-                    ("Ctrl+C / Ctrl+X", "Kopieren / Ausschneiden"),
-                    ("Ctrl+Shift+C", "Kopieren (zusammengeführt)"),
-                    ("Ctrl+V", "Als neue Ebene einfügen"),
-                    ("Ctrl+A / Ctrl+I", "Alles auswählen / Auswahl invertieren"),
-                    ("Alt+Klick (Kopierstempel)", "Quelle setzen"),
-                    ("Entf", "Auswahl löschen"),
-                    ("Esc", "Auswahl aufheben / Dialog schließen"),
-                    ("+ / −", "Zoom"),
-                    ("Ctrl+0", "Zoom 100 %"),
-                    ("Mittlere Maustaste ziehen", "Verschieben (Pan)"),
-                    ("Mausrad", "Scrollen/Pan, Ctrl+Mausrad = Zoom"),
-                ] {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(keys).monospace().strong());
-                        ui.label(action);
-                    });
-                }
+                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    ui.heading("Werkzeuge");
+                    for (keys, action) in [
+                        ("B/E/F/G/P/L/R/K/T", "Pinsel/Radierer/Füllen/Gradient/Bleistift/Kopierstempel/Recolor/Pipette/Text"),
+                        ("Z/H", "Zoom (Links rein, Rechts raus) / Pan"),
+                        ("S (mehrfach)", "Rechteck → Lasso → Ellipse → Zauberstab"),
+                        ("O (mehrfach)", "Linie → Rechteck → Ellipse → Freiform"),
+                        ("M (mehrfach)", "Verschieben → Auswahl verschieben"),
+                        ("Shift + Taste", "Gruppe rückwärts zyklieren"),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(keys).monospace().strong());
+                            ui.label(action);
+                        });
+                    }
+                    ui.separator();
+                    ui.heading("Menü-Shortcuts (Paint.NET)");
+                    for (keys, action) in crate::app::PAINTNET_MENU_SHORTCUTS {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(*keys).monospace().strong());
+                            ui.label(*action);
+                        });
+                    }
+                    ui.separator();
+                    ui.label(egui::RichText::new("Maus").strong());
+                    for (keys, action) in [
+                        ("Alt+Klick (Kopierstempel)", "Quelle setzen"),
+                        ("Mittlere Maustaste ziehen", "Verschieben (Pan)"),
+                        ("Mausrad", "Scrollen/Pan, Ctrl+Mausrad = Zoom"),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(keys).monospace().strong());
+                            ui.label(action);
+                        });
+                    }
+                    ui.separator();
+                    ui.label(egui::RichText::new("Nicht unterstützt").strong());
+                    for feature in crate::app::UNSUPPORTED_HOTKEY_FEATURES {
+                        ui.label(format!("  • {feature}"));
+                    }
+                });
             });
         if !window_open {
             self.show_shortcuts = false;
