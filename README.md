@@ -66,8 +66,8 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 - **Multi-Dokument-Tabs** mit getrennter History, Dirty-Prompt, Tab-Navigation
   (Ctrl+Tab/1–9), **Alle speichern** und Ctrl+W/Q
 - **Drucken / PDF-Vorschau** über CUPS (`lp`) bzw. `xdg-open`
-- **Acquire** aus Screenshot (spectacle/gnome-screenshot/grim/scrot) oder
-  Zwischenablage als neuer Tab
+- **Acquire** aus Screenshot (spectacle/gnome-screenshot/grim/scrot),
+  Zwischenablage oder **SANE-Scanner** (`scanimage`) als neuer Tab
 - **Single-Instance** via Unix-Socket (Pfade an laufende Instanz) und
   **Crash-Log** unter `~/.local/state/vpaint`
 - **Desktop-Thumbnailer** (`--thumbnail`) für Bild-/Projektdateien
@@ -93,7 +93,7 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Parameter-Dialoge, Sample-Plugin Sepia
 - **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
   (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
-- 1756 automatisierte Tests (955 Workspace + 801 QA), Clippy/Fmt clean
+- 1763 automatisierte Tests (958 Workspace + 805 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -214,7 +214,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **955 Workspace-Tests + 801 QA-Tests grün**, 78 Headless-Vulkan-Tests,
+Aktuell: **958 Workspace-Tests + 805 QA-Tests grün**, 78 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

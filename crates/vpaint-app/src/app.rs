@@ -1490,6 +1490,9 @@ pub(crate) struct EditorApp {
     pub(crate) layer_thumbnails: crate::thumbs::ThumbnailCache,
     /// PDF-Export: Seitenformat, Rand (pt), gewählter Zielpfad und Dialog.
     pub(crate) show_pdf_dialog: bool,
+    /// Scanner-Dialog (Acquire → Scanner…).
+    pub(crate) show_scanner_dialog: bool,
+    pub(crate) scan_dpi: u32,
     /// Druckdialog (A4/Letter/Bildgröße, Rand, Kopien).
     pub(crate) show_print_dialog: bool,
     pub(crate) print_state: PrintDialogState,
@@ -1842,6 +1845,8 @@ impl EditorApp {
             checker_texture: checkerboard_texture(ctx),
             layer_thumbnails: crate::thumbs::ThumbnailCache::default(),
             show_pdf_dialog: false,
+            show_scanner_dialog: false,
+            scan_dpi: crate::acquire::DEFAULT_SCAN_DPI,
             show_print_dialog: false,
             print_state: PrintDialogState::default(),
             pdf_page: vpaint_io::PdfPageSize::A4,

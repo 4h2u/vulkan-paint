@@ -102,6 +102,10 @@ impl super::app::EditorApp {
                             self.acquire_clipboard_image();
                             ui.close_menu();
                         }
+                        if ui.button("Scanner…").clicked() {
+                            self.open_scanner_dialog();
+                            ui.close_menu();
+                        }
                     });
                     if ui.button("Als Paint.NET (.pdn) speichern…").clicked() {
                         self.open_dialog(FileDialog::SavePdn);
@@ -1975,6 +1979,9 @@ impl super::app::EditorApp {
         if self.show_print_dialog {
             self.print_dialog_window(ctx);
         }
+        if self.show_scanner_dialog {
+            self.scanner_dialog(ctx);
+        }
         if self.show_settings_dialog {
             self.settings_dialog(ctx);
         }
@@ -3172,6 +3179,51 @@ impl super::app::EditorApp {
             self.apply_selection_transform();
         } else if cancel || !window_open {
             self.show_selection_transform_dialog = false;
+        }
+    }
+
+    fn scanner_dialog(&mut self, ctx: &egui::Context) {
+        let mut window_open = true;
+        let mut scan = false;
+        let mut cancel = false;
+        egui::Window::new("Scanner")
+            .id(egui::Id::new("vpaint_scanner_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(380.0);
+                ui.label("Scan über SANE (scanimage) aufnehmen und als neuen Tab öffnen.");
+                ui.horizontal(|ui| {
+                    ui.label("Auflösung:");
+                    egui::ComboBox::from_id_salt("vpaint_scan_dpi")
+                        .selected_text(format!("{} dpi", self.scan_dpi))
+                        .show_ui(ui, |ui| {
+                            for dpi in crate::acquire::SCAN_DPI_OPTIONS {
+                                ui.selectable_value(&mut self.scan_dpi, dpi, format!("{dpi} dpi"));
+                            }
+                        });
+                });
+                ui.label(
+                    "Hinweis: benötigt „sane-utils“ (scanimage) und einen eingerichteten Scanner.",
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Scannen").clicked() {
+                        scan = true;
+                    }
+                    if ui.button("Abbrechen").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if scan {
+            self.acquire_scan();
+        } else if cancel || !window_open {
+            self.show_scanner_dialog = false;
         }
     }
 

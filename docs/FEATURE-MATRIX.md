@@ -3,7 +3,7 @@
 > **Nachtrag Effects-Welle (2026-12-13):** Der unten beschriebene Snapshot
 > (GPU/IO/App als Stubs, keine Effekte) ist überholt. Aktuell sind
 > `vpaint-core` (476 Tests), `vpaint-gpu` (78 Headless-Vulkan-Tests),
-> `vpaint-io` (123 Tests), `vpaint-app` (256 Tests), `vpaint-color` (8 Tests),
+> `vpaint-io` (123 Tests), `vpaint-app` (259 Tests), `vpaint-color` (8 Tests),
 > `vpaint-plugin` (5 + 8 Sample-Tests) implementiert; Workspace 925 +
 > 768 QA-Tests grün. Zusätzlich existieren **fünf GPU-/CPU-Effekte**
 > (Invert, Grayscale, Brightness/Contrast, Sepia, Gauß-Blur) mit Maskierung/Undo

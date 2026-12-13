@@ -62,6 +62,85 @@ pub(crate) fn unique_temp_png_path() -> PathBuf {
     ))
 }
 
+/// SANE-Scanner: erlaubte Auflösungen (DPI).
+pub(crate) const SCAN_DPI_OPTIONS: [u32; 4] = [75, 150, 300, 600];
+/// Default-Auflösung für Scans.
+pub(crate) const DEFAULT_SCAN_DPI: u32 = 300;
+
+/// Klemmt die Auflösung auf die nächste erlaubte SANE-Auflösung.
+pub(crate) fn sanitize_scan_dpi(dpi: u32) -> u32 {
+    SCAN_DPI_OPTIONS
+        .into_iter()
+        .min_by_key(|candidate| candidate.abs_diff(dpi))
+        .unwrap_or(DEFAULT_SCAN_DPI)
+}
+
+/// `true`, wenn `scanimage` (sane-utils) im PATH liegt.
+pub(crate) fn scanimage_available() -> bool {
+    command_available("scanimage")
+}
+
+/// Argumente für `scanimage` (getrennte Argumente, keine Shell).
+pub(crate) fn scanimage_arguments(output: &Path, dpi: u32) -> Vec<String> {
+    vec![
+        "--format=png".to_owned(),
+        "--output-file".to_owned(),
+        output.display().to_string(),
+        "--resolution".to_owned(),
+        sanitize_scan_dpi(dpi).to_string(),
+    ]
+}
+
+/// Prüft, dass `path` eine nicht-leere PNG-Datei ist.
+pub(crate) fn validate_png_file(path: &Path) -> Result<(), String> {
+    const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let metadata = std::fs::metadata(path)
+        .map_err(|err| format!("Scan-Datei fehlt ({}): {err}", path.display()))?;
+    if metadata.len() == 0 {
+        return Err(format!("Scan-Datei ist leer: {}", path.display()));
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|err| format!("Scan-Datei nicht lesbar ({}): {err}", path.display()))?;
+    if !bytes.starts_with(&PNG_SIGNATURE) {
+        return Err(format!("Scan-Datei ist kein PNG: {}", path.display()));
+    }
+    Ok(())
+}
+
+/// Lädt ein gescanntes PNG als Dokument (Name „Scan“).
+pub(crate) fn load_scanned_png(path: &Path) -> Result<Document, String> {
+    validate_png_file(path)?;
+    let mut document = vpaint_io::load_image(path)
+        .map_err(|err| format!("Scan-PNG konnte nicht geladen werden: {err:#}"))?;
+    document.name = "Scan".to_owned();
+    Ok(document)
+}
+
+/// Führt `scanimage` aus und lädt das erzeugte PNG als Dokument.
+///
+/// Temp-PNG wird in jedem Fall entfernt; fehlendes `scanimage` liefert einen
+/// Hinweis auf sane-utils statt zu panicken. Keine Shell-Strings.
+pub(crate) fn capture_scan(dpi: u32) -> Result<Document, String> {
+    if !scanimage_available() {
+        return Err(
+            "scanimage nicht gefunden. Installiere „sane-utils“ (scanimage) und prüfe die Scanner-Verbindung."
+                .to_owned(),
+        );
+    }
+    let png = unique_temp_png_path();
+    let args = scanimage_arguments(&png, dpi);
+    let outcome = match std::process::Command::new("scanimage").args(&args).status() {
+        Ok(status) if status.success() => load_scanned_png(&png),
+        Ok(status) => Err(format!("scanimage: Exit {status}")),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Err("scanimage nicht gefunden. Installiere „sane-utils“.".to_owned())
+        }
+        Err(err) => Err(format!("scanimage konnte nicht gestartet werden: {err}")),
+    };
+    let _ = std::fs::remove_file(&png);
+    outcome
+}
+
 /// Straight-alpha RGBA8 -> Surface (None bei falscher Länge/0-Größe).
 pub(crate) fn rgba_to_surface(width: u32, height: u32, bytes: &[u8]) -> Option<Surface> {
     if width == 0 || height == 0 || bytes.len() != width as usize * height as usize * 4 {
@@ -217,5 +296,62 @@ mod tests {
         if let Err(message) = result {
             assert!(!message.is_empty());
         }
+    }
+    #[test]
+    fn scanimage_arguments_are_separate_and_clamped() {
+        let path = PathBuf::from("/tmp/scan test.png");
+        let args = scanimage_arguments(&path, 300);
+        assert_eq!(
+            args,
+            vec![
+                "--format=png",
+                "--output-file",
+                "/tmp/scan test.png",
+                "--resolution",
+                "300"
+            ]
+        );
+        // Kein Shell-String: Pfad mit Leerzeichen bleibt ein Argument.
+        assert_eq!(args[2], "/tmp/scan test.png");
+        assert_eq!(
+            scanimage_arguments(&path, 100)[4],
+            "75",
+            "nächste erlaubte Auflösung"
+        );
+        assert_eq!(scanimage_arguments(&path, 500)[4], "600");
+        assert_eq!(scanimage_arguments(&path, 0)[4], "75");
+        assert_eq!(sanitize_scan_dpi(DEFAULT_SCAN_DPI), 300);
+        assert_eq!(SCAN_DPI_OPTIONS, [75, 150, 300, 600]);
+    }
+
+    #[test]
+    fn scanned_png_validation_loads_and_rejects_bad_files() {
+        let dir = std::env::temp_dir().join(format!("vpaint-scan-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let good = dir.join("scan.png");
+        vpaint_io::save_image(&Document::new(7, 5), &good).expect("save png");
+        let document = load_scanned_png(&good).expect("load scan");
+        assert_eq!((document.width(), document.height()), (7, 5));
+        assert_eq!(document.name, "Scan");
+
+        let empty = dir.join("leer.png");
+        std::fs::write(&empty, b"").expect("write empty");
+        assert!(validate_png_file(&empty).is_err());
+        let text = dir.join("text.png");
+        std::fs::write(&text, b"kein png").expect("write text");
+        assert!(validate_png_file(&text).is_err());
+        assert!(load_scanned_png(&dir.join("fehlt.png")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn capture_scan_without_tool_reports_sane_utils_without_panic() {
+        if scanimage_available() {
+            return;
+        }
+        let error = capture_scan(300).expect_err("scanimage fehlt");
+        assert!(error.contains("sane-utils"), "{error}");
+        assert!(!error.contains("panicked"));
     }
 }

@@ -1274,3 +1274,18 @@ Zwei Effekte (Mode 48/49, `COUNT = 50`):
 - Bestehende Copy/Cut/Paste/Copy-Flattened unverändert.
 - Tests: Zentrierung/Clipping-Offset, neue Ebene/Name/Top-Level, History,
   neuer Tab, Fehler ohne Bild, Shortcuts.
+
+## Acquire: SANE-Scanner (v1.75)
+
+- Datei→Acquire→„Scanner…“:
+  - prüft `scanimage` im PATH (SANE); fehlt es → Status mit Hinweis
+    (`sane-utils`/`sane-backends`).
+  - führt aus: `scanimage --format=png --output-file <tmp.png>`
+    (getrennte Argumente, keine Shell; optional `--resolution <dpi>` wenn
+    Auswahl 75/150/300/600, Default 300).
+  - Exit != 0 / kein PNG → klare Fehlermeldung, Temp aufräumen.
+  - Erfolg: `load_image` + neuer Tab, Temp aufräumen.
+- Dialog/Status: Geräte-/DPI-Hinweis; keine GUI-Blockade (Command mit Timeout?
+  dokumentiert synchron, typische Scan-Dauer).
+- Tests: Command-Builder (scanimage/Argumente/DPI), fehlendes Tool, Exit-/
+  PNG-Fehler, Temp-Pfad/Cleanup, Menü.

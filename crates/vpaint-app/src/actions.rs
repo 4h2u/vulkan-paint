@@ -2707,6 +2707,37 @@ impl EditorApp {
         }
     }
 
+    /// Öffnet den Scanner-Dialog (SANE/scanimage).
+    pub(crate) fn open_scanner_dialog(&mut self) {
+        if !crate::acquire::scanimage_available() {
+            self.status = "Scanner: scanimage nicht gefunden.".to_owned();
+            self.error = Some(
+                "Scanner nicht verfügbar: Installiere „sane-utils“ (scanimage) und prüfe die Scanner-Verbindung."
+                    .to_owned(),
+            );
+            return;
+        }
+        self.scan_dpi = crate::acquire::DEFAULT_SCAN_DPI;
+        self.error = None;
+        self.show_scanner_dialog = true;
+    }
+
+    /// Scannt mit der gewählten Auflösung und öffnet das Bild in einem neuen Tab.
+    pub(crate) fn acquire_scan(&mut self) {
+        let dpi = crate::acquire::sanitize_scan_dpi(self.scan_dpi);
+        match crate::acquire::capture_scan(dpi) {
+            Ok(document) => {
+                self.show_scanner_dialog = false;
+                self.error = None;
+                self.open_document_in_tab(document, None, format!("Scan übernommen ({dpi} dpi)"));
+            }
+            Err(message) => {
+                self.status = "Scan fehlgeschlagen.".to_owned();
+                self.error = Some(message);
+            }
+        }
+    }
+
     pub(crate) fn acquire_screenshot(&mut self) {
         match crate::acquire::capture_screenshot() {
             Ok(doc) => {
