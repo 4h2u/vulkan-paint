@@ -9,14 +9,14 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool),
 `task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow),
 `task-83` (neue Bildformate), `task-87` (Clone Stamp), `task-92`
-(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export), `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127` (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133` (Ebenen-Thumbnails), `task-136` (AVIF-Export), `task-139` (Text-Formatierung), `task-142` (Move Selected Pixels), `task-145` (Farbwahl HSV/Hex/Palette), `task-148` (GPU-Layer-Cache) und
-den Integrationslauf (`task-14`).
+(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export), `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127` (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133` (Ebenen-Thumbnails), `task-136` (AVIF-Export), `task-139` (Text-Formatierung), `task-142` (Move Selected Pixels), `task-145` (Farbwahl HSV/Hex/Palette), `task-148` (GPU-Layer-Cache), `task-152` (Dirty-Rect-Uploads) und den
+Integrationslauf (`task-14`).
 
 ## Testebenen
 
 | Ebene | Ort | Inhalt |
 |---|---|---|
-| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Undo-Limit/Checkerboard/Text-Formatierung/Effekt-Vorschau/Import-als-Ebene/Ebenen-Transform-UI/Ebenen-Thumbnails/Move-Selected-Pixels/Farbwahl (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Invert/Copy-Merged/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Ebenen-Transform/Brush/History+Labels/Document (core), Bild-/Projekt-/PDF-IO (io, inkl. TGA/TIFF/QOI/DDS-Export+DXT/AVIF/JXL/AVIF-Tools), wgpu-Compositor+Layer-Textur-Cache, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
+| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Undo-Limit/Checkerboard/Text-Formatierung/Effekt-Vorschau/Import-als-Ebene/Ebenen-Transform-UI/Ebenen-Thumbnails/Move-Selected-Pixels/Farbwahl/Partial-Upload-Recte (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Invert/Copy-Merged/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Ebenen-Transform/Brush/History+Labels/Document (core), Bild-/Projekt-/PDF-IO (io, inkl. TGA/TIFF/QOI/DDS-Export+DXT/AVIF/JXL/AVIF-Tools), wgpu-Compositor+Layer-Textur-Cache+Dirty-Rect-Uploads, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
 | Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Gradient/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation + Fill, aktive-Ebene-Rotation/Flip, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
 | Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
@@ -114,6 +114,8 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/move_selected_contract.rs` | Move Selected Pixels headless: Lift-Formel (floating α=floor(α·cov/255), Base α=floor(α·(255−cov)/255), Farben erhalten, Alpha-Split ≤1 LSB), Bounds-Schnitt/leer/0-Größe → None; Offset-Komposition (Normal-Blend, Zero-Offset=Original, Überlappung/Clipping), Selection-Offset (Coverage-Shift inkl. Canvas-Clipping), Fallback ohne Auswahl (ganze Ebene translatieren/clippen), Commit/Undo-Restore von Pixel+Selection, Shortcut-Konsistenz (Move=M, V ungebunden, Roundtrip/Uniqueness) | 8 |
 | `tests/color_picker_contract.rs` | Farbwahl (Spez-Contract, unabhängige Referenz): HSV↔RGB Primär-/Sekundärfarben, Grau/H Schwarz-Weiß, Hue-Wrap 480°/360°/−120°, NaN/Clamps; Roundtrip über >400 RGB-Gitter ≤1 LSB, Alpha separat; Hex `#RRGGBB`/`RRGGBB`/`#RGB`/`RGB` case-insensitiv/trim, Kurzform ×17, Alpha 255, 11 Fehlerformen, Format `#RRGGBB` uppercase + Palette-Roundtrip; Palette 24 deckend/eindeutig inkl. Graurampe; Primär-/Sekundär-Default/Labels | 6 |
 | `tests/gpu_layer_cache.rs` | GPU-Layer-Textur-Cache headless (Vulkan): erster Composite lädt alle sichtbaren Layer (3), identischer Composite 0 Uploads über mehrere Frames, 1-Pixel-Änderung = 1 Upload, 2 geänderte Layer = 2, Add = 1/Cache+1, Remove = 0 + Prune, hidden Layer bleiben gecacht (Toggle 0 Uploads, Änderung hidden 0 → sichtbar 1), Canvas-Größenwechsel leert Cache + Re-Upload, Gruppen-Composite = synthetische `render_layers()`-Textur (Kind-Änderung = 1 Upload), unsichtbare/Opacity-0-Layer nicht geladen; `last_layer_uploads`/`cached_layer_count`/`size` | 8 |
+| `tests/gpu_partial_uploads.rs` | Dirty-Rect-Uploads headless (Vulkan): Full-Composite-Bytes (3 Layer), Partial 2×3 = 24 B/1 Upload, danach 0 Uploads/0 Bytes, wiederholtes Partial bleibt autoritativ; alle 4 Ecken + OOB/Teil-Clipping (Bytes = geclippte Fläche×4), OOB(-5,-3,9,8)→4×5; unbekannte ID/Gruppe/fehlender Cache/Größenwechsel → Full-Fallback, leer/komplett außerhalb → Full-Pfad bei geänderter Surface; geänderter nicht-deklarierter Layer = Full-Upload im selben Pass; Cache-Count stabil | 8 |
+| `tests/dirty_rect_ui_contract.rs` | UI-Dirty-Rect-Contract headless: Same-Layer-Rects → Bounding-Box-Union (überlappend/adjacent/disjoint), `take()` konsumiert; leere/fehlende Rects ignoriert, Ebenenwechsel ersetzt Akkumulation, nur Top-Level-Bitmaps aktivieren Partial (Gruppe/Kind deaktivieren), `clear`; Canvas-Clipping → Byte-Accounting (`area*4`), leere Canvas clip't alles | 4 |
 | `tests/oil_paint_tool.rs` | Oil Paint/Kuwahara: unabhängige Referenz (r=clamp 1..8, vier (r+1)²-Quadranten inkl. Zentrum/edge-repeat, Rec.601-Luma-Populationsvarianz, Epsilon-Tie-Break TL→TR→BL→BR, RGB-Mittel), Parity über Größen 1x1…12x7 × brush 0…10, Flatbild byte-exakt, Impuls 9x9 r2 Zentrum=28, 1×N TL-Sieg, brush-Clamp 0→1/9+→8, Alpha byte-identisch, Maskierung, Undo, Serde/Mode 15/COUNT | 9 |
 
 Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
@@ -121,7 +123,7 @@ Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **506 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **518 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -183,7 +185,7 @@ Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export)
 , `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127`
 (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133`
 (Ebenen-Thumbnails), `task-136` (AVIF-Export), `task-139` (Text-Formatierung), `task-142` (Move Selected Pixels), `task-145` (Farbwahl HSV/Hex/Palette)
-und `task-148` (GPU-Layer-Cache).
+, `task-148` (GPU-Layer-Cache) und `task-152` (Dirty-Rect-Uploads).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -195,11 +197,11 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **581 Tests grün, 0 rot** — `vpaint-app` 133 (7 Farbwahl-Tests, 7 Lift/Move-Tests, 17 Text-Formatierungs-Tests, 5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-core` 315, `vpaint-gpu` 40 (6 Gruppen-Tests + 5 Layer-Cache-Tests), `vpaint-io` 92 (Formate inkl. JXL/AVIF-Tools/PDF/DDS) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **506 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests) |
+| `cargo test --workspace --no-fail-fast` | **588 Tests grün, 0 rot** — `vpaint-app` 135 (2 Partial-Upload-Rect-Tests, 7 Farbwahl-Tests, 7 Lift/Move-Tests, 17 Text-Formatierungs-Tests, 5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-core` 315, `vpaint-gpu` 45 (6 Gruppen-Tests + 5 Layer-Cache- + 5 Dirty-Rect-Tests), `vpaint-io` 92 (Formate inkl. JXL/AVIF-Tools/PDF/DDS) + 1 Doc-Test |
+| QA-Suite `tests/qa` | **518 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest + 8 Layer-Cache-Upload-/Prune-Tests + 12 Dirty-Rect-Tests) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
-| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **40/40 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
+| `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **45/45 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
 
 Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
 `target/qa/test-workspace.log`, `target/qa/test-qa.log`,
@@ -779,6 +781,18 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     Readback — visuelle Parität wird in der GPU-Crate gemessen, die Cache-Zahlen
     in der QA-Suite.
 
+73. **Dirty-Rect-Uploads.** Beim Pinseln/Kopierstempeln akkumuliert die UI pro
+    **Top-Level-Bitmap**-Ebene Dirty-Rects zur Bounding-Box (leere/None ignoriert,
+    Ebenenwechsel ersetzt, Gruppen/Kinder deaktivieren Partial) und übergibt sie
+    als `PartialUpload { layer_id, rect }` an
+    `GpuEngine::composite_with_partial`. Die Engine schreibt nur den auf die
+    Canvas geclippten Rect (`bytes_per_row = Breite·4`, Origin = Rect) in die
+    gecachte Textur und aktualisiert die Signatur auf den aktuellen
+    Surface-Stand → nächster unveränderter Frame = **0 Uploads/0 Bytes**.
+    Unbekannte ID/Gruppe/fehlender Cache/Größenwechsel/leerer oder komplett
+    außerhalb liegender Rect → Full-Upload-Pfad. `last_upload_bytes()` misst die
+    Bytes des letzten Composite; das Rendering bleibt bit-identisch.
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,
@@ -1282,6 +1296,28 @@ Canvas-Größenwechsel leert den Cache; Gruppen laufen über die synthetische
 | Rendering bit-identisch GPU vs. CPU; 5 Engine-interne Cache-Tests (`layer_cache_*`) inkl. Perf-Messungen | `cargo test -p vpaint-gpu` | **40/40 grün** auf RADV PHOENIX (Mesa 26.3.1) |
 | Perf-Evidenz (gpu-dev): 256×256/16 Layer/15 Frames — unchanged 0 Uploads vs. all-changed 16 Uploads (4096 KiB/Frame) → **~2 ms/Frame** gespart; 128×128/4 Layer unchanged ~1,96 ms/Frame | Engine-interne Messungen | dokumentiert |
 
+## Dirty-Rect-Uploads (task-152)
+
+Beim Malen/Kopierstempeln sammelt die UI pro aktiver Top-Level-Bitmap-Ebene die
+Dirty-Rects (Bounding-Box-Union) und übergibt sie als
+`GpuEngine::composite_with_partial(doc, Some(PartialUpload { layer_id, rect }))`.
+Die Engine schreibt dann nur den geclippten Rect in die gecachte Layer-Textur
+(`bytes_per_row = Breite*4`, Origin = Rect), setzt die Cache-Signatur auf den
+aktuellen Surface-Stand (nächster unveränderter Frame = 0 Uploads/0 Bytes) und
+fällt bei unbekannter ID, Gruppe, fehlendem Cache, Größenwechsel oder
+leerem/komplett außerhalb liegendem Rect auf den Full-Upload-Pfad zurück.
+Rendering ist bit-identisch zum Full-Composite. Neue Metrik:
+`last_upload_bytes()`.
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| Bytes/Uploads: Full-Composite > Partial 2×3 = **24 B/1 Upload**, danach 0/0; wiederholtes Partial bleibt autoritativ; geänderter, nicht deklarierter Layer = Full-Upload im selben Pass | `tests/gpu_partial_uploads.rs` (Vulkan headless) | grün |
+| Ecken + Clipping: alle 4 Ecken, voll überdeckende OOB-Rects (Bytes = geclippte Fläche×4, z. B. (−5,−3,9,8) → 4×5), teilweise außerhalb; Cache-Count stabil über viele Partials | `tests/gpu_partial_uploads.rs` | grün |
+| Full-Fallbacks: unbekannte ID, Gruppe, fehlender Cache-Eintrag, Größenwechsel (Cache geleert → 2 Full-Uploads), leere/komplett außerhalb liegende Rects bei geänderter Surface | `tests/gpu_partial_uploads.rs` | grün |
+| UI-Recte: Same-Layer-Union zur Bounding-Box (auch disjoint), leere/None ignoriert, Ebenenwechsel ersetzt, nur Top-Level-Bitmaps aktivieren Partial (Gruppe/Kind deaktivieren), `clear`/andere Mutationen reset; App-Tests `partial_upload_union_reset_and_validation`, `partial_upload_disabled_for_group_and_group_child` | `tests/dirty_rect_ui_contract.rs` + `cargo test -p vpaint-app partial` | grün |
+| Rendering bit-identisch Partial vs. Full, 5 Engine-interne Dirty-Rect-Tests inkl. Byte-Savings | `cargo test -p vpaint-gpu` | **45/45 grün** auf RADV PHOENIX (Mesa 26.3.1) |
+| Perf-Evidenz (gpu-dev): 512×512, 3 Layer — Partial 8×8 = **256 B/Frame** vs. Full-Layer 1.048.576 B/Frame → **4096×** weniger Upload-Bytes; 10 Frames 142,5 ms vs. 158,9 ms (Debug) | Engine-interne Messungen | dokumentiert |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -1308,6 +1344,7 @@ QA nachverifiziert):
 | Curves (task-72/73/74) | QA deckte keinen funktionalen Defekt auf; LUT == unabhängige Referenz (alle 256), S-Kurve/Spanne-63 korrekt, GPU bit-exakt, Alpha exakt | – | **grün ohne Befund**; 7 Curves-CPU-Tests + 1 GPU-Paritäts-/Ramp-Test; `EffectSpec::COUNT`/Label/GPU-Toleranz im Bestand nachgezogen |
 | Glow (task-77/78/79) | QA deckte keinen Core-Defekt auf; ein rotes QA-Testdetail (`intensity 0.001` „must change pixels“) war eine **zu strenge Erwartung** (≤0.255 LSB, rundet immer auf 0) — von core-dev bestätigt, Test auf sichtbare Intensität umgestellt | – | **grün**; 10 Glow-CPU-Tests + 1 GPU-Paritätstest (bit-exakt 0), `EffectSpec::COUNT=15`/Label/Mode 14 nachgezogen |
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
+| Dirty-Rect-Uploads (task-150/151) | QA deckte keinen Defekt auf: Partial-Bytes/Uploads, Clipping/Ecken, Full-Fallbacks, Cache-Signatur (0 danach) und UI-Rect-Union/-Reset/Group-Guard korrekt; Rendering bit-identisch (Engine-Tests) | – | **grün ohne Befund**; 12 neue Vulkan-/Contract-Tests, `vpaint-gpu` jetzt 45 Lib-Tests |
 | GPU-Layer-Textur-Cache (task-147) | QA deckte keinen Defekt auf: Upload-Zahlen (0/1/2), Prune, hidden-Cache, Größenwechsel und Gruppen-Synthese korrekt; Rendering bit-identisch (Engine-Tests). Kein Readback des Display-Textures öffentlich → visuelle Parität über `cargo test -p vpaint-gpu`, Cache-Verhalten über QA-Accessoren | – | **grün ohne Befund**; 8 neue Vulkan-Cache-Tests, `vpaint-gpu` jetzt 40 Lib-Tests |
 | Farbwahl HSV/Hex/Palette (task-144) | QA deckte keinen Defekt auf: HSV-Referenz/Roundtrip/Clamps, Hex-Formen/Fehler, Palette 24 eindeutig und Primär/Sekundär-Default korrekt (7 App-Tests). QA-Spez-Contract (6 Tests) pinnt die Formeln unabhängig (produktive Autorität bleiben die App-Tests) | – | **grün ohne Befund**; 6 neue Spez-Contract-Tests |
 | Move Selected Pixels (task-141) | QA deckte keinen funktionalen Defekt auf; Lift-/Compose-/Selection-Offset-Formeln und Commit/Undo korrekt (7 App-Tests). **Testlücke:** Gruppen-Guard in `begin_move` ist nicht app-unit-getestet → an ui-dev gemeldet (QA kann app-private `begin_move` nicht von außen testen). Shortcut-Check: Move=M, V ungebunden — konsistent | – | **grün**; 8 neue Headless-Contract-Tests |

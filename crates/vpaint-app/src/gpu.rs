@@ -71,7 +71,7 @@ impl GpuBridge {
                 bridge.state = Some(state);
                 // Erste Komposition + Registrierung, damit der erste Frame
                 // bereits eine Textur hat.
-                let _ = bridge.texture(&cc.egui_ctx, true, doc);
+                let _ = bridge.texture(&cc.egui_ctx, true, doc, None);
             }
             Err(err) => {
                 bridge.error = Some(format!("GpuEngine::new fehlgeschlagen: {err}"));
@@ -90,6 +90,7 @@ impl GpuBridge {
         ctx: &egui::Context,
         dirty: bool,
         doc: &Document,
+        partial: Option<vpaint_gpu::PartialUpload>,
     ) -> Option<egui::TextureId> {
         if let Some(state) = self.state.clone()
             && let Some(engine) = self.engine.as_mut()
@@ -101,7 +102,7 @@ impl GpuBridge {
             let (size, id) = {
                 // Erst komponieren (aktualisiert ggf. die Texturgröße),
                 // dann Größe und View getrennt abfragen.
-                engine.composite(doc);
+                engine.composite_with_partial(doc, partial);
                 let size = engine.size();
                 let view = engine.display_view();
                 let id = match self.texture {

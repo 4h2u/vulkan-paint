@@ -11,7 +11,7 @@
 mod engine;
 mod error;
 
-pub use engine::GpuEngine;
+pub use engine::{GpuEngine, PartialUpload};
 pub use error::GpuError;
 
 #[cfg(test)]

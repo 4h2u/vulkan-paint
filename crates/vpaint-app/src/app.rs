@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use vpaint_core::{
     CanvasAnchor, Document, DocumentSnapshot, EffectSpec, GradientKind, History, Layer, LayerId,
-    Point, Rgba8, SelectionCombineMode, ShapeStyle, Surface, Tool,
+    Point, Rect, Rgba8, SelectionCombineMode, ShapeStyle, Surface, Tool,
     brush::{BrushKind, BrushSettings},
     surface::ResampleFilter,
 };
@@ -816,6 +816,9 @@ pub(crate) struct EditorApp {
 
     pub(crate) dirty: bool,
     pub(crate) gpu_dirty: bool,
+    /// Dirty-Rect für partielle Layer-Uploads (nur Pinsel/Radierer/Kopierstempel
+    /// auf einer aktiven Top-Level-Bitmap-Ebene).
+    pub(crate) gpu_partial_upload: Option<(LayerId, Rect)>,
     pub(crate) path: Option<PathBuf>,
 
     pub(crate) stroke: Option<Stroke>,
@@ -939,7 +942,7 @@ impl EditorApp {
         }
 
         let mut gpu = GpuBridge::new(cc, &doc);
-        let texture_id = gpu.texture(&cc.egui_ctx, false, &doc);
+        let texture_id = gpu.texture(&cc.egui_ctx, false, &doc, None);
 
         let mut app = Self::from_loaded(
             doc,
@@ -1020,6 +1023,7 @@ impl EditorApp {
             fit_pending: true,
             dirty: false,
             gpu_dirty: true,
+            gpu_partial_upload: None,
             path,
             stroke: None,
             clone_source_anchor: None,
@@ -1231,6 +1235,58 @@ impl EditorApp {
     /// Erneuert die Ebenen-Thumbnails (nur bei Dokumentänderungen aufrufen).
     pub(crate) fn refresh_layer_thumbnails(&mut self, ctx: &egui::Context) {
         crate::thumbs::refresh_thumbnail_cache(ctx, &self.doc, &mut self.layer_thumbnails);
+    }
+
+    /// Merkt sich den Dirty-Rect einer Pinsel-/Kopierstempel-Operation.
+    ///
+    /// Nur für die aktive **Top-Level-Bitmap**-Ebene; Gruppen und Gruppen-Kinder
+    /// deaktivieren partielle Uploads (Full-Upload), ebenso ein Ebenenwechsel.
+    pub(crate) fn accumulate_partial_upload(&mut self, rect: Option<Rect>) {
+        let Some(rect) = rect else {
+            return;
+        };
+        if rect.is_empty() {
+            return;
+        }
+        let path = self.active_path();
+        if path.len() != 1 {
+            self.gpu_partial_upload = None;
+            return;
+        }
+        let Some(layer) = self.doc.layers().get(path[0]) else {
+            self.gpu_partial_upload = None;
+            return;
+        };
+        if layer.is_group() {
+            self.gpu_partial_upload = None;
+            return;
+        }
+        let layer_id = layer.id;
+        self.gpu_partial_upload = Some(match self.gpu_partial_upload {
+            Some((id, existing)) if id == layer_id => {
+                (id, existing.union(rect).unwrap_or(existing))
+            }
+            _ => (layer_id, rect),
+        });
+    }
+
+    /// Setzt den Partial-Upload zurück (jede Nicht-Pinsel-Mutation).
+    pub(crate) fn clear_partial_upload(&mut self) {
+        self.gpu_partial_upload = None;
+    }
+
+    /// Entnimmt und validiert den Partial-Upload für den nächsten Textur-Aufbau.
+    pub(crate) fn take_partial_upload(&mut self) -> Option<(LayerId, Rect)> {
+        let pending = self.gpu_partial_upload.take()?;
+        let path = self.active_path();
+        if path.len() != 1 {
+            return None;
+        }
+        let layer = self.doc.layers().get(path[0])?;
+        if layer.is_group() || layer.id != pending.0 {
+            return None;
+        }
+        Some(pending)
     }
 
     /// Öffnet den Text-Dialog an einer Canvas-Position (Klick mit T).
@@ -1532,7 +1588,10 @@ impl eframe::App for EditorApp {
         // GPU-Textur vor dem Zeichnen aktualisieren; Mutationen aus dem
         // vorherigen Frame sind jetzt sichtbar.
         let dirty = std::mem::take(&mut self.gpu_dirty);
-        self.texture_id = self.gpu.texture(ctx, dirty, &self.doc);
+        let partial = self
+            .take_partial_upload()
+            .map(|(layer_id, rect)| vpaint_gpu::PartialUpload { layer_id, rect });
+        self.texture_id = self.gpu.texture(ctx, dirty, &self.doc, partial);
         if dirty {
             self.refresh_layer_thumbnails(ctx);
         }
@@ -2080,5 +2139,72 @@ mod tests {
         let history = History::new(limit);
         assert_eq!(history.limit(), limit);
         assert_eq!(history.limit().clamp(1, 256), limit);
+    }
+    #[test]
+    fn partial_upload_union_reset_and_validation() {
+        let mut doc = Document::new(8, 8);
+        doc.add_layer("Oben");
+        doc.set_active_index(0);
+        let top_id = doc.layers()[0].id;
+        let other_id = doc.layers()[1].id;
+        let mut app = EditorApp::test_new(doc);
+
+        // Zwei Rects werden zur Union zusammengefasst.
+        app.accumulate_partial_upload(Some(Rect::new(0, 0, 2, 2)));
+        app.accumulate_partial_upload(Some(Rect::new(2, 2, 3, 3)));
+        assert_eq!(
+            app.gpu_partial_upload,
+            Some((top_id, Rect::new(0, 0, 5, 5)))
+        );
+
+        // Entnahme validiert die aktive Top-Level-Bitmap und konsumiert den Rect.
+        assert_eq!(
+            app.take_partial_upload(),
+            Some((top_id, Rect::new(0, 0, 5, 5)))
+        );
+        assert!(app.gpu_partial_upload.is_none());
+
+        // Falsche Layer-ID wird verworfen (Full-Upload).
+        app.gpu_partial_upload = Some((other_id, Rect::new(0, 0, 2, 2)));
+        assert!(app.take_partial_upload().is_none());
+
+        // Clear/andere Mutationen setzen partial zurück.
+        app.accumulate_partial_upload(Some(Rect::new(1, 1, 1, 1)));
+        app.clear_partial_upload();
+        assert!(app.gpu_partial_upload.is_none());
+        app.accumulate_partial_upload(Some(Rect::new(1, 1, 1, 1)));
+        app.record_before_labeled("Testmutation");
+        assert!(
+            app.gpu_partial_upload.is_none(),
+            "andere Mutationen müssen partial löschen"
+        );
+
+        // Leere/fehlende Rects werden ignoriert.
+        app.accumulate_partial_upload(None);
+        assert!(app.gpu_partial_upload.is_none());
+        app.accumulate_partial_upload(Some(Rect::new(0, 0, 0, 0)));
+        assert!(app.gpu_partial_upload.is_none());
+    }
+
+    #[test]
+    fn partial_upload_disabled_for_group_and_group_child() {
+        let mut doc = Document::new(8, 8);
+        let group = doc.add_group("Gruppe");
+        doc.add_layer_to_group(group, "Kind").expect("child");
+        assert!(doc.set_active_path(&[group]));
+        let mut app = EditorApp::test_new(doc);
+
+        app.accumulate_partial_upload(Some(Rect::new(0, 0, 2, 2)));
+        assert!(
+            app.gpu_partial_upload.is_none(),
+            "Gruppe deaktiviert partielle Uploads"
+        );
+
+        assert!(app.doc.set_active_path(&[group, 0]));
+        app.accumulate_partial_upload(Some(Rect::new(0, 0, 2, 2)));
+        assert!(
+            app.gpu_partial_upload.is_none(),
+            "Gruppen-Kind deaktiviert partielle Uploads"
+        );
     }
 }

@@ -490,3 +490,19 @@ Schachbrett.
 - Ergebnis/Rendering bleibt bit-identisch zur bisherigen Komposition.
 `GpuEngine::last_layer_uploads()` liefert die Upload-Zahl des letzten
 `composite`-Aufrufs (für Tests/Metriken).
+
+## Dirty-Rect-Uploads (Performance, v1.20)
+
+```rust
+pub struct PartialUpload { pub layer_id: LayerId, pub rect: Rect }
+GpuEngine::composite_with_partial(&mut self, doc: &Document, partial: Option<PartialUpload>)
+```
+
+- Nur für die aktive Bitmap-Ebene (Top-Level), deren Surface sich innerhalb
+  `rect` geändert hat: bestehende Layer-Textur wird nur im Rect aktualisiert,
+  Cache-Signatur wird auf den aktuellen Surface-Stand gesetzt.
+- Kein Cache/ungültige layer_id/Gruppe/Größenwechsel → normaler Full-Upload.
+- `composite(doc)` bleibt als Wrapper (`partial=None`) erhalten.
+- `GpuEngine::last_upload_bytes()` für Tests/Metriken.
+- UI: Pinsel-/Radierer-/Kopierstempel-Segmente liefern dirty Rects; alle anderen
+  Mutationen setzen `partial=None`.

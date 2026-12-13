@@ -28,3 +28,20 @@ bei 60 fps.
 - GPU 40 Tests (5 Cache-Tests + Perf-Tests)
 - QA 8 Vulkan-Cache-Tests (`tests/qa/tests/gpu_layer_cache.rs`)
 - Gesamt: 581 Workspace + 506 QA, 40 Headless-Vulkan-Tests
+
+## Dirty-Rect-Uploads (v1.20)
+
+`GpuEngine::composite_with_partial(doc, Option<PartialUpload>)`:
+
+- `PartialUpload { layer_id, rect }` aktualisiert nur das geclippte Rect der
+  bestehenden Layer-Textur; Cache-Signatur wird auf den aktuellen Stand gesetzt.
+- Pinsel/Radierer/Kopierstempel sammeln die Dirty Rects (Union) auf der aktiven
+  Top-Level-Bitmap; alle anderen Mutationen nutzen Full-Upload.
+- Fallbacks: unbekannte/group ID, fehlender Cache, Größenwechsel, leer/OOB.
+- `last_upload_bytes()` für Metriken; Rendering bit-identisch.
+
+**Byte-Ersparnis:** 512×512, 3 Layer, 8×8-Dirty-Rect → **256 B/Frame** statt
+**1.048.576 B/Frame** Full-Layer = 4096× weniger Upload-Bytes.
+
+Verifikation: GPU 45 Tests (5 Dirty-Rect), QA 12 Tests Vulkan + UI-Contract,
+Gesamt 588 Workspace + 518 QA, 45 Headless-Vulkan-Tests.

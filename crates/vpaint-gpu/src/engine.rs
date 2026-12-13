@@ -13,8 +13,8 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 
 use vpaint_core::{
-    Document, EffectSpec, Layer, MAX_GAUSSIAN_RADIUS, Rgba8, Surface, curves_lut, gaussian_kernel,
-    levels_lut, posterize_lut,
+    Document, EffectSpec, Layer, LayerId, MAX_GAUSSIAN_RADIUS, Rect, Rgba8, Surface, curves_lut,
+    gaussian_kernel, levels_lut, posterize_lut,
 };
 
 use crate::error::GpuError;
@@ -281,6 +281,14 @@ struct CachedLayerTexture {
     texture: GpuTexture,
 }
 
+/// Dirty rectangle for [`GpuEngine::composite_with_partial`]: only this region
+/// of the cached texture of `layer_id` is re-uploaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartialUpload {
+    pub layer_id: LayerId,
+    pub rect: Rect,
+}
+
 /// FNV-1a (64 bit) over the raw RGBA8 surface bytes; used to detect whether a
 /// layer texture needs to be re-uploaded.
 fn layer_signature(surface: &Surface) -> u64 {
@@ -292,6 +300,27 @@ fn layer_signature(surface: &Surface) -> u64 {
         hash = hash.wrapping_mul(FNV_PRIME);
     }
     hash
+}
+
+/// Clamps a dirty rect to a `width x height` surface; `None` when nothing
+/// remains (empty, inverted or fully outside).
+fn clip_rect_to_surface(rect: Rect, width: u32, height: u32) -> Option<Rect> {
+    if rect.width == 0 || rect.height == 0 {
+        return None;
+    }
+    let x0 = i64::from(rect.x).max(0);
+    let y0 = i64::from(rect.y).max(0);
+    let x1 = (i64::from(rect.x) + i64::from(rect.width)).min(i64::from(width));
+    let y1 = (i64::from(rect.y) + i64::from(rect.height)).min(i64::from(height));
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    Some(Rect::new(
+        x0 as i32,
+        y0 as i32,
+        (x1 - x0) as u32,
+        (y1 - y0) as u32,
+    ))
 }
 
 /// GPU compositor for one eframe/egui `wgpu` device.
@@ -333,6 +362,8 @@ pub struct GpuEngine {
     layer_cache: HashMap<u64, CachedLayerTexture>,
     /// Number of layer textures uploaded during the last `composite` call.
     last_layer_uploads: usize,
+    /// Number of bytes uploaded during the last `composite` call.
+    last_upload_bytes: usize,
     display: GpuTexture,
     size: (u32, u32),
     max_dimension: u32,
@@ -863,6 +894,7 @@ impl GpuEngine {
             ping: None,
             layer_cache: HashMap::new(),
             last_layer_uploads: 0,
+            last_upload_bytes: 0,
             display,
             size: (1, 1),
             max_dimension,
@@ -878,9 +910,25 @@ impl GpuEngine {
     /// without panicking; the previous display texture stays valid and is
     /// returned instead.
     pub fn composite(&mut self, doc: &Document) -> &wgpu::TextureView {
+        self.composite_with_partial(doc, None)
+    }
+
+    /// Like [`Self::composite`], but re-uploads only `partial.rect` of the
+    /// cached texture of `partial.layer_id` when possible.
+    ///
+    /// The caller promises that only the pixels inside the rect changed for that
+    /// bitmap layer. Unknown/group layer ids, missing cache entries, size
+    /// changes or empty/out-of-bounds rects fall back to a full upload. The
+    /// cache signature is set to the current surface state afterwards, so a
+    /// following unchanged frame performs no upload at all.
+    pub fn composite_with_partial(
+        &mut self,
+        doc: &Document,
+        partial: Option<PartialUpload>,
+    ) -> &wgpu::TextureView {
         // Errors are represented by leaving the previous (valid) display
         // frame in place; the API contract has no error channel here.
-        let _ = self.composite_inner(doc);
+        let _ = self.composite_inner(doc, partial);
         &self.display.view
     }
 
@@ -899,6 +947,12 @@ impl GpuEngine {
     /// the layer texture cache.
     pub fn last_layer_uploads(&self) -> usize {
         self.last_layer_uploads
+    }
+
+    /// Number of bytes uploaded during the last composite call (`0` when every
+    /// layer texture was served from the cache).
+    pub fn last_upload_bytes(&self) -> usize {
+        self.last_upload_bytes
     }
 
     /// Number of layer textures currently held by the cache (all layers of the
@@ -1733,7 +1787,11 @@ impl GpuEngine {
         Ok(pixels)
     }
 
-    fn composite_inner(&mut self, doc: &Document) -> Result<(), GpuError> {
+    fn composite_inner(
+        &mut self,
+        doc: &Document,
+        partial: Option<PartialUpload>,
+    ) -> Result<(), GpuError> {
         let (width, height) = (doc.width(), doc.height());
         if width == 0 || height == 0 {
             return Err(GpuError::InvalidSize {
@@ -1782,13 +1840,73 @@ impl GpuEngine {
         }
         self.ensure_resources(width, height, visible.len());
 
+        // A partial upload is only meaningful for an existing top-level bitmap
+        // layer; groups and unknown ids fall back to a full upload.
+        let partial = partial.filter(|upload| {
+            doc.layers()
+                .iter()
+                .any(|layer| layer.id == upload.layer_id && !layer.is_group())
+        });
+
         // Upload only changed layer surfaces as raw RGBA8 bytes: the layer
         // textures use `Rgba8Unorm` (not `*Srgb`) so the shader receives the
         // stored encoded values exactly like the CPU reference does. The FNV-1a
         // signature over the surface bytes skips unchanged layers entirely.
         self.last_layer_uploads = 0;
+        self.last_upload_bytes = 0;
         for layer in &visible {
             let signature = layer_signature(&layer.surface);
+            let cached_matches_size = self
+                .layer_cache
+                .get(&layer.id)
+                .is_some_and(|cached| cached.width == width && cached.height == height);
+
+            if let Some(upload) = partial
+                && upload.layer_id == layer.id
+                && cached_matches_size
+                && let Some(rect) = clip_rect_to_surface(upload.rect, width, height)
+            {
+                // Update only the dirty rect. Even when the signature is
+                // already current, the partial path stays authoritative (the
+                // caller promised the change is inside the rect).
+                let row_bytes = width * 4;
+                let offset = (rect.y as usize * width as usize + rect.x as usize) * 4;
+                let data = &layer.surface.as_bytes()[offset..];
+                let cached = self.layer_cache.get(&layer.id).ok_or_else(|| {
+                    GpuError::Resource(format!("Layer-Textur {} fehlt im Cache", layer.id))
+                })?;
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &cached.texture.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: rect.x as u32,
+                            y: rect.y as u32,
+                            z: 0,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(row_bytes),
+                        rows_per_image: Some(rect.height),
+                    },
+                    wgpu::Extent3d {
+                        width: rect.width,
+                        height: rect.height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                if let Some(cached) = self.layer_cache.get_mut(&layer.id) {
+                    cached.signature = signature;
+                }
+                self.last_layer_uploads += 1;
+                self.last_upload_bytes += (rect.width as usize) * (rect.height as usize) * 4;
+                continue;
+            }
+            // Empty/clipped-away rect falls through to a full upload.
+
             let needs_upload = match self.layer_cache.get(&layer.id) {
                 Some(cached) => {
                     cached.signature != signature
@@ -1832,6 +1950,7 @@ impl GpuEngine {
                 },
             );
             self.last_layer_uploads += 1;
+            self.last_upload_bytes += (width as usize) * (height as usize) * 4;
         }
 
         // Prune layers that no longer exist in the document. Hidden layers stay

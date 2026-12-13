@@ -9,9 +9,9 @@
 
 use std::sync::Arc;
 
-use vpaint_core::{BlendMode, Document, EffectSpec, Layer, Point, Rgba8, Surface};
+use vpaint_core::{BlendMode, Document, EffectSpec, Layer, Point, Rect, Rgba8, Surface};
 
-use crate::{GpuEngine, GpuError};
+use crate::{GpuEngine, GpuError, PartialUpload};
 
 /// Creates a Vulkan instance/adapter/device and a [`GpuEngine`] on top of it.
 ///
@@ -2156,5 +2156,297 @@ fn layer_cache_performance_all_layers_changed() {
         all_changed.as_secs_f64() * 1e6 / f64::from(FRAMES),
         LAYERS,
         bytes_per_frame / 1024,
+    );
+}
+
+/// Paints a deterministic colour gradient inside `rect` on `layer_index`.
+fn paint_rect(doc: &mut Document, layer_index: usize, rect: Rect, seed: u8) {
+    let width = doc.width() as i32;
+    let height = doc.height() as i32;
+    for y in rect.y..(rect.y + rect.height as i32) {
+        for x in rect.x..(rect.x + rect.width as i32) {
+            if x < 0 || y < 0 || x >= width || y >= height {
+                continue;
+            }
+            let value = ((x * 13 + y * 29 + i32::from(seed) * 7) % 256) as u8;
+            doc.layers_mut()[layer_index].surface.set(
+                Point::new(x, y),
+                Rgba8::new(value, 255 - value, value / 2, 200),
+            );
+        }
+    }
+}
+
+#[test]
+fn partial_upload_matches_full_rendering_and_reports_bytes() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let Some(mut reference) = headless_engine() else {
+        return;
+    };
+    let mut doc = cached_document(32, 24, 2);
+    let width = doc.width();
+    let height = doc.height();
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 2);
+    assert_eq!(
+        engine.last_upload_bytes(),
+        2 * width as usize * height as usize * 4
+    );
+
+    // Modify only a rect of layer 0 and upload that rect.
+    let rect = Rect::new(4, 3, 10, 8);
+    paint_rect(&mut doc, 0, rect, 5);
+    let layer_id = doc.layers()[0].id;
+    engine.composite_with_partial(&doc, Some(PartialUpload { layer_id, rect }));
+    assert_eq!(engine.last_layer_uploads(), 1, "nur ein Layer-Upload");
+    assert_eq!(
+        engine.last_upload_bytes(),
+        rect.width as usize * rect.height as usize * 4,
+        "nur die Rect-Bytes"
+    );
+
+    // Rendering must be bit-identical to a full upload of the same document.
+    reference.composite(&doc);
+    let partial_pixels = engine.read_display_rgba();
+    assert_eq!(
+        partial_pixels,
+        reference.read_display_rgba(),
+        "Partial-Upload muss bit-identisch zum Full-Upload rendern"
+    );
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Partial vs CPU");
+
+    // The cache signature was updated, so the next unchanged frame is free.
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 0);
+    assert_eq!(engine.last_upload_bytes(), 0);
+    engine.composite_with_partial(&doc, Some(PartialUpload { layer_id, rect }));
+    assert_eq!(
+        engine.last_upload_bytes(),
+        rect.width as usize * rect.height as usize * 4
+    );
+}
+
+#[test]
+fn partial_upload_handles_every_corner_and_clipping() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut doc = cached_document(32, 24, 2);
+    let width = doc.width() as i32;
+    let height = doc.height() as i32;
+    engine.composite(&doc);
+    let layer_id = doc.layers()[0].id;
+
+    let corners = [
+        Rect::new(0, 0, 3, 2),
+        Rect::new(width - 3, 0, 3, 2),
+        Rect::new(0, height - 2, 3, 2),
+        Rect::new(width - 3, height - 2, 3, 2),
+    ];
+    for (index, rect) in corners.into_iter().enumerate() {
+        paint_rect(&mut doc, 0, rect, (index + 1) as u8);
+        engine.composite_with_partial(&doc, Some(PartialUpload { layer_id, rect }));
+        assert_eq!(engine.last_layer_uploads(), 1);
+        assert_eq!(
+            engine.last_upload_bytes(),
+            rect.width as usize * rect.height as usize * 4,
+            "Ecke {index}"
+        );
+        assert_gpu_document_matches_cpu(
+            &mut engine,
+            &doc,
+            2,
+            &format!("Ecke {index} nach Partial"),
+        );
+    }
+
+    // Rect partially outside the surface: clipped to (0,0)-(3,4).
+    let out_of_bounds = Rect::new(-5, -3, 9, 8);
+    paint_rect(&mut doc, 0, Rect::new(0, 0, 4, 5), 9);
+    engine.composite_with_partial(
+        &doc,
+        Some(PartialUpload {
+            layer_id,
+            rect: out_of_bounds,
+        }),
+    );
+    assert_eq!(engine.last_layer_uploads(), 1);
+    assert_eq!(
+        engine.last_upload_bytes(),
+        4 * 5 * 4,
+        "OOB-Rect wird auf (0,0,4,5) geclippt"
+    );
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "OOB-Rect geclippt");
+}
+
+#[test]
+fn partial_upload_falls_back_to_full_upload() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut doc = cached_document(16, 12, 2);
+    let width = doc.width() as usize;
+    let height = doc.height() as usize;
+    let full_bytes = 2 * width * height * 4;
+    engine.composite(&doc);
+    assert_eq!(engine.last_upload_bytes(), full_bytes);
+    let layer_id = doc.layers()[0].id;
+
+    // Empty rect -> full upload of the changed layer.
+    paint_rect(&mut doc, 0, Rect::new(1, 1, 3, 3), 11);
+    engine.composite_with_partial(
+        &doc,
+        Some(PartialUpload {
+            layer_id,
+            rect: Rect::new(0, 0, 0, 0),
+        }),
+    );
+    assert_eq!(engine.last_layer_uploads(), 1);
+    assert_eq!(engine.last_upload_bytes(), width * height * 4);
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "leeres Rect -> Full");
+
+    // Rect fully outside the surface -> full upload.
+    paint_rect(&mut doc, 0, Rect::new(2, 2, 3, 3), 12);
+    engine.composite_with_partial(
+        &doc,
+        Some(PartialUpload {
+            layer_id,
+            rect: Rect::new(100, 100, 4, 4),
+        }),
+    );
+    assert_eq!(engine.last_layer_uploads(), 1);
+    assert_eq!(engine.last_upload_bytes(), width * height * 4);
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "OOB komplett -> Full");
+
+    // Unknown layer id -> full upload.
+    paint_rect(&mut doc, 0, Rect::new(0, 0, 2, 2), 13);
+    engine.composite_with_partial(
+        &doc,
+        Some(PartialUpload {
+            layer_id: 999_999,
+            rect: Rect::new(0, 0, 2, 2),
+        }),
+    );
+    assert_eq!(engine.last_layer_uploads(), 1);
+    assert_eq!(engine.last_upload_bytes(), width * height * 4);
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "unbekannte ID -> Full");
+
+    // Group id -> full upload (groups have synthetic textures).
+    let mut grouped = grouped_document();
+    engine.composite(&grouped);
+    let group_id = grouped.layers()[1].id;
+    assert!(grouped.layers()[1].is_group());
+    let group_surface = cached_layer_surface(grouped.width(), grouped.height(), 21);
+    grouped.layers_mut()[1].children[0].surface = group_surface;
+    engine.composite_with_partial(
+        &grouped,
+        Some(PartialUpload {
+            layer_id: group_id,
+            rect: Rect::new(0, 0, 2, 2),
+        }),
+    );
+    assert_eq!(engine.last_layer_uploads(), 1, "Gruppe -> Full-Upload");
+    assert_eq!(
+        engine.last_upload_bytes(),
+        grouped.width() as usize * grouped.height() as usize * 4,
+        "Gruppen-Full-Upload (nur die synthetische Gruppe aendert sich)"
+    );
+    assert_gpu_document_matches_cpu(&mut engine, &grouped, 2, "Gruppe -> Full");
+}
+
+#[test]
+fn partial_upload_falls_back_after_size_change() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut doc = cached_document(16, 12, 2);
+    engine.composite(&doc);
+    let layer_id = doc.layers()[0].id;
+
+    doc.resize_canvas(20, 14, Point::new(0, 0));
+    let rect = Rect::new(0, 0, 4, 4);
+    paint_rect(&mut doc, 0, rect, 7);
+    engine.composite_with_partial(&doc, Some(PartialUpload { layer_id, rect }));
+    assert_eq!(
+        engine.last_layer_uploads(),
+        2,
+        "Groessenwechsel: Cache geleert, beide Layer neu"
+    );
+    assert_eq!(
+        engine.last_upload_bytes(),
+        2 * 20 * 14 * 4,
+        "Groessenwechsel erzwingt Full-Upload aller Layer"
+    );
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Groessenwechsel + Partial");
+}
+
+#[test]
+fn partial_upload_byte_savings_evidence() {
+    let Some(mut partial_engine) = headless_engine() else {
+        return;
+    };
+    let Some(mut full_engine) = headless_engine() else {
+        return;
+    };
+    const SIZE: u32 = 512;
+    const FRAMES: u32 = 10;
+    let dirty = Rect::new(100, 80, 8, 8);
+    let mut partial_doc = cached_document(SIZE, SIZE, 3);
+    let mut full_doc = cached_document(SIZE, SIZE, 3);
+    partial_engine.composite(&partial_doc);
+    full_engine.composite(&full_doc);
+    let layer_id = partial_doc.layers()[0].id;
+
+    let start = std::time::Instant::now();
+    for frame in 0..FRAMES {
+        // One changed pixel inside the dirty rect + partial upload.
+        partial_doc.layers_mut()[0].surface.set(
+            Point::new(dirty.x + (frame % dirty.width) as i32, dirty.y),
+            Rgba8::opaque((frame * 7) as u8, 3, 4),
+        );
+        partial_engine.composite_with_partial(
+            &partial_doc,
+            Some(PartialUpload {
+                layer_id,
+                rect: dirty,
+            }),
+        );
+        assert_eq!(partial_engine.last_layer_uploads(), 1);
+        assert_eq!(
+            partial_engine.last_upload_bytes(),
+            dirty.width as usize * dirty.height as usize * 4
+        );
+    }
+    let partial_time = start.elapsed();
+
+    let start = std::time::Instant::now();
+    for frame in 0..FRAMES {
+        full_doc.layers_mut()[0].surface.set(
+            Point::new(dirty.x + (frame % dirty.width) as i32, dirty.y),
+            Rgba8::opaque((frame * 7) as u8, 3, 4),
+        );
+        full_engine.composite(&full_doc);
+        assert_eq!(full_engine.last_layer_uploads(), 1);
+        assert_eq!(
+            full_engine.last_upload_bytes(),
+            SIZE as usize * SIZE as usize * 4
+        );
+    }
+    let full_time = start.elapsed();
+
+    eprintln!(
+        "PERF dirty-rect: {}x{} 3 layers, {} frames: partial {}x{} = {} B/frame ({:?}), full layer = {} B/frame ({:?}) -> {:.1}x weniger Upload-Bytes",
+        SIZE,
+        SIZE,
+        FRAMES,
+        dirty.width,
+        dirty.height,
+        dirty.width as u64 * dirty.height as u64 * 4,
+        partial_time,
+        SIZE as u64 * SIZE as u64 * 4,
+        full_time,
+        (SIZE as f64 * SIZE as f64) / (dirty.width as f64 * dirty.height as f64),
     );
 }

@@ -10,7 +10,7 @@ use vpaint_core::{
     CanvasAnchor, Document, GradientOptions, History, Point, Rgba8, SelectionCombineMode,
     ShapeOptions, Surface, Tool,
     blend::BlendMode,
-    brush::{BrushKind, paint_line},
+    brush::{BrushKind, paint_line_dirty},
     clone_line, clone_stamp,
     geom::Rect,
     paint_ellipse, paint_gradient, paint_line_shape, paint_rect,
@@ -167,10 +167,13 @@ impl EditorApp {
         self.history.record_labeled(self.doc.snapshot(), label);
         self.dirty = true;
         self.gpu_dirty = true;
+        // Jede Nicht-Pinsel-Mutation invalidert den Partial-Upload.
+        self.clear_partial_upload();
     }
 
     pub(crate) fn undo(&mut self) {
         let label = self.history.undo_label().map(str::to_owned);
+        self.clear_partial_upload();
         let old_size = (self.doc.width(), self.doc.height());
         match self.history.undo(&self.doc) {
             Some(snapshot) => {
@@ -191,6 +194,7 @@ impl EditorApp {
 
     pub(crate) fn redo(&mut self) {
         let label = self.history.redo_label().map(str::to_owned);
+        self.clear_partial_upload();
         let old_size = (self.doc.width(), self.doc.height());
         match self.history.redo(&self.doc) {
             Some(snapshot) => {
@@ -259,7 +263,7 @@ impl EditorApp {
         let color = stroke.color;
         let settings = self.brush.clone();
         let selection = self.doc.selection().cloned();
-        paint_line(
+        let dirty_rect = paint_line_dirty(
             &mut self.doc.active_layer_mut().surface,
             selection.as_ref(),
             color,
@@ -270,6 +274,7 @@ impl EditorApp {
         );
         self.dirty = true;
         self.gpu_dirty = true;
+        self.accumulate_partial_upload(dirty_rect);
     }
 
     pub(crate) fn continue_paint(&mut self, p: Point) {
@@ -531,6 +536,7 @@ impl EditorApp {
         let selection = self.doc.selection().cloned();
         let position = self.text_position;
         let snapshot = self.doc.snapshot();
+        self.clear_partial_upload();
         let painted = {
             let surface = &mut self.doc.active_layer_mut().surface;
             crate::text::render_text(
@@ -674,6 +680,7 @@ impl EditorApp {
             last: destination,
             before: pending_before,
         });
+        self.accumulate_partial_upload(rect);
         let source_position = crate::app::clone_source_position(destination, offset);
         self.status = format!(
             "Kopierstempel: Quelle ({}, {}), Offset ({}, {})",
@@ -1264,6 +1271,7 @@ impl EditorApp {
         anchor: CanvasAnchor,
         fill: Rgba8,
     ) {
+        self.clear_partial_upload();
         let max = vpaint_io::MAX_IMAGE_DIMENSION;
         let width = width.clamp(1, max);
         let height = height.clamp(1, max);
@@ -1300,6 +1308,7 @@ impl EditorApp {
 
     /// Alle Ebenen um einen freien Winkel drehen (Canvas wächst, Ecken transparent).
     pub(crate) fn rotate_image_degrees(&mut self, degrees: f32) {
+        self.clear_partial_upload();
         let degrees = crate::app::sanitize_rotation_degrees(degrees);
         if crate::app::rotation_is_noop(degrees) {
             self.status = "Drehen: 0° — keine Änderung.".to_owned();
@@ -1372,6 +1381,7 @@ impl EditorApp {
         };
         let (dx, dy) = (p.x - start.x, p.y - start.y);
         let moving = dx != 0 || dy != 0;
+        self.clear_partial_upload();
         if moving && !*recorded {
             *recorded = true;
             let label = if lifted.is_some() {
@@ -1556,6 +1566,7 @@ impl EditorApp {
                 self.fit_pending = true;
                 self.stroke = None;
                 self.drag = None;
+                self.clear_partial_upload();
                 self.error = None;
                 self.status = format!("Geöffnet: {}", path.display());
                 self.remember_recent(&path);
@@ -1788,6 +1799,7 @@ impl EditorApp {
         self.fit_pending = true;
         self.stroke = None;
         self.drag = None;
+        self.clear_partial_upload();
         self.error = None;
         self.status = format!("Neues Dokument {width}×{height}");
     }
