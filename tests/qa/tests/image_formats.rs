@@ -217,22 +217,47 @@ fn avif_import_fixture_is_decoded() {
     );
 }
 
+fn avifenc_available() -> bool {
+    std::process::Command::new("avifenc")
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
 #[test]
-fn import_only_formats_reject_export_without_writing() {
-    // DDS export is supported since task-106; AVIF remains import-only.
-    let dir = TempDir::new("import-only-save");
+fn avif_export_uses_the_external_tool_or_fails_cleanly_without_it() {
+    // AVIF import is still image-crate based; export now goes through the
+    // optional `avifenc` tool (task-135). Without the tool only .avif export
+    // fails (structured IoError), every other format is unaffected.
+    let dir = TempDir::new("avif-export-tool");
     for extension in ["avif", "AVIF"] {
         let path = dir.file(&format!("out.{extension}"));
-        let error = save_image(&pattern_document(), &path)
-            .expect_err("import-only format must not be writable");
-        assert!(
-            matches!(
-                downcast_io_error(error),
-                IoError::UnsupportedExtension { .. }
-            ),
-            ".{extension}: expected UnsupportedExtension"
-        );
-        assert!(!path.exists(), ".{extension}: no file may be created");
+        if avifenc_available() {
+            save_image(&pattern_document(), &path)
+                .unwrap_or_else(|error| panic!(".{extension} export failed: {error}"));
+            let bytes = fs::read(&path).expect("read avif");
+            assert!(
+                bytes.len() >= 12
+                    && bytes[4..8] == *b"ftyp"
+                    && (bytes[8..12] == *b"avif" || bytes[8..12] == *b"avis"),
+                ".{extension}: ISO-BMFF ftyp/avif magic expected, got {:02x?}",
+                &bytes[..12]
+            );
+            let loaded = load_image(&path).expect("load avif");
+            assert_eq!((loaded.width(), loaded.height()), (5, 4));
+        } else {
+            let error = save_image(&pattern_document(), &path)
+                .expect_err("avif export without avifenc must fail");
+            assert!(
+                matches!(
+                    downcast_io_error(error),
+                    IoError::ExternalToolNotFound { .. } | IoError::ExternalToolFailed { .. }
+                ),
+                ".{extension}: expected an external-tool error"
+            );
+            assert!(!path.exists(), ".{extension}: no file may be created");
+        }
     }
 }
 

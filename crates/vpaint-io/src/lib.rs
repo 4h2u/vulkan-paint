@@ -12,6 +12,9 @@
 //! - JPEG XL (`.jxl`) is optional and uses the external `djxl`/`cjxl` programs
 //!   from libjxl-tools; missing tools produce a structured [`IoError`] and never
 //!   affect the other formats.
+//! - AVIF export is optional and uses the external `avifenc` program (RGB quality
+//!   90, lossless alpha); AVIF import goes through `image`/`avif-native` and is
+//!   unaffected.
 //! - [`load_project`] / [`save_project`]: the native JSON project format with one
 //!   Base64 PNG per bitmap layer. [`PROJECT_FILE_VERSION_V1`] is the flat schema;
 //!   [`PROJECT_FILE_VERSION`] (2) adds one level of layer groups. Loading accepts
@@ -27,7 +30,7 @@
 //! | TIFF | yes | yes |
 //! | QOI | yes | yes |
 //! | DDS | yes (DXT via `image`; uncompressed BGRA via built-in fallback) | yes (uncompressed 32-bit BGRA) |
-//! | AVIF | yes if the default `avif` feature is enabled (system libdav1d) | no, the encoder is not built |
+//! | AVIF | yes via `image`/avif-native if the default `avif` feature is enabled (system libdav1d) | yes via external `avifenc` at q90 (alpha q100) |
 //! | JXL | yes via external `djxl` (optional, libjxl-tools) | yes via external `cjxl` at quality 90 |
 //!
 //! Building with `--no-default-features` disables AVIF decoding and drops the
@@ -51,7 +54,9 @@
 //! ```
 
 mod atomic;
+mod avif;
 mod error;
+mod external;
 mod image_io;
 mod jxl;
 mod limits;

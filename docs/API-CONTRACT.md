@@ -441,3 +441,11 @@ Schachbrett.
 - Cache pro `LayerId` in `egui::TextureHandle`; Refresh nur bei `gpu_dirty`
   (bzw. nach Laden/Neuem Dokument); veraltete IDs werden entfernt.
 - `LayerTreeRow` erhält die `LayerId` für die Zuordnung.
+
+## AVIF-Export über avifenc (optional, v1.15)
+
+- `save_image` mit `.avif`: Composite → temporäres PNG → `avifenc -q 90 --qalpha 100`
+  → atomarer Rename; Temp-Cleanup.
+- Import bleibt über `image`/`avif-native` (DDS/AVIF-Decode).
+- Fehlt `avifenc`, klare `IoError`-Meldung (analog JXL); andere Formate unberührt.
+- Alpha verlustfrei (qalpha 100), RGB q90-Toleranzen.

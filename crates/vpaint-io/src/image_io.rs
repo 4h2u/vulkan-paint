@@ -10,10 +10,10 @@
 //!   an uncompressed 32-bit BGRA file and import falls back to a small built-in
 //!   reader for exactly that layout. DXT-compressed DDS import still goes
 //!   through `image` unchanged.
-//! * AVIF is import-only: the encoder (ravif/rav1e) is deliberately not built.
-//!   Saving to `.avif` is rejected with [`crate::IoError::UnsupportedExtension`].
-//! * JPEG XL (`.jxl`) is handled by the optional the `jxl` module through
-//!   the external `djxl`/`cjxl` tools; no other format depends on them.
+//! * AVIF import uses `image`/`avif-native` (default `avif` feature); export is
+//!   handled by the optional `avif` module through the external `avifenc` tool.
+//! * JPEG XL (`.jxl`) is handled by the optional `jxl` module through the
+//!   external `djxl`/`cjxl` tools; no other format depends on them.
 //!
 //! Import always yields a single-layer [`Document`] with straight-alpha RGBA8
 //! pixels; metadata such as ICC profiles or EXIF is ignored. Export writes the
@@ -38,6 +38,7 @@ use vpaint_core::blend::blend_over;
 use vpaint_core::{BlendMode, Document, Rgba8, Surface};
 
 use crate::atomic::write_atomic;
+use crate::avif;
 use crate::error::IoError;
 use crate::jxl;
 use crate::limits::{MAX_DECODED_BYTES, surface_bytes, validate_dimensions};
@@ -166,11 +167,15 @@ fn load_image_with_image_crate(path: &Path) -> anyhow::Result<Document> {
 /// Supported extensions: `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tga`,
 /// `.tif`, `.tiff`, `.qoi`, `.dds`. The file is written atomically (temp file +
 /// rename). Pixel values are written as sRGB, without an embedded ICC profile.
-/// DDS is written as an uncompressed 32-bit BGRA texture; AVIF is import-only.
-/// `.jxl` is encoded with the external `cjxl` tool (see the `jxl` module).
+/// DDS is written as an uncompressed 32-bit BGRA texture. `.jxl` and `.avif` are
+/// encoded with the external `cjxl`/`avifenc` tools (see the `jxl`/`avif`
+/// modules).
 pub fn save_image(doc: &Document, path: &Path) -> anyhow::Result<()> {
     if jxl::is_jxl_path(path) {
         return jxl::save_jxl(doc, path);
+    }
+    if avif::is_avif_path(path) {
+        return avif::save_avif(doc, path);
     }
     validate_dimensions(doc.width(), doc.height())?;
     let format = output_format_from_extension(path)?;
@@ -998,20 +1003,6 @@ mod tests {
             matches!(error, IoError::UnsupportedFormat { .. }),
             "unexpected error: {error:?}"
         );
-    }
-
-    #[cfg(feature = "avif")]
-    #[test]
-    fn avif_export_is_rejected_as_import_only() {
-        let dir = TestDir::new("avif-save");
-        let path = dir.file("out.avif");
-        let error =
-            io_error(save_image(&pixel_document("x"), &path).expect_err("avif is import-only"));
-        assert!(
-            matches!(error, IoError::UnsupportedExtension { .. }),
-            "unexpected error: {error:?}"
-        );
-        assert!(!path.exists(), "no file may be created on error");
     }
 
     #[test]

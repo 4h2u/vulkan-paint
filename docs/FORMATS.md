@@ -10,7 +10,7 @@
 | TIFF | ✅ | ✅ | `II*\0` / `MM\0*` |
 | QOI | ✅ | ✅ | `qoif` |
 | DDS | ✅ (DXT + uncompressed BGRA) | ✅ (uncompressed BGRA) | `DDS ` |
-| AVIF | ✅ | ❌ | `ftypavif` |
+| AVIF | ✅ | ✅* | `ftypavif` |
 | JXL | ✅* | ✅* | Endung `.jxl` (kein Content-Sniff) |
 
 - Import: Content-Detection, Header-Limits 16384² / 512 MiB vor Dekodierung
@@ -19,7 +19,8 @@
   `--no-default-features` deaktiviert AVIF
 - DDS-Export: unkomprimiertes 32-bit-BGRA, 128-Byte-Header, keine Mips;
   Import zusätzlich DXT/BC; schmaler Fallback-Reader für das eigene Layout
-- AVIF ist import-only (kein Encoder)
+- AVIF-Import über avif-native (dav1d); Export optional über `avifenc`
+  (`-q 90 --qalpha 100`, Alpha lossless), Fehler ohne Tool als IoError
 - JXL ist optional über libjxl-CLI (`djxl`/`cjxl`); fehlt das Tool, kommt eine
   klare Fehlermeldung; Export q90, Alpha verlustfrei, temporäre Dateien werden
   aufgeräumt
@@ -29,6 +30,6 @@
 
 ## Verifikation
 
-- IO 85 Tests + 1 Doctest
+- IO 92 Tests + 1 Doctest
 - QA 17 Formattests (`tests/qa/tests/image_formats.rs`)
-- Gesamtstand: 543 Workspace + 464 QA, 33 Headless-Vulkan-Tests
+- Gesamtstand: 555 Workspace + 480 QA, 33 Headless-Vulkan-Tests

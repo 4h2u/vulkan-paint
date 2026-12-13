@@ -41,14 +41,14 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 - **Effekt-Vorschau:** CPU-Thumbnail (max. 256 px, Selection-Maske, Cache) in
   allen 13 Effekt-Dialogen, global zuschaltbar
 - Import: PNG/JPEG/WebP/BMP/GIF/TGA/TIFF/QOI/DDS/AVIF, **JXL** (optional via
-  libjxl-CLI); Export: PNG/JPEG/WebP/BMP/TGA/TIFF/QOI/DDS, **JXL**, **PDF**
-  (A4/Letter/Bildgröße); `.vpaint`-Projektformat v2 mit Layer-Baum
+  libjxl-CLI); Export: PNG/JPEG/WebP/BMP/TGA/TIFF/QOI/DDS, **JXL**, **AVIF**,
+  **PDF** (A4/Letter/Bildgröße); `.vpaint`-Projektformat v2 mit Layer-Baum
 - eframe/egui-Editor: Menü, Toolbar, Canvas mit Zoom/Pan, Layer-Baum mit
   **Thumbnails**, Eigenschaften-Panel, Color-Picker, Brush-Settings, Drag&Drop
 - **Settings-Persistenz** (XDG JSON, atomar), **Einstellungen-Dialog**
   (Undo-Limit, Checkerboard), **MRU** (max. 10) und **Clipboard** Copy/Cut/Paste
   (Ctrl+C/X/V)
-- 1023 automatisierte Tests (550 Workspace + 473 QA), Clippy/Fmt clean
+- 1035 automatisierte Tests (555 Workspace + 480 QA), Clippy/Fmt clean
 
 **Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
 `docs/FEATURE-MATRIX.md`):
@@ -129,7 +129,7 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **550 Workspace-Tests + 473 QA-Tests grün**, 33 Headless-Vulkan-Tests,
+Aktuell: **555 Workspace-Tests + 480 QA-Tests grün**, 33 Headless-Vulkan-Tests,
 Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
 
 ## Reverse-Engineering-Grundlage

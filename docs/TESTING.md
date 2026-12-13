@@ -9,14 +9,14 @@ und bekannte Grenzen des Workspace. Sie ist die verbindliche QA-Referenz für
 `task-59` (Settings/MRU/Clipboard), `task-63` (Canvas-Fill/Layer-Transformationen), `task-67` (Gradient-Tool),
 `task-70` (Effekt-Vorschau), `task-75` (Curves), `task-80` (Glow),
 `task-83` (neue Bildformate), `task-87` (Clone Stamp), `task-92`
-(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export), `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127` (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133` (Ebenen-Thumbnails) und den
+(Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export), `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127` (Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133` (Ebenen-Thumbnails), `task-136` (AVIF-Export) und den
 Integrationslauf (`task-14`).
 
 ## Testebenen
 
 | Ebene | Ort | Inhalt |
 |---|---|---|
-| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Undo-Limit/Checkerboard/Text/Effekt-Vorschau/Import-als-Ebene/Ebenen-Transform-UI/Ebenen-Thumbnails (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Invert/Copy-Merged/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Ebenen-Transform/Brush/History+Labels/Document (core), Bild-/Projekt-/PDF-IO (io, inkl. TGA/TIFF/QOI/DDS-Export+DXT/AVIF/JXL-Tools), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
+| Unit-Tests der Crates | `crates/*/src/**` (`#[cfg(test)]`) | Layer-Gruppen/Settings-MRU-Clipboard/Undo-Limit/Checkerboard/Text/Effekt-Vorschau/Import-als-Ebene/Ebenen-Transform-UI/Ebenen-Thumbnails (app), Blend/Effects/Gauß-Blur/Levels/Posterize/Selection+Combine/Invert/Copy-Merged/Feather/MagicWand/Layer-/Canvas-Ops/CanvasAnchor/freie Rotation/Ebenen-Transform/Brush/History+Labels/Document (core), Bild-/Projekt-/PDF-IO (io, inkl. TGA/TIFF/QOI/DDS-Export+DXT/AVIF/JXL/AVIF-Tools), wgpu-Compositor, GPU-Effekt-/Blur-/LUT-/Neighborhood-Pipeline und Readback (gpu) |
 | Cross-Crate-Integrationstests | `tests/qa/` (eigenes Cargo-Paket `vpaint-qa`) | Layer-Blend/Undo/Gruppen (Tree, active_path, Projekt v2), Selection/Brush/Combine/Feather/Magic Wand, Shapes (Rect/Ellipse/Line)/Gradient/Text-Tool, Merge Down/Crop/Rotate/Flip/Resize, Canvas-Anchors/freie Rotation + Fill, aktive-Ebene-Rotation/Flip, PNG- und `.vpaint`-Roundtrip, CPU-Effekte/Blur/Levels/Posterize/Pixelate/EdgeDetect/Threshold/Noise/Sharpen/Emboss + Masken, GPU-vs-CPU-Effekt-/Blur-/Levels-/Posterize-/Pixelate-/Edge-/Threshold-/Noise-/Sharpen-/Emboss-Parität (headless Vulkan), Fehlerfälle |
 | Headless-GPU-Nachweis | `scripts/headless-gpu-check.sh` | `vulkaninfo --summary`, Vulkan-Loader/ICD, Adapter/Backend, `cargo test -p vpaint-gpu` (Compositor, Effekt- und Blur-Parität) |
 | Gesamtlauf | `scripts/test-all.sh` | fmt, check, Workspace-Tests, QA-Suite, optional clippy + GPU-Check |
@@ -96,7 +96,7 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/effect_preview_contract.rs` | Core-Contract der Effekt-Vorschau: Preview-Dimensionen-Regel (max. 256/Aspect/0→0) als Referenz, CPU-Effekte auf bilinear verkleinerter Surface deterministisch, maskierte Vorschau (Selection/None/leer), 0-/1-px-/huge-Inputs panic-frei | 4 |
 | `tests/curves_tool.rs` | Curves: 256er-LUT gegen unabhängige piecewise-lineare Referenz (10 Kontrollpunkt-Sets), Spanne-63-Diskriminator x=254, Endpunkt-Clamps, alle 256 auf Rampe, Alpha byte-identisch, Maskierung, Identity-No-Op, Undo | 7 |
 | `tests/glow_tool.rs` | Glow: unabhängige Blur+Screen-Referenz (Größen/Radien/Intensitäten inkl. NaN/Inf), Literal-Referenz 51-Grau (r5/i1=92, i2=133), Screen-Tonkurve, Identity/Grenzen/NaN-Intensität, Alpha, Impuls-Halo, Maskierung, Undo, UI-NoOp | 10 |
-| `tests/image_formats.rs` | Neue Bildformate: TGA/TIFF/QOI-Roundtrip pixel-/alpha-exakt, DXT-DDS- und import-only AVIF-Fixtures, AVIF-Export abgelehnt, Content-Detection vs. TGA-Endung, Case-Insensitivity, korrupt/fehlend/Oversize → `IoError`/`DimensionTooLarge`, PNG/WebP/BMP/JPEG-Regression, Projekt-PNG unverändert | 17 |
+| `tests/image_formats.rs` | Neue Bildformate: TGA/TIFF/QOI-Roundtrip pixel-/alpha-exakt, DXT-DDS-Fixture, AVIF-Import-Fixture, AVIF-Export tool-aware (avifenc), Content-Detection vs. TGA-Endung, Case-Insensitivity, korrupt/fehlend/Oversize → `IoError`/`DimensionTooLarge`, PNG/WebP/BMP/JPEG-Regression, Projekt-PNG unverändert | 17 |
 | `tests/clone_stamp_tool.rs` | Clone Stamp: Offset-Mapping/kein Feedback, unabhängige Dab-Referenz (Radien/Härte/Opacity/Selections/Offsets), Falloff/Opacity, Selection, Source-Alpha, Line-Stamps/Degenerate/OOB, dirty Rect exakt, Extremkoordinaten, Tool COUNT 15/Shortcut S, Undo/leere History-Schritte, UI-Offset-State | 13 |
 | `tests/import_layer_contract.rs` | Import als Ebene: Zentrierung/Clipping gegen dokumentierte Offset-Regel (Größen inkl. überdimensioniert/0), ungerade Deltas (Top-Left-Rundung), Einfügen über aktiver Top-Level-Ebene (0/1/2, letzter), Gruppen-Kind aktiv → über Gruppe + Gruppe intakt, Aktivierung, Undo, Namensregeln (Stem/Fallback), Fehlerpfad ohne Doc-Mutation, UI-Entry-Vertrag | 9 |
 | `tests/motion_blur_pencil_sketch.rs` | MotionBlur: unabhängige Tap-Referenz (Taps `round(t·cos),round(t·sin)`, Duplikate, Edge-Repeat, RGB-Mittel, Alpha Zentrum) über Größen/Distanzen/Winkel inkl. NaN/Inf; Literal 7x1-Impuls `[0,51,51,51,51,51,0]`, 90°-vertikal, 45°-Diagonale 51/102; Distanz-Rundung half-away/Clamp 64, Identity `distance<0.5`, Winkelperiodizität. PencilSketch: Sobel-Referenz, 4x2-Kante (Kanten 0/flach 255, Strength 0.5 → 128, Strength 0 → weiß), Flatbild weiß, Strength-Clamp, nie Identity. Beide: Maskierung/Undo/Serde | 12 |
@@ -109,6 +109,7 @@ stderr aus und kehren früh zurück (Skip statt False-Negative).
 | `tests/settings_checker_contract.rs` | Settings/Checkerboard headless: Defaults `undo_limit=64`/`checkerboard=true`/`checker_size=8`, Grenzen 1..256/4..64; Undo-Limit-Anwendung auf `History` (Init + `set_limit` trimm/retain, Slider-Werte 1..256, Reset-Werte); Checkerboard-Zellgröße `clamp(size,1,128)·clamp(zoom,0.01,64)`, min 0,5 px, Monotonie; 2×2-Textur-Parität (diagonal gleich, benachbart verschieden, unabhängig von Zellgröße); Settings-Clamp 4..64 ⊂ Helper-Clamp 1..128 | 6 |
 | `tests/jxl_export.rs` | JPEG XL (optional `djxl`/`cjxl`): q90-Gradienten-Roundtrip 64×64 (Magic bare/ISO-BMFF, Größe/Name, max. Δ≤32, Mittel≤6), Alpha exakt (0/1/128/255), 1×1/3×2/7×1/1×5, `.JXL`-Routing case-insensitiv, echte JXL ohne `.jxl` → `UnsupportedFormat` (Extension-Routing, kein Content-Sniff), Fake-JXL → `ExternalToolFailed`, atomarer Overwrite, korrupte Datei/fehlendes Zielverzeichnis → strukturierte `IoError`, keine `.vpaint-jxl-*`-Temp-Reste, PNG/WebP/BMP/TIFF/QOI/TGA unverändert; **Skip mit Grund, falls Tools fehlen** | 8 |
 | `tests/layer_thumbnails_contract.rs` | Ebenen-Thumbnails headless: Dimensionen unabhängig (`≤48` lange Kante, Aspect-Rundung, kein Upscaling, beide ≥1, 0-Größen → (0,0); Tabellenfälle 100×50/95×47/1000×1/16384×8192…), 40-px-Display-Box (Aspect exakt außer 1-px-Floor, kein Upscaling), Cache-Quell-IDs == sichtbare Baumzeilen (Gruppen-Composite + Kinder), kollabierte Gruppen verstecken Zeilen, Kinder bleiben gecacht, Stale-Removal beim Refresh, LayerId-Stabilität über Surface-Edits/Undo/Add/Remove, Gruppen-Composite aus `render_layers()` | 9 |
+| `tests/avif_export.rs` | AVIF-Export (optional `avifenc`): q90-Gradienten-Roundtrip 32×32 (ISO-BMFF `ftyp`/`avif`-Magic, Größe/Name, max. Δ≤24, Mittel≤6), Alpha lossless (0/1/128/255), 1×1/3×2/7×1/1×5, `.AVIF`-Case-Routing, atomarer Overwrite ohne `.vpaint-tool-*`-Reste, korrupte Datei/fehlendes Zielverzeichnis → `IoError`, AVIF-Import-Fixture + PNG/WebP/BMP/TIFF/QOI/TGA/DDS unverändert; **Skip mit Grund, falls avifenc fehlt** | 7 |
 | `tests/oil_paint_tool.rs` | Oil Paint/Kuwahara: unabhängige Referenz (r=clamp 1..8, vier (r+1)²-Quadranten inkl. Zentrum/edge-repeat, Rec.601-Luma-Populationsvarianz, Epsilon-Tie-Break TL→TR→BL→BR, RGB-Mittel), Parity über Größen 1x1…12x7 × brush 0…10, Flatbild byte-exakt, Impuls 9x9 r2 Zentrum=28, 1×N TL-Sieg, brush-Clamp 0→1/9+→8, Alpha byte-identisch, Maskierung, Undo, Serde/Mode 15/COUNT | 9 |
 
 Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
@@ -116,7 +117,7 @@ Nicht aus `tests/qa` importierbar sind die Module der **Bin-Crate** `vpaint-app`
 (`cargo test -p vpaint-app …`) und den Workspace-Lauf verifiziert; die
 Tool-Verdrahtung in `vpaint-core` deckt die QA-Suite ab.
 
-Summe: **473 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
+Summe: **480 QA-Tests**. Temp-Verzeichnisse erzeugt `tests/qa/tests/common/mod.rs`
 ohne zusätzliche Crate (kein `tempfile`), damit die Suite offline-fähig bleibt.
 
 ## Headless-GPU-Check
@@ -176,8 +177,8 @@ sind. Der Gesamtlauf ist die Referenz für `task-14` (Integration), `task-18` (E
 (Oil Paint/Kuwahara), `task-95` (Bild als Ebene importieren), `task-100` (Motion Blur/Pencil
 Sketch), `task-104` (Selection-Invert/Copy-Merged), `task-107` (DDS-Export)
 , `task-111` (History-Labels/Verlauf), `task-116` (Hue/Saturation), `task-120` (PDF-Export), `task-124` (Ebenen-Transform Rotation/Zoom), `task-127`
-(Settings-Persistenz/Checkerboard), `task-130` (JPEG XL) und `task-133`
-(Ebenen-Thumbnails).
+(Settings-Persistenz/Checkerboard), `task-130` (JPEG XL), `task-133`
+(Ebenen-Thumbnails) und `task-136` (AVIF-Export).
 
 ## Erwartete Ergebnisse (verifizierter Endstand, 2026-12-13, QA-Lauf `qa-dev`)
 
@@ -189,8 +190,8 @@ Referenzkommando: `scripts/test-all.sh --clippy --with-gpu` → **RESULT: PASS**
 | `cargo fmt --all -- --check` | grün (keine Diffs) |
 | `cargo fmt --manifest-path tests/qa/Cargo.toml -- --check` | grün |
 | `cargo check --workspace --all-targets` | grün, keine Fehler |
-| `cargo test --workspace --no-fail-fast` | **548 Tests grün, 0 rot** — `vpaint-app` 114 (5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-core` 315, `vpaint-gpu` 33 (6 Gruppen-Tests), `vpaint-io` 85 (Formate inkl. JXL-Tools/PDF/DDS/AVIF) + 1 Doc-Test |
-| QA-Suite `tests/qa` | **473 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
+| `cargo test --workspace --no-fail-fast` | **555 Tests grün, 0 rot** — `vpaint-app` 114 (5 Thumbnail-Tests, 2 PDF-Dialog-/Options-Tests, 2 Ebenen-Transform-UI-Tests, 10 Settings-Tests inkl. Undo-Limit/Checkerboard, History-Panel/Jump, 9 Preview-, 10 Text-, 9 Clipboard-, 2 Glow-, 2 Oil-Paint-, 2 Motion-/Pencil-, 2 Hue/Saturation-, 2 Selection-Invert/Copy-Merged-, 4 Import-Ebene-, 1 Clone-State-Test), `vpaint-core` 315, `vpaint-gpu` 33 (6 Gruppen-Tests), `vpaint-io` 92 (Formate inkl. JXL/AVIF-Tools/PDF/DDS) + 1 Doc-Test |
+| QA-Suite `tests/qa` | **480 grün, 0 rot** (davon 21 GPU-vs-CPU-Paritätstests auf Vulkan: 14 Effekt-Testgruppen inkl. Oil Paint/Motion Blur/Pencil Sketch/HueSaturation, 7 Blur; zusätzlich 1 GPU-Gruppen-Akzeptanztest) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | grün, keine Warnungen |
 | `cargo clippy tests/qa … -D warnings` | grün, keine Warnungen |
 | `scripts/headless-gpu-check.sh` | **PASS**: Vulkan 1.4.363, Loader + RADV-ICD, Adapter „AMD Radeon 780M Graphics (RADV PHOENIX)“, Mesa 26.3.1; `cargo test -p vpaint-gpu` **33/33 grün** headless ohne Display (inkl. GPU-Effekt-, Levels/Posterize-, Neighborhood-, Noise/Sharpen/Emboss-, Blur- und 6 Gruppen-Tests: GPU-Display vs. CPU-Composite ±2 LSB); Settings/MRU/Clipboard headless via `cargo test -p vpaint-app settings|clipboard|recent`; Text-Rasterisierung headless via `cargo test -p vpaint-app text` (10 Tests) |
@@ -527,8 +528,10 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     über System-libdav1d — AVIF; zusätzlich JPEG XL, **falls** die externen
     libjxl-Tools `djxl`/`cjxl` installiert sind (`.jxl`, Extension-Routing; ohne
     Tools schlägt nur `.jxl` strukturiert fehl). Export: PNG, JPEG, WebP, BMP,
-    TGA, TIFF, QOI, unkomprimiertes DDS und JXL (via `cjxl -q 90`, lossy). Nur
-    AVIF bleibt import-only (`.avif` → `UnsupportedExtension`). TGA hat keine Magic-Bytes und benötigt die Endung
+    TGA, TIFF, QOI, unkomprimiertes DDS, JXL (`cjxl -q 90`, lossy) und AVIF
+    (`avifenc -q 90 --qalpha 100`, RGB lossy/Alpha lossless) — JXL/AVIF nur mit
+    installierten Tools; ohne sie schlägt nur der jeweilige Export strukturiert
+    fehl. Import-only-Formate gibt es damit keine mehr. TGA hat keine Magic-Bytes und benötigt die Endung
     `.tga`; alle anderen Formate werden am Content erkannt (Endung nur als
     Hinweis). Exporte schreiben atomar (Temp + Rename). `--no-default-features`
     entfernt AVIF-Decoding und die libdav1d-Build-Abhängigkeit.
@@ -715,6 +718,17 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     gleiche Größe aktualisiert die Textur in place. Die UI zeigt Thumbnails in
     einer 40-px-Box mit erhaltenem Aspect (1-px-Mindestbreite); die Zeilen sind
     topmost-first, Kinder unter ihrer Gruppe.
+
+68. **AVIF-Export ist ein optionales Tool-Format.** `.avif` wird über die Endung
+    geroutet (case-insensitiv) und mit `avifenc -q 90 --qalpha 100` aus einem
+    Temp-PNG im Zielverzeichnis erzeugt; Output-Prüfung + atomarer Rename, Temp-
+    Dateien (`.vpaint-tool-*`) werden auf allen Pfaden entfernt. RGB ist lossy
+    (QA akzeptiert max. 24 LSB/Kanal, Mittel ≤6), **Alpha bleibt via
+    `--qalpha 100` exakt**. Fehlende Tools/Tool-Fehler sind strukturierte
+    `IoError` (`ExternalToolNotFound`/`ExternalToolFailed`/
+    `ExternalToolOutputMissing`); AVIF-Import bleibt unverändert beim
+    `image`-Decoder. Ohne `avifenc` skippen die Export-Roundtrips mit Grund, alle
+    anderen Formate bleiben unberührt.
 
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
@@ -1137,6 +1151,22 @@ QA pinnt den headless Vertrag über Core-Daten.
 | Gruppen-Thumbnail nutzt das `render_layers()`-Composite (Dokumentgröße → gleiche 48-px-Regel), Kinder eigene Surfaces; LayerIds stabil über Surface-Edits/Undo, neue IDs bei Add, verschwinden bei Remove | `tests/layer_thumbnails_contract.rs` | grün |
 | App-seitig: `thumbnail_dimensions_keep_aspect_and_clamp`, `thumbnail_image_downscales_bilinearly`, `thumbnail_texture_updates_in_place_for_same_size`, `cache_refreshes_and_removes_stale_ids`, `cache_includes_group_composite_and_children`, `layer_tree_rows_orders_indents_and_marks_selection` | `cargo test -p vpaint-app thumbnail`/`row` | 5 Thumbnail- + 1 Row-Test grün |
 
+## AVIF-Export (task-136)
+
+AVIF-Import bleibt beim `image`-Crate (`avif-native`/dav1d); **Export** ist
+optional über `avifenc` angebunden (auf der Referenzmaschine v1.4.2): Composite →
+Temp-PNG im Zielverzeichnis → `avifenc -q 90 --qalpha 100 <png> <temp>.avif` →
+Output-Prüfung → atomarer Rename. Temp-Dateien (`.vpaint-tool-*`) werden auf
+Erfolg und Fehlerpfaden entfernt; fehlende Tools/failed encoder sind
+strukturierte `IoError`.
+
+| Prüfung | Ort | Ergebnis |
+|---|---|---|
+| q90-Gradienten-Roundtrip 32×32 mit Alpha-Rampe: ISO-BMFF-Magic (`ftyp` + `avif`/`avis`), Größe/Name, max. Kanal-Δ ≤24, Mittel-Δ ≤6; **Alpha exakt** (`--qalpha 100`); 1×1/3×2/7×1/1×5 | `tests/avif_export.rs` | grün (avifenc 1.4.2 vorhanden) |
+| `.AVIF`-Extension-Routing case-insensitiv (andere Endungen nehmen den Tool-Pfad nie); atomarer Overwrite (Garbage-Datei ersetzt, größere Dokumente, genau eine Datei) ohne `.vpaint-tool-*`-Reste | `tests/avif_export.rs` | grün |
+| Fehlerpfade: fehlendes Zielverzeichnis → `WriteFile`; korrupte AVIF-Datei → strukturierter Decode-Fehler ohne Panic; fehlendes `avifenc` → `ExternalToolNotFound`/`ExternalToolFailed` (IO-Unit-Tests mit injizierten Tools) | `tests/avif_export.rs` + `crates/vpaint-io/src/avif.rs` | grün |
+| Keine Regression: AVIF-Import-Fixture (2×2) weiterhin decodierbar, PNG/WebP/BMP/TIFF/QOI/TGA/DDS daneben unverändert, AVIF daneben ladbar | `tests/avif_export.rs` + `tests/image_formats.rs` | grün |
+
 ## Während der Worker-Phase gefundene und behobene Fehler
 
 Belege für den Nutzen der Cross-Crate-Tests (jeweils vom Owner behoben und von
@@ -1163,6 +1193,7 @@ QA nachverifiziert):
 | Curves (task-72/73/74) | QA deckte keinen funktionalen Defekt auf; LUT == unabhängige Referenz (alle 256), S-Kurve/Spanne-63 korrekt, GPU bit-exakt, Alpha exakt | – | **grün ohne Befund**; 7 Curves-CPU-Tests + 1 GPU-Paritäts-/Ramp-Test; `EffectSpec::COUNT`/Label/GPU-Toleranz im Bestand nachgezogen |
 | Glow (task-77/78/79) | QA deckte keinen Core-Defekt auf; ein rotes QA-Testdetail (`intensity 0.001` „must change pixels“) war eine **zu strenge Erwartung** (≤0.255 LSB, rundet immer auf 0) — von core-dev bestätigt, Test auf sichtbare Intensität umgestellt | – | **grün**; 10 Glow-CPU-Tests + 1 GPU-Paritätstest (bit-exakt 0), `EffectSpec::COUNT=15`/Label/Mode 14 nachgezogen |
 | Neue Bildformate (task-82) | QA deckte keinen IO-Defekt auf; erwartete Anpassung nötig: der alte QA-Test `unsupported_output_extension_is_rejected_without_writing` nutzte `.tiff` als „ungültig“ — jetzt gültig, auf `.exr` umgestellt. Komposite-Normalisierung (RGB unter Alpha 0) in den Roundtrip-Erwartungen berücksichtigt. | – | **grün**; 17 neue Format-Tests, `vpaint-io` jetzt 57 Lib-Tests |
+| AVIF-Export (task-135) | QA deckte keinen Defekt auf: Roundtrip/Alpha-lossless/Extension-Routing/Temp-Cleanup/Overwrite korrekt; `avifenc` v1.4.2 vorhanden. Erwartete Anpassung: alter „AVIF ist import-only“-QA-Test auf tool-abhängigen Export umgestellt | – | **grün ohne Befund**; 7 neue AVIF-Tests, `vpaint-io` jetzt 92 Lib-Tests |
 | Ebenen-Thumbnails (task-132) | QA deckte keinen Defekt auf: Dimensionen/Aspect/0-Größe, Cache-Refresh/Stale-Removal und Zeilen-/ID-Konsistenz korrekt. Testdetails: Cache-Quellen werden in Dokument-, Zeilen in topmost-first-Reihenfolge gesammelt (Mengen-Gleichheit), und 1-px-Rundung kann extreme Aspect-Verhältnisse verzerren (dokumentiert) | – | **grün ohne Befund**; 9 neue Headless-Contract-Tests + 5 App-Thumbnail-Tests |
 | JPEG XL (task-129) | QA deckte keinen Defekt auf: Roundtrip/Alpha/Extension-Routing/Temp-Cleanup/Fehlerpfade korrekt; Tools `djxl`/`cjxl` v0.13.0 vorhanden. Erwartete Anpassung: Format-Matrix dokumentiert JXL als optionales Tool-Format (Skip ohne Tools) | – | **grün ohne Befund**; 8 neue JXL-Tests, `vpaint-io` jetzt 85 Lib-Tests |
 | Settings/Checkerboard (task-126) | QA deckte keinen Defekt auf: Defaults/Clamps/Roundtrip/Corrupt-Fallback und Undo-Limit-Anwendung korrekt, Checkerboard-Zellformel/Parität konsistent | – | **grün ohne Befund**; 6 neue Headless-Contract-Tests + 10 App-Settings-Tests |

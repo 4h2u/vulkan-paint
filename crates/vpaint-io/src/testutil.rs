@@ -203,6 +203,65 @@ pub(crate) fn qoi_header(width: u32, height: u32) -> Vec<u8> {
     header
 }
 
+/// Write an executable shell script used as a fake converter tool.
+///
+/// The write handle is fsynced and dropped before chmod/exec so the kernel has
+/// released the write-open; a still-open write handle makes `execve` fail with
+/// `ETXTBSY`.
+#[cfg(unix)]
+pub(crate) fn tool_script(dir: &TestDir, name: &str, body: &str) -> String {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = dir.file(name);
+    {
+        let mut file = fs::File::create(&path).expect("create tool script");
+        file.write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
+            .expect("write tool script");
+        file.sync_all().expect("sync tool script");
+    }
+    let mut permissions = fs::metadata(&path).expect("metadata").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&path, permissions).expect("chmod");
+    // Best effort: touch the file once more so the kernel has fully released the
+    // write-open before the first exec attempt.
+    drop(fs::File::open(&path).expect("reopen tool script"));
+    path.display().to_string()
+}
+
+/// Whether a converter error is the transient `ETXTBSY`/`ExecutableFileBusy`
+/// spawn failure that can occur right after writing a fake tool script.
+#[cfg(unix)]
+pub(crate) fn is_etxtbsy_error(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<crate::error::IoError>(),
+        Some(crate::error::IoError::ExternalToolFailed { status, stderr, .. })
+            if status == "could not be started"
+                && (stderr.contains("Text file busy") || stderr.contains("os error 26"))
+    )
+}
+
+/// Retry a test operation while a freshly written fake tool is still briefly
+/// reported as busy (`ETXTBSY`). Only tests retry; the production spawn stays a
+/// single `Command`.
+#[cfg(unix)]
+pub(crate) fn retry_executable_busy<T>(
+    mut operation: impl FnMut() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    const MAX_ATTEMPTS: u32 = 10;
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match operation() {
+            Ok(value) => return Ok(value),
+            Err(error) if is_etxtbsy_error(&error) && attempt < MAX_ATTEMPTS => {
+                std::thread::sleep(std::time::Duration::from_millis(5 * u64::from(attempt)));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// Encode a surface as PNG using the crate's own encoder.
 pub(crate) fn png_bytes(surface: &Surface) -> Vec<u8> {
     crate::image_io::encode_png(surface).expect("encode png")

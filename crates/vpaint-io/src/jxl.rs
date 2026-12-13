@@ -21,13 +21,12 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use vpaint_core::Document;
 
 use crate::error::IoError;
+use crate::external::{TempPath, require_tool_output, run_tool, target_directory};
 use crate::limits::validate_dimensions;
 
 /// Program used to decode `.jxl` files.
@@ -36,13 +35,6 @@ const DJXL: &str = "djxl";
 const CJXL: &str = "cjxl";
 /// JPEG XL quality for export (distance-based lossy VarDCT).
 const JXL_QUALITY: u8 = 90;
-/// Upper bound for a temporary file produced by a converter tool (1 GiB).
-const MAX_TEMP_FILE_BYTES: u64 = 1024 * 1024 * 1024;
-/// Longest stderr/stdout excerpt embedded in an error message.
-const MAX_TOOL_MESSAGE_CHARS: usize = 400;
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
 /// Converter programs (injectable for tests; production looks them up on PATH).
 #[derive(Clone, Debug)]
 struct JxlTools {
@@ -87,20 +79,8 @@ fn load_jxl_with(path: &Path, tools: &JxlTools) -> anyhow::Result<Document> {
         path,
     )?;
 
-    let metadata =
-        fs::metadata(temp_png.path()).map_err(|source| IoError::ExternalToolOutputMissing {
-            tool: tools.djxl.clone(),
-            path: temp_png.path().to_path_buf(),
-            source,
-        })?;
-    if metadata.len() > MAX_TEMP_FILE_BYTES {
-        return Err(IoError::ExternalToolOutputTooLarge {
-            path: temp_png.path().to_path_buf(),
-            bytes: metadata.len(),
-            max: MAX_TEMP_FILE_BYTES,
-        }
-        .into());
-    }
+    // Bounds the temporary file size; the PNG loader below enforces dimensions.
+    require_tool_output(&tools.djxl, temp_png.path())?;
 
     // The existing PNG path enforces dimensions/byte budget and converts to RGBA8.
     let mut document = crate::image_io::load_image(temp_png.path())?;
@@ -145,21 +125,7 @@ fn save_jxl_with(doc: &Document, path: &Path, tools: &JxlTools) -> anyhow::Resul
         path,
     )?;
 
-    let metadata =
-        fs::metadata(temp_jxl.path()).map_err(|source| IoError::ExternalToolOutputMissing {
-            tool: tools.cjxl.clone(),
-            path: temp_jxl.path().to_path_buf(),
-            source,
-        })?;
-    if metadata.len() == 0 {
-        return Err(IoError::ExternalToolFailed {
-            tool: tools.cjxl.clone(),
-            path: path.to_path_buf(),
-            status: "exit 0".to_owned(),
-            stderr: "encoder produced an empty file".to_owned(),
-        }
-        .into());
-    }
+    require_tool_output(&tools.cjxl, temp_jxl.path())?;
 
     fs::rename(temp_jxl.path(), path).map_err(|source| IoError::WriteFile {
         path: path.to_path_buf(),
@@ -168,101 +134,18 @@ fn save_jxl_with(doc: &Document, path: &Path, tools: &JxlTools) -> anyhow::Resul
     Ok(())
 }
 
-fn target_directory(path: &Path) -> &Path {
-    match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    }
-}
-
-fn run_tool(program: &str, args: &[&OsStr], path: &Path) -> Result<(), IoError> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|source| {
-            if source.kind() == std::io::ErrorKind::NotFound {
-                IoError::ExternalToolNotFound {
-                    tool: program.to_owned(),
-                    source,
-                }
-            } else {
-                IoError::ExternalToolFailed {
-                    tool: program.to_owned(),
-                    path: path.to_path_buf(),
-                    status: "could not be started".to_owned(),
-                    stderr: source.to_string(),
-                }
-            }
-        })?;
-
-    if output.status.success() {
-        return Ok(());
-    }
-
-    let status = output
-        .status
-        .code()
-        .map(|code| format!("exit code {code}"))
-        .unwrap_or_else(|| "terminated by signal".to_owned());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let detail = if stderr.trim().is_empty() {
-        stdout
-    } else {
-        stderr
-    };
-    Err(IoError::ExternalToolFailed {
-        tool: program.to_owned(),
-        path: path.to_path_buf(),
-        status,
-        stderr: short_message(&detail),
-    })
-}
-
-fn short_message(text: &str) -> String {
-    let cleaned = text.trim();
-    if cleaned.chars().count() <= MAX_TOOL_MESSAGE_CHARS {
-        return cleaned.to_owned();
-    }
-    let mut shortened: String = cleaned.chars().take(MAX_TOOL_MESSAGE_CHARS).collect();
-    shortened.push('…');
-    shortened
-}
-
-/// A temporary file that is removed when dropped (on success and on every error
-/// path). The path is reserved up front; the file itself is created by us or by
-/// the converter tool.
-struct TempPath {
-    path: PathBuf,
-}
-
-impl TempPath {
-    fn reserve(dir: &Path, tag: &str, extension: &str) -> Self {
-        let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!(
-            ".vpaint-jxl-{tag}.{}.{unique}.{extension}",
-            std::process::id()
-        ));
-        Self { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempPath {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    use std::process::Command;
+
     use vpaint_core::{Point, Rgba8, Surface};
 
     use super::*;
-    use crate::testutil::{TestDir, pixel_document, png_bytes};
+    use crate::external::run_tool;
+    use crate::testutil::{
+        TestDir, is_etxtbsy_error, pixel_document, png_bytes, retry_executable_busy, tool_script,
+    };
 
     fn tools_available() -> bool {
         let available = |tool: &str| {
@@ -308,67 +191,12 @@ mod tests {
         }
     }
 
-    /// Write an executable shell script used as a fake converter tool.
-    #[cfg(unix)]
-    fn tool_script(dir: &TestDir, name: &str, body: &str) -> String {
-        use std::io::Write as _;
-        use std::os::unix::fs::PermissionsExt;
-
-        let path = dir.file(name);
-        // Write and fsync with an explicit handle, then drop it before chmod/exec:
-        // a write handle that is still open makes execve fail with ETXTBSY.
-        {
-            let mut file = fs::File::create(&path).expect("create tool script");
-            file.write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
-                .expect("write tool script");
-            file.sync_all().expect("sync tool script");
-        }
-        let mut permissions = fs::metadata(&path).expect("metadata").permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&path, permissions).expect("chmod");
-        // Best effort: touch the file once more so the kernel has fully released
-        // the write-open before the first exec attempt.
-        drop(fs::File::open(&path).expect("reopen tool script"));
-        path.display().to_string()
-    }
-
     fn jxl_magic(bytes: &[u8]) -> bool {
         // Bare codestream (FF 0A) or ISO-BMFF container (length + "JXL " + 0D 0A 87 0A).
         bytes.starts_with(&[0xff, 0x0a])
             || (bytes.len() >= 12
                 && bytes[4..8] == *b"JXL "
                 && bytes[8..12] == [0x0d, 0x0a, 0x87, 0x0a])
-    }
-
-    /// Whether an error is the transient `ETXTBSY`/`ExecutableFileBusy` spawn
-    /// failure that can occur right after writing an executable file.
-    #[cfg(unix)]
-    fn is_etxtbsy(error: &anyhow::Error) -> bool {
-        matches!(
-            error.downcast_ref::<IoError>(),
-            Some(IoError::ExternalToolFailed { status, stderr, .. })
-                if status == "could not be started"
-                    && (stderr.contains("Text file busy") || stderr.contains("os error 26"))
-        )
-    }
-
-    /// Retry a test operation while a freshly written fake tool is still briefly
-    /// reported as busy (`ETXTBSY`). Only tests retry; the production path stays a
-    /// single spawn.
-    #[cfg(unix)]
-    fn retry_busy<T>(mut operation: impl FnMut() -> anyhow::Result<T>) -> anyhow::Result<T> {
-        const MAX_ATTEMPTS: u32 = 10;
-        let mut attempt = 0;
-        loop {
-            attempt += 1;
-            match operation() {
-                Ok(value) => return Ok(value),
-                Err(error) if is_etxtbsy(&error) && attempt < MAX_ATTEMPTS => {
-                    std::thread::sleep(std::time::Duration::from_millis(5 * u64::from(attempt)));
-                }
-                Err(error) => return Err(error),
-            }
-        }
     }
 
     #[cfg(unix)]
@@ -386,13 +214,13 @@ mod tests {
             status: "could not be started".to_owned(),
             stderr: busy.to_string(),
         });
-        assert!(is_etxtbsy(&error), "stderr: {error}");
+        assert!(is_etxtbsy_error(&error), "stderr: {error}");
 
         let other = anyhow::Error::from(IoError::ExternalToolNotFound {
             tool: "tool".to_owned(),
             source: std::io::Error::from(std::io::ErrorKind::NotFound),
         });
-        assert!(!is_etxtbsy(&other));
+        assert!(!is_etxtbsy_error(&other));
     }
 
     /// Regression test for the QA flake: an executable that is still open for
@@ -415,8 +243,10 @@ mod tests {
             drop(writer);
         });
 
-        retry_busy(|| run_tool(&script, &[], Path::new("busy.sh")).map_err(anyhow::Error::from))
-            .expect("retry helper must recover from ETXTBSY");
+        retry_executable_busy(|| {
+            run_tool(&script, &[], Path::new("busy.sh")).map_err(anyhow::Error::from)
+        })
+        .expect("retry helper must recover from ETXTBSY");
         releaser.join().expect("join releaser");
     }
 
@@ -473,7 +303,7 @@ mod tests {
         let target = work.file("out.jxl");
         let tools = injected_tools(DJXL, &cjxl);
 
-        let error = retry_busy(|| save_jxl_with(&pixel_document("x"), &target, &tools))
+        let error = retry_executable_busy(|| save_jxl_with(&pixel_document("x"), &target, &tools))
             .expect_err("must fail");
         match io_error(error) {
             IoError::ExternalToolFailed {
@@ -501,7 +331,7 @@ mod tests {
         let target = work.file("out.jxl");
         let tools = injected_tools(DJXL, &cjxl);
 
-        let error = retry_busy(|| save_jxl_with(&pixel_document("x"), &target, &tools))
+        let error = retry_executable_busy(|| save_jxl_with(&pixel_document("x"), &target, &tools))
             .expect_err("must fail");
         assert!(
             matches!(io_error(error), IoError::ExternalToolOutputMissing { .. }),
@@ -521,7 +351,7 @@ mod tests {
         let tools = injected_tools(DJXL, &cjxl);
         let doc = pixel_document("export");
 
-        retry_busy(|| save_jxl_with(&doc, &target, &tools)).expect("export");
+        retry_executable_busy(|| save_jxl_with(&doc, &target, &tools)).expect("export");
         let encoded = fs::read(&target).expect("read target");
         // The fake encoder copies the temporary PNG, so the payload must be the
         // exact PNG the crate encoded for the composite.
@@ -530,7 +360,7 @@ mod tests {
         assert_dir_entries(&work, &["out.jxl"]);
 
         // Overwrite works and leaves a single target file behind.
-        retry_busy(|| save_jxl_with(&doc, &target, &tools)).expect("overwrite");
+        retry_executable_busy(|| save_jxl_with(&doc, &target, &tools)).expect("overwrite");
         assert_dir_entries(&work, &["out.jxl"]);
     }
 
@@ -545,7 +375,7 @@ mod tests {
         fs::write(&source, png_bytes(&expected.composite())).expect("write fake jxl");
         let tools = injected_tools(&djxl, CJXL);
 
-        let loaded = retry_busy(|| load_jxl_with(&source, &tools)).expect("import");
+        let loaded = retry_executable_busy(|| load_jxl_with(&source, &tools)).expect("import");
         assert_eq!((loaded.width(), loaded.height()), (4, 3));
         assert_eq!(loaded.name, "source");
         assert_eq!(loaded.layers()[0].surface, expected.layers()[0].surface);
