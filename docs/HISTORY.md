@@ -58,3 +58,11 @@ Bild: <Aktion>, Einfügen, Import.
 - `memory_usage()` zählt komprimierte Bytes; `compressed_count()` für die UI
 - Verlauf-Panel zeigt „N komprimiert“
 - Messwerte: 1×1 286→83 B, 32×32 flat 4378→127 B, 64×64 Rauschen 16666→12967 B
+
+## Navigation (v1.47)
+
+- Undo-/Redo-Labels im Verlauf-Panel sind klickbar (neueste zuerst)
+- Klick auf Index `k` (0 = neuester) führt `k+1` Undo-/Redo-Schritte aus
+- Kein neuer History-Eintrag; Status „Verlauf: <Label>“
+- Restore inkl. `gpu_dirty`/`fit_pending`; No-op bei leer/Overshoot
+- funktioniert auch über komprimierte Einträge hinweg

@@ -2898,4 +2898,17 @@ mod tests {
         app.reset_plugin_params();
         assert!(app.plugin_params.is_empty());
     }
+    #[test]
+    fn history_click_mapping_is_one_based() {
+        // Klick auf Undo-/Redo-Index k führt k+1 Schritte aus.
+        assert_eq!(undo_steps_for_entry(0), 1);
+        assert_eq!(undo_steps_for_entry(1), 2);
+        assert_eq!(undo_steps_for_entry(7), 8);
+        assert_eq!(redo_steps_for_entry(0), 1);
+        assert_eq!(redo_steps_for_entry(1), 2);
+        assert_eq!(redo_steps_for_entry(7), 8);
+        // Saturierend, kein Overflow.
+        assert_eq!(undo_steps_for_entry(usize::MAX), usize::MAX);
+        assert_eq!(redo_steps_for_entry(usize::MAX), usize::MAX);
+    }
 }

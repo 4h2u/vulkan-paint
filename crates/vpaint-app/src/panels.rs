@@ -1163,7 +1163,7 @@ impl super::app::EditorApp {
                 }
             });
         if let Some(steps) = undo_steps {
-            self.jump_undo(steps);
+            self.jump_history_undo(steps);
         }
 
         ui.separator();
@@ -1191,7 +1191,7 @@ impl super::app::EditorApp {
                 }
             });
         if let Some(steps) = redo_steps {
-            self.jump_redo(steps);
+            self.jump_history_redo(steps);
         }
     }
 

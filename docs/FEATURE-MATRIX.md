@@ -4,8 +4,8 @@
 > (GPU/IO/App als Stubs, keine Effekte) ist überholt. Aktuell sind
 > `vpaint-core` (421 Tests), `vpaint-gpu` (69 Headless-Vulkan-Tests),
 > `vpaint-io` (123 Tests), `vpaint-app` (183 Tests), `vpaint-color` (8 Tests),
-> `vpaint-plugin` (5 + 8 Sample-Tests) implementiert; Workspace 818 +
-> 673 QA-Tests grün. Zusätzlich existieren **fünf GPU-/CPU-Effekte**
+> `vpaint-plugin` (5 + 8 Sample-Tests) implementiert; Workspace 820 +
+> 678 QA-Tests grün. Zusätzlich existieren **fünf GPU-/CPU-Effekte**
 > (Invert, Grayscale, Brightness/Contrast, Sepia, Gauß-Blur) mit Maskierung/Undo
 > sowie **13 Effekte (inkl. Levels/Posterize/Pixelate/Edge/Threshold/Noise/Sharpen/Emboss), Feather und Magic Wand**, **fünf Selection-Combine-Modi** (`docs/EFFECTS.md`, `docs/SELECTION-TOOLS.md`) **Shape-/Text-/Gradient-/Clone-Stamp-Tools**, **Layer-Gruppen**, **Settings/MRU/Clipboard** und **Layer-/Bildoperationen**
 > (Merge Down, Crop, Rotate 90°/frei, Flip, Resize, Canvas-Größe mit Anchor;

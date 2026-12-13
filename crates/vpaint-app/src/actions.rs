@@ -308,23 +308,57 @@ impl EditorApp {
     }
 
     /// Führt `steps` Undo-Schritte aus (Klick auf einen Verlauf-Eintrag).
-    pub(crate) fn jump_undo(&mut self, steps: usize) {
-        for _ in 0..steps {
-            if !self.history.can_undo() {
-                break;
-            }
-            self.undo();
+    ///
+    /// Setzt genau einen Status „Verlauf: <Label>“ (Label des zuletzt
+    /// rückgängig gemachten Schritts); bei leerem Verlauf ein No-op.
+    pub(crate) fn jump_history_undo(&mut self, steps: usize) {
+        if steps == 0 || !self.history.can_undo() {
+            return;
         }
+        let mut last_label = None;
+        let mut performed = 0;
+        for _ in 0..steps {
+            let Some(label) = self.history.undo_label().map(str::to_owned) else {
+                break;
+            };
+            self.undo();
+            last_label = Some(label);
+            performed += 1;
+        }
+        if performed == 0 {
+            return;
+        }
+        self.status = last_label.map_or_else(
+            || "Verlauf: rückgängig".to_owned(),
+            |label| format!("Verlauf: {label}"),
+        );
     }
 
     /// Führt `steps` Redo-Schritte aus (Klick auf einen Verlauf-Eintrag).
-    pub(crate) fn jump_redo(&mut self, steps: usize) {
-        for _ in 0..steps {
-            if !self.history.can_redo() {
-                break;
-            }
-            self.redo();
+    ///
+    /// Setzt genau einen Status „Verlauf: <Label>“ (Label des zuletzt
+    /// wiederholten Schritts); bei leerem Verlauf ein No-op.
+    pub(crate) fn jump_history_redo(&mut self, steps: usize) {
+        if steps == 0 || !self.history.can_redo() {
+            return;
         }
+        let mut last_label = None;
+        let mut performed = 0;
+        for _ in 0..steps {
+            let Some(label) = self.history.redo_label().map(str::to_owned) else {
+                break;
+            };
+            self.redo();
+            last_label = Some(label);
+            performed += 1;
+        }
+        if performed == 0 {
+            return;
+        }
+        self.status = last_label.map_or_else(
+            || "Verlauf: wiederholt".to_owned(),
+            |label| format!("Verlauf: {label}"),
+        );
     }
 
     // -------------------------------------------------------- Pinsel/Tools
@@ -2750,5 +2784,67 @@ mod tests {
             Some(Rgba8::opaque(200, 0, 0)),
             "Undo stellt das Original wieder her"
         );
+    }
+    #[test]
+    fn jump_history_undo_redo_multi_step_no_new_entry_and_noop() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(2, 2));
+        for (step, value) in [10u8, 20, 30].into_iter().enumerate() {
+            app.record_before_labeled(format!("Schritt {step}"));
+            app.doc
+                .active_layer_mut()
+                .surface
+                .set(Point::new(0, 0), Rgba8::opaque(value, 0, 0));
+        }
+        assert_eq!(app.history.undo_len(), 3);
+
+        // Zwei Schritte zurück: Zustand nach Schritt 0, genau 2 Redo-Einträge.
+        app.gpu_dirty = false;
+        app.jump_history_undo(2);
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(Rgba8::opaque(10, 0, 0))
+        );
+        assert_eq!(app.history.undo_len(), 1);
+        assert_eq!(app.history.redo_len(), 2);
+        assert_eq!(app.history.undo_len() + app.history.redo_len(), 3);
+        assert!(app.gpu_dirty, "GPU muss als dirty markiert sein");
+        assert_eq!(app.status, "Verlauf: Schritt 1");
+
+        // Beide Schritte wiederholen: Zustand nach Schritt 2.
+        app.gpu_dirty = false;
+        app.jump_history_redo(2);
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(Rgba8::opaque(30, 0, 0))
+        );
+        assert_eq!(app.history.undo_len(), 3);
+        assert_eq!(app.history.redo_len(), 0);
+        assert!(app.gpu_dirty);
+        assert_eq!(app.status, "Verlauf: Schritt 2");
+
+        // Mehr Schritte als verfügbar: nur vorhandene, kein History-Eintrag.
+        app.jump_history_redo(10);
+        assert_eq!(app.history.undo_len(), 3);
+        assert_eq!(app.history.redo_len(), 0);
+        app.jump_history_undo(10);
+        assert_eq!(app.history.undo_len(), 0);
+        assert_eq!(app.history.redo_len(), 3);
+        assert_eq!(app.status, "Verlauf: Schritt 0");
+
+        // Leerer Verlauf: No-op ohne Statusänderung/neuen Eintrag.
+        app.jump_history_undo(5);
+        assert_eq!(app.history.undo_len(), 0);
+        assert_eq!(app.history.redo_len(), 3);
+        assert_eq!(app.status, "Verlauf: Schritt 0");
+        app.jump_history_undo(0);
+        assert_eq!(app.history.undo_len(), 0);
+
+        let mut fresh = crate::app::EditorApp::test_new(Document::new(2, 2));
+        let status_before = fresh.status.clone();
+        fresh.jump_history_undo(3);
+        fresh.jump_history_redo(3);
+        assert_eq!(fresh.history.undo_len(), 0);
+        assert_eq!(fresh.history.redo_len(), 0);
+        assert_eq!(fresh.status, status_before);
     }
 }

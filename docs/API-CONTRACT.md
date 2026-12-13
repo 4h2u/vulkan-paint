@@ -878,3 +878,12 @@ const VpaintPlugin* vpaint_plugin_entry(void);
   4 Slidern, Reset/Anwenden/Abbrechen/Esc; kein EffectPreview (Plugin-CPU).
 - Tests: ABI-Deskriptor/Sample-Plugin, Loader mit temporärer `.so`-Fixture,
   Parameter-Clamps, Fehlerfälle, UI-Menüaufbau headless.
+
+## History-Navigation (v1.47, UI-only)
+
+- Verlauf-Panel: Undo-Einträge (neueste zuerst) und Redo-Einträge sind klickbar.
+- Klick auf Undo-Eintrag `k` (0 = jüngster) führt `k+1` Undo-Schritte aus.
+- Klick auf Redo-Eintrag `k` führt `k+1` Redo-Schritte aus.
+- Kein neuer History-Eintrag; jeder Schritt restore + `gpu_dirty`; Status
+  „Verlauf: <Label>“; Fehler/leere Stacks no-op.
+- Bestehende Ctrl+Z/Y, Labels, Speicher-/Kompressionsanzeige unverändert.
