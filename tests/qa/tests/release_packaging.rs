@@ -191,7 +191,9 @@ fn tarball_layout_content_and_sha256() {
     for relative in [
         "bin/vpaint",
         "README.md",
-        "LICENSE",
+        "LICENSE-MIT",
+        "LICENSE-APACHE",
+        "THIRD-PARTY.md",
         "LICENSES-thirdparty.txt",
         "VERSION",
         "share/applications/vpaint.desktop",
