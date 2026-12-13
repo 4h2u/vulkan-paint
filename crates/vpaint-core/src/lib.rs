@@ -19,6 +19,7 @@ pub mod geom;
 pub mod gradient;
 pub mod history;
 pub mod layer;
+pub mod recolor;
 pub mod selection;
 pub mod shapes;
 pub mod surface;
@@ -63,6 +64,7 @@ pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
 pub use history::{DEFAULT_HISTORY_LABEL, History};
 pub use layer::{Layer, LayerId, LayerMeta};
+pub use recolor::{recolor_line, recolor_matches, recolor_stamp};
 pub use selection::{MagicWandOptions, Selection, SelectionCombineMode, magic_wand};
 pub use shapes::{
     MAX_STROKE_WIDTH, ShapeOptions, ShapeStyle, paint_ellipse, paint_line_shape, paint_rect,
@@ -334,6 +336,30 @@ mod api_contract {
         let _: CloneStampFn = clone_stamp;
         let _: CloneLineFn = clone_line;
 
+        // Recolor tool
+        type RecolorStampFn = fn(
+            &mut Surface,
+            Option<&Selection>,
+            Rgba8,
+            Rgba8,
+            u8,
+            &BrushSettings,
+            Point,
+        ) -> Option<Rect>;
+        type RecolorLineFn = fn(
+            &mut Surface,
+            Option<&Selection>,
+            Rgba8,
+            Rgba8,
+            u8,
+            &BrushSettings,
+            Point,
+            Point,
+        ) -> Option<Rect>;
+        let _: RecolorStampFn = recolor_stamp;
+        let _: RecolorLineFn = recolor_line;
+        let _: fn(Rgba8, Rgba8, u8) -> bool = recolor_matches;
+
         let _styles = [ShapeStyle::Filled, ShapeStyle::Outline];
         let _shape_options = ShapeOptions::outline(2.0);
         assert_eq!(ShapeStyle::ALL.len(), ShapeStyle::COUNT);
@@ -448,10 +474,12 @@ mod api_contract {
         assert!(Tool::ALL.contains(&Tool::EllipseShape));
         assert!(Tool::ALL.contains(&Tool::LineShape));
         assert!(Tool::ALL.contains(&Tool::Text));
-        assert_eq!(Tool::COUNT, 15);
+        assert_eq!(Tool::COUNT, 16);
         assert!(Tool::ALL.contains(&Tool::Gradient));
         assert!(Tool::ALL.contains(&Tool::CloneStamp));
         assert_eq!(Tool::CloneStamp.shortcut(), Some('s'));
+        assert!(Tool::ALL.contains(&Tool::Recolor));
+        assert_eq!(Tool::Recolor.shortcut(), Some('r'));
         assert_eq!(Tool::Gradient.shortcut(), Some('g'));
     }
 

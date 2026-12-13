@@ -695,6 +695,10 @@ impl super::app::EditorApp {
                     ui.separator();
                     self.brush_section(ui);
                     ui.separator();
+                    if self.tool == Tool::Recolor {
+                        self.recolor_section(ui);
+                        ui.separator();
+                    }
                     self.shape_section(ui);
                     ui.separator();
                     self.selection_section(ui);
@@ -1214,6 +1218,39 @@ impl super::app::EditorApp {
         });
         if !crate::app::can_paint_bitmap_layer(self.doc.layers(), &self.active_path()) {
             ui.label("Gruppe aktiv: Farbverlauf wirkt nur auf Bitmap-Ebenen.");
+        }
+    }
+
+    fn recolor_section(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Farbe ersetzen (R)");
+        ui.add(egui::Slider::new(&mut self.recolor_tolerance, 0..=255).text("Toleranz"));
+        ui.horizontal(|ui| {
+            ui.label("Ziel-Farbe:");
+            match self.recolor_target {
+                Some(color) => {
+                    let mut rgb = [color.r, color.g, color.b];
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        self.recolor_target =
+                            Some(vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], color.a));
+                    }
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "RGBA({},{},{},{})",
+                            color.r, color.g, color.b, color.a
+                        ))
+                        .monospace(),
+                    );
+                }
+                None => {
+                    ui.label("(noch nicht gesampelt — Klick auf die Ebene)");
+                }
+            }
+        });
+        ui.label(
+            "Klick sampelt die Ziel-Farbe, Ziehen ersetzt passende Pixel mit der Primärfarbe (Alpha bleibt).",
+        );
+        if !crate::app::can_paint_bitmap_layer(self.doc.layers(), &self.active_path()) {
+            ui.label("Gruppe aktiv: Farbe ersetzen wirkt nur auf Bitmap-Ebenen.");
         }
     }
 

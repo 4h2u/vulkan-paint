@@ -19,6 +19,8 @@ pub enum Tool {
     Gradient,
     /// Clone-stamp tool (see [`crate::clone_stamp`]).
     CloneStamp,
+    /// Replace-colour tool (see [`crate::recolor`]).
+    Recolor,
     Eyedropper,
     /// Filled/outlined rectangle shape tool (see [`crate::shapes::paint_rect`]).
     RectangleShape,
@@ -31,7 +33,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Brush,
         Self::Eraser,
         Self::RectSelect,
@@ -42,6 +44,7 @@ impl Tool {
         Self::Fill,
         Self::Gradient,
         Self::CloneStamp,
+        Self::Recolor,
         Self::Eyedropper,
         Self::RectangleShape,
         Self::EllipseShape,
@@ -63,6 +66,7 @@ impl Tool {
             Self::Fill => "Fill",
             Self::Gradient => "Gradient",
             Self::CloneStamp => "Clone Stamp",
+            Self::Recolor => "Recolor",
             Self::Eyedropper => "Eyedropper",
             Self::RectangleShape => "Rectangle",
             Self::EllipseShape => "Ellipse",
@@ -81,7 +85,12 @@ impl Tool {
     pub const fn is_paint(self) -> bool {
         matches!(
             self,
-            Self::Brush | Self::Eraser | Self::Fill | Self::Gradient | Self::CloneStamp
+            Self::Brush
+                | Self::Eraser
+                | Self::Fill
+                | Self::Gradient
+                | Self::CloneStamp
+                | Self::Recolor
         )
     }
 
@@ -108,6 +117,7 @@ impl Tool {
             Self::Fill => Some('f'),
             Self::Gradient => Some('g'),
             Self::CloneStamp => Some('s'),
+            Self::Recolor => Some('r'),
             Self::Eyedropper => Some('i'),
             Self::RectangleShape => Some('u'),
             Self::EllipseShape => Some('o'),
@@ -126,6 +136,7 @@ impl Tool {
             'f' => Some(Self::Fill),
             'g' => Some(Self::Gradient),
             's' => Some(Self::CloneStamp),
+            'r' => Some(Self::Recolor),
             'i' => Some(Self::Eyedropper),
             'u' => Some(Self::RectangleShape),
             'o' => Some(Self::EllipseShape),
@@ -168,6 +179,8 @@ mod tests {
         assert!(Tool::Gradient.is_paint());
         assert!(Tool::CloneStamp.is_paint());
         assert!(!Tool::CloneStamp.is_selection());
+        assert!(Tool::Recolor.is_paint());
+        assert_eq!(Tool::Recolor.shortcut(), Some('r'));
         assert!(!Tool::Gradient.is_selection());
         assert!(!Tool::Gradient.is_shape());
         assert!(!Tool::Move.is_paint());

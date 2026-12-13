@@ -198,7 +198,7 @@ mod tests {
         assert!(!Tool::CloneStamp.is_selection());
         assert!(!Tool::CloneStamp.is_shape());
         assert!(Tool::ALL.contains(&Tool::CloneStamp));
-        assert_eq!(Tool::COUNT, 15);
+        assert_eq!(Tool::COUNT, 16);
         assert_eq!(
             serde_json::to_string(&Tool::CloneStamp).unwrap(),
             "\"clone_stamp\""

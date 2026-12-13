@@ -421,6 +421,7 @@ impl EditorApp {
                     | Tool::LassoSelect
                     | Tool::MagicWand
                     | Tool::CloneStamp
+                    | Tool::Recolor
                     | Tool::Fill => egui::CursorIcon::Crosshair,
                     Tool::RectangleShape | Tool::EllipseShape | Tool::LineShape => {
                         egui::CursorIcon::Crosshair
@@ -601,6 +602,20 @@ impl EditorApp {
                     self.end_clone_stroke();
                 }
             }
+            Tool::Recolor => {
+                if response.clicked_by(primary) {
+                    // Erster Klick sampelt die Ziel-Farbe.
+                    self.sample_recolor_target(doc_point);
+                }
+                if response.drag_started_by(primary) {
+                    self.begin_recolor_stroke(doc_point);
+                } else if response.dragged_by(primary) {
+                    self.continue_recolor_stroke(doc_point);
+                }
+                if response.drag_stopped_by(primary) {
+                    self.end_recolor_stroke();
+                }
+            }
             Tool::Move => {
                 if response.drag_started_by(primary) {
                     self.begin_move(doc_point);
@@ -628,7 +643,7 @@ impl EditorApp {
         if !self.tool.is_selection()
             && !matches!(
                 self.tool,
-                Tool::Brush | Tool::Eraser | Tool::MagicWand | Tool::CloneStamp
+                Tool::Brush | Tool::Eraser | Tool::MagicWand | Tool::CloneStamp | Tool::Recolor
             )
             && response.clicked_by(secondary)
         {
@@ -662,6 +677,9 @@ impl EditorApp {
         }
         if self.clone_stroke.is_some() {
             self.end_clone_stroke();
+        }
+        if self.recolor_stroke.is_some() {
+            self.end_recolor_stroke();
         }
     }
 

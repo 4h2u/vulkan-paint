@@ -6,12 +6,12 @@
 |---|---|
 | `cargo fmt --all -- --check` | PASS |
 | `cargo check --workspace --all-targets` | PASS |
-| `cargo test --workspace` | 677 passed, 0 failed |
-| QA-Suite `tests/qa` | 592 passed, 0 failed |
+| `cargo test --workspace` | 688 passed, 0 failed |
+| QA-Suite `tests/qa` | 599 passed, 0 failed |
 | `cargo clippy --workspace --all-targets -- -D warnings` | PASS |
 | `bash scripts/headless-gpu-check.sh` | PASS, 49/49 GPU-Tests |
 | Vulkan-Adapter | AMD Radeon 780M Graphics (RADV PHOENIX), Mesa 26.3.1, Vulkan 1.4.363 |
-| Release-Build | `target/release/vpaint` (23 MB), `--version` = 0.1.0, SHA256 `782e71a7f9255c921dd3eae09d543eb3c293a8f38527ae748c2e9e0968781149` |
+| Release-Build | `target/release/vpaint` (23 MB), `--version` = 0.1.0, SHA256 `381c5b1da26b4cec3af4ebd4dc6ac19824a6174c1c19728fbecf60a372696d13` |
 
 ## Nicht verifiziert
 
@@ -45,5 +45,6 @@
 - `docs/COLOR-MANAGEMENT.md` (ICC/lcms2, PNG-iCCP)
 - `docs/BLEND-MODES.md` (14 Modi, Formeln)
 - `docs/LAYER-PROPERTIES.md` (Eigenschaften, Bild-Info)
+- `docs/RECOLOR.md` (Farbe-ersetzen-Werkzeug)
 - `target/qa/*.log` (QA-Logs)
 - Paint.NET-RE-Reports: `/home/fj/Schreibtisch/re tools/reports/paintnet-reverse/`

@@ -13,7 +13,7 @@ use vpaint_core::{
     brush::{BrushKind, paint_line_dirty},
     clone_line, clone_stamp,
     geom::Rect,
-    paint_ellipse, paint_gradient, paint_line_shape, paint_rect,
+    paint_ellipse, paint_gradient, paint_line_shape, paint_rect, recolor_line, recolor_stamp,
     selection::Selection,
     surface::ResampleFilter,
 };
@@ -768,6 +768,139 @@ impl EditorApp {
                 "Kopierstempel: Strich beendet (zuletzt Quelle ({}, {})).",
                 source.x, source.y
             );
+        }
+    }
+
+    // ----------------------------------------------------------- Recolor
+
+    /// Klick: Ziel-Farbe aus der aktiven Bitmap-Ebene sampeln.
+    pub(crate) fn sample_recolor_target(&mut self, point: Point) {
+        if self.active_bitmap_layer_mut("Farbe ersetzen").is_none() {
+            return;
+        }
+        match crate::app::recolor_target_at(&self.doc.active_layer().surface, point) {
+            Some(color) => {
+                self.recolor_target = Some(color);
+                self.status = format!(
+                    "Farbe ersetzen: Ziel RGBA({},{},{},{}) gesampelt — ziehen zum Ersetzen.",
+                    color.r, color.g, color.b, color.a
+                );
+            }
+            None => {
+                self.status = "Farbe ersetzen: Punkt liegt außerhalb der aktiven Ebene.".to_owned();
+            }
+        }
+    }
+
+    /// Drag-Start: Ziel ggf. sampeln und ersten Dab setzen (lazy History).
+    pub(crate) fn begin_recolor_stroke(&mut self, point: Point) {
+        if self.active_bitmap_layer_mut("Farbe ersetzen").is_none() {
+            return;
+        }
+        let target = match self.recolor_target {
+            Some(target) => target,
+            None => match crate::app::recolor_target_at(&self.doc.active_layer().surface, point) {
+                Some(target) => {
+                    self.recolor_target = Some(target);
+                    target
+                }
+                None => {
+                    self.status =
+                        "Farbe ersetzen: Punkt liegt außerhalb der aktiven Ebene.".to_owned();
+                    return;
+                }
+            },
+        };
+        let color = self.color;
+        if color.a == 0 {
+            self.status = "Farbe ersetzen: Deckfarbe ist transparent.".to_owned();
+            return;
+        }
+        let settings = self.brush.clone();
+        let selection = self.doc.selection().cloned();
+        let before = self.doc.snapshot();
+        let tolerance = self.recolor_tolerance;
+        let rect = {
+            let surface = &mut self.doc.active_layer_mut().surface;
+            recolor_stamp(
+                surface,
+                selection.as_ref(),
+                target,
+                color,
+                tolerance,
+                &settings,
+                point,
+            )
+        };
+        let pending_before = if rect.is_some() {
+            self.history.record_labeled(before, "Farbe ersetzen");
+            self.dirty = true;
+            self.gpu_dirty = true;
+            None
+        } else {
+            Some(before)
+        };
+        self.recolor_stroke = Some(crate::app::RecolorStroke {
+            last: point,
+            before: pending_before,
+        });
+        self.status = format!(
+            "Farbe ersetzen: Ziel RGBA({},{},{},{}), Toleranz {}",
+            target.r, target.g, target.b, target.a, tolerance
+        );
+    }
+
+    /// Setzt einen laufenden Recolor-Strich fort.
+    pub(crate) fn continue_recolor_stroke(&mut self, point: Point) {
+        let Some(target) = self.recolor_target else {
+            return;
+        };
+        let Some(last) = self.recolor_stroke.as_ref().map(|stroke| stroke.last) else {
+            return;
+        };
+        if last == point {
+            return;
+        }
+        let color = self.color;
+        let tolerance = self.recolor_tolerance;
+        let settings = self.brush.clone();
+        let selection = self.doc.selection().cloned();
+        let rect = {
+            let Some(stroke) = self.recolor_stroke.as_ref() else {
+                return;
+            };
+            let surface = &mut self.doc.active_layer_mut().surface;
+            recolor_line(
+                surface,
+                selection.as_ref(),
+                target,
+                color,
+                tolerance,
+                &settings,
+                stroke.last,
+                point,
+            )
+        };
+        let changed = rect.is_some();
+        if let Some(stroke) = self.recolor_stroke.as_mut() {
+            stroke.last = point;
+        }
+        if changed {
+            let pending = self
+                .recolor_stroke
+                .as_mut()
+                .and_then(|stroke| stroke.before.take());
+            if let Some(before) = pending {
+                self.history.record_labeled(before, "Farbe ersetzen");
+            }
+            self.dirty = true;
+            self.gpu_dirty = true;
+        }
+    }
+
+    pub(crate) fn end_recolor_stroke(&mut self) {
+        if self.recolor_stroke.take().is_some() {
+            self.status = "Farbe ersetzen: Strich beendet.".to_owned();
         }
     }
 
@@ -2508,5 +2641,49 @@ mod tests {
         assert_eq!(loaded.layers()[0].name, "Hintergrund");
         assert_eq!(loaded.layers()[1].name, "Oben");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn recolor_stroke_replaces_target_only_and_is_one_history_step() {
+        let mut doc = Document::new(3, 1);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(0, 0), Rgba8::opaque(200, 0, 0));
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 0), Rgba8::opaque(205, 5, 0));
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(2, 0), Rgba8::opaque(0, 0, 255));
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.recolor_tolerance = 32;
+        app.color = Rgba8::opaque(0, 255, 0);
+        app.sample_recolor_target(Point::new(0, 0));
+        assert_eq!(app.recolor_target, Some(Rgba8::opaque(200, 0, 0)));
+
+        let blue_before = app.doc.active_layer().surface.get(Point::new(2, 0));
+        app.begin_recolor_stroke(Point::new(0, 0));
+        app.continue_recolor_stroke(Point::new(1, 0));
+        app.end_recolor_stroke();
+        assert_eq!(app.history.undo_len(), 1, "genau ein History-Schritt");
+
+        let surface = &app.doc.active_layer().surface;
+        assert_ne!(
+            surface.get(Point::new(0, 0)),
+            Some(Rgba8::opaque(200, 0, 0)),
+            "Zielfarbe muss ersetzt werden"
+        );
+        assert_eq!(
+            surface.get(Point::new(2, 0)),
+            blue_before,
+            "nicht passende Farbe bleibt erhalten"
+        );
+        assert_eq!(surface.get(Point::new(0, 0)).map(|c| c.a), Some(255));
+
+        app.undo();
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(Rgba8::opaque(200, 0, 0)),
+            "Undo stellt das Original wieder her"
+        );
     }
 }

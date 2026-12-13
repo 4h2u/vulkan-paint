@@ -657,3 +657,20 @@ Ersetzt den eigenen PDN-Parser durch `jflib-img-pdn 0.2.2`:
   DPI, sRGB-ICC), MS-NRBF + XML/Thumbnail; `.pdn` als Projektpfad.
 - Limits: Datei ≤1 GiB, `ImgDec.maxpx` passend zu 16384²; Fehler → `IoError`.
 - `.vpaint`-Projekt bleibt primär; `.pdn` über Open/Save-Dialog.
+
+## Recolor-Werkzeug (v1.33)
+
+```rust
+Tool::Recolor // Shortcut R, Tool::COUNT = 16
+pub fn recolor_stamp(surface, selection, target: Rgba8, color: Rgba8,
+                     tolerance: u8, settings: &BrushSettings, center: Point) -> Option<Rect>;
+pub fn recolor_line(... same ..., from: Point, to: Point) -> Option<Rect>;
+```
+
+- Match: max. Per-Kanal-Distanz (R,G,B,A) zu `target` ≤ tolerance
+- Matching Pixel: RGB wird mit Brush-Coverage × Selection-Coverage in
+  Richtung `color` interpoliert; **Alpha bleibt unverändert**
+- Falloff/Spacing wie Brush, dirty Rect; out-of-bounds/clipping; tolerance 0
+  matcht nur exakte Farbe
+- UI: Tool „Farbe ersetzen“; erster Klick auf die aktive Ebene setzt die
+  Ziel-Farbe, Drag ersetzt; Toleranz-Slider 0–255; Selection/Undo/GPU dirty

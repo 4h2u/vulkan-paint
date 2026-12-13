@@ -87,6 +87,16 @@ pub(crate) struct Stroke {
     pub(crate) color: Rgba8,
 }
 
+/// Laufender Recolor-Strich (Ziel-Farbe ist gesampelt).
+pub(crate) struct RecolorStroke {
+    pub(crate) last: Point,
+    /// Snapshot vor dem ersten tatsächlich ändernden Dab (lazy History).
+    pub(crate) before: Option<DocumentSnapshot>,
+}
+
+/// Default-Toleranz des Recolor-Werkzeugs (0..=255).
+pub(crate) const DEFAULT_RECOLOR_TOLERANCE: u8 = 24;
+
 /// Laufender Kopierstempel-Strich: Quelle ist ein Snapshot der aktiven Ebene
 /// zu Strichbeginn (kein Feedback durch die eigenen Stempel).
 pub(crate) struct CloneStroke {
@@ -538,6 +548,7 @@ pub(crate) fn tool_from_key(key: egui::Key) -> Option<Tool> {
         egui::Key::T => Some(Tool::Text),
         egui::Key::G => Some(Tool::Gradient),
         egui::Key::S => Some(Tool::CloneStamp),
+        egui::Key::R => Some(Tool::Recolor),
         _ => None,
     }
 }
@@ -681,6 +692,13 @@ pub(crate) fn clone_source_position(destination: Point, offset: Point) -> Point 
 /// `true`, wenn per Alt+Klick eine Quelle gesetzt wurde.
 pub(crate) fn clone_source_ready(anchor: Option<Point>) -> bool {
     anchor.is_some()
+}
+
+// -------------------------------------------------------- Recolor-Ziel
+
+/// Sampelt die Pixel-Farbe an `point` aus einer Surface (None außerhalb).
+pub(crate) fn recolor_target_at(surface: &Surface, point: Point) -> Option<Rgba8> {
+    surface.get(point)
 }
 
 // -------------------------------------------------------- History-Labels
@@ -1031,6 +1049,10 @@ pub(crate) struct EditorApp {
     pub(crate) clone_source_anchor: Option<Point>,
     /// Laufender Kopierstempel-Strich.
     pub(crate) clone_stroke: Option<CloneStroke>,
+    /// Recolor-Werkzeug: gesampelte Ziel-Farbe, Toleranz und laufender Strich.
+    pub(crate) recolor_target: Option<Rgba8>,
+    pub(crate) recolor_tolerance: u8,
+    pub(crate) recolor_stroke: Option<RecolorStroke>,
     /// Dialog „Ebenen-Eigenschaften“ und „Bild-Informationen“.
     pub(crate) show_layer_properties_dialog: bool,
     pub(crate) layer_properties: LayerPropertiesState,
@@ -1252,6 +1274,9 @@ impl EditorApp {
             stroke: None,
             clone_source_anchor: None,
             clone_stroke: None,
+            recolor_target: None,
+            recolor_tolerance: DEFAULT_RECOLOR_TOLERANCE,
+            recolor_stroke: None,
             show_layer_properties_dialog: false,
             layer_properties: LayerPropertiesState::default(),
             show_image_info_dialog: false,
@@ -1706,6 +1731,7 @@ impl EditorApp {
                         egui::Key::T,
                         egui::Key::G,
                         egui::Key::S,
+                        egui::Key::R,
                     ]
                     .into_iter()
                     .find(|candidate| key(*candidate))
@@ -2613,5 +2639,33 @@ mod tests {
         assert!(FileDialog::SavePdn.hint().contains(".pdn"));
         // Andere Dialog-Titel bleiben unverändert.
         assert_eq!(FileDialog::ExportPdf.title(), "Als PDF exportieren");
+    }
+    #[test]
+    fn recolor_tool_mapping_sampling_and_enabled() {
+        // Tool-Mapping: R -> Recolor.
+        assert_eq!(tool_from_key(egui::Key::R), Some(Tool::Recolor));
+        assert_eq!(Tool::Recolor.shortcut(), Some('r'));
+        assert_eq!(Tool::from_shortcut('r'), Some(Tool::Recolor));
+        assert!(Tool::Recolor.is_paint());
+
+        // Sampeln innerhalb/außerhalb der Ebene.
+        let mut doc = Document::new(4, 1);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 0), Rgba8::opaque(10, 20, 30));
+        let mut app = EditorApp::test_new(doc);
+        app.sample_recolor_target(Point::new(1, 0));
+        assert_eq!(app.recolor_target, Some(Rgba8::opaque(10, 20, 30)));
+        app.recolor_target = None;
+        app.sample_recolor_target(Point::new(9, 0));
+        assert!(app.recolor_target.is_none(), "außerhalb sampelt nicht");
+        assert!(app.status.contains("außerhalb"));
+
+        // Enabled-Logik: Bitmap ja, Gruppe nein.
+        let doc = sample_group_document();
+        assert!(can_paint_bitmap_layer(doc.layers(), &[1]));
+        assert!(can_paint_bitmap_layer(doc.layers(), &[2, 0]));
+        assert!(!can_paint_bitmap_layer(doc.layers(), &[2]));
+        assert_eq!(DEFAULT_RECOLOR_TOLERANCE, 24);
     }
 }
