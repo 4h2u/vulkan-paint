@@ -247,3 +247,11 @@ Die dort dokumentierten Tokens/Artefakte sind Referenz, nicht kopierter Code.
 4. `.pdn`-Import (klassischer Container, Allow-List) und AVIF/JXL/DDS-Import.
 5. Text-/Shape-Tools, Settings-Persistenz, Clipboard/MRU, Lokalisierung.
 6. Performance: GPU-Dirty-Tracking, Tiling, History-Kompression.
+
+## Lizenz
+
+Vulkan Paint ist **MIT OR Apache-2.0** lizenziert:
+
+- [LICENSE-MIT](LICENSE-MIT)
+- [LICENSE-APACHE](LICENSE-APACHE)
+- [THIRD-PARTY.md](THIRD-PARTY.md) — Übersicht der Dependencies und Assets

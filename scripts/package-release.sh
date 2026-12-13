@@ -116,16 +116,17 @@ install -m 0644 "$REPO_ROOT/packaging/vpaint.thumbnailer" \
 install -m 0644 "$REPO_ROOT/packaging/flatpak/org.vpaint.VulkanPaint.metainfo.xml" \
     "$STAGE/share/metainfo/org.vpaint.VulkanPaint.metainfo.xml"
 
-# Projekt-Lizenz: vorhandene LICENSE-Dateien übernehmen; fehlt sie, wird eine
-# kurze Dual-Lizenz-Notiz erzeugt (Details in LICENSES-thirdparty.txt).
+# Projekt-Lizenz: MIT- und Apache-Texte sowie THIRD-PARTY.md übernehmen.
 LICENSE_COPIED=0
-for license in LICENSE LICENSE.md LICENSE-MIT LICENSE-APACHE COPYING; do
+for license in LICENSE-MIT LICENSE-APACHE; do
     if [ -f "$REPO_ROOT/$license" ]; then
-        install -m 0644 "$REPO_ROOT/$license" "$STAGE/LICENSE"
+        install -m 0644 "$REPO_ROOT/$license" "$STAGE/$license"
         LICENSE_COPIED=1
-        break
     fi
 done
+if [ -f "$REPO_ROOT/THIRD-PARTY.md" ]; then
+    install -m 0644 "$REPO_ROOT/THIRD-PARTY.md" "$STAGE/THIRD-PARTY.md"
+fi
 if [ "$LICENSE_COPIED" = "0" ]; then
     cat > "$STAGE/LICENSE" <<'LICENSE_TEXT'
 Vulkan Paint is dual-licensed under the terms of the MIT License OR the
