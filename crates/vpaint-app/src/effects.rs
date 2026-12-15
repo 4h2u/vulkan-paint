@@ -71,6 +71,23 @@ use vpaint_core::{
 };
 
 use crate::app::EditorApp;
+use vpaint_core::effects::{
+    CHROMATIC_DEFAULT_OFFSET, CHROMATIC_MAX_OFFSET, COLORIZE_DEFAULT_AMOUNT, COLORIZE_DEFAULT_HUE,
+    COLORIZE_DEFAULT_SATURATION, DUOTONE_DEFAULT_AMOUNT, FROSTED_DEFAULT_RADIUS,
+    FROSTED_DEFAULT_SEED, FROSTED_MAX_RADIUS, HALFTONE_DEFAULT_CELL, HALFTONE_DEFAULT_STRENGTH,
+    HALFTONE_MAX_CELL, HALFTONE_MIN_CELL, KALEIDO_DEFAULT_AMOUNT, KALEIDO_DEFAULT_TILE,
+    KALEIDO_MAX_TILE, KALEIDO_MIN_TILE, SCANLINE_DEFAULT_SPACING, SCANLINE_DEFAULT_STRENGTH,
+    SCANLINE_MAX_SPACING, SCANLINE_MIN_SPACING, SLICE_DEFAULT_AMOUNT, SLICE_DEFAULT_BAND,
+    SLICE_DEFAULT_SEED, SLICE_MAX_AMOUNT, SLICE_MAX_BAND, SLICE_MIN_BAND, SOLARIZE_DEFAULT_THRESHOLD,
+    THERMAL_DEFAULT_AMOUNT, VIBRANCE_DEFAULT_AMOUNT,
+    WAVE_DEFAULT_AMPLITUDE, WAVE_DEFAULT_WAVELENGTH, WAVE_MAX_AMPLITUDE, WAVE_MAX_WAVELENGTH,
+    WAVE_MIN_WAVELENGTH, blend_amount_byte, sanitize_chromatic_offset, sanitize_colorize_amount,
+    sanitize_colorize_hue, sanitize_colorize_saturation, sanitize_frosted_radius,
+    sanitize_halftone_cell, sanitize_kaleido_tile, sanitize_scanline_spacing,
+    sanitize_scanline_strength, sanitize_slice_amount, sanitize_slice_band,
+    sanitize_solarize_threshold, sanitize_vibrance_amount, sanitize_wave_amplitude,
+    sanitize_wave_wavelength,
+};
 
 /// Erlaubter Bereich für den Helligkeits-Slider (0 = unverändert).
 pub(crate) const BRIGHTNESS_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
@@ -1878,6 +1895,453 @@ impl ReduceNoiseParams {
     }
 }
 
+/// Schwelle der Solarisation. `1` lässt das Bild unverändert.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SolarizeParams {
+    pub(crate) threshold: f32,
+}
+
+impl Default for SolarizeParams {
+    fn default() -> Self {
+        Self {
+            threshold: SOLARIZE_DEFAULT_THRESHOLD,
+        }
+    }
+}
+
+impl SolarizeParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            threshold: sanitize_solarize_threshold(self.threshold),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().threshold >= 1.0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Solarize {
+            threshold: self.sanitized().threshold,
+        }
+    }
+}
+
+/// Leuchtkraft. `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct VibranceParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for VibranceParams {
+    fn default() -> Self {
+        Self {
+            amount: VIBRANCE_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl VibranceParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: sanitize_vibrance_amount(self.amount),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount == 0.0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Vibrance {
+            amount: self.sanitized().amount,
+        }
+    }
+}
+
+/// Einfärben. `amount == 0` behält die Quelle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ColorizeParams {
+    pub(crate) hue: f32,
+    pub(crate) saturation: f32,
+    pub(crate) amount: f32,
+}
+
+impl Default for ColorizeParams {
+    fn default() -> Self {
+        Self {
+            hue: COLORIZE_DEFAULT_HUE,
+            saturation: COLORIZE_DEFAULT_SATURATION,
+            amount: COLORIZE_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl ColorizeParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            hue: sanitize_colorize_hue(self.hue),
+            saturation: sanitize_colorize_saturation(self.saturation),
+            amount: sanitize_colorize_amount(self.amount),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount == 0.0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Colorize {
+            hue: params.hue,
+            saturation: params.saturation,
+            amount: params.amount,
+        }
+    }
+}
+
+/// Abtastzeilen. Stärke `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScanlinesParams {
+    pub(crate) spacing: u32,
+    pub(crate) strength: f32,
+}
+
+impl Default for ScanlinesParams {
+    fn default() -> Self {
+        Self {
+            spacing: SCANLINE_DEFAULT_SPACING,
+            strength: SCANLINE_DEFAULT_STRENGTH,
+        }
+    }
+}
+
+impl ScanlinesParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            spacing: sanitize_scanline_spacing(self.spacing),
+            strength: sanitize_scanline_strength(self.strength),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().strength <= 0.0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Scanlines {
+            spacing: params.spacing,
+            strength: params.strength,
+        }
+    }
+}
+
+/// Chromatische Aberration in Pixeln. `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ChromaticParams {
+    pub(crate) offset: f32,
+}
+
+impl Default for ChromaticParams {
+    fn default() -> Self {
+        Self {
+            offset: CHROMATIC_DEFAULT_OFFSET,
+        }
+    }
+}
+
+impl ChromaticParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            offset: sanitize_chromatic_offset(self.offset),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().offset == 0.0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::ChromaticAberration {
+            offset: self.sanitized().offset,
+        }
+    }
+}
+
+/// Milchglas. Radius `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FrostedParams {
+    pub(crate) radius: u32,
+    pub(crate) seed: u32,
+}
+
+impl Default for FrostedParams {
+    fn default() -> Self {
+        Self {
+            radius: FROSTED_DEFAULT_RADIUS,
+            seed: FROSTED_DEFAULT_SEED,
+        }
+    }
+}
+
+impl FrostedParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            radius: sanitize_frosted_radius(self.radius),
+            seed: self.seed,
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().radius == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::FrostedGlass {
+            radius: params.radius,
+            seed: params.seed,
+        }
+    }
+}
+
+/// Welle. Amplitude `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WaveParams {
+    pub(crate) wavelength: u32,
+    pub(crate) amplitude: u32,
+}
+
+impl Default for WaveParams {
+    fn default() -> Self {
+        Self {
+            wavelength: WAVE_DEFAULT_WAVELENGTH,
+            amplitude: WAVE_DEFAULT_AMPLITUDE,
+        }
+    }
+}
+
+impl WaveParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            wavelength: sanitize_wave_wavelength(self.wavelength),
+            amplitude: sanitize_wave_amplitude(self.amplitude),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amplitude == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Wave {
+            wavelength: params.wavelength,
+            amplitude: params.amplitude,
+        }
+    }
+}
+
+/// Kaleidoskop. Stärke `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct KaleidoscopeParams {
+    pub(crate) tile: u32,
+    pub(crate) amount: f32,
+}
+
+impl Default for KaleidoscopeParams {
+    fn default() -> Self {
+        Self {
+            tile: KALEIDO_DEFAULT_TILE,
+            amount: KALEIDO_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl KaleidoscopeParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            tile: sanitize_kaleido_tile(self.tile),
+            amount: self.amount.clamp(0.0, 1.0),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        blend_amount_byte(self.sanitized().amount) == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Kaleidoscope {
+            tile: params.tile,
+            amount: params.amount,
+        }
+    }
+}
+
+/// Rasterpunkte. Stärke `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HalftoneParams {
+    pub(crate) cell: u32,
+    pub(crate) strength: f32,
+}
+
+impl Default for HalftoneParams {
+    fn default() -> Self {
+        Self {
+            cell: HALFTONE_DEFAULT_CELL,
+            strength: HALFTONE_DEFAULT_STRENGTH,
+        }
+    }
+}
+
+impl HalftoneParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            cell: sanitize_halftone_cell(self.cell),
+            strength: self.strength.clamp(0.0, 1.0),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        blend_amount_byte(self.sanitized().strength) == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Halftone {
+            cell: params.cell,
+            strength: params.strength,
+        }
+    }
+}
+
+/// Duoton. Stärke `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DuotoneParams {
+    pub(crate) shadow_r: u8,
+    pub(crate) shadow_g: u8,
+    pub(crate) shadow_b: u8,
+    pub(crate) highlight_r: u8,
+    pub(crate) highlight_g: u8,
+    pub(crate) highlight_b: u8,
+    pub(crate) amount: f32,
+}
+
+impl Default for DuotoneParams {
+    fn default() -> Self {
+        Self {
+            shadow_r: 0,
+            shadow_g: 0,
+            shadow_b: 0,
+            highlight_r: 255,
+            highlight_g: 96,
+            highlight_b: 0,
+            amount: DUOTONE_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl DuotoneParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: self.amount.clamp(0.0, 1.0),
+            ..self
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        blend_amount_byte(self.sanitized().amount) == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Duotone {
+            shadow_r: params.shadow_r,
+            shadow_g: params.shadow_g,
+            shadow_b: params.shadow_b,
+            highlight_r: params.highlight_r,
+            highlight_g: params.highlight_g,
+            highlight_b: params.highlight_b,
+            amount: params.amount,
+        }
+    }
+}
+
+/// Bandschnitt. Versatz `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SliceParams {
+    pub(crate) band: u32,
+    pub(crate) amount: u32,
+    pub(crate) seed: u32,
+}
+
+impl Default for SliceParams {
+    fn default() -> Self {
+        Self {
+            band: SLICE_DEFAULT_BAND,
+            amount: SLICE_DEFAULT_AMOUNT,
+            seed: SLICE_DEFAULT_SEED,
+        }
+    }
+}
+
+impl SliceParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            band: sanitize_slice_band(self.band),
+            amount: sanitize_slice_amount(self.amount),
+            seed: self.seed,
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().amount == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::Slice {
+            band: params.band,
+            amount: params.amount,
+            seed: params.seed,
+        }
+    }
+}
+
+/// Wärme. Stärke `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ThermalParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for ThermalParams {
+    fn default() -> Self {
+        Self {
+            amount: THERMAL_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl ThermalParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            amount: self.amount.clamp(0.0, 1.0),
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        blend_amount_byte(self.sanitized().amount) == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Thermal {
+            amount: self.sanitized().amount,
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -2290,6 +2754,66 @@ impl EditorApp {
         self.show_reduce_noise_dialog = true;
     }
 
+    pub(crate) fn open_solarize_dialog(&mut self) {
+        self.solarize_params = SolarizeParams::default();
+        self.show_solarize_dialog = true;
+    }
+
+    pub(crate) fn open_vibrance_dialog(&mut self) {
+        self.vibrance_params = VibranceParams::default();
+        self.show_vibrance_dialog = true;
+    }
+
+    pub(crate) fn open_colorize_dialog(&mut self) {
+        self.colorize_params = ColorizeParams::default();
+        self.show_colorize_dialog = true;
+    }
+
+    pub(crate) fn open_scanlines_dialog(&mut self) {
+        self.scanlines_params = ScanlinesParams::default();
+        self.show_scanlines_dialog = true;
+    }
+
+    pub(crate) fn open_chromatic_dialog(&mut self) {
+        self.chromatic_params = ChromaticParams::default();
+        self.show_chromatic_dialog = true;
+    }
+
+    pub(crate) fn open_frosted_dialog(&mut self) {
+        self.frosted_params = FrostedParams::default();
+        self.show_frosted_dialog = true;
+    }
+
+    pub(crate) fn open_wave_dialog(&mut self) {
+        self.wave_params = WaveParams::default();
+        self.show_wave_dialog = true;
+    }
+
+    pub(crate) fn open_kaleidoscope_dialog(&mut self) {
+        self.kaleidoscope_params = KaleidoscopeParams::default();
+        self.show_kaleidoscope_dialog = true;
+    }
+
+    pub(crate) fn open_halftone_dialog(&mut self) {
+        self.halftone_params = HalftoneParams::default();
+        self.show_halftone_dialog = true;
+    }
+
+    pub(crate) fn open_duotone_dialog(&mut self) {
+        self.duotone_params = DuotoneParams::default();
+        self.show_duotone_dialog = true;
+    }
+
+    pub(crate) fn open_slice_dialog(&mut self) {
+        self.slice_params = SliceParams::default();
+        self.show_slice_dialog = true;
+    }
+
+    pub(crate) fn open_thermal_dialog(&mut self) {
+        self.thermal_params = ThermalParams::default();
+        self.show_thermal_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -2426,6 +2950,42 @@ impl EditorApp {
         if self.show_reduce_noise_dialog {
             self.show_reduce_noise_window(ctx);
         }
+        if self.show_solarize_dialog {
+            self.show_solarize_window(ctx);
+        }
+        if self.show_vibrance_dialog {
+            self.show_vibrance_window(ctx);
+        }
+        if self.show_colorize_dialog {
+            self.show_colorize_window(ctx);
+        }
+        if self.show_scanlines_dialog {
+            self.show_scanlines_window(ctx);
+        }
+        if self.show_chromatic_dialog {
+            self.show_chromatic_window(ctx);
+        }
+        if self.show_frosted_dialog {
+            self.show_frosted_window(ctx);
+        }
+        if self.show_wave_dialog {
+            self.show_wave_window(ctx);
+        }
+        if self.show_kaleidoscope_dialog {
+            self.show_kaleidoscope_window(ctx);
+        }
+        if self.show_halftone_dialog {
+            self.show_halftone_window(ctx);
+        }
+        if self.show_duotone_dialog {
+            self.show_duotone_window(ctx);
+        }
+        if self.show_slice_dialog {
+            self.show_slice_window(ctx);
+        }
+        if self.show_thermal_dialog {
+            self.show_thermal_window(ctx);
+        }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
         }
@@ -2505,9 +3065,12 @@ impl EditorApp {
         egui::Window::new(format!("Effekt: {}", spec.label()))
             .id(egui::Id::new("vpaint_effect_direct_preview"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -2525,10 +3088,10 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -2549,9 +3112,12 @@ impl EditorApp {
         egui::Window::new("Helligkeit / Kontrast")
             .id(egui::Id::new("vpaint_effect_bc_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
@@ -2583,13 +3149,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.effect_params = BrightnessContrastParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -2611,9 +3177,12 @@ impl EditorApp {
         egui::Window::new("Gaußscher Weichzeichner")
             .id(egui::Id::new("vpaint_effect_blur_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
@@ -2644,13 +3213,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.blur_params = BlurParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -2672,9 +3241,12 @@ impl EditorApp {
         egui::Window::new("Levels")
             .id(egui::Id::new("vpaint_effect_levels_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -2719,13 +3291,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.levels_params = LevelsParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -2747,9 +3319,12 @@ impl EditorApp {
         egui::Window::new("Posterize")
             .id(egui::Id::new("vpaint_effect_posterize_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
@@ -2777,13 +3352,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.posterize_params = PosterizeParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -2805,9 +3380,12 @@ impl EditorApp {
         egui::Window::new("Pixelieren")
             .id(egui::Id::new("vpaint_effect_pixelate_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
@@ -2838,13 +3416,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.pixelate_params = PixelateParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -2866,9 +3444,12 @@ impl EditorApp {
         egui::Window::new("Kanten erkennen")
             .id(egui::Id::new("vpaint_effect_edge_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
@@ -2900,13 +3481,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.edge_detect_params = EdgeDetectParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -2928,9 +3509,12 @@ impl EditorApp {
         egui::Window::new("Schwellenwert")
             .id(egui::Id::new("vpaint_effect_threshold_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
@@ -2951,7 +3535,7 @@ impl EditorApp {
                 );
                 ui.label("Luma ≥ Level wird weiß, sonst schwarz; Alpha bleibt erhalten.");
                 ui.horizontal(|ui| {
-                    if ui.small_button("Level 0,5").clicked() {
+                    if crate::theme::small_button(ui, "Level 0,5").clicked() {
                         self.threshold_params = ThresholdParams::default();
                     }
                 });
@@ -2963,13 +3547,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.threshold_params = ThresholdParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -2991,9 +3575,12 @@ impl EditorApp {
         egui::Window::new("Rauschen")
             .id(egui::Id::new("vpaint_effect_noise_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
@@ -3028,13 +3615,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.noise_params = NoiseParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3056,9 +3643,12 @@ impl EditorApp {
         egui::Window::new("Scharfzeichnen")
             .id(egui::Id::new("vpaint_effect_sharpen_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
@@ -3096,13 +3686,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.sharpen_params = SharpenParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3124,9 +3714,12 @@ impl EditorApp {
         egui::Window::new("Prägen")
             .id(egui::Id::new("vpaint_effect_emboss_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
@@ -3169,13 +3762,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.emboss_params = EmbossParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3197,9 +3790,12 @@ impl EditorApp {
         egui::Window::new("Kurven")
             .id(egui::Id::new("vpaint_effect_curves_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(480.0);
                 ui.label(format!(
@@ -3309,14 +3905,14 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.curves_params.reset();
                         self.curves_drag = None;
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3340,9 +3936,12 @@ impl EditorApp {
         egui::Window::new("Glühen")
             .id(egui::Id::new("vpaint_effect_glow_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -3373,13 +3972,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.glow_params = GlowParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3401,9 +4000,12 @@ impl EditorApp {
         egui::Window::new("Ölfarbe")
             .id(egui::Id::new("vpaint_effect_oil_paint_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -3433,13 +4035,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.oil_paint_params = OilPaintParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3461,9 +4063,12 @@ impl EditorApp {
         egui::Window::new("Bewegungsunschärfe")
             .id(egui::Id::new("vpaint_effect_motion_blur_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -3503,13 +4108,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.motion_blur_params = MotionBlurParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3531,9 +4136,12 @@ impl EditorApp {
         egui::Window::new("Bleistiftskizze")
             .id(egui::Id::new("vpaint_effect_pencil_sketch_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -3562,13 +4170,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.pencil_sketch_params = PencilSketchParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3590,9 +4198,12 @@ impl EditorApp {
         egui::Window::new("Farbton/Sättigung")
             .id(egui::Id::new("vpaint_effect_hue_saturation_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -3641,13 +4252,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.hue_saturation_params = HueSaturationParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3669,9 +4280,12 @@ impl EditorApp {
         egui::Window::new("Belichtung")
             .id(egui::Id::new("vpaint_effect_exposure_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -3702,13 +4316,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.exposure_params = ExposureParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3729,9 +4343,12 @@ impl EditorApp {
         egui::Window::new("Temperatur/Farbton")
             .id(egui::Id::new("vpaint_effect_temperature_tint_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -3775,13 +4392,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.temperature_tint_params = TemperatureTintParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3802,9 +4419,12 @@ impl EditorApp {
         egui::Window::new("Entsättigen")
             .id(egui::Id::new("vpaint_effect_desaturate_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -3834,13 +4454,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.desaturate_params = DesaturateParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3861,9 +4481,12 @@ impl EditorApp {
         egui::Window::new("Vignette")
             .id(egui::Id::new("vpaint_effect_vignette_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -3901,13 +4524,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.vignette_params = VignetteParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3928,9 +4551,12 @@ impl EditorApp {
         egui::Window::new("Tuscheskizze")
             .id(egui::Id::new("vpaint_effect_ink_sketch_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -3965,13 +4591,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.ink_sketch_params = InkSketchParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -3992,9 +4618,12 @@ impl EditorApp {
         egui::Window::new("Wolken")
             .id(egui::Id::new("vpaint_effect_clouds_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4021,7 +4650,7 @@ impl EditorApp {
                         egui::DragValue::new(&mut self.clouds_params.seed)
                             .speed(1.0),
                     );
-                    if ui.button("Neu würfeln").clicked() {
+                    if crate::theme::button(ui, "Neu würfeln").clicked() {
                         let nanos = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|duration| duration.subsec_nanos())
@@ -4036,13 +4665,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.clouds_params = CloudsParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4063,9 +4692,12 @@ impl EditorApp {
         egui::Window::new("Schlagschatten")
             .id(egui::Id::new("vpaint_effect_drop_shadow_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(440.0);
                 ui.label(format!(
@@ -4142,13 +4774,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.drop_shadow_params = DropShadowParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4169,9 +4801,12 @@ impl EditorApp {
         egui::Window::new("Kontur")
             .id(egui::Id::new("vpaint_effect_outline_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4225,13 +4860,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.outline_params = OutlineParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4252,9 +4887,12 @@ impl EditorApp {
         egui::Window::new("Radialer Weichzeichner")
             .id(egui::Id::new("vpaint_effect_radial_blur_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4290,13 +4928,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.radial_blur_params = RadialBlurParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4317,9 +4955,12 @@ impl EditorApp {
         egui::Window::new("Zoom-Weichzeichner")
             .id(egui::Id::new("vpaint_effect_zoom_blur_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4354,13 +4995,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.zoom_blur_params = ZoomBlurParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4381,9 +5022,12 @@ impl EditorApp {
         egui::Window::new("Ausbeulen")
             .id(egui::Id::new("vpaint_effect_bulge_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4415,13 +5059,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.bulge_params = BulgeParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4442,9 +5086,12 @@ impl EditorApp {
         egui::Window::new("Verdrehen")
             .id(egui::Id::new("vpaint_effect_twist_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4480,13 +5127,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.twist_params = TwistParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4507,9 +5154,12 @@ impl EditorApp {
         egui::Window::new("Schwarzweiß")
             .id(egui::Id::new("vpaint_effect_black_and_white_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4558,13 +5208,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.black_and_white_params = BlackAndWhiteParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4585,9 +5235,12 @@ impl EditorApp {
         egui::Window::new("Median")
             .id(egui::Id::new("vpaint_effect_median_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4613,13 +5266,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.median_params = MedianBlurParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4640,9 +5293,12 @@ impl EditorApp {
         egui::Window::new("Oberflächen-Weichzeichner")
             .id(egui::Id::new("vpaint_effect_surface_blur_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4675,13 +5331,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.surface_blur_params = SurfaceBlurParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4702,9 +5358,12 @@ impl EditorApp {
         egui::Window::new("Rote Augen entfernen")
             .id(egui::Id::new("vpaint_effect_red_eye_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4736,13 +5395,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.red_eye_params = RedEyeParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4763,9 +5422,12 @@ impl EditorApp {
         egui::Window::new("Fragment")
             .id(egui::Id::new("vpaint_effect_fragment_blur_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4817,13 +5479,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.fragment_blur_params = FragmentBlurParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4844,9 +5506,12 @@ impl EditorApp {
         egui::Window::new("Kacheln")
             .id(egui::Id::new("vpaint_effect_tile_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4892,13 +5557,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.tile_params = TileParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4919,9 +5584,12 @@ impl EditorApp {
         egui::Window::new("Farbbalance")
             .id(egui::Id::new("vpaint_effect_color_balance_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4969,13 +5637,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.color_balance_params = ColorBalanceParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -4996,9 +5664,12 @@ impl EditorApp {
         egui::Window::new("Lichter & Schatten")
             .id(egui::Id::new("vpaint_effect_highlights_shadows_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -5042,13 +5713,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.highlights_shadows_params = HighlightsShadowsParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -5069,9 +5740,12 @@ impl EditorApp {
         egui::Window::new("Julia-Fraktal")
             .id(egui::Id::new("vpaint_effect_julia_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -5113,13 +5787,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.julia_params = JuliaFractalParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -5140,9 +5814,12 @@ impl EditorApp {
         egui::Window::new("Mandelbrot")
             .id(egui::Id::new("vpaint_effect_mandelbrot_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -5191,13 +5868,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.mandelbrot_params = MandelbrotParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -5218,9 +5895,12 @@ impl EditorApp {
         egui::Window::new("Linse")
             .id(egui::Id::new("vpaint_effect_lens_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -5252,13 +5932,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.lens_params = LensParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -5279,9 +5959,12 @@ impl EditorApp {
         egui::Window::new("Dellen")
             .id(egui::Id::new("vpaint_effect_dents_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -5319,13 +6002,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.dents_params = DentsParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -5346,9 +6029,12 @@ impl EditorApp {
         egui::Window::new("Abgeschrägt")
             .id(egui::Id::new("vpaint_effect_bevel_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -5390,13 +6076,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.bevel_params = BevelParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -5417,9 +6103,12 @@ impl EditorApp {
         egui::Window::new("Polare Inversion")
             .id(egui::Id::new("vpaint_effect_polar_inversion_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -5454,13 +6143,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.polar_inversion_params = PolarInversionParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -5481,9 +6170,12 @@ impl EditorApp {
         egui::Window::new("Weichzeichnen")
             .id(egui::Id::new("vpaint_effect_soften_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -5515,13 +6207,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.soften_params = SoftenParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -5542,9 +6234,12 @@ impl EditorApp {
         egui::Window::new("Rauschen entfernen")
             .id(egui::Id::new("vpaint_effect_reduce_noise_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .min_size(egui::vec2(360.0, 180.0))
+            .scroll(true)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -5586,13 +6281,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
                         self.reduce_noise_params = ReduceNoiseParams::default();
                     }
-                    if ui.button("Anwenden").clicked() {
+                    if crate::theme::button(ui, "Anwenden").clicked() {
                         apply = true;
                     }
-                    if ui.button("Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Abbrechen").clicked() {
                         cancel = true;
                     }
                 });
@@ -5606,6 +6301,542 @@ impl EditorApp {
     }
 }
 
+fn effect_dialog_frame(
+    ctx: &egui::Context,
+    title: &str,
+    id: &'static str,
+    mut draw: impl FnMut(&mut egui::Ui) -> (bool, bool),
+) -> (bool, bool) {
+    let mut window_open = true;
+    let mut apply = false;
+    let mut cancel = false;
+    egui::Window::new(title)
+        .id(egui::Id::new(id))
+        .collapsible(false)
+        .resizable(true)
+        .min_size(egui::vec2(360.0, 180.0))
+        .scroll(true)
+        .open(&mut window_open)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.screen_rect().center())
+        .show(ctx, |ui| {
+            ui.set_min_width(420.0);
+            let (clicked_apply, clicked_cancel) = draw(ui);
+            apply = clicked_apply;
+            if clicked_cancel || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                cancel = true;
+            }
+        });
+    (apply, cancel || !window_open)
+}
+
+impl EditorApp {
+    fn show_solarize_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Solarisation", "vpaint_effect_solarize", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.solarize_params.into_spec());
+            ui.separator();
+            ui.add(
+                egui::Slider::new(&mut self.solarize_params.threshold, 0.0..=1.0)
+                    .text("Schwelle")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+            );
+            ui.label(if self.solarize_params.is_noop() {
+                "Schwelle 1 = keine Änderung (kein Undo-Schritt)."
+            } else {
+                "Kanäle über der Schwelle werden invertiert. Alpha bleibt."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.solarize_params = SolarizeParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_solarize_dialog = false;
+            self.apply_effect_to_active_layer(self.solarize_params.into_spec());
+        } else if close {
+            self.show_solarize_dialog = false;
+        }
+    }
+
+    fn show_vibrance_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Leuchtkraft", "vpaint_effect_vibrance", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.vibrance_params.into_spec());
+            ui.separator();
+            ui.add(
+                egui::Slider::new(&mut self.vibrance_params.amount, -1.0..=1.0)
+                    .text("Stärke")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+            );
+            ui.label(if self.vibrance_params.is_noop() {
+                "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+            } else {
+                "Hebt blasse Farben an und flacht gesättigte ab. Alpha bleibt."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.vibrance_params = VibranceParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_vibrance_dialog = false;
+            self.apply_effect_to_active_layer(self.vibrance_params.into_spec());
+        } else if close {
+            self.show_vibrance_dialog = false;
+        }
+    }
+
+    fn show_colorize_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Einfärben", "vpaint_effect_colorize", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.colorize_params.into_spec());
+            ui.separator();
+            ui.add(
+                egui::Slider::new(&mut self.colorize_params.hue, 0.0..=360.0)
+                    .text("Farbton")
+                    .step_by(1.0)
+                    .fixed_decimals(0),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.colorize_params.saturation, 0.0..=1.0)
+                    .text("Sättigung")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.colorize_params.amount, 0.0..=1.0)
+                    .text("Stärke")
+                    .step_by(0.01)
+                    .fixed_decimals(2),
+            );
+            ui.label(if self.colorize_params.is_noop() {
+                "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+            } else {
+                "Färbt auf den Farbton um und behält die Helligkeit. Alpha bleibt."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.colorize_params = ColorizeParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_colorize_dialog = false;
+            self.apply_effect_to_active_layer(self.colorize_params.into_spec());
+        } else if close {
+            self.show_colorize_dialog = false;
+        }
+    }
+
+    fn show_scanlines_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) =
+            effect_dialog_frame(ctx, "Abtastzeilen", "vpaint_effect_scanlines", |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.scanlines_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.scanlines_params.spacing,
+                        SCANLINE_MIN_SPACING..=SCANLINE_MAX_SPACING,
+                    )
+                    .text("Abstand"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.scanlines_params.strength, 0.0..=1.0)
+                        .text("Stärke")
+                        .step_by(0.01)
+                        .fixed_decimals(2),
+                );
+                ui.label(if self.scanlines_params.is_noop() {
+                    "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+                } else {
+                    "Dunkelt jede n-te Zeile ab. Alpha bleibt byte-identisch."
+                });
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.scanlines_params = ScanlinesParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            });
+        if apply {
+            self.show_scanlines_dialog = false;
+            self.apply_effect_to_active_layer(self.scanlines_params.into_spec());
+        } else if close {
+            self.show_scanlines_dialog = false;
+        }
+    }
+
+    fn show_chromatic_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "Chromatische Aberration",
+            "vpaint_effect_chromatic",
+            |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.chromatic_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.chromatic_params.offset,
+                        -CHROMATIC_MAX_OFFSET..=CHROMATIC_MAX_OFFSET,
+                    )
+                    .text("Versatz")
+                    .step_by(1.0)
+                    .fixed_decimals(0),
+                );
+                ui.label(if self.chromatic_params.is_noop() {
+                    "Versatz 0 = keine Änderung (kein Undo-Schritt)."
+                } else {
+                    "Rot kommt von links, Blau von rechts. Alpha bleibt am Zielpixel."
+                });
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.chromatic_params = ChromaticParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            },
+        );
+        if apply {
+            self.show_chromatic_dialog = false;
+            self.apply_effect_to_active_layer(self.chromatic_params.into_spec());
+        } else if close {
+            self.show_chromatic_dialog = false;
+        }
+    }
+
+    fn show_frosted_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Milchglas", "vpaint_effect_frosted", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.frosted_params.into_spec());
+            ui.separator();
+            ui.add(
+                egui::Slider::new(&mut self.frosted_params.radius, 0..=FROSTED_MAX_RADIUS)
+                    .text("Radius"),
+            );
+            ui.add(egui::DragValue::new(&mut self.frosted_params.seed).prefix("Seed "));
+            ui.label(if self.frosted_params.is_noop() {
+                "Radius 0 = keine Änderung (kein Undo-Schritt)."
+            } else {
+                "Jeder Pixel holt RGB von einem Hash-Nachbarn. Alpha bleibt am Zielpixel."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.frosted_params = FrostedParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_frosted_dialog = false;
+            self.apply_effect_to_active_layer(self.frosted_params.into_spec());
+        } else if close {
+            self.show_frosted_dialog = false;
+        }
+    }
+
+    fn show_wave_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Welle", "vpaint_effect_wave", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.wave_params.into_spec());
+            ui.separator();
+            ui.add(
+                egui::Slider::new(
+                    &mut self.wave_params.wavelength,
+                    WAVE_MIN_WAVELENGTH..=WAVE_MAX_WAVELENGTH,
+                )
+                .text("Wellenlänge"),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.wave_params.amplitude, 0..=WAVE_MAX_AMPLITUDE)
+                    .text("Amplitude"),
+            );
+            ui.label(if self.wave_params.is_noop() {
+                "Amplitude 0 = keine Änderung (kein Undo-Schritt)."
+            } else {
+                "Jede Zeile wandert auf einer Dreieckswelle. Alpha bleibt am Zielpixel."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.wave_params = WaveParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_wave_dialog = false;
+            self.apply_effect_to_active_layer(self.wave_params.into_spec());
+        } else if close {
+            self.show_wave_dialog = false;
+        }
+    }
+
+    fn show_kaleidoscope_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) =
+            effect_dialog_frame(ctx, "Kaleidoskop", "vpaint_effect_kaleidoscope", |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.kaleidoscope_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.kaleidoscope_params.tile,
+                        KALEIDO_MIN_TILE..=KALEIDO_MAX_TILE,
+                    )
+                    .text("Kachel"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.kaleidoscope_params.amount, 0.0..=1.0)
+                        .text("Stärke"),
+                );
+                ui.label(if self.kaleidoscope_params.is_noop() {
+                    "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+                } else {
+                    "Die X-Achse wird in eine gespiegelte Kachel gefaltet. Alpha bleibt am Zielpixel."
+                });
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.kaleidoscope_params = KaleidoscopeParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            });
+        if apply {
+            self.show_kaleidoscope_dialog = false;
+            self.apply_effect_to_active_layer(self.kaleidoscope_params.into_spec());
+        } else if close {
+            self.show_kaleidoscope_dialog = false;
+        }
+    }
+
+    fn show_halftone_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) =
+            effect_dialog_frame(ctx, "Rasterpunkte", "vpaint_effect_halftone", |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.halftone_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.halftone_params.cell,
+                        HALFTONE_MIN_CELL..=HALFTONE_MAX_CELL,
+                    )
+                    .text("Zelle"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.halftone_params.strength, 0.0..=1.0).text("Stärke"),
+                );
+                ui.label(if self.halftone_params.is_noop() {
+                    "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+                } else {
+                    "Dunkle Stellen bekommen größere Punkte. Alpha bleibt am Zielpixel."
+                });
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.halftone_params = HalftoneParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            });
+        if apply {
+            self.show_halftone_dialog = false;
+            self.apply_effect_to_active_layer(self.halftone_params.into_spec());
+        } else if close {
+            self.show_halftone_dialog = false;
+        }
+    }
+
+    fn show_duotone_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Duoton", "vpaint_effect_duotone", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.duotone_params.into_spec());
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Schatten:");
+                let mut rgb = [
+                    self.duotone_params.shadow_r,
+                    self.duotone_params.shadow_g,
+                    self.duotone_params.shadow_b,
+                ];
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    self.duotone_params.shadow_r = rgb[0];
+                    self.duotone_params.shadow_g = rgb[1];
+                    self.duotone_params.shadow_b = rgb[2];
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Licht:");
+                let mut rgb = [
+                    self.duotone_params.highlight_r,
+                    self.duotone_params.highlight_g,
+                    self.duotone_params.highlight_b,
+                ];
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    self.duotone_params.highlight_r = rgb[0];
+                    self.duotone_params.highlight_g = rgb[1];
+                    self.duotone_params.highlight_b = rgb[2];
+                }
+            });
+            ui.add(egui::Slider::new(&mut self.duotone_params.amount, 0.0..=1.0).text("Stärke"));
+            ui.label(if self.duotone_params.is_noop() {
+                "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+            } else {
+                "Die Helligkeit läuft zwischen den zwei Farben. Alpha bleibt am Zielpixel."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.duotone_params = DuotoneParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_duotone_dialog = false;
+            self.apply_effect_to_active_layer(self.duotone_params.into_spec());
+        } else if close {
+            self.show_duotone_dialog = false;
+        }
+    }
+
+    fn show_slice_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Bandschnitt", "vpaint_effect_slice", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.slice_params.into_spec());
+            ui.separator();
+            ui.add(
+                egui::Slider::new(&mut self.slice_params.band, SLICE_MIN_BAND..=SLICE_MAX_BAND)
+                    .text("Bandhöhe"),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.slice_params.amount, 0..=SLICE_MAX_AMOUNT)
+                    .text("Versatz"),
+            );
+            ui.add(egui::DragValue::new(&mut self.slice_params.seed).prefix("Seed "));
+            ui.label(if self.slice_params.is_noop() {
+                "Versatz 0 = keine Änderung (kein Undo-Schritt)."
+            } else {
+                "Jedes Zeilenband rutscht um einen Hash-Versatz. Alpha bleibt am Zielpixel."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.slice_params = SliceParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_slice_dialog = false;
+            self.apply_effect_to_active_layer(self.slice_params.into_spec());
+        } else if close {
+            self.show_slice_dialog = false;
+        }
+    }
+
+    fn show_thermal_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Wärme", "vpaint_effect_thermal", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.thermal_params.into_spec());
+            ui.separator();
+            ui.add(egui::Slider::new(&mut self.thermal_params.amount, 0.0..=1.0).text("Stärke"));
+            ui.label(if self.thermal_params.is_noop() {
+                "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+            } else {
+                "Die Helligkeit wird auf eine Falschfarben-Rampe gelegt. Alpha bleibt am Zielpixel."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.thermal_params = ThermalParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_thermal_dialog = false;
+            self.apply_effect_to_active_layer(self.thermal_params.into_spec());
+        } else if close {
+            self.show_thermal_dialog = false;
+        }
+    }
+
+    fn effect_layer_caption(&self, ui: &mut egui::Ui) {
+        ui.label(format!(
+            "Ziel: aktive Ebene {} von {}",
+            self.doc.active_index() + 1,
+            self.doc.layers().len()
+        ));
+        if self.doc.selection().is_some() {
+            ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+        } else {
+            ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+        }
+    }
+}
+
+enum EffectDialogClick {
+    None,
+    Reset,
+    Apply,
+    Cancel,
+}
+
+fn effect_dialog_buttons(ui: &mut egui::Ui) -> EffectDialogClick {
+    let mut click = EffectDialogClick::None;
+    ui.horizontal(|ui| {
+        if crate::theme::button(ui, "Zurücksetzen").clicked() {
+            click = EffectDialogClick::Reset;
+        }
+        if crate::theme::button(ui, "Anwenden").clicked() {
+            click = EffectDialogClick::Apply;
+        }
+        if crate::theme::button(ui, "Abbrechen").clicked() {
+            click = EffectDialogClick::Cancel;
+        }
+    });
+    click
+}
 #[cfg(test)]
 mod tests {
     use super::*;

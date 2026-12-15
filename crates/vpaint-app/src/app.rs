@@ -23,7 +23,11 @@ use crate::{
         JuliaFractalParams, LensParams, LevelsParams, MandelbrotParams, MedianBlurParams,
         MotionBlurParams, NoiseParams, OilPaintParams, OutlineParams, PencilSketchParams,
         PixelateParams, PolarInversionParams, PosterizeParams, RadialBlurParams, RedEyeParams,
-        ReduceNoiseParams, SharpenParams, SoftenParams, SurfaceBlurParams, TemperatureTintParams,
+        ChromaticParams, ColorizeParams, DuotoneParams, FrostedParams, HalftoneParams,
+        KaleidoscopeParams, ReduceNoiseParams, ScanlinesParams, SliceParams, ThermalParams,
+        WaveParams,
+        SharpenParams, SoftenParams, SolarizeParams, SurfaceBlurParams, TemperatureTintParams,
+        VibranceParams,
         ThresholdParams, TileParams, TwistParams, VignetteParams, ZoomBlurParams,
     },
     gpu::GpuBridge,
@@ -85,6 +89,22 @@ impl FileDialog {
             Self::ImportLayer => &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
             Self::ExportPdf => &["pdf"],
             Self::SavePdn => &["pdn"],
+        }
+    }
+
+    /// Kacheln, Orte und Vorschau. Speichern/Export bleiben die Liste.
+    pub(crate) fn shows_image_wizard(self) -> bool {
+        matches!(self, Self::Open | Self::ImportLayer)
+    }
+
+    pub(crate) fn confirm_label(self) -> &'static str {
+        match self {
+            Self::Open => "Öffnen",
+            Self::SaveAs => "Speichern",
+            Self::Export => "Exportieren",
+            Self::ImportLayer => "Importieren",
+            Self::ExportPdf => "PDF",
+            Self::SavePdn => "Speichern",
         }
     }
 }
@@ -1503,12 +1523,14 @@ pub(crate) struct EditorApp {
     pub(crate) recent_files: Vec<PathBuf>,
     /// Zuletzt persistierte Einstellungen (Change-Erkennung für Autosave).
     saved_settings: PersistedSettings,
-    settings_dirty: bool,
+    pub(crate) settings_dirty: bool,
     last_settings_save: Instant,
 
     pub(crate) zoom: f32,
     /// Bildschirmoffset der Dokument-Origin relativ zu `canvas_rect.min`.
     pub(crate) offset: egui::Vec2,
+    /// Einzelner Mausrad-Tick, der noch Pan oder Trackpad-Zoom werden kann.
+    pub(crate) scroll_hold: Option<(f64, (f32, f32))>,
     pub(crate) canvas_rect: egui::Rect,
     pub(crate) fit_pending: bool,
 
@@ -1537,6 +1559,8 @@ pub(crate) struct EditorApp {
     pub(crate) last_tool_shortcut: Option<(char, std::time::Instant)>,
     /// Zuletzt angewendeter Effekt für „Letzten Effekt wiederholen“ (Ctrl+F).
     pub(crate) last_effect: Option<EffectSpec>,
+    /// Zuletzt genutzte Effekt-Menüeinträge, neueste zuerst (max. 5).
+    pub(crate) recent_effects: Vec<crate::effect_menu::EffectMenuId>,
     /// Aktive Live-Vorschau (Canvas) mit Basis-Dokument.
     pub(crate) live_effect_preview: Option<LiveEffectPreview>,
     /// Dialog „Ebenen-Eigenschaften“ und „Bild-Informationen“.
@@ -1556,6 +1580,13 @@ pub(crate) struct EditorApp {
     pub(crate) browser_entries: Vec<BrowserEntry>,
     pub(crate) browser_filename: String,
     pub(crate) browser_error: Option<String>,
+    /// Filter der Kachelansicht (Teilstring, ohne Großschreibung).
+    pub(crate) browser_query: String,
+    pub(crate) browser_show_hidden: bool,
+    /// Dateiname-Feld beim Öffnen des Dialogs fokussieren.
+    pub(crate) browser_focus_name: bool,
+    pub(crate) browser_view: crate::picker::BrowserView,
+    pub(crate) picker: crate::picker::PickerCache,
     pub(crate) new_width: u32,
     pub(crate) new_height: u32,
     pub(crate) new_dpi_x: f32,
@@ -1682,6 +1713,30 @@ pub(crate) struct EditorApp {
     /// Rauschen entfernen (Effekte-Menü).
     pub(crate) show_reduce_noise_dialog: bool,
     pub(crate) reduce_noise_params: ReduceNoiseParams,
+    pub(crate) show_solarize_dialog: bool,
+    pub(crate) solarize_params: SolarizeParams,
+    pub(crate) show_vibrance_dialog: bool,
+    pub(crate) vibrance_params: VibranceParams,
+    pub(crate) show_colorize_dialog: bool,
+    pub(crate) colorize_params: ColorizeParams,
+    pub(crate) show_scanlines_dialog: bool,
+    pub(crate) scanlines_params: ScanlinesParams,
+    pub(crate) show_chromatic_dialog: bool,
+    pub(crate) chromatic_params: ChromaticParams,
+    pub(crate) show_frosted_dialog: bool,
+    pub(crate) frosted_params: FrostedParams,
+    pub(crate) show_wave_dialog: bool,
+    pub(crate) wave_params: WaveParams,
+    pub(crate) show_kaleidoscope_dialog: bool,
+    pub(crate) kaleidoscope_params: KaleidoscopeParams,
+    pub(crate) show_halftone_dialog: bool,
+    pub(crate) halftone_params: HalftoneParams,
+    pub(crate) show_duotone_dialog: bool,
+    pub(crate) duotone_params: DuotoneParams,
+    pub(crate) show_slice_dialog: bool,
+    pub(crate) slice_params: SliceParams,
+    pub(crate) show_thermal_dialog: bool,
+    pub(crate) thermal_params: ThermalParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1796,6 +1851,7 @@ impl EditorApp {
         ctx: &egui::Context,
     ) -> Self {
         let color_hex_input = crate::color_ui::format_hex(settings.color());
+        let recent_effects = crate::effect_menu::ids_from_settings(&settings.recent_effects);
         let mut history = History::new(settings.undo_limit.max(1));
         history.set_memory_limit(undo_memory_limit_bytes(settings.undo_memory_mb));
         let mut app = Self {
@@ -1858,6 +1914,7 @@ impl EditorApp {
             last_settings_save: Instant::now(),
             zoom: 1.0,
             offset: egui::Vec2::ZERO,
+            scroll_hold: None,
             canvas_rect: egui::Rect::from_min_size(
                 egui::pos2(150.0, 40.0),
                 egui::vec2(900.0, 700.0),
@@ -1878,6 +1935,7 @@ impl EditorApp {
             freeform_cursor: None,
             last_tool_shortcut: None,
             last_effect: None,
+            recent_effects,
             live_effect_preview: None,
             show_layer_properties_dialog: false,
             layer_properties: LayerPropertiesState::default(),
@@ -1892,6 +1950,11 @@ impl EditorApp {
             browser_entries: Vec::new(),
             browser_filename: String::new(),
             browser_error: None,
+            browser_query: String::new(),
+            browser_show_hidden: false,
+            browser_focus_name: false,
+            browser_view: crate::picker::BrowserView::List,
+            picker: crate::picker::PickerCache::default(),
             new_width: 1280,
             new_height: 800,
             new_dpi_x: 96.0,
@@ -1985,6 +2048,30 @@ impl EditorApp {
             soften_params: SoftenParams::default(),
             show_reduce_noise_dialog: false,
             reduce_noise_params: ReduceNoiseParams::default(),
+            show_solarize_dialog: false,
+            solarize_params: SolarizeParams::default(),
+            show_vibrance_dialog: false,
+            vibrance_params: VibranceParams::default(),
+            show_colorize_dialog: false,
+            colorize_params: ColorizeParams::default(),
+            show_scanlines_dialog: false,
+            scanlines_params: ScanlinesParams::default(),
+            show_chromatic_dialog: false,
+            chromatic_params: ChromaticParams::default(),
+            show_frosted_dialog: false,
+            frosted_params: FrostedParams::default(),
+            show_wave_dialog: false,
+            wave_params: WaveParams::default(),
+            show_kaleidoscope_dialog: false,
+            kaleidoscope_params: KaleidoscopeParams::default(),
+            show_halftone_dialog: false,
+            halftone_params: HalftoneParams::default(),
+            show_duotone_dialog: false,
+            duotone_params: DuotoneParams::default(),
+            show_slice_dialog: false,
+            slice_params: SliceParams::default(),
+            show_thermal_dialog: false,
+            thermal_params: ThermalParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -2063,6 +2150,11 @@ impl EditorApp {
             shape_style: self.shape_style,
             shape_stroke_width: self.shape_stroke_width,
             recent_files: self.recent_files.clone(),
+            recent_effects: self
+                .recent_effects
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect(),
             last_path: self.path.clone(),
         }
         .sanitized()
@@ -2392,6 +2484,18 @@ impl EditorApp {
             || self.show_polar_inversion_dialog
             || self.show_soften_dialog
             || self.show_reduce_noise_dialog
+            || self.show_solarize_dialog
+            || self.show_vibrance_dialog
+            || self.show_colorize_dialog
+            || self.show_scanlines_dialog
+            || self.show_chromatic_dialog
+            || self.show_frosted_dialog
+            || self.show_wave_dialog
+            || self.show_kaleidoscope_dialog
+            || self.show_halftone_dialog
+            || self.show_duotone_dialog
+            || self.show_slice_dialog
+            || self.show_thermal_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -2556,6 +2660,18 @@ impl EditorApp {
             self.show_polar_inversion_dialog = false;
             self.show_soften_dialog = false;
             self.show_reduce_noise_dialog = false;
+            self.show_solarize_dialog = false;
+            self.show_vibrance_dialog = false;
+            self.show_colorize_dialog = false;
+            self.show_scanlines_dialog = false;
+            self.show_chromatic_dialog = false;
+            self.show_frosted_dialog = false;
+            self.show_wave_dialog = false;
+            self.show_kaleidoscope_dialog = false;
+            self.show_halftone_dialog = false;
+            self.show_duotone_dialog = false;
+            self.show_slice_dialog = false;
+            self.show_thermal_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;
@@ -2795,9 +2911,11 @@ impl EditorApp {
             self.zoom_to_selection();
         }
         if shortcut.invert_alpha {
+            self.note_recent_effect(crate::effect_menu::EffectMenuId::InvertAlpha);
             self.request_direct_effect(EffectSpec::InvertAlpha);
         }
         if shortcut.curves_dialog {
+            self.note_recent_effect(crate::effect_menu::EffectMenuId::Curves);
             self.open_curves_dialog();
         }
         if shortcut.copy {
@@ -2882,12 +3000,15 @@ impl EditorApp {
             self.toggle_active_layer_visibility();
         }
         if shortcut.posterize_dialog {
+            self.note_recent_effect(crate::effect_menu::EffectMenuId::Posterize);
             self.open_posterize_dialog();
         }
         if shortcut.sepia {
+            self.note_recent_effect(crate::effect_menu::EffectMenuId::Sepia);
             self.apply_effect_to_active_layer(EffectSpec::Sepia);
         }
         if shortcut.invert_colors {
+            self.note_recent_effect(crate::effect_menu::EffectMenuId::Invert);
             self.apply_effect_to_active_layer(EffectSpec::Invert);
         }
         if shortcut.repeat_effect {
@@ -2897,18 +3018,23 @@ impl EditorApp {
             self.open_print_dialog();
         }
         if shortcut.levels_dialog {
+            self.note_recent_effect(crate::effect_menu::EffectMenuId::Levels);
             self.open_levels_dialog();
         }
         if shortcut.brightness_contrast_dialog {
+            self.note_recent_effect(crate::effect_menu::EffectMenuId::BrightnessContrast);
             self.open_brightness_contrast_dialog();
         }
         if shortcut.hue_saturation_dialog {
+            self.note_recent_effect(crate::effect_menu::EffectMenuId::HueSaturation);
             self.open_hue_saturation_dialog();
         }
         if shortcut.auto_level {
+            self.note_recent_effect(crate::effect_menu::EffectMenuId::AutoLevel);
             self.apply_effect_to_active_layer(EffectSpec::AutoLevel);
         }
         if shortcut.black_and_white_dialog {
+            self.note_recent_effect(crate::effect_menu::EffectMenuId::BlackAndWhite);
             self.open_black_and_white_dialog();
         }
         if shortcut.swap_colors {
@@ -2984,10 +3110,11 @@ impl EditorApp {
 
     /// Setzt das egui-Theme (Dark/Light) vor dem Aufbau der Oberfläche.
     pub(crate) fn apply_theme(&self, ctx: &egui::Context) {
-        let visuals = match self.theme {
+        let mut visuals = match self.theme {
             crate::settings::Theme::Dark => egui::Visuals::dark(),
             crate::settings::Theme::Light => egui::Visuals::light(),
         };
+        crate::theme::apply(&mut visuals, self.theme);
         ctx.set_visuals(visuals);
     }
 
@@ -3443,6 +3570,7 @@ impl eframe::App for EditorApp {
         self.status_bar(ctx);
         self.canvas(ctx);
         self.show_windows(ctx);
+        crate::theme::solid_slider_handles(ctx, self.theme);
         self.finish_live_effect_preview();
         self.update_title(ctx);
         self.persist_settings_if_needed();

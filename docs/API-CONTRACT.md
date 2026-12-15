@@ -915,7 +915,14 @@ Zwei Render-Effekte (Mode 43/44, `COUNT = 45`):
 - **Datei-Browser-Dialog** für Open/SaveAs/Export/ImportLayer/SavePdn:
   Verzeichnisliste mit `..`, Home, Refresh; Filter nach Endungen des Dialogs;
   Doppelklick navigiert bzw. wählt Datei; Dateiname-Feld; OK/Abbrechen/Esc.
+  Ein Ordnername im Feld wechselt in den Ordner, statt den Dialog zu schließen.
   Tests: Filter, Navigation, Auswahl, keine Panik bei fehlenden Rechten.
+- **Bildwähler** für Open und ImportLayer (Save/Export bleiben die Liste):
+  Orte (Home, Bilder, Desktop, Dokumente, Downloads), zuletzt geöffnete Dateien,
+  Brotkrumen, Namensfilter, Kachel- oder Listenansicht, Dateiname mit
+  Präfix-Vorschlägen (Tab vervollständigt, ↓ erster Treffer), Vorschau
+  (Maße, Größe, Datum) im Hintergrundthread, max. 256 px, Dateien über 64 MB
+  ohne Vorschau. Doppelklick oder Öffnen bestätigt.
 
 ## Pencil + Freeform Shape (v1.50)
 
@@ -1235,6 +1242,41 @@ Zwei Effekte (Mode 48/49, `COUNT = 50`):
   mit Gewicht 1; Nachbar `q` mit `w = 1 − strength·|luma255(q)−luma255(center)|/255`
   (clamp 0..1); gewichtetes RGB-Mittel, einmal gerundet; Alpha byte-identisch.
 - GPU/CPU ≤2 LSB; UI „Rauschen entfernen…“ (Radius/Stärke) mit Live-Preview.
+
+## Sechs weitere Effekte (v1.74)
+
+`COUNT = 57`. Modi 51–56, jeweils Alpha des Zielpixels byte-identisch:
+
+- `Solarize { threshold }` (51): Kanal über der Schwelle wird invertiert.
+  threshold 0..=1, NaN→0.5, Identity 1.
+- `Vibrance { amount }` (52): Luma-Abstand, amount −1..=1, NaN→0, Identity 0.
+- `Colorize { hue, saturation, amount }` (53): HSL-Farbton, Lerp mit amount.
+  hue 0..=360, saturation/amount 0..=1, Identity amount 0.
+- `Scanlines { spacing, strength }` (54): Zeile `spacing-1` abdunkeln.
+  spacing 2..=16, strength 0..=1, Identity strength 0.
+- `ChromaticAberration { offset }` (55): Rot von `x-offset`, Blau von `x+offset`,
+  Kante geklemmt. offset −32..=32, gerundet, Identity 0.
+- `FrostedGlass { radius, seed }` (56): RGB vom Hash-Nachbarn, span `2r+1`.
+  radius 0..=16, Identity 0. Seed ist frei.
+- GPU/CPU ≤2 LSB. UI mit Live-Preview.
+
+## Wave / Kaleidoscope / Halftone / Duotone / Slice / Thermal
+
+`COUNT = 63`. Modi 57–62. Integer-Arithmetik, Alpha des Zielpixels byte-identisch:
+
+- `Wave { wavelength, amplitude }` (57): Dreieckswelle. wavelength 4..=64,
+  amplitude 0..=32, Identity 0.
+- `Kaleidoscope { tile, amount }` (58): x-Faltung plus Spiegel, Byte-Lerp.
+  tile 4..=128, amount 0..=1, NaN→0, Identity Byte 0.
+- `Halftone { cell, strength }` (59): Punkt über
+  `dist2 * 255² <= darkness² * half²`. cell 4..=16, Identity Byte 0.
+- `Duotone { shadow_r/g/b, highlight_r/g/b, amount }` (60): Luma-Byte zwischen
+  zwei Farben. Identity Byte 0.
+- `Slice { band, amount, seed }` (61): Hash-Versatz pro Band. band 2..=64,
+  amount 0..=48, Identity 0.
+- `Thermal { amount }` (62): Falschfarben-Rampe, Stops 0/64/128/192/255.
+  Identity Byte 0.
+- GPU/CPU ≤2 LSB. UI mit Live-Preview.
 
 ## Release-Tarball + CI (v1.72)
 

@@ -1617,6 +1617,26 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     Fehlertexte. QA validiert den Vertrag mit einem Fake-`scanimage` auf
     isoliertem PATH (Erfolg/Exit/PNG-Fehler/Temp-Cleanup).
 
+126. **Solarize/Vibrance/Colorize/Scanlines/Chromatic/Frosted, COUNT = 57.**
+    Modi 51–56. Solarize invertiert Kanäle `c > threshold` (Identity 1).
+    Vibrance skaliert den Luma-Abstand (Identity 0). Colorize ersetzt den
+    HSL-Farbton und lerpt mit amount (Identity 0). Scanlines dunkelt Zeile
+    `spacing-1` (Identity strength 0, Alpha byte-identisch). ChromaticAberration
+    holt Rot von `x-offset` und Blau von `x+offset` (Kante geklemmt, Identity 0,
+    Alpha am Zielpixel). FrostedGlass holt RGB von einem Hash-Nachbarn im Radius
+    (span `2r+1`, Identity radius 0, Alpha am Zielpixel). GPU ≤2 LSB.
+
+127. **Wave/Kaleidoscope/Halftone/Duotone/Slice/Thermal, COUNT = 63.**
+    Modi 57–62, Integer-Arithmetik. Wave verschiebt jede Zeile um
+    `tri * 2 * amplitude / half - amplitude` (Identity amplitude 0).
+    Kaleidoscope faltet x in eine gespiegelte Kachel und lerpt byteweise
+    (Identity amount-Byte 0). Halftone setzt einen Punkt, wenn
+    `dist2 * 255² <= darkness² * half²` (Identity strength-Byte 0).
+    Duotone mischt zwei Farben über das Luma-Byte `(299r+587g+114b)/1000`.
+    Slice verschiebt jedes Band um `hash % (2*amount+1) - amount`
+    (Identity amount 0). Thermal legt dieselbe Luma auf die Stops
+    0/64/128/192/255. Alpha bleibt am Zielpixel. GPU ≤2 LSB.
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,

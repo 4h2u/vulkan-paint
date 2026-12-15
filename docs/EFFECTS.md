@@ -372,3 +372,43 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - gewichtetes RGB-Mittel, **Alpha byte-identisch**
 - kantenbewahrend; GPU **≤1 LSB**
 - UI: „Rauschen entfernen…“ mit Live-Preview
+
+## Solarize / Vibrance / Colorize / Scanlines / Chromatic / Frosted (v1.74)
+
+- **Solarize** `{ threshold }`, mode 51: Kanal `c > threshold` wird `1-c`, sonst
+  unverändert; threshold 0–1 (NaN→0,5), Identity 1; Alpha byte-identisch
+- **Vibrance** `{ amount }`, mode 52: blasse Farben anheben, gesättigte abflachen
+  über Luma-Abstand; amount −1..1, Identity 0; Alpha byte-identisch
+- **Colorize** `{ hue, saturation, amount }`, mode 53: HSL-Farbton bei erhaltener
+  Helligkeit, dann Lerp; hue 0–360, saturation/amount 0–1, Identity amount 0
+- **Scanlines** `{ spacing, strength }`, mode 54: Zeile `spacing-1` mit
+  `rgb * (1-strength)`; spacing 2–16, strength 0–1, Identity strength 0;
+  Alpha byte-identisch
+- **ChromaticAberration** `{ offset }`, mode 55: Rot von `x-offset`, Blau von
+  `x+offset`, Kante geklemmt; offset −32..32 (gerundet), Identity 0;
+  Alpha bleibt am Zielpixel
+- **FrostedGlass** `{ radius, seed }`, mode 56: RGB vom Hash-Nachbarn im Radius
+  (span `2r+1`), Kante geklemmt; radius 0–16, Identity 0; Alpha bleibt am Zielpixel
+- `COUNT = 57`
+- UI: „Solarisation…“, „Leuchtkraft…“, „Einfärben…“, „Abtastzeilen…“,
+  „Chromatische Aberration…“, „Milchglas…“ mit Live-Preview
+
+## Wave / Kaleidoscope / Halftone / Duotone / Slice / Thermal
+
+- **Wave** `{ wavelength, amplitude }`, mode 57: Dreieckswelle, Versatz
+  `tri * 2 * amplitude / half - amplitude`; wavelength 4–64, amplitude 0–32,
+  Identity 0; Alpha bleibt am Zielpixel
+- **Kaleidoscope** `{ tile, amount }`, mode 58: x in Kachel der Breite `tile`
+  falten und spiegeln, dann Byte-Lerp; tile 4–128, amount 0–1 (NaN→0),
+  Identity Byte 0
+- **Halftone** `{ cell, strength }`, mode 59: schwarzer Punkt auf Weiß, Radius
+  über `dist2 * 255² <= darkness² * half²`; cell 4–16, strength 0–1, Identity 0
+- **Duotone** `{ shadow rgb, highlight rgb, amount }`, mode 60: Luma-Byte
+  `(299r+587g+114b)/1000` zwischen zwei Farben, dann Lerp; Identity amount-Byte 0
+- **Slice** `{ band, amount, seed }`, mode 61: jede Bandhöhe ein Hash-Versatz
+  in `±amount`; band 2–64, amount 0–48, Identity 0
+- **Thermal** `{ amount }`, mode 62: dieselbe Luma auf eine 5-Stop-Rampe
+  (0 / 64 / 128 / 192 / 255), dann Lerp; Identity amount-Byte 0
+- `COUNT = 63`
+- UI: „Welle…“, „Kaleidoskop…“, „Rasterpunkte…“, „Duoton…“, „Bandschnitt…“,
+  „Wärme…“ mit Live-Preview

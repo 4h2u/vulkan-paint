@@ -3083,6 +3083,7 @@ dependencies = [
  "env_logger",
  "fontdb",
  "fontdue",
+ "image",
  "libloading",
  "log",
  "serde",

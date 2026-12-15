@@ -25,7 +25,7 @@ impl EditorApp {
     }
 
     fn draw_canvas(&self, ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect) {
-        painter.rect_filled(rect, 0.0, egui::Color32::from_gray(26));
+        painter.rect_filled(rect, 0.0, crate::theme::surface_fill(self.theme));
 
         let doc_size = egui::vec2(
             self.doc.width().max(1) as f32,
@@ -436,16 +436,49 @@ impl EditorApp {
             self.pan_by(response.drag_delta());
         }
 
-        // Zoom (Ctrl+Mausrad/Trackpad) und Scrollen (Mausrad).
-        if response.hovered() {
-            let (zoom_delta, scroll) = ctx.input(|i| (i.zoom_delta(), i.smooth_scroll_delta));
-            if (zoom_delta - 1.0).abs() > 0.001 {
-                if let Some(pointer) = response.hover_pos() {
-                    self.zoom_at(pointer, rect, zoom_delta);
+        // Senkrecht: Zwei-Finger-Zoom. Waagerecht: Fläche mitschieben.
+        // Ein einzelner Mausrad-Tick schwenkt, nachdem klar ist, dass kein Strom folgt.
+        let now = ctx.input(|i| i.time);
+        let (zoom_delta, point, line) = if response.hovered() {
+            ctx.input(|i| {
+                let mut point = egui::Vec2::ZERO;
+                let mut line = egui::Vec2::ZERO;
+                for event in &i.events {
+                    let egui::Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                    } = event
+                    else {
+                        continue;
+                    };
+                    if modifiers.ctrl || modifiers.command || modifiers.mac_cmd {
+                        continue;
+                    }
+                    match unit {
+                        egui::MouseWheelUnit::Point => point += *delta,
+                        egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => line += *delta,
+                    }
                 }
-            } else if scroll != egui::Vec2::ZERO {
-                self.offset += scroll;
+                (i.zoom_delta(), (point.x, point.y), (line.x, line.y))
+            })
+        } else {
+            (1.0, (0.0, 0.0), (0.0, 0.0))
+        };
+        let step = crate::ops::step_scroll(now, self.scroll_hold, zoom_delta, point, line);
+        self.scroll_hold = step.hold;
+        if let Some(factor) = step.zoom {
+            if let Some(pointer) = response.hover_pos() {
+                self.zoom_at(pointer, rect, factor);
             }
+        }
+        if let Some((x, y)) = step.pan {
+            self.offset += egui::vec2(x, y);
+        }
+        if step.hold.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+                crate::ops::TRACKPAD_HOLD_SECS,
+            ));
         }
 
         // Cursorposition in Dokumentkoordinaten merken.

@@ -198,6 +198,140 @@ pub(crate) fn zoom_at_math(
     (new_zoom, new_offset)
 }
 
+/// Wie lange ein einzelner Mausrad-Tick wartet, bevor er schwenkt.
+/// Ein zweites Ereignis in diesem Fenster ist ein Trackpad-Strom und zoomt.
+pub(crate) const TRACKPAD_HOLD_SECS: f64 = 0.05;
+const POINT_ZOOM_SPEED: f32 = 1.0 / 200.0;
+const LINE_NOTCH_ZOOM_SPEED: f32 = 8.0 / 200.0;
+const LINE_PAN_SPEED: f32 = 40.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScrollStep {
+    pub zoom: Option<f32>,
+    pub pan: Option<(f32, f32)>,
+    pub hold: Option<(f64, (f32, f32))>,
+}
+
+fn finite_factor(raw: f32) -> f32 {
+    if raw.is_finite() {
+        raw.clamp(0.25, 4.0)
+    } else {
+        1.0
+    }
+}
+
+fn is_mouse_notch(line: (f32, f32)) -> bool {
+    let one = |v: f32| (v.abs() - 1.0).abs() < 0.05;
+    (line.0.abs() < 0.05 && one(line.1)) || (line.1.abs() < 0.05 && one(line.0))
+}
+
+fn add_pan(pan: &mut Option<(f32, f32)>, x: f32, y: f32) {
+    if x == 0.0 && y == 0.0 {
+        return;
+    }
+    let (px, py) = pan.unwrap_or((0.0, 0.0));
+    *pan = Some((px + x, py + y));
+}
+
+fn zoom_from_vertical(point_y: f32, notch_y: f32, pixel_line_y: f32, pinch: Option<f32>) -> Option<f32> {
+    let mut factor = pinch.unwrap_or(1.0);
+    if point_y != 0.0 || pixel_line_y != 0.0 {
+        factor *= (POINT_ZOOM_SPEED * (point_y + pixel_line_y * LINE_PAN_SPEED)).exp();
+    }
+    if notch_y != 0.0 {
+        factor *= (LINE_NOTCH_ZOOM_SPEED * notch_y).exp();
+    }
+    if (factor - 1.0).abs() > 0.001 {
+        Some(finite_factor(factor))
+    } else {
+        None
+    }
+}
+
+/// Senkrechter Zwei-Finger-Scroll zoomt, waagerechter schiebt die Fläche.
+/// Ein einzelner Mausrad-Tick wartet und schwenkt, wenn kein Strom folgt.
+pub(crate) fn step_scroll(
+    now: f64,
+    hold: Option<(f64, (f32, f32))>,
+    zoom_delta: f32,
+    point: (f32, f32),
+    line: (f32, f32),
+) -> ScrollStep {
+    let mut pan = None;
+    let mut hold = hold;
+    if let Some((since, pending)) = hold {
+        if now - since >= TRACKPAD_HOLD_SECS {
+            add_pan(
+                &mut pan,
+                pending.0 * LINE_PAN_SPEED,
+                pending.1 * LINE_PAN_SPEED,
+            );
+            hold = None;
+        }
+    }
+
+    let pinch = zoom_delta.is_finite() && (zoom_delta - 1.0).abs() > 0.001;
+    let (px, py) = if point.0.is_finite() && point.1.is_finite() {
+        (point.0, point.1)
+    } else {
+        (0.0, 0.0)
+    };
+    let line = if line.0.is_finite() && line.1.is_finite() {
+        line
+    } else {
+        (0.0, 0.0)
+    };
+    let line_ok = line.0 != 0.0 || line.1 != 0.0;
+    add_pan(&mut pan, px, 0.0);
+
+    if line_ok && is_mouse_notch(line) && py == 0.0 && !pinch {
+        if let Some((_, pending)) = hold {
+            let combined = (pending.0 + line.0, pending.1 + line.1);
+            add_pan(&mut pan, combined.0 * LINE_PAN_SPEED, 0.0);
+            let zoom = if combined.1.abs() >= combined.0.abs() && combined.1 != 0.0 {
+                zoom_from_vertical(0.0, combined.1, 0.0, None)
+            } else {
+                None
+            };
+            return ScrollStep {
+                zoom,
+                pan,
+                hold: None,
+            };
+        }
+        return ScrollStep {
+            zoom: None,
+            pan,
+            hold: Some((now, line)),
+        };
+    }
+
+    let (mut notch_y, pixel_line_y) = if line_ok {
+        add_pan(&mut pan, line.0 * LINE_PAN_SPEED, 0.0);
+        if line.1 == 0.0 {
+            (0.0, 0.0)
+        } else if line.1.abs() >= 0.95 {
+            (line.1, 0.0)
+        } else {
+            (0.0, line.1)
+        }
+    } else {
+        (0.0, 0.0)
+    };
+    if let Some((_, pending)) = hold {
+        if pending.0.abs() > pending.1.abs() {
+            add_pan(&mut pan, pending.0 * LINE_PAN_SPEED, 0.0);
+        } else {
+            notch_y += pending.1;
+        }
+    }
+    ScrollStep {
+        zoom: zoom_from_vertical(py, notch_y, pixel_line_y, pinch.then_some(zoom_delta)),
+        pan,
+        hold: None,
+    }
+}
+
 /// Bildschirmposition -> Dokumentpixel (abgerundet).
 pub(crate) fn screen_to_doc_math(
     pos: (f32, f32),
@@ -442,6 +576,84 @@ mod tests {
         assert!((z1 - 2.0).abs() < 1e-6);
         let after = screen_to_doc_math(pointer, rect_min, offset1, z1);
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn trackpad_point_scroll_zooms_immediately() {
+        let step = step_scroll(1.0, None, 1.0, (0.0, 40.0), (0.0, 0.0));
+        let zoom = step.zoom.expect("point scroll zooms");
+        assert!(zoom > 1.0);
+        assert!(step.pan.is_none());
+        assert!(step.hold.is_none());
+    }
+
+    #[test]
+    fn trackpad_second_notch_zooms_instead_of_panning() {
+        let first = step_scroll(1.0, None, 1.0, (0.0, 0.0), (0.0, -1.0));
+        assert!(first.zoom.is_none());
+        assert!(first.hold.is_some());
+        let second = step_scroll(1.02, first.hold, 1.0, (0.0, 0.0), (0.0, -1.0));
+        assert!(second.zoom.is_some());
+        assert!(second.pan.is_none());
+        assert!(second.hold.is_none());
+    }
+
+    #[test]
+    fn lone_mouse_notch_pans_after_the_hold() {
+        let first = step_scroll(1.0, None, 1.0, (0.0, 0.0), (0.0, -1.0));
+        let later = step_scroll(1.0 + TRACKPAD_HOLD_SECS, first.hold, 1.0, (0.0, 0.0), (0.0, 0.0));
+        assert!(later.zoom.is_none());
+        assert_eq!(later.pan, Some((0.0, -40.0)));
+        assert!(later.hold.is_none());
+    }
+
+    #[test]
+    fn fractional_line_scroll_is_a_trackpad_zoom() {
+        let step = step_scroll(1.0, None, 1.0, (0.0, 0.0), (0.0, -0.4));
+        assert!(step.zoom.is_some());
+        assert!(step.pan.is_none());
+        assert!(step.hold.is_none());
+    }
+
+    #[test]
+    fn batched_trackpad_notches_zoom_without_waiting() {
+        let step = step_scroll(1.0, None, 1.0, (0.0, 0.0), (0.0, -3.0));
+        assert!(step.zoom.is_some());
+        assert!(step.hold.is_none());
+        assert!(step.pan.is_none());
+    }
+
+    #[test]
+    fn horizontal_point_scroll_pans_without_zooming() {
+        let step = step_scroll(1.0, None, 1.0, (30.0, 0.0), (0.0, 0.0));
+        assert!(step.zoom.is_none());
+        assert_eq!(step.pan, Some((30.0, 0.0)));
+        assert!(step.hold.is_none());
+    }
+
+    #[test]
+    fn horizontal_line_scroll_pans_without_zooming() {
+        let step = step_scroll(1.0, None, 1.0, (0.0, 0.0), (0.5, 0.0));
+        assert!(step.zoom.is_none());
+        assert_eq!(step.pan, Some((20.0, 0.0)));
+        assert!(step.hold.is_none());
+    }
+
+    #[test]
+    fn second_horizontal_notch_pans() {
+        let first = step_scroll(1.0, None, 1.0, (0.0, 0.0), (-1.0, 0.0));
+        assert!(first.hold.is_some());
+        let second = step_scroll(1.02, first.hold, 1.0, (0.0, 0.0), (-1.0, 0.0));
+        assert!(second.zoom.is_none());
+        assert_eq!(second.pan, Some((-80.0, 0.0)));
+        assert!(second.hold.is_none());
+    }
+
+    #[test]
+    fn pinch_factor_is_kept() {
+        let step = step_scroll(1.0, None, 1.25, (0.0, 0.0), (0.0, 0.0));
+        let zoom = step.zoom.expect("pinch zooms");
+        assert!((zoom - 1.25).abs() < 1e-4);
     }
 
     #[test]

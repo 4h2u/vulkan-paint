@@ -444,6 +444,77 @@ pub const REDUCE_NOISE_STRENGTH_MAX: f32 = 1.0;
 /// Default [`EffectSpec::ReduceNoise`] strength.
 pub const REDUCE_NOISE_DEFAULT_STRENGTH: f32 = 0.5;
 
+/// Solarize threshold. Channels above it invert; `1` is the identity.
+pub const SOLARIZE_DEFAULT_THRESHOLD: f32 = 0.5;
+/// Signed vibrance. Positive lifts dull colors, negative flattens saturated ones.
+pub const VIBRANCE_DEFAULT_AMOUNT: f32 = 0.5;
+/// Colorize hue in degrees.
+pub const COLORIZE_DEFAULT_HUE: f32 = 30.0;
+/// Colorize saturation applied to the source lightness.
+pub const COLORIZE_DEFAULT_SATURATION: f32 = 0.6;
+/// Colorize blend. `0` keeps the source.
+pub const COLORIZE_DEFAULT_AMOUNT: f32 = 0.8;
+/// Smallest scanline period, in rows.
+pub const SCANLINE_MIN_SPACING: u32 = 1;
+/// Largest scanline period, in rows.
+pub const SCANLINE_MAX_SPACING: u32 = 16;
+/// Default scanline period.
+pub const SCANLINE_DEFAULT_SPACING: u32 = 2;
+/// Default scanline darkening. `0` is the identity.
+pub const SCANLINE_DEFAULT_STRENGTH: f32 = 0.45;
+/// Largest chromatic split, in pixels. `0` is the identity.
+pub const CHROMATIC_MAX_OFFSET: f32 = 32.0;
+/// Default chromatic split, in pixels.
+pub const CHROMATIC_DEFAULT_OFFSET: f32 = 4.0;
+/// Largest frosted-glass sample radius. `0` is the identity.
+pub const FROSTED_MAX_RADIUS: u32 = 16;
+/// Default frosted-glass radius.
+pub const FROSTED_DEFAULT_RADIUS: u32 = 4;
+/// Default frosted-glass hash seed.
+pub const FROSTED_DEFAULT_SEED: u32 = 1;
+/// Shortest triangle-wave period, in rows.
+pub const WAVE_MIN_WAVELENGTH: u32 = 4;
+/// Longest triangle-wave period, in rows.
+pub const WAVE_MAX_WAVELENGTH: u32 = 64;
+/// Default triangle-wave period.
+pub const WAVE_DEFAULT_WAVELENGTH: u32 = 16;
+/// Largest horizontal wave shift, in pixels. `0` is the identity.
+pub const WAVE_MAX_AMPLITUDE: u32 = 32;
+/// Default horizontal wave shift.
+pub const WAVE_DEFAULT_AMPLITUDE: u32 = 8;
+/// Narrowest kaleidoscope tile, in pixels.
+pub const KALEIDO_MIN_TILE: u32 = 4;
+/// Widest kaleidoscope tile, in pixels.
+pub const KALEIDO_MAX_TILE: u32 = 128;
+/// Default kaleidoscope tile.
+pub const KALEIDO_DEFAULT_TILE: u32 = 32;
+/// Default kaleidoscope blend. `0` is the identity.
+pub const KALEIDO_DEFAULT_AMOUNT: f32 = 1.0;
+/// Smallest halftone cell, in pixels.
+pub const HALFTONE_MIN_CELL: u32 = 4;
+/// Largest halftone cell, in pixels.
+pub const HALFTONE_MAX_CELL: u32 = 16;
+/// Default halftone cell.
+pub const HALFTONE_DEFAULT_CELL: u32 = 6;
+/// Default halftone ink strength. `0` is the identity.
+pub const HALFTONE_DEFAULT_STRENGTH: f32 = 1.0;
+/// Default duotone blend. `0` is the identity.
+pub const DUOTONE_DEFAULT_AMOUNT: f32 = 1.0;
+/// Shortest slice band, in rows.
+pub const SLICE_MIN_BAND: u32 = 2;
+/// Longest slice band, in rows.
+pub const SLICE_MAX_BAND: u32 = 64;
+/// Default slice band.
+pub const SLICE_DEFAULT_BAND: u32 = 8;
+/// Largest slice shift, in pixels. `0` is the identity.
+pub const SLICE_MAX_AMOUNT: u32 = 48;
+/// Default slice shift.
+pub const SLICE_DEFAULT_AMOUNT: u32 = 12;
+/// Default slice hash seed.
+pub const SLICE_DEFAULT_SEED: u32 = 1;
+/// Default thermal blend. `0` is the identity.
+pub const THERMAL_DEFAULT_AMOUNT: f32 = 1.0;
+
 /// Largest accepted [`EffectSpec::PolarInversion`] strength.
 pub const POLAR_INVERSION_AMOUNT_MAX: f32 = 4.0;
 /// Singularity guard for the polar inversion radius (`max(|d|^2, eps)`).
@@ -3381,6 +3452,79 @@ pub enum EffectSpec {
         radius: u32,
         strength: f32,
     },
+    /// Invert each channel that is strictly above `threshold`. `1` is the identity.
+    Solarize {
+        threshold: f32,
+    },
+    /// Saturation lift weighted by how unsaturated the pixel already is.
+    /// `amount == 0` is the identity.
+    Vibrance {
+        amount: f32,
+    },
+    /// Recolor toward `hue`/`saturation`, keeping lightness, blended by `amount`.
+    /// `amount == 0` is the identity.
+    Colorize {
+        hue: f32,
+        saturation: f32,
+        amount: f32,
+    },
+    /// Darken every `spacing`-th row by `strength`. `strength == 0` is the identity.
+    Scanlines {
+        spacing: u32,
+        strength: f32,
+    },
+    /// Shift red by `-offset` pixels and blue by `+offset`. `0` is the identity.
+    /// Alpha stays on the destination pixel.
+    ChromaticAberration {
+        offset: f32,
+    },
+    /// Replace RGB with a hash-picked neighbor inside `radius`. `0` is the identity.
+    /// Alpha stays on the destination pixel.
+    FrostedGlass {
+        radius: u32,
+        seed: u32,
+    },
+    /// Triangle-wave horizontal shift. `amplitude == 0` is the identity.
+    /// Alpha stays on the destination pixel.
+    Wave {
+        wavelength: u32,
+        amplitude: u32,
+    },
+    /// Fold x into a tile and blend toward that sample. `amount == 0` is the identity.
+    /// Alpha stays on the destination pixel.
+    Kaleidoscope {
+        tile: u32,
+        amount: f32,
+    },
+    /// Luma-sized ink dots. `strength == 0` is the identity.
+    /// Alpha stays on the destination pixel.
+    Halftone {
+        cell: u32,
+        strength: f32,
+    },
+    /// Map luma between two colors. `amount == 0` is the identity.
+    /// Alpha stays on the destination pixel.
+    Duotone {
+        shadow_r: u8,
+        shadow_g: u8,
+        shadow_b: u8,
+        highlight_r: u8,
+        highlight_g: u8,
+        highlight_b: u8,
+        amount: f32,
+    },
+    /// Shift each row-band by a hash offset. `amount == 0` is the identity.
+    /// Alpha stays on the destination pixel.
+    Slice {
+        band: u32,
+        amount: u32,
+        seed: u32,
+    },
+    /// Map luma onto a false-color ramp. `amount == 0` is the identity.
+    /// Alpha stays on the destination pixel.
+    Thermal {
+        amount: f32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -3397,7 +3541,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 63] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -3563,6 +3707,57 @@ impl EffectSpec {
             radius: REDUCE_NOISE_DEFAULT_RADIUS,
             strength: REDUCE_NOISE_DEFAULT_STRENGTH,
         },
+        Self::Solarize {
+            threshold: SOLARIZE_DEFAULT_THRESHOLD,
+        },
+        Self::Vibrance {
+            amount: VIBRANCE_DEFAULT_AMOUNT,
+        },
+        Self::Colorize {
+            hue: COLORIZE_DEFAULT_HUE,
+            saturation: COLORIZE_DEFAULT_SATURATION,
+            amount: COLORIZE_DEFAULT_AMOUNT,
+        },
+        Self::Scanlines {
+            spacing: SCANLINE_DEFAULT_SPACING,
+            strength: SCANLINE_DEFAULT_STRENGTH,
+        },
+        Self::ChromaticAberration {
+            offset: CHROMATIC_DEFAULT_OFFSET,
+        },
+        Self::FrostedGlass {
+            radius: FROSTED_DEFAULT_RADIUS,
+            seed: FROSTED_DEFAULT_SEED,
+        },
+        Self::Wave {
+            wavelength: WAVE_DEFAULT_WAVELENGTH,
+            amplitude: WAVE_DEFAULT_AMPLITUDE,
+        },
+        Self::Kaleidoscope {
+            tile: KALEIDO_DEFAULT_TILE,
+            amount: KALEIDO_DEFAULT_AMOUNT,
+        },
+        Self::Halftone {
+            cell: HALFTONE_DEFAULT_CELL,
+            strength: HALFTONE_DEFAULT_STRENGTH,
+        },
+        Self::Duotone {
+            shadow_r: 0,
+            shadow_g: 0,
+            shadow_b: 0,
+            highlight_r: 255,
+            highlight_g: 96,
+            highlight_b: 0,
+            amount: DUOTONE_DEFAULT_AMOUNT,
+        },
+        Self::Slice {
+            band: SLICE_DEFAULT_BAND,
+            amount: SLICE_DEFAULT_AMOUNT,
+            seed: SLICE_DEFAULT_SEED,
+        },
+        Self::Thermal {
+            amount: THERMAL_DEFAULT_AMOUNT,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -3578,7 +3773,10 @@ impl EffectSpec {
     /// 33 Bulge, 34 Twist, 35 BlackAndWhite, 36 MedianBlur, 37 SurfaceBlur,
     /// 38 RedEyeRemoval, 39 FragmentBlur, 40 Tile, 41 ColorBalance,
     /// 42 HighlightsShadows, 43 JuliaFractal, 44 Mandelbrot, 45 Lens, 46 Dents,
-    /// 47 Bevel, 48 PolarInversion, 49 Soften, 50 ReduceNoise.
+    /// 47 Bevel, 48 PolarInversion, 49 Soften, 50 ReduceNoise,
+    /// 51 Solarize, 52 Vibrance, 53 Colorize, 54 Scanlines,
+    /// 55 ChromaticAberration, 56 FrostedGlass, 57 Wave, 58 Kaleidoscope,
+    /// 59 Halftone, 60 Duotone, 61 Slice, 62 Thermal.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -3632,6 +3830,18 @@ impl EffectSpec {
             Self::PolarInversion { .. } => 48,
             Self::Soften { .. } => 49,
             Self::ReduceNoise { .. } => 50,
+            Self::Solarize { .. } => 51,
+            Self::Vibrance { .. } => 52,
+            Self::Colorize { .. } => 53,
+            Self::Scanlines { .. } => 54,
+            Self::ChromaticAberration { .. } => 55,
+            Self::FrostedGlass { .. } => 56,
+            Self::Wave { .. } => 57,
+            Self::Kaleidoscope { .. } => 58,
+            Self::Halftone { .. } => 59,
+            Self::Duotone { .. } => 60,
+            Self::Slice { .. } => 61,
+            Self::Thermal { .. } => 62,
         }
     }
 
@@ -3803,6 +4013,57 @@ impl EffectSpec {
                 radius: REDUCE_NOISE_DEFAULT_RADIUS,
                 strength: REDUCE_NOISE_DEFAULT_STRENGTH,
             }),
+            51 => Some(Self::Solarize {
+                threshold: SOLARIZE_DEFAULT_THRESHOLD,
+            }),
+            52 => Some(Self::Vibrance {
+                amount: VIBRANCE_DEFAULT_AMOUNT,
+            }),
+            53 => Some(Self::Colorize {
+                hue: COLORIZE_DEFAULT_HUE,
+                saturation: COLORIZE_DEFAULT_SATURATION,
+                amount: COLORIZE_DEFAULT_AMOUNT,
+            }),
+            54 => Some(Self::Scanlines {
+                spacing: SCANLINE_DEFAULT_SPACING,
+                strength: SCANLINE_DEFAULT_STRENGTH,
+            }),
+            55 => Some(Self::ChromaticAberration {
+                offset: CHROMATIC_DEFAULT_OFFSET,
+            }),
+            56 => Some(Self::FrostedGlass {
+                radius: FROSTED_DEFAULT_RADIUS,
+                seed: FROSTED_DEFAULT_SEED,
+            }),
+            57 => Some(Self::Wave {
+                wavelength: WAVE_DEFAULT_WAVELENGTH,
+                amplitude: WAVE_DEFAULT_AMPLITUDE,
+            }),
+            58 => Some(Self::Kaleidoscope {
+                tile: KALEIDO_DEFAULT_TILE,
+                amount: KALEIDO_DEFAULT_AMOUNT,
+            }),
+            59 => Some(Self::Halftone {
+                cell: HALFTONE_DEFAULT_CELL,
+                strength: HALFTONE_DEFAULT_STRENGTH,
+            }),
+            60 => Some(Self::Duotone {
+                shadow_r: 0,
+                shadow_g: 0,
+                shadow_b: 0,
+                highlight_r: 255,
+                highlight_g: 96,
+                highlight_b: 0,
+                amount: DUOTONE_DEFAULT_AMOUNT,
+            }),
+            61 => Some(Self::Slice {
+                band: SLICE_DEFAULT_BAND,
+                amount: SLICE_DEFAULT_AMOUNT,
+                seed: SLICE_DEFAULT_SEED,
+            }),
+            62 => Some(Self::Thermal {
+                amount: THERMAL_DEFAULT_AMOUNT,
+            }),
             _ => None,
         }
     }
@@ -3860,6 +4121,18 @@ impl EffectSpec {
             Self::PolarInversion { .. } => "Polar Inversion",
             Self::Soften { .. } => "Soften",
             Self::ReduceNoise { .. } => "Reduce Noise",
+            Self::Solarize { .. } => "Solarize",
+            Self::Vibrance { .. } => "Vibrance",
+            Self::Colorize { .. } => "Colorize",
+            Self::Scanlines { .. } => "Scanlines",
+            Self::ChromaticAberration { .. } => "Chromatic Aberration",
+            Self::FrostedGlass { .. } => "Frosted Glass",
+            Self::Wave { .. } => "Wave",
+            Self::Kaleidoscope { .. } => "Kaleidoscope",
+            Self::Halftone { .. } => "Halftone",
+            Self::Duotone { .. } => "Duotone",
+            Self::Slice { .. } => "Slice",
+            Self::Thermal { .. } => "Thermal",
         }
     }
 
@@ -4050,6 +4323,72 @@ impl EffectSpec {
                 radius: sanitize_reduce_noise_radius(radius),
                 strength: sanitize_reduce_noise_strength(strength),
             },
+            Self::Solarize { threshold } => Self::Solarize {
+                threshold: sanitize_solarize_threshold(threshold),
+            },
+            Self::Vibrance { amount } => Self::Vibrance {
+                amount: sanitize_vibrance_amount(amount),
+            },
+            Self::Colorize {
+                hue,
+                saturation,
+                amount,
+            } => Self::Colorize {
+                hue: sanitize_colorize_hue(hue),
+                saturation: sanitize_colorize_saturation(saturation),
+                amount: sanitize_colorize_amount(amount),
+            },
+            Self::Scanlines { spacing, strength } => Self::Scanlines {
+                spacing: sanitize_scanline_spacing(spacing),
+                strength: sanitize_scanline_strength(strength),
+            },
+            Self::ChromaticAberration { offset } => Self::ChromaticAberration {
+                offset: sanitize_chromatic_offset(offset),
+            },
+            Self::FrostedGlass { radius, seed } => Self::FrostedGlass {
+                radius: sanitize_frosted_radius(radius),
+                seed,
+            },
+            Self::Wave {
+                wavelength,
+                amplitude,
+            } => Self::Wave {
+                wavelength: sanitize_wave_wavelength(wavelength),
+                amplitude: sanitize_wave_amplitude(amplitude),
+            },
+            Self::Kaleidoscope { tile, amount } => Self::Kaleidoscope {
+                tile: sanitize_kaleido_tile(tile),
+                amount: sanitize_blend_amount(amount),
+            },
+            Self::Halftone { cell, strength } => Self::Halftone {
+                cell: sanitize_halftone_cell(cell),
+                strength: sanitize_blend_amount(strength),
+            },
+            Self::Duotone {
+                shadow_r,
+                shadow_g,
+                shadow_b,
+                highlight_r,
+                highlight_g,
+                highlight_b,
+                amount,
+            } => Self::Duotone {
+                shadow_r,
+                shadow_g,
+                shadow_b,
+                highlight_r,
+                highlight_g,
+                highlight_b,
+                amount: sanitize_blend_amount(amount),
+            },
+            Self::Slice { band, amount, seed } => Self::Slice {
+                band: sanitize_slice_band(band),
+                amount: sanitize_slice_amount(amount),
+                seed,
+            },
+            Self::Thermal { amount } => Self::Thermal {
+                amount: sanitize_blend_amount(amount),
+            },
             Self::Levels {
                 black,
                 white,
@@ -4181,6 +4520,18 @@ impl EffectSpec {
             Self::PolarInversion { amount } => amount == 0.0,
             Self::Soften { amount } => amount == 0.0,
             Self::ReduceNoise { strength, .. } => strength <= 0.0,
+            Self::Solarize { threshold } => sanitize_solarize_threshold(threshold) >= 1.0,
+            Self::Vibrance { amount } => sanitize_vibrance_amount(amount) == 0.0,
+            Self::Colorize { amount, .. } => sanitize_colorize_amount(amount) == 0.0,
+            Self::Scanlines { strength, .. } => sanitize_scanline_strength(strength) <= 0.0,
+            Self::ChromaticAberration { offset } => sanitize_chromatic_offset(offset) == 0.0,
+            Self::FrostedGlass { radius, .. } => sanitize_frosted_radius(radius) == 0,
+            Self::Wave { amplitude, .. } => amplitude == 0,
+            Self::Kaleidoscope { amount, .. } | Self::Halftone { strength: amount, .. } => {
+                blend_amount_byte(amount) == 0
+            }
+            Self::Duotone { amount, .. } | Self::Thermal { amount } => blend_amount_byte(amount) == 0,
+            Self::Slice { amount, .. } => amount == 0,
             _ => false,
         }
     }
@@ -4448,6 +4799,38 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         EffectSpec::PolarInversion { .. } => (r, g, b),
         EffectSpec::Soften { .. } => (r, g, b),
         EffectSpec::ReduceNoise { .. } => (r, g, b),
+        EffectSpec::Solarize { threshold } => {
+            let threshold = sanitize_solarize_threshold(threshold);
+            (
+                solarize_channel(r, threshold),
+                solarize_channel(g, threshold),
+                solarize_channel(b, threshold),
+            )
+        }
+        EffectSpec::Vibrance { amount } => {
+            vibrance_rgb(r, g, b, sanitize_vibrance_amount(amount))
+        }
+        EffectSpec::Colorize {
+            hue,
+            saturation,
+            amount,
+        } => colorize_rgb(
+            r,
+            g,
+            b,
+            sanitize_colorize_hue(hue),
+            sanitize_colorize_saturation(saturation),
+            sanitize_colorize_amount(amount),
+        ),
+        EffectSpec::Scanlines { .. }
+        | EffectSpec::ChromaticAberration { .. }
+        | EffectSpec::FrostedGlass { .. }
+        | EffectSpec::Wave { .. }
+        | EffectSpec::Kaleidoscope { .. }
+        | EffectSpec::Halftone { .. }
+        | EffectSpec::Duotone { .. }
+        | EffectSpec::Slice { .. }
+        | EffectSpec::Thermal { .. } => (r, g, b),
         EffectSpec::ColorBalance {
             cyan_red,
             magenta_green,
@@ -4515,6 +4898,485 @@ pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         | EffectSpec::PencilSketch { .. } => (r, g, b),
     };
     Rgba8::from_f32([nr, ng, nb, pixel.a as f32 / 255.0]).with_alpha(pixel.a)
+}
+
+/// Clamp a solarize threshold into `[0, 1]`. Non-finite values become the default.
+pub fn sanitize_solarize_threshold(value: f32) -> f32 {
+    if !value.is_finite() {
+        SOLARIZE_DEFAULT_THRESHOLD
+    } else {
+        value.clamp(0.0, 1.0)
+    }
+}
+
+/// Clamp vibrance into `[-1, 1]`. Non-finite values become `0`.
+pub fn sanitize_vibrance_amount(value: f32) -> f32 {
+    clamp_unit_signed(value)
+}
+
+/// Clamp a colorize hue into `[0, 360]`. Non-finite values become `0`.
+pub fn sanitize_colorize_hue(value: f32) -> f32 {
+    if !value.is_finite() {
+        0.0
+    } else {
+        value.clamp(0.0, 360.0)
+    }
+}
+
+/// Clamp colorize saturation into `[0, 1]`. Non-finite values become the default.
+pub fn sanitize_colorize_saturation(value: f32) -> f32 {
+    if !value.is_finite() {
+        COLORIZE_DEFAULT_SATURATION
+    } else {
+        value.clamp(0.0, 1.0)
+    }
+}
+
+/// Clamp a colorize blend into `[0, 1]`. Non-finite values become `0`.
+pub fn sanitize_colorize_amount(value: f32) -> f32 {
+    if !value.is_finite() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
+    }
+}
+
+/// Clamp a scanline period into `[1, 16]`.
+pub fn sanitize_scanline_spacing(value: u32) -> u32 {
+    value.clamp(SCANLINE_MIN_SPACING, SCANLINE_MAX_SPACING)
+}
+
+/// Clamp scanline strength into `[0, 1]`. Non-finite values become `0`.
+pub fn sanitize_scanline_strength(value: f32) -> f32 {
+    if !value.is_finite() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
+    }
+}
+
+/// Clamp and round a chromatic split into `[-32, 32]` pixels.
+pub fn sanitize_chromatic_offset(value: f32) -> f32 {
+    if !value.is_finite() {
+        0.0
+    } else {
+        value
+            .clamp(-CHROMATIC_MAX_OFFSET, CHROMATIC_MAX_OFFSET)
+            .round()
+    }
+}
+
+/// Clamp a frosted-glass radius into `[0, 16]`.
+pub fn sanitize_frosted_radius(value: u32) -> u32 {
+    value.min(FROSTED_MAX_RADIUS)
+}
+
+fn solarize_channel(channel: f32, threshold: f32) -> f32 {
+    if channel > threshold {
+        1.0 - channel
+    } else {
+        channel
+    }
+}
+
+fn vibrance_rgb(r: f32, g: f32, b: f32, amount: f32) -> (f32, f32, f32) {
+    if amount == 0.0 {
+        return (r, g, b);
+    }
+    let maxc = r.max(g).max(b);
+    let minc = r.min(g).min(b);
+    let saturation = (maxc - minc).clamp(0.0, 1.0);
+    let delta = if amount >= 0.0 {
+        amount * (1.0 - saturation)
+    } else {
+        amount * saturation
+    };
+    let factor = (1.0 + delta).max(0.0);
+    let luma = LUMA_RED * r + LUMA_GREEN * g + LUMA_BLUE * b;
+    (
+        (luma + (r - luma) * factor).clamp(0.0, 1.0),
+        (luma + (g - luma) * factor).clamp(0.0, 1.0),
+        (luma + (b - luma) * factor).clamp(0.0, 1.0),
+    )
+}
+
+fn colorize_rgb(
+    r: f32,
+    g: f32,
+    b: f32,
+    hue: f32,
+    saturation: f32,
+    amount: f32,
+) -> (f32, f32, f32) {
+    if amount <= 0.0 {
+        return (r, g, b);
+    }
+    let [_, _, lightness] = rgb_to_hsl(r, g, b);
+    let [cr, cg, cb] = hsl_to_rgb(hue, saturation, lightness);
+    (
+        r + (cr - r) * amount,
+        g + (cg - g) * amount,
+        b + (cb - b) * amount,
+    )
+}
+
+fn clamp_coord(index: i32, len: u32) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    index.clamp(0, len as i32 - 1) as usize
+}
+
+/// Darken every `spacing`-th row. Alpha is copied byte-identically.
+pub fn scanlines(input: &Surface, spacing: u32, strength: f32) -> Surface {
+    let spacing = sanitize_scanline_spacing(spacing);
+    let strength = sanitize_scanline_strength(strength);
+    let mut out = input.clone();
+    if strength <= 0.0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width() as usize;
+    let factor = 1.0 - strength;
+    let dark_row = spacing as usize - 1;
+    for (index, pixel) in out.pixels_mut().iter_mut().enumerate() {
+        if index / width % spacing as usize == dark_row {
+            let [r, g, b, a] = pixel.to_f32();
+            *pixel = Rgba8::from_f32([r * factor, g * factor, b * factor, a]).with_alpha(pixel.a);
+        }
+    }
+    out
+}
+
+/// Sample red from `x - offset` and blue from `x + offset`. Alpha stays put.
+pub fn chromatic_aberration(input: &Surface, offset: f32) -> Surface {
+    let shift = sanitize_chromatic_offset(offset) as i32;
+    let mut out = input.clone();
+    if shift == 0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width();
+    let src = input.pixels();
+    let row_stride = width as usize;
+    for y in 0..input.height() {
+        let row = y as usize * row_stride;
+        for x in 0..width {
+            let center = src[row + x as usize];
+            let left = src[row + clamp_coord(x as i32 - shift, width)];
+            let right = src[row + clamp_coord(x as i32 + shift, width)];
+            out.pixels_mut()[row + x as usize] = Rgba8::new(left.r, center.g, right.b, center.a);
+        }
+    }
+    out
+}
+
+/// Hash-pick a neighbor inside the radius. Alpha stays on the destination pixel.
+pub fn frosted_glass(input: &Surface, radius: u32, seed: u32) -> Surface {
+    let radius = sanitize_frosted_radius(radius);
+    let mut out = input.clone();
+    if radius == 0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width();
+    let height = input.height();
+    let src = input.pixels();
+    let span = radius * 2 + 1;
+    for y in 0..height {
+        for x in 0..width {
+            let hash = noise_hash(x, y, seed);
+            let dx = (hash % span) as i32 - radius as i32;
+            let dy = ((hash / span) % span) as i32 - radius as i32;
+            let sample = src[clamp_coord(y as i32 + dy, height) * width as usize
+                + clamp_coord(x as i32 + dx, width)];
+            let index = y as usize * width as usize + x as usize;
+            out.pixels_mut()[index] = Rgba8::new(sample.r, sample.g, sample.b, src[index].a);
+        }
+    }
+    out
+}
+
+/// Clamp a wave period to `4..=64`.
+pub fn sanitize_wave_wavelength(value: u32) -> u32 {
+    value.clamp(WAVE_MIN_WAVELENGTH, WAVE_MAX_WAVELENGTH)
+}
+
+/// Clamp a wave shift to `0..=32`.
+pub fn sanitize_wave_amplitude(value: u32) -> u32 {
+    value.min(WAVE_MAX_AMPLITUDE)
+}
+
+/// Clamp a kaleidoscope tile to `4..=128`.
+pub fn sanitize_kaleido_tile(value: u32) -> u32 {
+    value.clamp(KALEIDO_MIN_TILE, KALEIDO_MAX_TILE)
+}
+
+/// Clamp a halftone cell to `4..=16`.
+pub fn sanitize_halftone_cell(value: u32) -> u32 {
+    value.clamp(HALFTONE_MIN_CELL, HALFTONE_MAX_CELL)
+}
+
+/// Clamp a slice band to `2..=64`.
+pub fn sanitize_slice_band(value: u32) -> u32 {
+    value.clamp(SLICE_MIN_BAND, SLICE_MAX_BAND)
+}
+
+/// Clamp a slice shift to `0..=48`.
+pub fn sanitize_slice_amount(value: u32) -> u32 {
+    value.min(SLICE_MAX_AMOUNT)
+}
+
+/// Finite blend in `0..=1`. NaN becomes `0`.
+pub fn sanitize_blend_amount(value: f32) -> f32 {
+    if !value.is_finite() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
+    }
+}
+
+/// Blend weight as a byte. `0` is the source, `255` is the other color.
+pub fn blend_amount_byte(value: f32) -> u8 {
+    (sanitize_blend_amount(value) * 255.0).round() as u8
+}
+
+/// Integer blend. `amount == 0` returns `src`, `255` returns `other`.
+pub fn blend_byte(src: u8, other: u8, amount: u8) -> u8 {
+    let src = u32::from(src);
+    let other = u32::from(other);
+    let amount = u32::from(amount);
+    ((src * (255 - amount) + other * amount) / 255) as u8
+}
+
+/// Rec.601 luma as a byte. `0` and `255` stay exact.
+pub fn luma_byte(r: u8, g: u8, b: u8) -> u8 {
+    ((299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b)) / 1000) as u8
+}
+
+/// Triangle offset for row `y`. Peaks at ±amplitude.
+pub fn wave_offset(y: u32, wavelength: u32, amplitude: u32) -> i32 {
+    let period = sanitize_wave_wavelength(wavelength);
+    let amplitude = sanitize_wave_amplitude(amplitude);
+    if amplitude == 0 {
+        return 0;
+    }
+    let half = period / 2;
+    let t = y % period;
+    let tri = if t < half { t } else { period - t };
+    (tri * 2 * amplitude / half) as i32 - amplitude as i32
+}
+
+/// Fold `x` into one tile, then mirror it.
+pub fn kaleido_x(x: u32, tile: u32) -> u32 {
+    let tile = sanitize_kaleido_tile(tile);
+    let span = tile * 2;
+    let local = x % span;
+    if local < tile {
+        local
+    } else {
+        span - 1 - local
+    }
+}
+
+/// Ink when the pixel sits inside a luma-sized disk. White is empty.
+pub fn halftone_ink(x: u32, y: u32, cell: u32, luma: u8) -> bool {
+    let cell = sanitize_halftone_cell(cell);
+    let half = cell / 2;
+    let darkness = 255 - u32::from(luma);
+    if darkness == 0 || half == 0 {
+        return false;
+    }
+    let dx = (x % cell) as i32 - half as i32;
+    let dy = (y % cell) as i32 - half as i32;
+    let dist2 = (dx * dx + dy * dy) as u32;
+    dist2 * 255 * 255 <= darkness * darkness * half * half
+}
+
+fn thermal_channel(luma: u32, a0: u32, a1: u32, a2: u32, a3: u32, a4: u32) -> u8 {
+    let mixed = if luma <= 64 {
+        (a0 * (64 - luma) + a1 * luma) / 64
+    } else if luma <= 128 {
+        let t = luma - 64;
+        (a1 * (64 - t) + a2 * t) / 64
+    } else if luma <= 192 {
+        let t = luma - 128;
+        (a2 * (64 - t) + a3 * t) / 64
+    } else {
+        let t = luma - 192;
+        (a3 * (63 - t) + a4 * t) / 63
+    };
+    mixed as u8
+}
+
+/// False-color ramp. `0` is navy, `255` is pale yellow.
+pub fn thermal_rgb(luma: u8) -> [u8; 3] {
+    let luma = u32::from(luma);
+    [
+        thermal_channel(luma, 0, 0, 180, 255, 255),
+        thermal_channel(luma, 0, 0, 0, 140, 255),
+        thermal_channel(luma, 40, 255, 180, 0, 210),
+    ]
+}
+
+/// Hash offset for a row band. `amount == 0` is zero.
+pub fn slice_offset(y: u32, band: u32, amount: u32, seed: u32) -> i32 {
+    let band = sanitize_slice_band(band);
+    let amount = sanitize_slice_amount(amount);
+    if amount == 0 {
+        return 0;
+    }
+    let hash = noise_hash(y / band, 0, seed);
+    let span = amount * 2 + 1;
+    (hash % span) as i32 - amount as i32
+}
+
+fn sample_clamped(src: &[Rgba8], width: u32, height: u32, x: i32, y: i32) -> Rgba8 {
+    src[clamp_coord(y, height) * width as usize + clamp_coord(x, width)]
+}
+
+/// Shift each row by a triangle wave. Alpha stays on the destination pixel.
+pub fn wave(input: &Surface, wavelength: u32, amplitude: u32) -> Surface {
+    let amplitude = sanitize_wave_amplitude(amplitude);
+    let mut out = input.clone();
+    if amplitude == 0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width();
+    let height = input.height();
+    let src = input.pixels();
+    for y in 0..height {
+        let shift = wave_offset(y, wavelength, amplitude);
+        for x in 0..width {
+            let sample = sample_clamped(src, width, height, x as i32 + shift, y as i32);
+            let index = y as usize * width as usize + x as usize;
+            out.pixels_mut()[index] = Rgba8::new(sample.r, sample.g, sample.b, src[index].a);
+        }
+    }
+    out
+}
+
+/// Fold x into a mirrored tile and blend. Alpha stays on the destination pixel.
+pub fn kaleidoscope(input: &Surface, tile: u32, amount: f32) -> Surface {
+    let amount_byte = blend_amount_byte(amount);
+    let mut out = input.clone();
+    if amount_byte == 0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width();
+    let height = input.height();
+    let src = input.pixels();
+    for y in 0..height {
+        for x in 0..width {
+            let sample = sample_clamped(src, width, height, kaleido_x(x, tile) as i32, y as i32);
+            let index = y as usize * width as usize + x as usize;
+            let pixel = src[index];
+            out.pixels_mut()[index] = Rgba8::new(
+                blend_byte(pixel.r, sample.r, amount_byte),
+                blend_byte(pixel.g, sample.g, amount_byte),
+                blend_byte(pixel.b, sample.b, amount_byte),
+                pixel.a,
+            );
+        }
+    }
+    out
+}
+
+/// Paint black dots on white, sized by luma, then blend. Alpha stays put.
+pub fn halftone(input: &Surface, cell: u32, strength: f32) -> Surface {
+    let strength_byte = blend_amount_byte(strength);
+    let mut out = input.clone();
+    if strength_byte == 0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width();
+    let height = input.height();
+    let src = input.pixels();
+    for y in 0..height {
+        for x in 0..width {
+            let index = y as usize * width as usize + x as usize;
+            let pixel = src[index];
+            let ink = u8::from(!halftone_ink(x, y, cell, luma_byte(pixel.r, pixel.g, pixel.b)));
+            let ink = ink.saturating_mul(255);
+            out.pixels_mut()[index] = Rgba8::new(
+                blend_byte(pixel.r, ink, strength_byte),
+                blend_byte(pixel.g, ink, strength_byte),
+                blend_byte(pixel.b, ink, strength_byte),
+                pixel.a,
+            );
+        }
+    }
+    out
+}
+
+/// Blend toward a luma mix of two colors. Alpha stays on the destination pixel.
+pub fn duotone(
+    input: &Surface,
+    shadow_r: u8,
+    shadow_g: u8,
+    shadow_b: u8,
+    highlight_r: u8,
+    highlight_g: u8,
+    highlight_b: u8,
+    amount: f32,
+) -> Surface {
+    let amount_byte = blend_amount_byte(amount);
+    let mut out = input.clone();
+    if amount_byte == 0 || input.is_empty() {
+        return out;
+    }
+    for pixel in out.pixels_mut() {
+        let luma = luma_byte(pixel.r, pixel.g, pixel.b);
+        let mixed = [
+            blend_byte(shadow_r, highlight_r, luma),
+            blend_byte(shadow_g, highlight_g, luma),
+            blend_byte(shadow_b, highlight_b, luma),
+        ];
+        *pixel = Rgba8::new(
+            blend_byte(pixel.r, mixed[0], amount_byte),
+            blend_byte(pixel.g, mixed[1], amount_byte),
+            blend_byte(pixel.b, mixed[2], amount_byte),
+            pixel.a,
+        );
+    }
+    out
+}
+
+/// Shift each row band by one hash offset. Alpha stays on the destination pixel.
+pub fn slice(input: &Surface, band: u32, amount: u32, seed: u32) -> Surface {
+    let amount = sanitize_slice_amount(amount);
+    let mut out = input.clone();
+    if amount == 0 || input.is_empty() {
+        return out;
+    }
+    let width = input.width();
+    let height = input.height();
+    let src = input.pixels();
+    for y in 0..height {
+        let shift = slice_offset(y, band, amount, seed);
+        for x in 0..width {
+            let sample = sample_clamped(src, width, height, x as i32 + shift, y as i32);
+            let index = y as usize * width as usize + x as usize;
+            out.pixels_mut()[index] = Rgba8::new(sample.r, sample.g, sample.b, src[index].a);
+        }
+    }
+    out
+}
+
+/// Blend toward the false-color ramp. Alpha stays on the destination pixel.
+pub fn thermal(input: &Surface, amount: f32) -> Surface {
+    let amount_byte = blend_amount_byte(amount);
+    let mut out = input.clone();
+    if amount_byte == 0 || input.is_empty() {
+        return out;
+    }
+    for pixel in out.pixels_mut() {
+        let mapped = thermal_rgb(luma_byte(pixel.r, pixel.g, pixel.b));
+        *pixel = Rgba8::new(
+            blend_byte(pixel.r, mapped[0], amount_byte),
+            blend_byte(pixel.g, mapped[1], amount_byte),
+            blend_byte(pixel.b, mapped[2], amount_byte),
+            pixel.a,
+        );
+    }
+    out
 }
 
 /// Apply `spec` to `input`. The result has the same dimensions; an empty
@@ -4638,6 +5500,39 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         EffectSpec::ReduceNoise { radius, strength } => {
             return reduce_noise(input, radius, strength);
         }
+        EffectSpec::Scanlines { spacing, strength } => return scanlines(input, spacing, strength),
+        EffectSpec::ChromaticAberration { offset } => {
+            return chromatic_aberration(input, offset);
+        }
+        EffectSpec::FrostedGlass { radius, seed } => return frosted_glass(input, radius, seed),
+        EffectSpec::Wave {
+            wavelength,
+            amplitude,
+        } => return wave(input, wavelength, amplitude),
+        EffectSpec::Kaleidoscope { tile, amount } => return kaleidoscope(input, tile, amount),
+        EffectSpec::Halftone { cell, strength } => return halftone(input, cell, strength),
+        EffectSpec::Duotone {
+            shadow_r,
+            shadow_g,
+            shadow_b,
+            highlight_r,
+            highlight_g,
+            highlight_b,
+            amount,
+        } => {
+            return duotone(
+                input,
+                shadow_r,
+                shadow_g,
+                shadow_b,
+                highlight_r,
+                highlight_g,
+                highlight_b,
+                amount,
+            );
+        }
+        EffectSpec::Slice { band, amount, seed } => return slice(input, band, amount, seed),
+        EffectSpec::Thermal { amount } => return thermal(input, amount),
         _ => {}
     }
     let mut out = input.clone();
@@ -4769,7 +5664,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -6833,12 +7728,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -7005,7 +7900,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -7029,7 +7924,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -7484,12 +8379,12 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -7739,7 +8634,7 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -7753,7 +8648,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -8159,12 +9054,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -8477,7 +9372,7 @@ mod tests {
             "Radial Blur"
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -8496,7 +9391,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -8894,9 +9789,9 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -9078,7 +9973,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -9086,7 +9981,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -9273,12 +10168,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -9370,7 +10265,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -9490,7 +10385,7 @@ mod tests {
             "Drop Shadow"
         );
         assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         let defaults = EffectSpec::DropShadow {
             offset_x: DROP_SHADOW_DEFAULT_OFFSET,
             offset_y: DROP_SHADOW_DEFAULT_OFFSET,
@@ -9499,7 +10394,7 @@ mod tests {
             color: Rgba8::BLACK,
         };
         assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
 
         // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
@@ -9726,12 +10621,12 @@ mod tests {
     fn outline_metadata_mode_and_serde() {
         assert_eq!(outline_spec(3, Rgba8::BLACK).label(), "Outline");
         assert_eq!(outline_spec(3, Rgba8::BLACK).mode_id(), 28);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(28),
             Some(outline_spec(OUTLINE_DEFAULT_WIDTH, Rgba8::BLACK))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert_eq!(OUTLINE_MIN_WIDTH, 1);
         assert_eq!(OUTLINE_MAX_WIDTH, 64);
         assert_eq!(OUTLINE_DEFAULT_WIDTH, 3);
@@ -9909,12 +10804,12 @@ mod tests {
     fn laplacian_sharpen_metadata_mode_and_serde() {
         assert_eq!(laplacian_spec(1.0).label(), "Sharpen (Laplacian)");
         assert_eq!(laplacian_spec(1.0).mode_id(), 29);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(29),
             Some(laplacian_spec(LAPLACIAN_SHARPEN_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert_eq!(LAPLACIAN_SHARPEN_AMOUNT_MAX, 10.0);
         // Sanitizing: [0,10], NaN -> 0.
         assert_eq!(sanitize_laplacian_sharpen_amount(f32::NAN), 0.0);
@@ -10018,7 +10913,7 @@ mod tests {
     fn directional_emboss_metadata_mode_and_serde() {
         assert_eq!(directional_spec(45.0, 1.0).label(), "Emboss (Directional)");
         assert_eq!(directional_spec(45.0, 1.0).mode_id(), 30);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(30),
             Some(directional_spec(
@@ -10026,7 +10921,7 @@ mod tests {
                 DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert_eq!(DIRECTIONAL_EMBOSS_ANGLE_MAX, 360.0);
         assert_eq!(DIRECTIONAL_EMBOSS_STRENGTH_MAX, 10.0);
         // Sanitizing: angle [0,360] NaN->45; strength [0,10] NaN->1.
@@ -10210,7 +11105,7 @@ mod tests {
         assert_eq!(radial_spec(15.0).mode_id(), 31);
         assert_eq!(zoom_spec(0.1).label(), "Zoom Blur");
         assert_eq!(zoom_spec(0.1).mode_id(), 32);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(31),
             Some(radial_spec(RADIAL_BLUR_DEFAULT_ANGLE))
@@ -10219,7 +11114,7 @@ mod tests {
             EffectSpec::from_mode_id(32),
             Some(zoom_spec(ZOOM_BLUR_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert_eq!(BLUR_SAMPLE_COUNT, 16);
         assert_eq!(RADIAL_BLUR_ANGLE_MAX, 360.0);
         assert_eq!(ZOOM_BLUR_AMOUNT_MAX, 1.0);
@@ -10465,7 +11360,7 @@ mod tests {
         assert_eq!(bulge_spec(0.5).mode_id(), 33);
         assert_eq!(twist_spec(30.0).label(), "Twist");
         assert_eq!(twist_spec(30.0).mode_id(), 34);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(33),
             Some(bulge_spec(BULGE_DEFAULT_AMOUNT))
@@ -10474,7 +11369,7 @@ mod tests {
             EffectSpec::from_mode_id(34),
             Some(twist_spec(TWIST_DEFAULT_ANGLE))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert_eq!(BULGE_AMOUNT_MAX, 1.0);
         assert_eq!(TWIST_ANGLE_MAX, 360.0);
         // Sanitizing.
@@ -10733,7 +11628,7 @@ mod tests {
         assert_eq!(median_spec(2).label(), "Median Blur");
         assert_eq!(bw_spec(1.0, 1.0, 1.0).mode_id(), 35);
         assert_eq!(median_spec(1).mode_id(), 36);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(35),
             Some(bw_spec(
@@ -10746,7 +11641,7 @@ mod tests {
             EffectSpec::from_mode_id(36),
             Some(median_spec(MEDIAN_BLUR_DEFAULT_RADIUS))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert_eq!(BLACK_AND_WHITE_WEIGHT_MAX, 2.0);
         assert_eq!(MEDIAN_BLUR_MIN_RADIUS, 1);
         assert_eq!(MEDIAN_BLUR_MAX_RADIUS, 5);
@@ -11039,7 +11934,7 @@ mod tests {
         assert_eq!(surface_spec(2, 32).mode_id(), 37);
         assert_eq!(red_eye_spec(1.0).label(), "Red Eye Removal");
         assert_eq!(red_eye_spec(1.0).mode_id(), 38);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(37),
             Some(surface_spec(
@@ -11051,7 +11946,7 @@ mod tests {
             EffectSpec::from_mode_id(38),
             Some(red_eye_spec(RED_EYE_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         assert_eq!(SURFACE_BLUR_MIN_RADIUS, 1);
         assert_eq!(SURFACE_BLUR_MAX_RADIUS, 5);
         assert_eq!(SURFACE_BLUR_DEFAULT_RADIUS, 2);
@@ -11392,7 +12287,7 @@ mod tests {
         assert_eq!(fragment_spec(8, 8.0, 0.0).mode_id(), 39);
         assert_eq!(tile_spec(40, 8.0, 30.0).label(), "Tile");
         assert_eq!(tile_spec(40, 8.0, 30.0).mode_id(), 40);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(39),
             Some(fragment_spec(
@@ -11409,7 +12304,7 @@ mod tests {
                 TILE_DEFAULT_ROTATION
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         // Sanitizing.
         assert_eq!(sanitize_fragment_blur_count(0), 2);
         assert_eq!(sanitize_fragment_blur_count(1), 2);
@@ -11689,7 +12584,7 @@ mod tests {
         assert_eq!(balance_spec(0.1, 0.2, -0.3).mode_id(), 41);
         assert_eq!(highlights_spec(0.1, -0.2).label(), "Highlights & Shadows");
         assert_eq!(highlights_spec(0.1, -0.2).mode_id(), 42);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(41),
             Some(balance_spec(0.0, 0.0, 0.0))
@@ -11698,7 +12593,7 @@ mod tests {
             EffectSpec::from_mode_id(42),
             Some(highlights_spec(0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         // Sanitizing: [-1, 1], NaN -> 0 (both effects).
         assert_eq!(
             balance_spec(f32::NAN, 5.0, -5.0).sanitized(),
@@ -11949,7 +12844,7 @@ mod tests {
         assert_eq!(julia_spec(1.0, 45.0, 64).mode_id(), 43);
         assert_eq!(mandelbrot_spec(1.0, -0.5, 0.0).label(), "Mandelbrot");
         assert_eq!(mandelbrot_spec(1.0, -0.5, 0.0).mode_id(), 44);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(43),
             Some(julia_spec(
@@ -11966,7 +12861,7 @@ mod tests {
                 MANDELBROT_DEFAULT_CENTER_Y
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         // Sanitizing.
         assert_eq!(sanitize_fractal_zoom(f32::NAN), 1.0);
         assert_eq!(sanitize_fractal_zoom(0.0), 0.1);
@@ -12252,7 +13147,7 @@ mod tests {
         assert_eq!(lens_spec(0.5).mode_id(), 45);
         assert_eq!(dents_spec(32.0, 4.0).label(), "Dents");
         assert_eq!(dents_spec(32.0, 4.0).mode_id(), 46);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(45),
             Some(EffectSpec::Lens { amount: 0.0 })
@@ -12261,7 +13156,7 @@ mod tests {
             EffectSpec::from_mode_id(46),
             Some(dents_spec(DENTS_DEFAULT_SCALE, DENTS_DEFAULT_DEPTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         // Sanitizing.
         assert_eq!(sanitize_lens_amount(f32::NAN), 0.0);
         assert_eq!(sanitize_lens_amount(-100.0), -1.0);
@@ -12496,12 +13391,12 @@ mod tests {
     fn bevel_metadata_modes_and_serde() {
         assert_eq!(bevel_spec(45.0, 0.5).label(), "Bevel");
         assert_eq!(bevel_spec(45.0, 0.5).mode_id(), 47);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(47),
             Some(bevel_spec(BEVEL_DEFAULT_ANGLE, BEVEL_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         // Sanitizing.
         assert_eq!(sanitize_bevel_angle(f32::NAN), 45.0);
         assert_eq!(sanitize_bevel_angle(-10.0), 0.0);
@@ -12812,10 +13707,10 @@ mod tests {
         assert_eq!(polar_spec(1.0).mode_id(), 48);
         assert_eq!(soften_spec(0.5).label(), "Soften");
         assert_eq!(soften_spec(0.5).mode_id(), 49);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(EffectSpec::from_mode_id(48), Some(polar_spec(0.0)));
         assert_eq!(EffectSpec::from_mode_id(49), Some(soften_spec(0.0)));
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         // Sanitizing.
         assert_eq!(sanitize_polar_inversion_amount(f32::NAN), 0.0);
         assert_eq!(sanitize_polar_inversion_amount(-100.0), -4.0);
@@ -13124,7 +14019,7 @@ mod tests {
     fn reduce_noise_metadata_modes_and_serde() {
         assert_eq!(reduce_spec(2, 0.5).label(), "Reduce Noise");
         assert_eq!(reduce_spec(2, 0.5).mode_id(), 50);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(
             EffectSpec::from_mode_id(50),
             Some(reduce_spec(
@@ -13132,7 +14027,7 @@ mod tests {
                 REDUCE_NOISE_DEFAULT_STRENGTH
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         // Sanitizing.
         assert_eq!(sanitize_reduce_noise_radius(0), 1);
         assert_eq!(sanitize_reduce_noise_radius(100), 5);
@@ -13263,5 +14158,134 @@ mod tests {
                 assert_eq!(left, right, "reduce r{radius} s{strength} pixel {index}");
             }
         }
+    }
+
+    #[test]
+    fn more_effects_keep_destination_alpha_and_integer_offsets() {
+        assert_eq!(wave_offset(0, 4, 2), -2);
+        assert_eq!(wave_offset(1, 4, 2), 0);
+        assert_eq!(wave_offset(2, 4, 2), 2);
+        assert_eq!(wave_offset(0, 4, 0), 0);
+        assert_eq!(kaleido_x(0, 4), 0);
+        assert_eq!(kaleido_x(3, 4), 3);
+        assert_eq!(kaleido_x(4, 4), 3);
+        assert_eq!(kaleido_x(5, 4), 2);
+        assert_eq!(kaleido_x(7, 4), 0);
+        assert_eq!(kaleido_x(8, 4), 0);
+        assert!(halftone_ink(2, 2, 4, 0));
+        assert!(!halftone_ink(0, 0, 4, 0));
+        assert!(!halftone_ink(2, 2, 4, 255));
+        assert_eq!(luma_byte(0, 0, 0), 0);
+        assert_eq!(luma_byte(255, 255, 255), 255);
+        assert_eq!(blend_byte(10, 200, 0), 10);
+        assert_eq!(blend_byte(10, 200, 255), 200);
+        assert_eq!(blend_byte(0, 255, 128), 128);
+        assert_eq!(thermal_rgb(0), [0, 0, 40]);
+        assert_eq!(thermal_rgb(255), [255, 255, 210]);
+        assert_eq!(slice_offset(3, 8, 0, 1), 0);
+
+        let mut input = Surface::new(8, 4, Rgba8::new(10, 20, 30, 77));
+        for (index, pixel) in input.pixels_mut().iter_mut().enumerate() {
+            *pixel = Rgba8::new((index * 17) as u8, (index * 9) as u8, 200, 77);
+        }
+        let src = input.pixels();
+        let waved = wave(&input, 4, 2);
+        assert!(waved.pixels().iter().all(|pixel| pixel.a == 77));
+        assert_eq!(waved.pixels()[2 * 8 + 3].r, src[2 * 8 + 5].r);
+        let folded = kaleidoscope(&input, 4, 1.0);
+        assert!(folded.pixels().iter().all(|pixel| pixel.a == 77));
+        assert_eq!(folded.pixels()[4].r, src[3].r);
+        for spec in [
+            EffectSpec::Wave {
+                wavelength: 16,
+                amplitude: 0,
+            },
+            EffectSpec::Kaleidoscope { tile: 32, amount: 0.0 },
+            EffectSpec::Halftone {
+                cell: 6,
+                strength: 0.0,
+            },
+            EffectSpec::Duotone {
+                shadow_r: 0,
+                shadow_g: 0,
+                shadow_b: 0,
+                highlight_r: 255,
+                highlight_g: 96,
+                highlight_b: 0,
+                amount: 0.0,
+            },
+            EffectSpec::Slice {
+                band: 8,
+                amount: 0,
+                seed: 1,
+            },
+            EffectSpec::Thermal { amount: 0.0 },
+        ] {
+            assert!(spec.is_identity(), "{spec}");
+            assert_eq!(apply_effect(&input, &spec).pixels(), input.pixels());
+        }
+        assert_eq!(
+            EffectSpec::Wave {
+                wavelength: 16,
+                amplitude: 8
+            }
+            .mode_id(),
+            57
+        );
+        assert_eq!(EffectSpec::from_mode_id(63), None);
+    }
+
+    #[test]
+    fn added_effects_keep_identity_alpha_and_their_sample_contract() {
+        let mut ramp = Surface::new(8, 4, Rgba8::TRANSPARENT);
+        for (index, pixel) in ramp.pixels_mut().iter_mut().enumerate() {
+            *pixel = Rgba8::new((index * 29) as u8, (index * 47) as u8, 180, (index * 13) as u8);
+        }
+        let solar = EffectSpec::Solarize { threshold: 1.0 };
+        let vibrance = EffectSpec::Vibrance { amount: 0.0 };
+        let colorize = EffectSpec::Colorize {
+            hue: 20.0,
+            saturation: 1.0,
+            amount: 0.0,
+        };
+        let lines = EffectSpec::Scanlines {
+            spacing: 2,
+            strength: 0.0,
+        };
+        let split = EffectSpec::ChromaticAberration { offset: 0.0 };
+        let frost = EffectSpec::FrostedGlass { radius: 0, seed: 9 };
+        for spec in [&solar, &vibrance, &colorize, &lines, &split, &frost] {
+            assert!(spec.is_identity(), "{spec:?}");
+            assert_eq!(apply_effect(&ramp, spec), ramp);
+        }
+
+        let hot = Rgba8::new(200, 40, 220, 90);
+        let solarized = apply_effect_pixel(hot, &EffectSpec::Solarize { threshold: 0.5 });
+        assert_eq!(solarized.r, 255 - 200);
+        assert_eq!(solarized.g, 40);
+        assert_eq!(solarized.b, 255 - 220);
+        assert_eq!(solarized.a, 90);
+
+        let scanned = scanlines(&ramp, 2, 1.0);
+        assert_eq!(scanned.pixels()[0], ramp.pixels()[0]);
+        assert_eq!(scanned.pixels()[8].r, 0);
+        assert_eq!(scanned.pixels()[8].a, ramp.pixels()[8].a);
+
+        let split = chromatic_aberration(&ramp, 2.0);
+        assert_eq!(split.pixels()[3].r, ramp.pixels()[1].r);
+        assert_eq!(split.pixels()[3].g, ramp.pixels()[3].g);
+        assert_eq!(split.pixels()[3].b, ramp.pixels()[5].b);
+        assert_eq!(split.pixels()[3].a, ramp.pixels()[3].a);
+        assert_eq!(split.pixels()[0].r, ramp.pixels()[0].r);
+
+        let frosted = frosted_glass(&ramp, 1, 3);
+        for (index, (src, dst)) in ramp.pixels().iter().zip(frosted.pixels()).enumerate() {
+            assert_eq!(src.a, dst.a, "alpha {index}");
+        }
+        assert_eq!(frosted, frosted_glass(&ramp, 1, 3));
+        assert_eq!(sanitize_chromatic_offset(100.0), 32.0);
+        assert_eq!(sanitize_chromatic_offset(f32::NAN), 0.0);
+        assert_eq!(sanitize_frosted_radius(100), 16);
+        assert_eq!(sanitize_scanline_spacing(0), 1);
     }
 }

@@ -73,6 +73,27 @@ fn noise_hash(x: u32, y: u32, seed: u32) -> u32 {
     return value ^ (value >> 15u);
 }
 
+// Integer false-color ramp. Must match `vpaint_core::effects::thermal_channel`.
+fn thermal_channel(luma: u32, a0: u32, a1: u32, a2: u32, a3: u32, a4: u32) -> u32 {
+    if (luma <= 64u) {
+        return (a0 * (64u - luma) + a1 * luma) / 64u;
+    }
+    if (luma <= 128u) {
+        let t = luma - 64u;
+        return (a1 * (64u - t) + a2 * t) / 64u;
+    }
+    if (luma <= 192u) {
+        let t = luma - 128u;
+        return (a2 * (64u - t) + a3 * t) / 64u;
+    }
+    let t = luma - 192u;
+    return (a3 * (63u - t) + a4 * t) / 63u;
+}
+
+fn blend_byte(src: u32, other: u32, amount: u32) -> u32 {
+    return (src * (255u - amount) + other * amount) / 255u;
+}
+
 /// Normalized noise value in [0, 1) from the top 24 bits of the hash.
 fn noise_unit(x: u32, y: u32, seed: u32) -> f32 {
     return f32(noise_hash(x, y, seed) >> 8u) / 16777216.0;
@@ -169,6 +190,20 @@ fn nearest_sample_rgba(coords: vec2<f32>) -> vec4<f32> {
         vec2<i32>(0),
         dims - vec2<i32>(1),
     );
+    let raw = textureLoad(src_tex, p, 0);
+    return vec4<f32>(
+        exact_channel(raw.r),
+        exact_channel(raw.g),
+        exact_channel(raw.b),
+        exact_channel(raw.a),
+    );
+}
+
+// Integer clamp sample. Modes 55/56 use this so the GPU picks the same byte
+// the CPU indexes, without the nearest-bias rounding of distortions.
+fn sample_exact(x: i32, y: i32) -> vec4<f32> {
+    let dims = vec2<i32>(textureDimensions(src_tex));
+    let p = clamp(vec2<i32>(x, y), vec2<i32>(0), dims - vec2<i32>(1));
     let raw = textureLoad(src_tex, p, 0);
     return vec4<f32>(
         exact_channel(raw.r),
@@ -599,6 +634,193 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             ));
             out = sampled.rgb;
             out_alpha = sampled.a;
+        }
+    } else if (params.mode == 51u) {
+        let threshold = params.p0;
+        let r = exact_channel(c.r);
+        let g = exact_channel(c.g);
+        let b = exact_channel(c.b);
+        out = vec3<f32>(
+            select(r, 1.0 - r, r > threshold),
+            select(g, 1.0 - g, g > threshold),
+            select(b, 1.0 - b, b > threshold),
+        );
+    } else if (params.mode == 52u) {
+        let r = exact_channel(c.r);
+        let g = exact_channel(c.g);
+        let b = exact_channel(c.b);
+        let amount = params.p0;
+        if (amount == 0.0) {
+            out = vec3<f32>(r, g, b);
+        } else {
+            let maxc = max(r, max(g, b));
+            let minc = min(r, min(g, b));
+            let saturation = clamp(maxc - minc, 0.0, 1.0);
+            var delta = amount * saturation;
+            if (amount >= 0.0) {
+                delta = amount * (1.0 - saturation);
+            }
+            let factor = max(1.0 + delta, 0.0);
+            let y = 0.299 * r + 0.587 * g + 0.114 * b;
+            out = vec3<f32>(
+                clamp(y + (r - y) * factor, 0.0, 1.0),
+                clamp(y + (g - y) * factor, 0.0, 1.0),
+                clamp(y + (b - y) * factor, 0.0, 1.0),
+            );
+        }
+    } else if (params.mode == 53u) {
+        let rgb = vec3<f32>(exact_channel(c.r), exact_channel(c.g), exact_channel(c.b));
+        let amount = params.p2;
+        if (amount <= 0.0) {
+            out = rgb;
+        } else {
+            let hsl = rgb_to_hsl(rgb);
+            let tinted = hsl_to_rgb(params.p0, params.p1, hsl.z);
+            out = rgb + (tinted - rgb) * amount;
+        }
+    } else if (params.mode == 54u) {
+        let spacing = max(u32(params.p0), 1u);
+        let strength = params.p1;
+        let rgb = vec3<f32>(exact_channel(c.r), exact_channel(c.g), exact_channel(c.b));
+        if (strength <= 0.0 || (u32(coord.y) % spacing) != spacing - 1u) {
+            out = rgb;
+        } else {
+            out = rgb * (1.0 - strength);
+        }
+    } else if (params.mode == 55u) {
+        let shift = i32(params.p0);
+        let center = sample_exact(coord.x, coord.y);
+        let left = sample_exact(coord.x - shift, coord.y);
+        let right = sample_exact(coord.x + shift, coord.y);
+        out = vec3<f32>(left.r, center.g, right.b);
+    } else if (params.mode == 56u) {
+        let radius = u32(params.p0);
+        if (radius == 0u) {
+            out = vec3<f32>(exact_channel(c.r), exact_channel(c.g), exact_channel(c.b));
+        } else {
+            let span = radius * 2u + 1u;
+            let hash = noise_hash(u32(coord.x), u32(coord.y), params.seed);
+            let dx = i32(hash % span) - i32(radius);
+            let dy = i32((hash / span) % span) - i32(radius);
+            let sample = sample_exact(coord.x + dx, coord.y + dy);
+            out = sample.rgb;
+        }
+    } else if (params.mode == 57u) {
+        let amplitude = u32(params.p1);
+        if (amplitude == 0u) {
+            out = vec3<f32>(exact_channel(c.r), exact_channel(c.g), exact_channel(c.b));
+        } else {
+            let period = max(u32(params.p0), 4u);
+            let half = period / 2u;
+            let t = u32(coord.y) % period;
+            var tri = t;
+            if (t >= half) {
+                tri = period - t;
+            }
+            let shift = i32(tri * 2u * amplitude / half) - i32(amplitude);
+            out = sample_exact(coord.x + shift, coord.y).rgb;
+        }
+    } else if (params.mode == 58u) {
+        let amount = params.seed;
+        if (amount == 0u) {
+            out = vec3<f32>(exact_channel(c.r), exact_channel(c.g), exact_channel(c.b));
+        } else {
+            let tile = max(u32(params.p0), 4u);
+            let span = tile * 2u;
+            let local = u32(coord.x) % span;
+            var folded = local;
+            if (local >= tile) {
+                folded = span - 1u - local;
+            }
+            let sample = sample_exact(i32(folded), coord.y);
+            if (amount == 255u) {
+                out = sample.rgb;
+            } else {
+                let sr = u32(round(exact_channel(c.r) * 255.0));
+                let sg = u32(round(exact_channel(c.g) * 255.0));
+                let sb = u32(round(exact_channel(c.b) * 255.0));
+                let or = u32(round(sample.r * 255.0));
+                let og = u32(round(sample.g * 255.0));
+                let ob = u32(round(sample.b * 255.0));
+                out = vec3<f32>(
+                    f32(blend_byte(sr, or, amount)) / 255.0,
+                    f32(blend_byte(sg, og, amount)) / 255.0,
+                    f32(blend_byte(sb, ob, amount)) / 255.0,
+                );
+            }
+        }
+    } else if (params.mode == 59u) {
+        let amount = params.seed;
+        let r = u32(round(exact_channel(c.r) * 255.0));
+        let g = u32(round(exact_channel(c.g) * 255.0));
+        let b = u32(round(exact_channel(c.b) * 255.0));
+        if (amount == 0u) {
+            out = vec3<f32>(f32(r) / 255.0, f32(g) / 255.0, f32(b) / 255.0);
+        } else {
+            let cell = max(u32(params.p0), 4u);
+            let half = cell / 2u;
+            let luma = (299u * r + 587u * g + 114u * b) / 1000u;
+            let darkness = 255u - luma;
+            let dx = i32(u32(coord.x) % cell) - i32(half);
+            let dy = i32(u32(coord.y) % cell) - i32(half);
+            let dist2 = u32(dx * dx + dy * dy);
+            let ink = darkness > 0u && half > 0u && dist2 * 255u * 255u <= darkness * darkness * half * half;
+            var dot = 255u;
+            if (ink) {
+                dot = 0u;
+            }
+            out = vec3<f32>(
+                f32(blend_byte(r, dot, amount)) / 255.0,
+                f32(blend_byte(g, dot, amount)) / 255.0,
+                f32(blend_byte(b, dot, amount)) / 255.0,
+            );
+        }
+    } else if (params.mode == 60u) {
+        let amount = params.seed;
+        let r = u32(round(exact_channel(c.r) * 255.0));
+        let g = u32(round(exact_channel(c.g) * 255.0));
+        let b = u32(round(exact_channel(c.b) * 255.0));
+        if (amount == 0u) {
+            out = vec3<f32>(f32(r) / 255.0, f32(g) / 255.0, f32(b) / 255.0);
+        } else {
+            let luma = (299u * r + 587u * g + 114u * b) / 1000u;
+            let mixed_r = blend_byte(u32(params.p0), u32(params.p3), luma);
+            let mixed_g = blend_byte(u32(params.p1), u32(params.m0), luma);
+            let mixed_b = blend_byte(u32(params.p2), u32(params.m1), luma);
+            out = vec3<f32>(
+                f32(blend_byte(r, mixed_r, amount)) / 255.0,
+                f32(blend_byte(g, mixed_g, amount)) / 255.0,
+                f32(blend_byte(b, mixed_b, amount)) / 255.0,
+            );
+        }
+    } else if (params.mode == 61u) {
+        let amount = u32(params.p1);
+        if (amount == 0u) {
+            out = vec3<f32>(exact_channel(c.r), exact_channel(c.g), exact_channel(c.b));
+        } else {
+            let band = max(u32(params.p0), 2u);
+            let hash = noise_hash(u32(coord.y) / band, 0u, params.seed);
+            let span = amount * 2u + 1u;
+            let shift = i32(hash % span) - i32(amount);
+            out = sample_exact(coord.x + shift, coord.y).rgb;
+        }
+    } else if (params.mode == 62u) {
+        let amount = params.seed;
+        let r = u32(round(exact_channel(c.r) * 255.0));
+        let g = u32(round(exact_channel(c.g) * 255.0));
+        let b = u32(round(exact_channel(c.b) * 255.0));
+        if (amount == 0u) {
+            out = vec3<f32>(f32(r) / 255.0, f32(g) / 255.0, f32(b) / 255.0);
+        } else {
+            let luma = (299u * r + 587u * g + 114u * b) / 1000u;
+            let mapped_r = thermal_channel(luma, 0u, 0u, 180u, 255u, 255u);
+            let mapped_g = thermal_channel(luma, 0u, 0u, 0u, 140u, 255u);
+            let mapped_b = thermal_channel(luma, 40u, 255u, 180u, 0u, 210u);
+            out = vec3<f32>(
+                f32(blend_byte(r, mapped_r, amount)) / 255.0,
+                f32(blend_byte(g, mapped_g, amount)) / 255.0,
+                f32(blend_byte(b, mapped_b, amount)) / 255.0,
+            );
         }
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect

@@ -1,0 +1,727 @@
+//! Effekt-Menü: Kategorien und die fünf zuletzt genutzten Einträge.
+//!
+//! Die IDs sind stabil (Settings-JSON). Die deutschen Labels bleiben die
+//! bisherigen Menütexte inklusive Shortcut-Suffix.
+
+use vpaint_core::EffectSpec;
+
+use crate::app::EditorApp;
+
+/// Anzahl der Einträge unter „Zuletzt verwendet“.
+pub(crate) const MAX_RECENT_EFFECTS: usize = 5;
+
+/// Menü-Kategorie. Reihenfolge ist die Anzeigereihenfolge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EffectCategory {
+    Color,
+    Blur,
+    Photo,
+    Stylize,
+    Distort,
+    Render,
+}
+
+impl EffectCategory {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Color,
+        Self::Blur,
+        Self::Photo,
+        Self::Stylize,
+        Self::Distort,
+        Self::Render,
+    ];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Color => "Farbe",
+            Self::Blur => "Weichzeichnen",
+            Self::Photo => "Foto",
+            Self::Stylize => "Stilisieren",
+            Self::Distort => "Verzerren",
+            Self::Render => "Rendern",
+        }
+    }
+}
+
+/// Ein Eintrag des Effekt-Menüs (nicht die parametrisierte [`EffectSpec`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum EffectMenuId {
+    Invert,
+    Grayscale,
+    BrightnessContrast,
+    Sepia,
+    Levels,
+    Posterize,
+    Curves,
+    HueSaturation,
+    Exposure,
+    TemperatureTint,
+    Desaturate,
+    InvertAlpha,
+    AutoLevel,
+    BlackAndWhite,
+    ColorBalance,
+    HighlightsShadows,
+    Threshold,
+    Blur,
+    MotionBlur,
+    RadialBlur,
+    ZoomBlur,
+    Median,
+    SurfaceBlur,
+    Fragment,
+    Soften,
+    RedEye,
+    ReduceNoise,
+    Sharpen,
+    Glow,
+    OilPaint,
+    PencilSketch,
+    InkSketch,
+    Vignette,
+    DropShadow,
+    Outline,
+    Bevel,
+    Pixelate,
+    Emboss,
+    EdgeDetect,
+    Noise,
+    Bulge,
+    Twist,
+    Tile,
+    Lens,
+    Dents,
+    PolarInversion,
+    Clouds,
+    Julia,
+    Mandelbrot,
+    Solarize,
+    Vibrance,
+    Colorize,
+    Scanlines,
+    ChromaticAberration,
+    FrostedGlass,
+    Wave,
+    Kaleidoscope,
+    Halftone,
+    Duotone,
+    Slice,
+    Thermal,
+}
+
+impl EffectMenuId {
+    pub(crate) const ALL: [Self; 61] = [
+        Self::Invert,
+        Self::Grayscale,
+        Self::BrightnessContrast,
+        Self::Sepia,
+        Self::Levels,
+        Self::Posterize,
+        Self::Curves,
+        Self::HueSaturation,
+        Self::Exposure,
+        Self::TemperatureTint,
+        Self::Desaturate,
+        Self::InvertAlpha,
+        Self::AutoLevel,
+        Self::BlackAndWhite,
+        Self::ColorBalance,
+        Self::HighlightsShadows,
+        Self::Threshold,
+        Self::Blur,
+        Self::MotionBlur,
+        Self::RadialBlur,
+        Self::ZoomBlur,
+        Self::Median,
+        Self::SurfaceBlur,
+        Self::Fragment,
+        Self::Soften,
+        Self::RedEye,
+        Self::ReduceNoise,
+        Self::Sharpen,
+        Self::Glow,
+        Self::OilPaint,
+        Self::PencilSketch,
+        Self::InkSketch,
+        Self::Vignette,
+        Self::DropShadow,
+        Self::Outline,
+        Self::Bevel,
+        Self::Pixelate,
+        Self::Emboss,
+        Self::EdgeDetect,
+        Self::Noise,
+        Self::Bulge,
+        Self::Twist,
+        Self::Tile,
+        Self::Lens,
+        Self::Dents,
+        Self::PolarInversion,
+        Self::Clouds,
+        Self::Julia,
+        Self::Mandelbrot,
+        Self::Solarize,
+        Self::Vibrance,
+        Self::Colorize,
+        Self::Scanlines,
+        Self::ChromaticAberration,
+        Self::FrostedGlass,
+        Self::Wave,
+        Self::Kaleidoscope,
+        Self::Halftone,
+        Self::Duotone,
+        Self::Slice,
+        Self::Thermal,
+    ];
+
+    pub(crate) const fn category(self) -> EffectCategory {
+        match self {
+            Self::Invert
+            | Self::Grayscale
+            | Self::BrightnessContrast
+            | Self::Sepia
+            | Self::Levels
+            | Self::Posterize
+            | Self::Curves
+            | Self::HueSaturation
+            | Self::Exposure
+            | Self::TemperatureTint
+            | Self::Desaturate
+            | Self::InvertAlpha
+            | Self::AutoLevel
+            | Self::BlackAndWhite
+            | Self::ColorBalance
+            | Self::HighlightsShadows
+            | Self::Threshold
+            | Self::Solarize
+            | Self::Vibrance
+            | Self::Colorize
+            | Self::Duotone
+            | Self::Thermal => EffectCategory::Color,
+            Self::Blur
+            | Self::MotionBlur
+            | Self::RadialBlur
+            | Self::ZoomBlur
+            | Self::Median
+            | Self::SurfaceBlur
+            | Self::Fragment
+            | Self::Soften => EffectCategory::Blur,
+            Self::RedEye | Self::ReduceNoise | Self::Sharpen | Self::ChromaticAberration => {
+                EffectCategory::Photo
+            }
+            Self::Glow
+            | Self::OilPaint
+            | Self::PencilSketch
+            | Self::InkSketch
+            | Self::Vignette
+            | Self::DropShadow
+            | Self::Outline
+            | Self::Bevel
+            | Self::Pixelate
+            | Self::Emboss
+            | Self::EdgeDetect
+            | Self::Noise
+            | Self::Scanlines
+            | Self::FrostedGlass
+            | Self::Halftone
+            | Self::Slice => EffectCategory::Stylize,
+            Self::Bulge
+            | Self::Twist
+            | Self::Tile
+            | Self::Lens
+            | Self::Dents
+            | Self::PolarInversion
+            | Self::Wave
+            | Self::Kaleidoscope => EffectCategory::Distort,
+            Self::Clouds | Self::Julia | Self::Mandelbrot => EffectCategory::Render,
+        }
+    }
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Invert => "Invertieren    Ctrl+Shift+I",
+            Self::Grayscale => "Graustufen",
+            Self::BrightnessContrast => "Helligkeit / Kontrast…    Ctrl+Shift+T",
+            Self::Sepia => "Sepia    Ctrl+Shift+E",
+            Self::Levels => "Levels…    Ctrl+L",
+            Self::Posterize => "Posterize…    Ctrl+Shift+P",
+            Self::Curves => "Kurven…    Ctrl+Shift+M",
+            Self::HueSaturation => "Farbton/Sättigung…    Ctrl+Shift+U",
+            Self::Exposure => "Belichtung…",
+            Self::TemperatureTint => "Temperatur/Farbton…",
+            Self::Desaturate => "Entsättigen…",
+            Self::InvertAlpha => "Alpha invertieren    Ctrl+Alt+I",
+            Self::AutoLevel => "Automatischer Kontrast    Ctrl+Shift+L",
+            Self::BlackAndWhite => "Schwarzweiß…    Ctrl+Shift+G",
+            Self::ColorBalance => "Farbbalance…",
+            Self::HighlightsShadows => "Lichter & Schatten…",
+            Self::Threshold => "Schwellenwert…",
+            Self::Blur => "Gaußscher Weichzeichner…",
+            Self::MotionBlur => "Bewegungsunschärfe…",
+            Self::RadialBlur => "Radialer Weichzeichner…",
+            Self::ZoomBlur => "Zoom-Weichzeichner…",
+            Self::Median => "Median…",
+            Self::SurfaceBlur => "Oberflächen-Weichzeichner…",
+            Self::Fragment => "Fragment…",
+            Self::Soften => "Weichzeichnen…",
+            Self::RedEye => "Rote Augen entfernen…",
+            Self::ReduceNoise => "Rauschen entfernen…",
+            Self::Sharpen => "Scharfzeichnen…",
+            Self::Glow => "Glühen…",
+            Self::OilPaint => "Ölfarbe…",
+            Self::PencilSketch => "Bleistiftskizze…",
+            Self::InkSketch => "Tuscheskizze…",
+            Self::Vignette => "Vignette…",
+            Self::DropShadow => "Schlagschatten…",
+            Self::Outline => "Kontur…",
+            Self::Bevel => "Abgeschrägt…",
+            Self::Pixelate => "Pixelieren…",
+            Self::Emboss => "Prägen…",
+            Self::EdgeDetect => "Kanten erkennen…",
+            Self::Noise => "Rauschen…",
+            Self::Bulge => "Ausbeulen…",
+            Self::Twist => "Verdrehen…",
+            Self::Tile => "Kacheln…",
+            Self::Lens => "Linse…",
+            Self::Dents => "Dellen…",
+            Self::PolarInversion => "Polare Inversion…",
+            Self::Clouds => "Wolken…",
+            Self::Julia => "Julia-Fraktal…",
+            Self::Mandelbrot => "Mandelbrot…",
+            Self::Solarize => "Solarisation…",
+            Self::Vibrance => "Leuchtkraft…",
+            Self::Colorize => "Einfärben…",
+            Self::Scanlines => "Abtastzeilen…",
+            Self::ChromaticAberration => "Chromatische Aberration…",
+            Self::FrostedGlass => "Milchglas…",
+            Self::Wave => "Welle…",
+            Self::Kaleidoscope => "Kaleidoskop…",
+            Self::Halftone => "Rasterpunkte…",
+            Self::Duotone => "Duoton…",
+            Self::Slice => "Bandschnitt…",
+            Self::Thermal => "Wärme…",
+        }
+    }
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Invert => "invert",
+            Self::Grayscale => "grayscale",
+            Self::BrightnessContrast => "brightness_contrast",
+            Self::Sepia => "sepia",
+            Self::Levels => "levels",
+            Self::Posterize => "posterize",
+            Self::Curves => "curves",
+            Self::HueSaturation => "hue_saturation",
+            Self::Exposure => "exposure",
+            Self::TemperatureTint => "temperature_tint",
+            Self::Desaturate => "desaturate",
+            Self::InvertAlpha => "invert_alpha",
+            Self::AutoLevel => "auto_level",
+            Self::BlackAndWhite => "black_and_white",
+            Self::ColorBalance => "color_balance",
+            Self::HighlightsShadows => "highlights_shadows",
+            Self::Threshold => "threshold",
+            Self::Blur => "blur",
+            Self::MotionBlur => "motion_blur",
+            Self::RadialBlur => "radial_blur",
+            Self::ZoomBlur => "zoom_blur",
+            Self::Median => "median",
+            Self::SurfaceBlur => "surface_blur",
+            Self::Fragment => "fragment",
+            Self::Soften => "soften",
+            Self::RedEye => "red_eye",
+            Self::ReduceNoise => "reduce_noise",
+            Self::Sharpen => "sharpen",
+            Self::Glow => "glow",
+            Self::OilPaint => "oil_paint",
+            Self::PencilSketch => "pencil_sketch",
+            Self::InkSketch => "ink_sketch",
+            Self::Vignette => "vignette",
+            Self::DropShadow => "drop_shadow",
+            Self::Outline => "outline",
+            Self::Bevel => "bevel",
+            Self::Pixelate => "pixelate",
+            Self::Emboss => "emboss",
+            Self::EdgeDetect => "edge_detect",
+            Self::Noise => "noise",
+            Self::Bulge => "bulge",
+            Self::Twist => "twist",
+            Self::Tile => "tile",
+            Self::Lens => "lens",
+            Self::Dents => "dents",
+            Self::PolarInversion => "polar_inversion",
+            Self::Clouds => "clouds",
+            Self::Julia => "julia",
+            Self::Mandelbrot => "mandelbrot",
+            Self::Solarize => "solarize",
+            Self::Vibrance => "vibrance",
+            Self::Colorize => "colorize",
+            Self::Scanlines => "scanlines",
+            Self::ChromaticAberration => "chromatic_aberration",
+            Self::FrostedGlass => "frosted_glass",
+            Self::Wave => "wave",
+            Self::Kaleidoscope => "kaleidoscope",
+            Self::Halftone => "halftone",
+            Self::Duotone => "duotone",
+            Self::Slice => "slice",
+            Self::Thermal => "thermal",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|id| id.as_str() == value)
+    }
+
+    /// Menü-Eintrag zu einer angewendeten Spec. Varianten ohne Menüeintrag
+    /// (Laplacian-Scharfzeichnen, gerichtetes Prägen) liefern `None`.
+    pub(crate) fn from_spec(spec: &EffectSpec) -> Option<Self> {
+        Some(match spec {
+            EffectSpec::Invert => Self::Invert,
+            EffectSpec::Grayscale => Self::Grayscale,
+            EffectSpec::BrightnessContrast { .. } => Self::BrightnessContrast,
+            EffectSpec::Sepia => Self::Sepia,
+            EffectSpec::GaussianBlur { .. } => Self::Blur,
+            EffectSpec::Levels { .. } => Self::Levels,
+            EffectSpec::Posterize { .. } => Self::Posterize,
+            EffectSpec::Pixelate { .. } => Self::Pixelate,
+            EffectSpec::EdgeDetect { .. } => Self::EdgeDetect,
+            EffectSpec::Threshold { .. } => Self::Threshold,
+            EffectSpec::Noise { .. } => Self::Noise,
+            EffectSpec::Sharpen { .. } => Self::Sharpen,
+            EffectSpec::Emboss { .. } => Self::Emboss,
+            EffectSpec::Curves { .. } => Self::Curves,
+            EffectSpec::Glow { .. } => Self::Glow,
+            EffectSpec::OilPaint { .. } => Self::OilPaint,
+            EffectSpec::MotionBlur { .. } => Self::MotionBlur,
+            EffectSpec::PencilSketch { .. } => Self::PencilSketch,
+            EffectSpec::HueSaturation { .. } => Self::HueSaturation,
+            EffectSpec::Exposure { .. } => Self::Exposure,
+            EffectSpec::TemperatureTint { .. } => Self::TemperatureTint,
+            EffectSpec::Desaturate { .. } => Self::Desaturate,
+            EffectSpec::InvertAlpha => Self::InvertAlpha,
+            EffectSpec::AutoLevel => Self::AutoLevel,
+            EffectSpec::Vignette { .. } => Self::Vignette,
+            EffectSpec::InkSketch { .. } => Self::InkSketch,
+            EffectSpec::Clouds { .. } => Self::Clouds,
+            EffectSpec::DropShadow { .. } => Self::DropShadow,
+            EffectSpec::Outline { .. } => Self::Outline,
+            EffectSpec::SharpenLaplacian { .. } | EffectSpec::DirectionalEmboss { .. } => {
+                return None;
+            }
+            EffectSpec::RadialBlur { .. } => Self::RadialBlur,
+            EffectSpec::ZoomBlur { .. } => Self::ZoomBlur,
+            EffectSpec::Bulge { .. } => Self::Bulge,
+            EffectSpec::Twist { .. } => Self::Twist,
+            EffectSpec::BlackAndWhite { .. } => Self::BlackAndWhite,
+            EffectSpec::MedianBlur { .. } => Self::Median,
+            EffectSpec::SurfaceBlur { .. } => Self::SurfaceBlur,
+            EffectSpec::RedEyeRemoval { .. } => Self::RedEye,
+            EffectSpec::FragmentBlur { .. } => Self::Fragment,
+            EffectSpec::Tile { .. } => Self::Tile,
+            EffectSpec::ColorBalance { .. } => Self::ColorBalance,
+            EffectSpec::HighlightsShadows { .. } => Self::HighlightsShadows,
+            EffectSpec::JuliaFractal { .. } => Self::Julia,
+            EffectSpec::Mandelbrot { .. } => Self::Mandelbrot,
+            EffectSpec::Lens { .. } => Self::Lens,
+            EffectSpec::Dents { .. } => Self::Dents,
+            EffectSpec::Bevel { .. } => Self::Bevel,
+            EffectSpec::PolarInversion { .. } => Self::PolarInversion,
+            EffectSpec::Soften { .. } => Self::Soften,
+            EffectSpec::ReduceNoise { .. } => Self::ReduceNoise,
+            EffectSpec::Solarize { .. } => Self::Solarize,
+            EffectSpec::Vibrance { .. } => Self::Vibrance,
+            EffectSpec::Colorize { .. } => Self::Colorize,
+            EffectSpec::Scanlines { .. } => Self::Scanlines,
+            EffectSpec::ChromaticAberration { .. } => Self::ChromaticAberration,
+            EffectSpec::FrostedGlass { .. } => Self::FrostedGlass,
+            EffectSpec::Wave { .. } => Self::Wave,
+            EffectSpec::Kaleidoscope { .. } => Self::Kaleidoscope,
+            EffectSpec::Halftone { .. } => Self::Halftone,
+            EffectSpec::Duotone { .. } => Self::Duotone,
+            EffectSpec::Slice { .. } => Self::Slice,
+            EffectSpec::Thermal { .. } => Self::Thermal,
+        })
+    }
+
+    pub(crate) fn in_category(category: EffectCategory) -> impl Iterator<Item = Self> {
+        Self::ALL
+            .into_iter()
+            .filter(move |id| id.category() == category)
+    }
+}
+
+/// Neueste zuerst, Duplikate wandern nach vorn, Cap [`MAX_RECENT_EFFECTS`].
+pub(crate) fn push_recent(recent: &mut Vec<EffectMenuId>, id: EffectMenuId) {
+    recent.retain(|existing| *existing != id);
+    recent.insert(0, id);
+    recent.truncate(MAX_RECENT_EFFECTS);
+}
+
+/// Settings-Liste: unbekannte IDs weg, Duplikate weg, Cap 5, Reihenfolge bleibt.
+pub(crate) fn sanitize_recent_ids(ids: Vec<String>) -> Vec<String> {
+    let mut cleaned = Vec::with_capacity(ids.len().min(MAX_RECENT_EFFECTS));
+    for id in ids {
+        let Some(parsed) = EffectMenuId::parse(&id) else {
+            continue;
+        };
+        let token = parsed.as_str();
+        if cleaned.iter().any(|existing| existing == token) {
+            continue;
+        }
+        cleaned.push(token.to_owned());
+        if cleaned.len() >= MAX_RECENT_EFFECTS {
+            break;
+        }
+    }
+    cleaned
+}
+
+pub(crate) fn ids_from_settings(ids: &[String]) -> Vec<EffectMenuId> {
+    ids.iter().filter_map(|id| EffectMenuId::parse(id)).collect()
+}
+
+impl EditorApp {
+    pub(crate) fn note_recent_effect(&mut self, id: EffectMenuId) {
+        let before = self.recent_effects.clone();
+        push_recent(&mut self.recent_effects, id);
+        if self.recent_effects != before {
+            self.settings_dirty = true;
+        }
+    }
+
+    /// Menü- oder Zuletzt-Klick: merken und dieselbe Aktion wie bisher auslösen.
+    pub(crate) fn invoke_effect_menu(&mut self, id: EffectMenuId) {
+        self.note_recent_effect(id);
+        match id {
+            EffectMenuId::Invert => self.request_direct_effect(EffectSpec::Invert),
+            EffectMenuId::Grayscale => self.request_direct_effect(EffectSpec::Grayscale),
+            EffectMenuId::BrightnessContrast => self.open_brightness_contrast_dialog(),
+            EffectMenuId::Sepia => self.request_direct_effect(EffectSpec::Sepia),
+            EffectMenuId::Levels => self.open_levels_dialog(),
+            EffectMenuId::Posterize => self.open_posterize_dialog(),
+            EffectMenuId::Curves => self.open_curves_dialog(),
+            EffectMenuId::HueSaturation => self.open_hue_saturation_dialog(),
+            EffectMenuId::Exposure => self.open_exposure_dialog(),
+            EffectMenuId::TemperatureTint => self.open_temperature_tint_dialog(),
+            EffectMenuId::Desaturate => self.open_desaturate_dialog(),
+            EffectMenuId::InvertAlpha => self.request_direct_effect(EffectSpec::InvertAlpha),
+            EffectMenuId::AutoLevel => self.request_direct_effect(EffectSpec::AutoLevel),
+            EffectMenuId::BlackAndWhite => self.open_black_and_white_dialog(),
+            EffectMenuId::ColorBalance => self.open_color_balance_dialog(),
+            EffectMenuId::HighlightsShadows => self.open_highlights_shadows_dialog(),
+            EffectMenuId::Threshold => self.open_threshold_dialog(),
+            EffectMenuId::Blur => self.open_blur_dialog(),
+            EffectMenuId::MotionBlur => self.open_motion_blur_dialog(),
+            EffectMenuId::RadialBlur => self.open_radial_blur_dialog(),
+            EffectMenuId::ZoomBlur => self.open_zoom_blur_dialog(),
+            EffectMenuId::Median => self.open_median_dialog(),
+            EffectMenuId::SurfaceBlur => self.open_surface_blur_dialog(),
+            EffectMenuId::Fragment => self.open_fragment_blur_dialog(),
+            EffectMenuId::Soften => self.open_soften_dialog(),
+            EffectMenuId::RedEye => self.open_red_eye_dialog(),
+            EffectMenuId::ReduceNoise => self.open_reduce_noise_dialog(),
+            EffectMenuId::Sharpen => self.open_sharpen_dialog(),
+            EffectMenuId::Glow => self.open_glow_dialog(),
+            EffectMenuId::OilPaint => self.open_oil_paint_dialog(),
+            EffectMenuId::PencilSketch => self.open_pencil_sketch_dialog(),
+            EffectMenuId::InkSketch => self.open_ink_sketch_dialog(),
+            EffectMenuId::Vignette => self.open_vignette_dialog(),
+            EffectMenuId::DropShadow => self.open_drop_shadow_dialog(),
+            EffectMenuId::Outline => self.open_outline_dialog(),
+            EffectMenuId::Bevel => self.open_bevel_dialog(),
+            EffectMenuId::Pixelate => self.open_pixelate_dialog(),
+            EffectMenuId::Emboss => self.open_emboss_dialog(),
+            EffectMenuId::EdgeDetect => self.open_edge_detect_dialog(),
+            EffectMenuId::Noise => self.open_noise_dialog(),
+            EffectMenuId::Bulge => self.open_bulge_dialog(),
+            EffectMenuId::Twist => self.open_twist_dialog(),
+            EffectMenuId::Tile => self.open_tile_dialog(),
+            EffectMenuId::Lens => self.open_lens_dialog(),
+            EffectMenuId::Dents => self.open_dents_dialog(),
+            EffectMenuId::PolarInversion => self.open_polar_inversion_dialog(),
+            EffectMenuId::Clouds => self.open_clouds_dialog(),
+            EffectMenuId::Julia => self.open_julia_dialog(),
+            EffectMenuId::Mandelbrot => self.open_mandelbrot_dialog(),
+            EffectMenuId::Solarize => self.open_solarize_dialog(),
+            EffectMenuId::Vibrance => self.open_vibrance_dialog(),
+            EffectMenuId::Colorize => self.open_colorize_dialog(),
+            EffectMenuId::Scanlines => self.open_scanlines_dialog(),
+            EffectMenuId::ChromaticAberration => self.open_chromatic_dialog(),
+            EffectMenuId::FrostedGlass => self.open_frosted_dialog(),
+            EffectMenuId::Wave => self.open_wave_dialog(),
+            EffectMenuId::Kaleidoscope => self.open_kaleidoscope_dialog(),
+            EffectMenuId::Halftone => self.open_halftone_dialog(),
+            EffectMenuId::Duotone => self.open_duotone_dialog(),
+            EffectMenuId::Slice => self.open_slice_dialog(),
+            EffectMenuId::Thermal => self.open_thermal_dialog(),
+        }
+    }
+
+    pub(crate) fn show_effects_menu(&mut self, ui: &mut egui::Ui) {
+        let has_active = !self.active_is_group();
+        let mut preview = self.show_effect_preview;
+        if ui
+            .checkbox(&mut preview, "Vorschau vor dem Anwenden")
+            .on_hover_text(
+                "CPU-Thumbnail (max. 256 px) in Effekt-Dialogen; Direkt-Effekte fragen vorher nach",
+            )
+            .changed()
+        {
+            self.show_effect_preview = preview;
+        }
+        ui.separator();
+        ui.label("Zuletzt verwendet");
+        if self.recent_effects.is_empty() {
+            ui.add_enabled(false, crate::theme::CornerButton::new("Noch keiner"));
+        } else {
+            let recent = self.recent_effects.clone();
+            for id in recent {
+                if ui
+                    .add_enabled(has_active, crate::theme::CornerButton::new(id.label()))
+                    .clicked()
+                {
+                    self.invoke_effect_menu(id);
+                    ui.close_menu();
+                }
+            }
+        }
+        ui.separator();
+        for category in EffectCategory::ALL {
+            ui.menu_button(category.label(), |ui| {
+                for id in EffectMenuId::in_category(category) {
+                    if ui
+                        .add_enabled(has_active, crate::theme::CornerButton::new(id.label()))
+                        .clicked()
+                    {
+                        self.invoke_effect_menu(id);
+                        ui.close_menu();
+                    }
+                }
+            });
+        }
+        ui.separator();
+        if ui
+            .add_enabled(
+                has_active && self.last_effect.is_some(),
+                crate::theme::CornerButton::new("Letzten Effekt wiederholen    Ctrl+F"),
+            )
+            .clicked()
+        {
+            self.repeat_last_effect();
+            ui.close_menu();
+        }
+        ui.label("Wirkt auf die aktive Ebene; eine Auswahl maskiert.");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_covers_every_menu_spec_once() {
+        let mut seen = std::collections::BTreeSet::new();
+        for spec in EffectSpec::ALL {
+            match EffectMenuId::from_spec(&spec) {
+                Some(id) => {
+                    assert!(
+                        seen.insert(id.as_str()),
+                        "spec maps to a duplicate menu id {}",
+                        id.as_str()
+                    );
+                }
+                None => {
+                    assert!(
+                        matches!(
+                            spec,
+                            EffectSpec::SharpenLaplacian { .. }
+                                | EffectSpec::DirectionalEmboss { .. }
+                        ),
+                        "unmapped spec has no menu exemption"
+                    );
+                }
+            }
+        }
+        assert_eq!(seen.len(), EffectMenuId::ALL.len());
+        for id in EffectMenuId::ALL {
+            assert!(seen.contains(id.as_str()));
+            assert!(!id.label().is_empty());
+            assert_eq!(EffectMenuId::parse(id.as_str()), Some(id));
+        }
+        let mut labels = std::collections::BTreeSet::new();
+        for id in EffectMenuId::ALL {
+            assert!(labels.insert(id.label()), "duplicate label {}", id.label());
+        }
+        for category in EffectCategory::ALL {
+            assert!(
+                EffectMenuId::in_category(category).next().is_some(),
+                "empty category {}",
+                category.label()
+            );
+        }
+    }
+
+    #[test]
+    fn push_recent_moves_duplicates_and_caps() {
+        let mut recent = Vec::new();
+        for id in [
+            EffectMenuId::Invert,
+            EffectMenuId::Blur,
+            EffectMenuId::Sepia,
+            EffectMenuId::Clouds,
+            EffectMenuId::Emboss,
+            EffectMenuId::Invert,
+        ] {
+            push_recent(&mut recent, id);
+        }
+        assert_eq!(recent.len(), MAX_RECENT_EFFECTS);
+        assert_eq!(recent[0], EffectMenuId::Invert);
+        assert_eq!(
+            recent,
+            vec![
+                EffectMenuId::Invert,
+                EffectMenuId::Emboss,
+                EffectMenuId::Clouds,
+                EffectMenuId::Sepia,
+                EffectMenuId::Blur,
+            ]
+        );
+    }
+
+    #[test]
+    fn invoke_records_recent_and_opens_the_same_dialog() {
+        let mut app = EditorApp::test_new(vpaint_core::Document::new(4, 4));
+        app.invoke_effect_menu(EffectMenuId::Blur);
+        assert_eq!(app.recent_effects, vec![EffectMenuId::Blur]);
+        assert!(app.show_blur_dialog);
+        app.invoke_effect_menu(EffectMenuId::Invert);
+        assert_eq!(
+            app.recent_effects,
+            vec![EffectMenuId::Invert, EffectMenuId::Blur]
+        );
+        assert_eq!(
+            app.current_settings().recent_effects,
+            vec!["invert".to_owned(), "blur".to_owned()]
+        );
+        assert!(app.pending_direct_effect.is_some() || app.last_effect == Some(EffectSpec::Invert));
+    }
+
+    #[test]
+    fn sanitize_drops_unknown_and_duplicates() {
+        let cleaned = sanitize_recent_ids(vec![
+            "nope".to_owned(),
+            "invert".to_owned(),
+            "invert".to_owned(),
+            "blur".to_owned(),
+            "sepia".to_owned(),
+            "clouds".to_owned(),
+            "emboss".to_owned(),
+            "noise".to_owned(),
+        ]);
+        assert_eq!(
+            cleaned,
+            vec!["invert", "blur", "sepia", "clouds", "emboss"]
+        );
+    }
+}

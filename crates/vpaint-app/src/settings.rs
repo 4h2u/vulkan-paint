@@ -110,6 +110,8 @@ pub(crate) struct PersistedSettings {
     pub(crate) undo_memory_mb: u32,
     /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
     pub(crate) recent_files: Vec<PathBuf>,
+    /// Zuletzt genutzte Effekt-Menü-IDs, neueste zuerst (max. 5).
+    pub(crate) recent_effects: Vec<String>,
     /// Zuletzt geöffnete/gespeicherte Datei (informativ/MRU-Fallback).
     pub(crate) last_path: Option<PathBuf>,
 }
@@ -139,6 +141,7 @@ impl Default for PersistedSettings {
             show_colors_panel: DEFAULT_SHOW_COLORS_PANEL,
             undo_memory_mb: DEFAULT_UNDO_MEMORY_MB,
             recent_files: Vec::new(),
+            recent_effects: Vec::new(),
             last_path: None,
         }
     }
@@ -192,6 +195,7 @@ impl PersistedSettings {
             }
         }
         self.recent_files = cleaned;
+        self.recent_effects = crate::effect_menu::sanitize_recent_ids(self.recent_effects);
         if self
             .last_path
             .as_ref()

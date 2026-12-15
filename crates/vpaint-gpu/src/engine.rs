@@ -18,8 +18,13 @@ use vpaint_core::{
     auto_level_channel_stats, curves_lut, gaussian_kernel, levels_lut, luma, posterize_lut,
     sanitize_bevel_angle, sanitize_bevel_strength, sanitize_dents_depth, sanitize_dents_scale,
     sanitize_fractal_zoom, sanitize_julia_angle, sanitize_julia_iterations, sanitize_lens_amount,
-    sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y, sanitize_polar_inversion_amount,
+    sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y,     sanitize_polar_inversion_amount,
     sanitize_reduce_noise_radius, sanitize_reduce_noise_strength, sanitize_soften_amount,
+    sanitize_solarize_threshold, sanitize_vibrance_amount, sanitize_colorize_hue,
+    sanitize_colorize_saturation, sanitize_colorize_amount, sanitize_scanline_spacing,
+    sanitize_scanline_strength,     sanitize_chromatic_offset, sanitize_frosted_radius, sanitize_wave_wavelength,
+    sanitize_wave_amplitude, sanitize_kaleido_tile, sanitize_halftone_cell,
+    sanitize_slice_band, sanitize_slice_amount, blend_amount_byte,
 };
 
 use crate::error::GpuError;
@@ -251,6 +256,72 @@ impl EffectParams {
             }
             EffectSpec::PolarInversion { amount } => {
                 params.p0 = sanitize_polar_inversion_amount(amount);
+            }
+            EffectSpec::Solarize { threshold } => {
+                params.p0 = sanitize_solarize_threshold(threshold);
+            }
+            EffectSpec::Vibrance { amount } => {
+                params.p0 = sanitize_vibrance_amount(amount);
+            }
+            EffectSpec::Colorize {
+                hue,
+                saturation,
+                amount,
+            } => {
+                params.p0 = sanitize_colorize_hue(hue);
+                params.p1 = sanitize_colorize_saturation(saturation);
+                params.p2 = sanitize_colorize_amount(amount);
+            }
+            EffectSpec::Scanlines { spacing, strength } => {
+                params.p0 = sanitize_scanline_spacing(spacing) as f32;
+                params.p1 = sanitize_scanline_strength(strength);
+            }
+            EffectSpec::ChromaticAberration { offset } => {
+                params.p0 = sanitize_chromatic_offset(offset);
+            }
+            EffectSpec::FrostedGlass { radius, seed } => {
+                params.p0 = sanitize_frosted_radius(radius) as f32;
+                params.seed = seed;
+            }
+            EffectSpec::Wave {
+                wavelength,
+                amplitude,
+            } => {
+                params.p0 = sanitize_wave_wavelength(wavelength) as f32;
+                params.p1 = sanitize_wave_amplitude(amplitude) as f32;
+            }
+            EffectSpec::Kaleidoscope { tile, amount } => {
+                params.p0 = sanitize_kaleido_tile(tile) as f32;
+                params.seed = u32::from(blend_amount_byte(amount));
+            }
+            EffectSpec::Halftone { cell, strength } => {
+                params.p0 = sanitize_halftone_cell(cell) as f32;
+                params.seed = u32::from(blend_amount_byte(strength));
+            }
+            EffectSpec::Duotone {
+                shadow_r,
+                shadow_g,
+                shadow_b,
+                highlight_r,
+                highlight_g,
+                highlight_b,
+                amount,
+            } => {
+                params.p0 = f32::from(shadow_r);
+                params.p1 = f32::from(shadow_g);
+                params.p2 = f32::from(shadow_b);
+                params.p3 = f32::from(highlight_r);
+                params.m0 = f32::from(highlight_g);
+                params.m1 = f32::from(highlight_b);
+                params.seed = u32::from(blend_amount_byte(amount));
+            }
+            EffectSpec::Slice { band, amount, seed } => {
+                params.p0 = sanitize_slice_band(band) as f32;
+                params.p1 = sanitize_slice_amount(amount) as f32;
+                params.seed = seed;
+            }
+            EffectSpec::Thermal { amount } => {
+                params.seed = u32::from(blend_amount_byte(amount));
             }
             _ => {}
         };

@@ -2044,6 +2044,9 @@ impl EditorApp {
             self.status = "Kein letzter Effekt vorhanden.".to_owned();
             return;
         };
+        if let Some(id) = crate::effect_menu::EffectMenuId::from_spec(&spec) {
+            self.note_recent_effect(id);
+        }
         self.apply_effect_to_active_layer(spec);
     }
 
@@ -2512,6 +2515,14 @@ impl EditorApp {
                 FileDialog::SavePdn => format!("{}.pdn", sanitize_stem(&self.doc.name)),
             };
         }
+        self.browser_query.clear();
+        self.browser_show_hidden = false;
+        self.browser_focus_name = true;
+        self.browser_view = if kind.shows_image_wizard() {
+            crate::picker::BrowserView::Grid
+        } else {
+            crate::picker::BrowserView::List
+        };
         self.refresh_browser(kind);
     }
 
@@ -2527,12 +2538,14 @@ impl EditorApp {
                 self.browser_error = Some(message);
             }
         }
+        self.picker.clear();
     }
 
     /// Wechselt im Browser in ein Verzeichnis (None = Wurzel erreicht).
     pub(crate) fn browser_navigate(&mut self, dir: PathBuf, kind: FileDialog) {
         self.browser_dir = dir;
         self.browser_filename.clear();
+        self.browser_query.clear();
         self.refresh_browser(kind);
     }
 
@@ -2545,7 +2558,12 @@ impl EditorApp {
             return;
         }
         let target = crate::app::browser_target_path(&self.browser_dir, filename);
+        if target.is_dir() {
+            self.browser_navigate(target, kind);
+            return;
+        }
         self.path_input = target.display().to_string();
+        self.picker.clear();
         self.perform_dialog(kind);
     }
 

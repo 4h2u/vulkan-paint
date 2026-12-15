@@ -66,7 +66,9 @@ pub use effects::{
     POSTERIZE_DEFAULT_LEVELS, POSTERIZE_MAX_LEVELS, POSTERIZE_MIN_LEVELS, RADIAL_BLUR_ANGLE_MAX,
     RADIAL_BLUR_DEFAULT_ANGLE, RED_EYE_DEFAULT_AMOUNT, REDUCE_NOISE_DEFAULT_RADIUS,
     REDUCE_NOISE_DEFAULT_STRENGTH, REDUCE_NOISE_MAX_RADIUS, REDUCE_NOISE_MIN_RADIUS,
-    REDUCE_NOISE_STRENGTH_MAX, SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT, SOFTEN_AMOUNT_MAX,
+    REDUCE_NOISE_STRENGTH_MAX, SCANLINE_DEFAULT_SPACING, SCANLINE_DEFAULT_STRENGTH,
+    SCANLINE_MAX_SPACING, SCANLINE_MIN_SPACING, SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT,
+    SOFTEN_AMOUNT_MAX, SOLARIZE_DEFAULT_THRESHOLD,
     SOFTEN_MAX_RADIUS, SURFACE_BLUR_DEFAULT_RADIUS, SURFACE_BLUR_DEFAULT_THRESHOLD,
     SURFACE_BLUR_MAX_RADIUS, SURFACE_BLUR_MIN_RADIUS, TEMPERATURE_TINT_MAX,
     THRESHOLD_LEVEL_DEFAULT, TILE_DEFAULT_INTENSITY, TILE_DEFAULT_ROTATION, TILE_DEFAULT_SIZE,
@@ -95,7 +97,13 @@ pub use effects::{
     sanitize_outline_width, sanitize_pencil_sketch_strength, sanitize_pixelate_size,
     sanitize_polar_inversion_amount, sanitize_posterize_levels, sanitize_radial_blur_angle,
     sanitize_red_eye_amount, sanitize_reduce_noise_radius, sanitize_reduce_noise_strength,
-    sanitize_sharpen_amount, sanitize_soften_amount, sanitize_surface_blur_radius,
+    sanitize_chromatic_offset, sanitize_colorize_amount, sanitize_colorize_hue,
+    sanitize_colorize_saturation, sanitize_frosted_radius, sanitize_halftone_cell,
+    sanitize_kaleido_tile, sanitize_scanline_spacing, sanitize_slice_amount,
+    sanitize_slice_band, sanitize_wave_amplitude, sanitize_wave_wavelength,
+    blend_amount_byte,
+    sanitize_scanline_strength, sanitize_sharpen_amount, sanitize_solarize_threshold,
+    sanitize_soften_amount, sanitize_surface_blur_radius, sanitize_vibrance_amount,
     sanitize_temperature_tint, sanitize_threshold_level, sanitize_tile_intensity,
     sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle, sanitize_vignette_amount,
     sanitize_vignette_radius, sanitize_zoom_blur_amount, sharpen, sharpen_laplacian, soften,
@@ -451,7 +459,7 @@ mod api_contract {
                 strength: 0.5
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
         let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
         let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
@@ -768,7 +776,7 @@ mod api_contract {
                 strength: 0.5
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(51), None);
+        assert_eq!(EffectSpec::from_mode_id(63), None);
     }
 
     /// Compile-time check that every signature promised by
@@ -1078,7 +1086,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 14);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 51);
+        assert_eq!(EffectSpec::COUNT, 63);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

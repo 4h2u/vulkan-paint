@@ -3,7 +3,8 @@
 //!
 //! Start: `vpaint [PFAD]` öffnet ein Bild oder `.vpaint`-Projekt. Ohne Pfad
 //! startet ein leeres Dokument; Dateien können per Drag&Drop oder über das
-//! Datei-Menü (Pfad-Textfeld, kein natives `rfd`) geöffnet werden.
+//! Datei-Menü geöffnet werden. „Öffnen“ ist ein Bildwähler mit Kacheln,
+//! Vorschau und Autovervollständigung (kein natives `rfd`).
 
 mod acquire;
 mod actions;
@@ -12,17 +13,20 @@ mod canvas;
 mod clipboard;
 mod color_ui;
 mod crash;
+mod effect_menu;
 mod effects;
 mod gpu;
 mod instance;
 mod ops;
 mod panels;
+mod picker;
 mod plugins;
 mod portable;
 mod preview;
 mod selection_ui;
 mod settings;
 mod text;
+mod theme;
 mod thumbnail;
 mod thumbs;
 
