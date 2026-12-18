@@ -38,6 +38,7 @@ remove_file "$PREFIX/bin/$BIN_NAME"
 remove_file "$PREFIX/lib/$APP_ID/$BIN_NAME"
 rmdir "$PREFIX/lib/$APP_ID" 2>/dev/null || true
 remove_file "$PREFIX/share/icons/hicolor/scalable/apps/vpaint.svg"
+remove_file "$PREFIX/share/icons/hicolor/512x512/apps/vpaint.png"
 remove_file "$PREFIX/share/applications/vpaint.desktop"
 remove_file "$PREFIX/share/kio/servicemenus/vpaint-context.desktop"
 remove_file "$PREFIX/share/mime/packages/vpaint.xml"
@@ -46,6 +47,8 @@ remove_file "$PREFIX/share/thumbnailers/vpaint.thumbnailer"
 # Nur leere, selbst angelegte Verzeichnisse aufräumen.
 rmdir "$PREFIX/share/icons/hicolor/scalable/apps" 2>/dev/null || true
 rmdir "$PREFIX/share/icons/hicolor/scalable" 2>/dev/null || true
+rmdir "$PREFIX/share/icons/hicolor/512x512/apps" 2>/dev/null || true
+rmdir "$PREFIX/share/icons/hicolor/512x512" 2>/dev/null || true
 rmdir "$PREFIX/share/applications" 2>/dev/null || true
 rmdir "$PREFIX/share/kio/servicemenus" 2>/dev/null || true
 rmdir "$PREFIX/share/kio" 2>/dev/null || true

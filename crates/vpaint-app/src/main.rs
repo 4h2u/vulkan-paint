@@ -33,6 +33,7 @@ mod thumbs;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use eframe::Renderer;
 use eframe::egui;
@@ -40,6 +41,17 @@ use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 use wgpu::Backends;
 
 const APP_NAME: &str = "Vulkan Paint";
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/vpaint.png");
+
+fn window_icon() -> Option<Arc<egui::IconData>> {
+    let image = image::load_from_memory(APP_ICON_PNG).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    Some(Arc::new(egui::IconData {
+        rgba: image.into_raw(),
+        width,
+        height,
+    }))
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct Cli {
@@ -134,10 +146,13 @@ fn run(
     instance_rx: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
     portable: Option<portable::PortablePaths>,
 ) -> eframe::Result {
-    let viewport = egui::ViewportBuilder::default()
+    let mut viewport = egui::ViewportBuilder::default()
         .with_title(APP_NAME)
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([960.0, 600.0]);
+    if let Some(icon) = window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
 
     let mut native_options = eframe::NativeOptions {
         viewport,

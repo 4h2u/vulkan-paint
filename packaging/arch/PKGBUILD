@@ -32,6 +32,8 @@ package() {
         "$pkgdir/usr/share/applications/vpaint.desktop"
     install -Dm644 assets/vpaint.svg \
         "$pkgdir/usr/share/icons/hicolor/scalable/apps/vpaint.svg"
+    install -Dm644 assets/vpaint.png \
+        "$pkgdir/usr/share/icons/hicolor/512x512/apps/vpaint.png"
     install -Dm644 packaging/vpaint-mime.xml \
         "$pkgdir/usr/share/mime/packages/vpaint.xml"
     install -Dm644 packaging/vpaint.thumbnailer \

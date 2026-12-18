@@ -57,6 +57,7 @@ if [ ! -x "$BIN_SRC" ]; then
 fi
 for required in \
     "$REPO_ROOT/assets/vpaint.svg" \
+    "$REPO_ROOT/assets/vpaint.png" \
     "$REPO_ROOT/packaging/vpaint.desktop" \
     "$REPO_ROOT/packaging/vpaint-context.desktop" \
     "$REPO_ROOT/packaging/vpaint-mime.xml" \
@@ -72,6 +73,7 @@ install -d -m 0755 "$PREFIX/bin"
 install -d -m 0755 "$PREFIX/lib/$APP_ID"
 install -d -m 0755 "$PREFIX/share/applications"
 install -d -m 0755 "$PREFIX/share/icons/hicolor/scalable/apps"
+install -d -m 0755 "$PREFIX/share/icons/hicolor/512x512/apps"
 install -d -m 0755 "$PREFIX/share/mime/packages"
 install -d -m 0755 "$PREFIX/share/thumbnailers"
 install -d -m 0755 "$PREFIX/share/kio/servicemenus"
@@ -83,6 +85,8 @@ ln -sfn "../lib/$APP_ID/$BIN_NAME" "$PREFIX/bin/$BIN_NAME"
 echo "[install] Icon -> $PREFIX/share/icons/hicolor/scalable/apps/vpaint.svg"
 install -m 0644 "$REPO_ROOT/assets/vpaint.svg" \
     "$PREFIX/share/icons/hicolor/scalable/apps/vpaint.svg"
+install -m 0644 "$REPO_ROOT/assets/vpaint.png" \
+    "$PREFIX/share/icons/hicolor/512x512/apps/vpaint.png"
 
 echo "[install] Desktop-Datei -> $PREFIX/share/applications/vpaint.desktop"
 install -m 0644 "$REPO_ROOT/packaging/vpaint.desktop" \
