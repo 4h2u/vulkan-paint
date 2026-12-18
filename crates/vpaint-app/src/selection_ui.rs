@@ -14,8 +14,8 @@ use vpaint_core::{
 
 pub(crate) fn combine_label(mode: SelectionCombineMode) -> &'static str {
     match mode {
-        SelectionCombineMode::Replace => "Ersetzen",
-        SelectionCombineMode::Add => "Hinzufügen",
+        SelectionCombineMode::Replace => "Replace",
+        SelectionCombineMode::Add => "Add",
         SelectionCombineMode::Subtract => "Subtrahieren",
         SelectionCombineMode::Intersect => "Schnittmenge",
         SelectionCombineMode::Xor => "Ausschluss (XOR)",

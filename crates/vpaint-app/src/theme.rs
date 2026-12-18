@@ -1,17 +1,45 @@
-//! Fläche statt Kisten: keine hellen Trennlinien, Auswahl nur als Cyan-Strich,
-//! Buttons nur mit unterer Kante und rechter Kante auf halber Höhe.
+//! „Sakura Editorial / Tokyo Atelier": Washi-Papier-Flächen, Bordeau-Tusche,
+//! sichtbare japanische Motive (Seigaiha-Wellen, Kirschzweig, Ensō, Katze,
+//! Illustration) und vertikale Kanji-Akzente hinter den Bedienelementen.
 
 use eframe::egui;
 
-use crate::settings::Theme;
+use crate::settings::{Theme, UiFont};
 
-pub(crate) const CYAN: egui::Color32 = egui::Color32::from_rgb(64, 224, 255);
-const CYAN_DIM: egui::Color32 = egui::Color32::from_rgb(28, 120, 148);
+/// Kernpalette (Tokyo Atelier): Kirschrot, Rosé, Sumi-Tinte.
+pub(crate) const BURGUNDY: egui::Color32 = egui::Color32::from_rgb(0x7a, 0x17, 0x3a);
+pub(crate) const ROSE: egui::Color32 = egui::Color32::from_rgb(0xe7, 0xa3, 0xb4);
+pub(crate) const INK: egui::Color32 = egui::Color32::from_rgb(0x3d, 0x27, 0x30);
+
+/// Erweiterte japanische Palette für Akzente und die Farbpalette.
+pub(crate) const SAKURA: egui::Color32 = egui::Color32::from_rgb(0xf6, 0xc1, 0xcf);
+pub(crate) const BENI: egui::Color32 = egui::Color32::from_rgb(0xc7, 0x3e, 0x3a);
+pub(crate) const MATCHA: egui::Color32 = egui::Color32::from_rgb(0x8a, 0x9a, 0x5b);
+pub(crate) const INDIGO: egui::Color32 = egui::Color32::from_rgb(0x3b, 0x4a, 0x6b);
+pub(crate) const YAMABUKI: egui::Color32 = egui::Color32::from_rgb(0xd9, 0xa6, 0x2e);
+pub(crate) const FUJI: egui::Color32 = egui::Color32::from_rgb(0x8a, 0x7b, 0xa8);
+pub(crate) const WASHI: egui::Color32 = egui::Color32::from_rgb(0xfa, 0xf6, 0xee);
+
+fn rose_ink() -> egui::Color32 {
+    egui::Color32::from_rgb(0xb5, 0x6a, 0x7d)
+}
+
+pub(crate) fn accent(theme: Theme) -> egui::Color32 {
+    match theme {
+        Theme::Dark => ROSE,
+        Theme::Light | Theme::Sakura => BURGUNDY,
+    }
+}
+
+fn ui_accent(ui: &egui::Ui) -> egui::Color32 {
+    ui.visuals().selection.stroke.color
+}
 
 pub(crate) fn surface_fill(theme: Theme) -> egui::Color32 {
     match theme {
         Theme::Dark => egui::Color32::from_gray(26),
         Theme::Light => egui::Color32::from_gray(244),
+        Theme::Sakura => egui::Color32::from_rgb(0xff, 0xf7, 0xf9),
     }
 }
 
@@ -19,6 +47,7 @@ pub(crate) fn toolbar_fill(theme: Theme) -> egui::Color32 {
     match theme {
         Theme::Dark => egui::Color32::from_gray(14),
         Theme::Light => egui::Color32::from_gray(226),
+        Theme::Sakura => egui::Color32::from_rgb(0xfb, 0xe7, 0xea),
     }
 }
 
@@ -26,6 +55,7 @@ fn text_color(theme: Theme) -> egui::Color32 {
     match theme {
         Theme::Dark => egui::Color32::WHITE,
         Theme::Light => egui::Color32::from_rgb(28, 32, 36),
+        Theme::Sakura => INK,
     }
 }
 
@@ -33,6 +63,7 @@ fn track_fill(theme: Theme) -> egui::Color32 {
     match theme {
         Theme::Dark => egui::Color32::from_gray(40),
         Theme::Light => egui::Color32::from_gray(214),
+        Theme::Sakura => egui::Color32::from_rgb(0xf2, 0xdc, 0xe1),
     }
 }
 
@@ -40,6 +71,7 @@ fn field_fill(theme: Theme) -> egui::Color32 {
     match theme {
         Theme::Dark => egui::Color32::from_gray(18),
         Theme::Light => egui::Color32::from_gray(236),
+        Theme::Sakura => egui::Color32::from_rgb(0xff, 0xfa, 0xfb),
     }
 }
 
@@ -48,39 +80,45 @@ fn flat_widget(fill: egui::Color32, fg: egui::Color32) -> egui::style::WidgetVis
         bg_fill: fill,
         weak_bg_fill: egui::Color32::TRANSPARENT,
         bg_stroke: egui::Stroke::NONE,
-        corner_radius: egui::CornerRadius::ZERO,
+        corner_radius: egui::CornerRadius::same(5),
         fg_stroke: egui::Stroke::new(1.0_f32, fg),
         expansion: 0.0,
     }
 }
 
-/// Flacht die egui-Visuals ab und setzt Cyan als Akzent. `dark_mode` bleibt.
+/// Flacht die egui-Visuals ab und setzt den Theme-Akzent. `dark_mode` bleibt.
 pub(crate) fn apply(visuals: &mut egui::Visuals, theme: Theme) {
     let text = text_color(theme);
     let surface = surface_fill(theme);
     let field = field_fill(theme);
     let track = track_fill(theme);
+    let accent = accent(theme);
     visuals.panel_fill = surface;
     visuals.window_fill = surface;
     visuals.faint_bg_color = surface;
     visuals.extreme_bg_color = field;
     visuals.code_bg_color = field;
-    visuals.hyperlink_color = CYAN;
+    visuals.hyperlink_color = accent;
     visuals.warn_fg_color = egui::Color32::from_rgb(255, 196, 64);
     visuals.error_fg_color = egui::Color32::from_rgb(255, 96, 96);
     visuals.window_stroke = egui::Stroke::NONE;
-    visuals.window_corner_radius = egui::CornerRadius::ZERO;
-    visuals.menu_corner_radius = egui::CornerRadius::ZERO;
+    visuals.window_corner_radius = egui::CornerRadius::same(8);
+    visuals.menu_corner_radius = egui::CornerRadius::same(8);
     visuals.selection.bg_fill = egui::Color32::TRANSPARENT;
-    visuals.selection.stroke = egui::Stroke::new(2.0_f32, CYAN);
+    visuals.selection.stroke = egui::Stroke::new(2.0_f32, accent);
     visuals.widgets.noninteractive = flat_widget(surface, text);
     // gray_out mischt auf weak_bg_fill. Dieselbe Farbe wie der Text lässt
     // schwache und deaktivierte Schrift weiß, statt sie auszugrauen.
     visuals.widgets.noninteractive.weak_bg_fill = text;
     visuals.widgets.inactive = flat_widget(track, text);
-    visuals.widgets.hovered = flat_widget(track, CYAN);
-    visuals.widgets.active = flat_widget(track, CYAN);
-    visuals.widgets.open = flat_widget(track, CYAN);
+    visuals.widgets.hovered = flat_widget(track, accent);
+    visuals.widgets.active = flat_widget(track, accent);
+    visuals.widgets.open = flat_widget(track, accent);
+    if theme == Theme::Sakura {
+        visuals.widgets.noninteractive.weak_bg_fill = egui::Color32::from_rgb(0x6b, 0x4a, 0x56);
+        visuals.widgets.noninteractive.bg_stroke =
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0xf2, 0xdc, 0xe1));
+    }
 }
 
 pub(crate) fn toolbar_frame(style: &egui::Style, theme: Theme) -> egui::Frame {
@@ -95,8 +133,401 @@ pub(crate) fn surface_frame(style: &egui::Style, theme: Theme) -> egui::Frame {
         .stroke(egui::Stroke::NONE)
 }
 
+/// Rechte Leiste auf dieselbe Fläche wie die Werkzeugleiste, nicht auf panel_fill.
+pub(crate) fn use_toolbar_fill(ui: &mut egui::Ui, theme: Theme) {
+    let fill = toolbar_fill(theme);
+    let visuals = ui.visuals_mut();
+    visuals.panel_fill = fill;
+    visuals.faint_bg_color = fill;
+    visuals.widgets.noninteractive.bg_fill = fill;
+}
+
+const SAKURA_FONT: &[u8] = include_bytes!("../../../assets/ShipporiMincho-Regular.ttf");
+const LATO_THIN: &[u8] = include_bytes!("../../../assets/Lato-Thin.ttf");
+const LATO_LIGHT: &[u8] = include_bytes!("../../../assets/Lato-Light.ttf");
+const LATO_REGULAR: &[u8] = include_bytes!("../../../assets/Lato-Regular.ttf");
+const DEJAVU_SANS: &[u8] = include_bytes!("../../../assets/DejaVuSans.ttf");
+const SAKURA_BRANCH: &[u8] = include_bytes!("../../../assets/sakura-branch.png");
+const SAKURA_ENSO: &[u8] = include_bytes!("../../../assets/enso-circle.png");
+const SAKURA_CAT: &[u8] = include_bytes!("../../../assets/sakura-cat.png");
+const SAKURA_SEIGAIHA: &[u8] = include_bytes!("../../../assets/sakura-seigaiha.png");
+const SAKURA_ILLUSTRATION: &[u8] = include_bytes!("../../../assets/sakura-illustration.png");
+
+/// Registriert die gebündelten UI-Schriften und setzt die gewählte Familie als
+/// primären Proportional-Font. Shippori Mincho bleibt als japanischer Fallback
+/// erhalten, damit 朝/桜/設定 nie als Tofu erscheinen.
+pub(crate) fn install_ui_font(ctx: &egui::Context, ui_font: UiFont) {
+    let id = egui::Id::new("vpaint_ui_font_installed");
+    if ctx.data(|data| data.get_temp::<UiFont>(id)) == Some(ui_font) {
+        return;
+    }
+    let mut fonts = egui::FontDefinitions::default();
+    for (name, bytes) in [
+        ("lato-thin", LATO_THIN),
+        ("lato-light", LATO_LIGHT),
+        ("lato-regular", LATO_REGULAR),
+        ("dejavu-sans", DEJAVU_SANS),
+        ("shippori-mincho", SAKURA_FONT),
+    ] {
+        fonts
+            .font_data
+            .insert(name.to_owned(), egui::FontData::from_static(bytes).into());
+    }
+    let selected = match ui_font {
+        UiFont::LatoThin => "lato-thin",
+        UiFont::LatoLight => "lato-light",
+        UiFont::LatoRegular => "lato-regular",
+        UiFont::DejaVuSans => "dejavu-sans",
+        UiFont::ShipporiMincho => "shippori-mincho",
+    };
+    let defaults = fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .clone();
+    let mut family = vec![selected.to_owned()];
+    if selected != "shippori-mincho" {
+        family.push("shippori-mincho".to_owned());
+    }
+    if selected != "dejavu-sans" {
+        family.push("dejavu-sans".to_owned());
+    }
+    for name in defaults {
+        if !family.contains(&name) {
+            family.push(name);
+        }
+    }
+    fonts
+        .families
+        .insert(egui::FontFamily::Proportional, family);
+    ctx.set_fonts(fonts);
+    ctx.data_mut(|data| data.insert_temp(id, ui_font));
+}
+
+fn motif_texture_opts(
+    ctx: &egui::Context,
+    name: &'static str,
+    bytes: &[u8],
+    options: egui::TextureOptions,
+) -> Option<egui::TextureHandle> {
+    let id = egui::Id::new(("vpaint_sakura_texture", name));
+    if let Some(texture) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)) {
+        return Some(texture);
+    }
+    let decoded = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let size = [decoded.width() as usize, decoded.height() as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw());
+    let texture = ctx.load_texture(name, image, options);
+    ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+    Some(texture)
+}
+
+fn motif_texture(ctx: &egui::Context, name: &'static str, bytes: &[u8]) -> Option<egui::TextureHandle> {
+    motif_texture_opts(ctx, name, bytes, egui::TextureOptions::LINEAR)
+}
+
+/// Seigaiha-Wellen als kachelnde Textur (einmal decodiert, Repeat-Wrap).
+fn seigaiha_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    motif_texture_opts(
+        ctx,
+        "sakura-seigaiha",
+        SAKURA_SEIGAIHA,
+        egui::TextureOptions {
+            wrap_mode: egui::TextureWrapMode::Repeat,
+            ..egui::TextureOptions::LINEAR
+        },
+    )
+}
+
+/// Kachelnde Seigaiha-Welle in einem Rect (hinter allem anderen malen).
+pub(crate) fn paint_seigaiha(
+    painter: &egui::Painter,
+    ctx: &egui::Context,
+    rect: egui::Rect,
+    tile: f32,
+    opacity: u8,
+) {
+    if rect.width() < 8.0 || rect.height() < 8.0 {
+        return;
+    }
+    let Some(texture) = seigaiha_texture(ctx) else {
+        return;
+    };
+    let tile = tile.max(16.0);
+    let uv = egui::Rect::from_min_size(
+        egui::Pos2::ZERO,
+        egui::vec2(rect.width() / tile, rect.height() / tile),
+    );
+    painter.image(
+        texture.id(),
+        rect,
+        uv,
+        egui::Color32::from_white_alpha(opacity),
+    );
+}
+
+fn motif_image(
+    ui: &egui::Ui,
+    name: &'static str,
+    bytes: &[u8],
+    rect: egui::Rect,
+    opacity: u8,
+) {
+    let Some(texture) = motif_texture(ui.ctx(), name, bytes) else {
+        return;
+    };
+    egui::Image::from_texture((texture.id(), rect.size()))
+        .tint(egui::Color32::from_white_alpha(opacity))
+        .paint_at(ui, rect);
+}
+
+/// Vertikal gesetzte Kanji als Design-Akzent an einer Panel-Kante.
+/// `top_down`: Zeichenfluss von oben nach unten (um -90° gedrehte Zeile).
+fn vertical_kanji(ui: &egui::Ui, text: &str, right_edge: bool, color: egui::Color32) {
+    let rect = ui.max_rect();
+    if rect.height() < 140.0 || rect.width() < 40.0 {
+        return;
+    }
+    let font = egui::FontId::proportional(20.0);
+    let x = if right_edge {
+        rect.right() - 15.0
+    } else {
+        rect.left() + 15.0
+    };
+    let y = rect.top() + 132.0;
+    let angle = std::f32::consts::FRAC_PI_2;
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
+    let mut shape = egui::epaint::TextShape::new(
+        egui::pos2(x, y),
+        galley,
+        color,
+    );
+    shape.angle = angle;
+    ui.painter().add(egui::Shape::Text(shape));
+}
+
+/// Dekoriert ausschließlich App-Chrome. Der Canvas ruft dies bewusst nie auf.
+pub(crate) fn paint_panel_motif(ui: &mut egui::Ui, theme: Theme, settings_panel: bool) {
+    if theme != Theme::Sakura {
+        return;
+    }
+    let rect = ui.max_rect();
+    if rect.width() < 42.0 || rect.height() < 90.0 {
+        return;
+    }
+    // Seigaiha-Wellenband am oberen Panelrand (deutlich sichtbar).
+    let band = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 84.0));
+    paint_seigaiha(ui.painter(), ui.ctx(), band, 72.0, 58);
+    if settings_panel {
+        let enso = (rect.width() * 0.38).clamp(72.0, 128.0);
+        let enso_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - enso - 4.0, rect.top() + 34.0),
+            egui::vec2(enso, enso),
+        );
+        motif_image(ui, "sakura-enso", SAKURA_ENSO, enso_rect, 82);
+        ui.painter().text(
+            enso_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "朝",
+            egui::FontId::proportional(enso * 0.42),
+            egui::Color32::from_rgba_unmultiplied(0x7a, 0x17, 0x3a, 110),
+        );
+
+        // Ukiyo-e-Illustration als schmale Kolonne am rechten Rand.
+        let ill_width = (rect.width() * 0.34).clamp(72.0, 150.0);
+        let ill_size = egui::vec2(ill_width, ill_width * 768.0 / 520.0);
+        let ill_rect = egui::Rect::from_min_size(
+            egui::pos2(
+                rect.right() - ill_width,
+                (rect.center().y - ill_size.y / 2.0).clamp(rect.top() + 170.0, (rect.bottom() - ill_size.y - 150.0).max(rect.top() + 170.0)),
+            ),
+            ill_size,
+        );
+        motif_image(ui, "sakura-illustration", SAKURA_ILLUSTRATION, ill_rect, 66);
+
+        let cat_width = (rect.width() * 0.70).clamp(90.0, 190.0);
+        let cat_size = egui::vec2(cat_width, cat_width * 423.0 / 360.0);
+        let cat_rect = egui::Rect::from_min_size(rect.right_bottom() - cat_size, cat_size);
+        motif_image(ui, "sakura-cat", SAKURA_CAT, cat_rect, 108);
+        vertical_kanji(ui, "設定", false, egui::Color32::from_rgba_unmultiplied(0x7a, 0x17, 0x3a, 96));
+    } else {
+        let branch_width = (rect.width() * 1.45).clamp(100.0, 290.0);
+        let branch_size = egui::vec2(branch_width, branch_width * 2.0 / 3.0);
+        let branch_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left() - 12.0, rect.bottom() - branch_size.y),
+            branch_size,
+        );
+        motif_image(ui, "sakura-branch", SAKURA_BRANCH, branch_rect, 96);
+        vertical_kanji(ui, "道具", true, egui::Color32::from_rgba_unmultiplied(0x7a, 0x17, 0x3a, 96));
+    }
+}
+
+/// Editorial-Überschrift: englischer Titel in Bordeau, Kanji-Untertitel in Rosé,
+/// darunter eine feine Rosé-Linie mit kurzem Bordeau-Ansatz (Washi-Komposition).
+pub(crate) fn jp_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
+    let accent = ui_accent(ui);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(en).heading().color(accent));
+        ui.label(egui::RichText::new(jp).color(rose_ink()));
+    });
+    let rect = ui.available_rect_before_wrap();
+    let y = rect.top() + 1.0;
+    let painter = ui.painter();
+    painter.hline(rect.x_range(), y, egui::Stroke::new(1.0_f32, ROSE));
+    painter.hline(rect.left()..=(rect.left() + 42.0).min(rect.right()), y, egui::Stroke::new(2.0_f32, accent));
+    ui.add_space(5.0);
+}
+
+/// Brand-Zeichen rechts in der Menüzeile: rote Sonne mit 桜, Titel + Untertitel.
+pub(crate) fn paint_brand(ui: &mut egui::Ui, theme: Theme) {
+    if theme != Theme::Sakura {
+        return;
+    }
+    let rect = ui.max_rect();
+    if rect.width() < 620.0 {
+        return;
+    }
+    let painter = ui.painter();
+    let center_y = rect.center().y;
+    let mark_center = egui::pos2(rect.right() - 132.0, center_y);
+    painter.circle_filled(mark_center, 9.5, BENI);
+    painter.circle_stroke(mark_center, 11.5, egui::Stroke::new(1.0_f32, SAKURA));
+    painter.text(
+        mark_center,
+        egui::Align2::CENTER_CENTER,
+        "桜",
+        egui::FontId::proportional(13.0),
+        WASHI,
+    );
+    painter.text(
+        egui::pos2(rect.right() - 116.0, center_y - 7.0),
+        egui::Align2::LEFT_CENTER,
+        "VULKAN PAINT",
+        egui::FontId::proportional(14.0),
+        BURGUNDY,
+    );
+    painter.text(
+        egui::pos2(rect.right() - 116.0, center_y + 8.0),
+        egui::Align2::LEFT_CENTER,
+        "絵画 — Tokyo Atelier",
+        egui::FontId::proportional(11.0),
+        FUJI,
+    );
+}
+
+/// Feine Chrom-Linie an der Ober- oder Unterkante des aktuellen Panels.
+pub(crate) fn chrome_rule(ui: &egui::Ui, theme: Theme, bottom: bool) {
+    if theme != Theme::Sakura {
+        return;
+    }
+    let rect = ui.max_rect();
+    let y = if bottom { rect.bottom() - 0.5 } else { rect.top() + 0.5 };
+    ui.painter()
+        .hline(rect.x_range(), y, egui::Stroke::new(1.0_f32, ROSE));
+}
+
+/// Lineal-Farben je Theme (Sakura: Papier/Rosé/Bordeau statt Dunkelgrau).
+pub(crate) struct RulerColors {
+    pub(crate) background: egui::Color32,
+    pub(crate) border: egui::Color32,
+    pub(crate) tick: egui::Color32,
+    pub(crate) label: egui::Color32,
+    pub(crate) marker: egui::Color32,
+}
+
+pub(crate) fn ruler_colors(theme: Theme) -> RulerColors {
+    match theme {
+        Theme::Sakura => RulerColors {
+            background: egui::Color32::from_rgb(0xfb, 0xe7, 0xea),
+            border: ROSE,
+            tick: rose_ink(),
+            label: BURGUNDY,
+            marker: BURGUNDY,
+        },
+        Theme::Dark => RulerColors {
+            background: egui::Color32::from_rgba_unmultiplied(24, 26, 30, 235),
+            border: egui::Color32::from_gray(70),
+            tick: egui::Color32::from_gray(170),
+            label: egui::Color32::from_gray(205),
+            marker: egui::Color32::from_rgb(255, 190, 60),
+        },
+        Theme::Light => RulerColors {
+            background: egui::Color32::from_gray(238),
+            border: egui::Color32::from_gray(180),
+            tick: egui::Color32::from_gray(90),
+            label: egui::Color32::from_gray(50),
+            marker: egui::Color32::from_rgb(190, 60, 40),
+        },
+    }
+}
+
+/// Papier-Füllung hinter transparenten Dokumenten (ohne Schachbrett).
+pub(crate) fn canvas_paper_fill(theme: Theme) -> egui::Color32 {
+    match theme {
+        Theme::Sakura => WASHI,
+        Theme::Dark => egui::Color32::from_gray(64),
+        Theme::Light => egui::Color32::from_gray(64),
+    }
+}
+
+/// Canvas-Umfeld: Washi-Fläche, leise Seigaiha-Welle + Kirschzweig hinter dem
+/// Bild, dazu ein doppelter Bordeau/Rosé-Rahmen mit Eck-Marken ums Dokument.
+/// Wird vor dem Bild gemalt; Bild und Werkzeug-Overlays bleiben unberührt.
+pub(crate) fn paint_canvas_backdrop(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    image_rect: egui::Rect,
+    theme: Theme,
+) {
+    if theme != Theme::Sakura {
+        painter.rect_filled(rect, 0.0, surface_fill(theme));
+        return;
+    }
+    painter.rect_filled(rect, 0.0, WASHI);
+    paint_seigaiha(painter, ctx, rect, 96.0, 30);
+    // Kirschzweig aus der rechten oberen Ecke des Arbeitsbereichs.
+    if let Some(texture) = motif_texture(ctx, "sakura-branch", SAKURA_BRANCH) {
+        let width = (rect.width() * 0.30).clamp(140.0, 360.0);
+        let size = egui::vec2(width, width * 2.0 / 3.0);
+        let branch = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - size.x + 24.0, rect.top() - 10.0),
+            size,
+        );
+        let clipped = painter.with_clip_rect(rect);
+        clipped.image(
+            texture.id(),
+            branch,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::from_white_alpha(70),
+        );
+    }
+    if image_rect.intersects(rect) {
+        let outer = image_rect.expand(7.0).intersect(rect);
+        let inner = image_rect.expand(3.5).intersect(rect);
+        painter.rect_stroke(outer, 0.0, egui::Stroke::new(2.0_f32, BURGUNDY), egui::StrokeKind::Inside);
+        painter.rect_stroke(inner, 0.0, egui::Stroke::new(1.0_f32, ROSE), egui::StrokeKind::Inside);
+        // Eck-Marken (Kakejiku-Ecken): kurze Bordeau-Winkel außerhalb des Rahmens.
+        let tick = 10.0;
+        let stroke = egui::Stroke::new(2.5_f32, BURGUNDY);
+        for (c, dx, dy) in [
+            (outer.left_top(), egui::vec2(tick, 0.0), egui::vec2(0.0, tick)),
+            (outer.right_top(), egui::vec2(-tick, 0.0), egui::vec2(0.0, tick)),
+            (outer.left_bottom(), egui::vec2(tick, 0.0), egui::vec2(0.0, -tick)),
+            (outer.right_bottom(), egui::vec2(-tick, 0.0), egui::vec2(0.0, -tick)),
+        ] {
+            painter.line_segment([c + dx, c + dy], stroke);
+        }
+    }
+}
+
 pub(crate) fn heading(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.label(egui::RichText::new(text.into()).heading().color(CYAN));
+    ui.label(egui::RichText::new(text.into()).heading().color(ui_accent(ui)));
+}
+
+/// Seitenleisten: Body und Buttons auf der Größe der Ebenen-Namen, Small nicht mehr 9 px.
+pub(crate) fn enlarge_panel_text(ui: &mut egui::Ui) {
+    enlarge_layers_text(ui);
 }
 
 /// Ebenen-Leiste: Buttons und Namen eine Stufe größer als der Rest.
@@ -117,9 +548,10 @@ pub(crate) fn enlarge_layers_text(ui: &mut egui::Ui) {
 }
 
 /// Reglerknopf ist bei egui Füllung = Schiene, Rand = Textfarbe. Danach nur
-/// Kreise mit genau dieser Kombination auf einfarbiges Cyan setzen.
+/// Kreise mit genau dieser Kombination auf die einfarbige Akzentfarbe setzen.
 pub(crate) fn solid_slider_handles(ctx: &egui::Context, theme: Theme) {
     let rail = track_fill(theme);
+    let accent = accent(theme);
     let layers: Vec<egui::LayerId> = ctx.memory(|memory| memory.layer_ids().collect());
     ctx.graphics_mut(|graphics| {
         for layer_id in layers {
@@ -129,22 +561,22 @@ pub(crate) fn solid_slider_handles(ctx: &egui::Context, theme: Theme) {
             let end = list.next_idx().0;
             for index in 0..end {
                 list.mutate_shape(egui::layers::ShapeIdx(index), |clipped| {
-                    recolor_slider_knob(&mut clipped.shape, rail);
+                    recolor_slider_knob(&mut clipped.shape, rail, accent);
                 });
             }
         }
     });
 }
 
-fn recolor_slider_knob(shape: &mut egui::Shape, rail: egui::Color32) {
+fn recolor_slider_knob(shape: &mut egui::Shape, rail: egui::Color32, accent: egui::Color32) {
     match shape {
         egui::Shape::Vec(shapes) => {
             for shape in shapes {
-                recolor_slider_knob(shape, rail);
+                recolor_slider_knob(shape, rail, accent);
             }
         }
         egui::Shape::Circle(circle) if circle.fill == rail && circle.stroke.width > 0.0 => {
-            circle.fill = CYAN;
+            circle.fill = accent;
             circle.stroke = egui::Stroke::NONE;
         }
         _ => {}
@@ -159,20 +591,64 @@ pub(crate) fn small_button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>)
     ui.add(CornerButton::new(text).small())
 }
 
+/// Kompakter Icon-Button: gleiche Höhe wie `small_button`, aber größere Glyphe.
+pub(crate) fn icon_button(ui: &mut egui::Ui, glyph: &str) -> egui::Response {
+    ui.add(CornerButton::new(egui::RichText::new(glyph).size(17.0)).icon())
+}
+
+/// Gruppen-Unterüberschrift in der Werkzeugleiste, lesbar in allen Themes.
+pub(crate) fn tool_group_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
+    let accent = ui_accent(ui);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(en).size(12.0).strong().color(accent));
+        ui.label(egui::RichText::new(jp).size(12.0).color(ROSE));
+    });
+}
+
+pub(crate) const FOLD_SECS: f32 = 0.22;
+pub(crate) const RAIL_WIDTH: f32 = 48.0;
+
+/// 0 = zu, 1 = offen. Kubisch auslaufend, damit das Zuklappen nicht schnappt.
+pub(crate) fn fold_amount(ctx: &egui::Context, id: &str, open: bool) -> f32 {
+    ctx.animate_bool_with_time_and_easing(
+        egui::Id::new(id),
+        open,
+        FOLD_SECS,
+        egui::emath::easing::cubic_out,
+    )
+}
+
+pub(crate) fn fold_width(amount: f32, open_width: f32) -> f32 {
+    egui::lerp(RAIL_WIDTH..=open_width, amount.clamp(0.0, 1.0))
+}
+
+/// Chevron 28 px. `points_right` ist die Pfeilrichtung, nicht der Panel-Zustand.
+pub(crate) fn fold_button(ui: &mut egui::Ui, points_right: bool) -> egui::Response {
+    let size = 28.0_f32;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let color = if response.hovered() || response.highlighted() {
+            ui_accent(ui)
+        } else {
+            ui.visuals().text_color()
+        };
+        let center = rect.center();
+        let dir = if points_right { 1.0 } else { -1.0 };
+        let tip = center + egui::vec2(6.0 * dir, 0.0);
+        let back = center + egui::vec2(-5.0 * dir, 0.0);
+        let stroke = egui::Stroke::new(2.0_f32, color);
+        ui.painter().line_segment([tip, back + egui::vec2(0.0, -7.0)], stroke);
+        ui.painter().line_segment([tip, back + egui::vec2(0.0, 7.0)], stroke);
+    }
+    response
+}
+
 pub(crate) fn selectable(
     ui: &mut egui::Ui,
     selected: bool,
     text: impl Into<egui::WidgetText>,
 ) -> egui::Response {
     ui.add(UnderlineSelect::new(selected, text))
-}
-
-pub(crate) fn tool_selectable(
-    ui: &mut egui::Ui,
-    selected: bool,
-    text: impl Into<egui::WidgetText>,
-) -> egui::Response {
-    ui.add(UnderlineSelect::new(selected, text).keep_text())
 }
 
 pub(crate) fn selectable_value<Value: PartialEq>(
@@ -189,10 +665,12 @@ pub(crate) fn selectable_value<Value: PartialEq>(
     response
 }
 
-/// Button ohne Füllung: nur die linke und die untere Kante, in Cyan.
+/// Moderner Ghost-/Chip-Button: abgerundet, ohne L-Kante; sanfter Hover-Fill,
+/// Akzent-Fill beim Drücken und Fokusring.
 pub(crate) struct CornerButton {
     text: egui::WidgetText,
     small: bool,
+    icon: bool,
 }
 
 impl CornerButton {
@@ -200,6 +678,7 @@ impl CornerButton {
         Self {
             text: text.into(),
             small: false,
+            icon: false,
         }
     }
 
@@ -207,14 +686,59 @@ impl CornerButton {
         self.small = true;
         self
     }
+
+    pub(crate) fn icon(mut self) -> Self {
+        self.icon = true;
+        self.small = true;
+        self
+    }
+}
+
+fn is_sakura_ui(ui: &egui::Ui) -> bool {
+    ui.visuals().extreme_bg_color == field_fill(Theme::Sakura)
+}
+
+/// (Ruhe-Fill, Hover-Fill, Text) für moderne Chips.
+fn chip_colors(ui: &egui::Ui, selected: bool, hovered: bool, pressed: bool) -> (egui::Color32, egui::Color32, egui::Color32) {
+    let dark = ui.visuals().dark_mode;
+    let accent = ui_accent(ui);
+    let sakura = is_sakura_ui(ui);
+    let base = if selected {
+        if dark {
+            egui::Color32::from_white_alpha(22)
+        } else if sakura {
+            egui::Color32::from_rgba_unmultiplied(0x7a, 0x17, 0x3a, 24)
+        } else {
+            egui::Color32::from_black_alpha(16)
+        }
+    } else if dark {
+        egui::Color32::from_white_alpha(8)
+    } else if sakura {
+        egui::Color32::from_rgba_unmultiplied(0x7a, 0x17, 0x3a, 8)
+    } else {
+        egui::Color32::from_black_alpha(6)
+    };
+    let hover = ui.visuals().widgets.hovered.bg_fill;
+    let pressed_fill = accent;
+    let pressed_text = if dark { INK } else { egui::Color32::WHITE };
+    let normal_text = if selected { accent } else { ui.visuals().text_color() };
+    if pressed {
+        (pressed_fill, hover, pressed_text)
+    } else if hovered {
+        (hover, hover, accent)
+    } else {
+        (base, hover, normal_text)
+    }
 }
 
 impl egui::Widget for CornerButton {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        let padding = if self.small {
-            egui::vec2(6.0, 1.0)
+        let padding = if self.icon {
+            egui::vec2(4.0, 1.0)
+        } else if self.small {
+            egui::vec2(8.0, 2.0)
         } else {
-            ui.spacing().button_padding
+            egui::vec2(11.0, 5.0)
         };
         let wrap = (ui.available_width() - padding.x * 2.0).max(0.0);
         let style = if self.small {
@@ -224,51 +748,38 @@ impl egui::Widget for CornerButton {
         };
         let galley = self.text.into_galley(ui, None, wrap, style);
         let mut size = galley.size() + padding * 2.0;
-        if !self.small {
-            size.y = size.y.max(ui.spacing().interact_size.y);
-        }
+        size.y = size.y.max(if self.small { 22.0 } else { 27.0 });
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
         if ui.is_rect_visible(rect) {
-            let color = corner_color(ui, &response);
-            let stroke = egui::Stroke::new(if self.small { 1.0_f32 } else { 1.5_f32 }, color);
-            let painter = ui.painter();
-            for (a, b) in corner_mark(rect) {
-                painter.line_segment([a, b], stroke);
-            }
-            let text_color = if ui.is_enabled() {
-                if response.hovered() || response.highlighted() {
-                    CYAN
-                } else {
-                    ui.visuals().text_color()
-                }
+            let hovered = ui.is_enabled() && (response.hovered() || response.highlighted());
+            let pressed = ui.is_enabled() && response.is_pointer_button_down_on();
+            let (fill, _hover, text_color) = chip_colors(ui, false, hovered, pressed);
+            let radius = egui::CornerRadius::same(if self.small { 5 } else { 7 });
+            let stroke = if response.has_focus() {
+                egui::Stroke::new(1.5_f32, ui_accent(ui))
             } else {
-                ui.visuals().text_color()
+                egui::Stroke::NONE
+            };
+            let painter = ui.painter();
+            painter.rect(rect, radius, fill, stroke, egui::StrokeKind::Inside);
+            let color = if ui.is_enabled() {
+                text_color
+            } else {
+                ui.visuals().text_color().gamma_multiply(0.45)
             };
             let pos = egui::Align2::LEFT_CENTER
                 .align_size_within_rect(galley.size(), rect.shrink2(padding))
                 .min;
-            painter.galley(pos, galley, text_color);
+            painter.galley(pos, galley, color);
         }
         response
     }
 }
 
-fn corner_color(ui: &egui::Ui, response: &egui::Response) -> egui::Color32 {
-    if !ui.is_enabled() {
-        return ui.visuals().text_color();
-    }
-    if response.hovered() || response.highlighted() {
-        CYAN
-    } else {
-        CYAN_DIM
-    }
-}
-
-/// Auswahl ohne Fläche: nur eine Cyan-Linie unter dem Text.
+/// Auswahl als moderner Pill/Chip statt Unterstreichung.
 struct UnderlineSelect {
     selected: bool,
     text: egui::WidgetText,
-    keep_text: bool,
 }
 
 impl UnderlineSelect {
@@ -276,55 +787,42 @@ impl UnderlineSelect {
         Self {
             selected,
             text: text.into(),
-            keep_text: false,
         }
-    }
-
-    fn keep_text(mut self) -> Self {
-        self.keep_text = true;
-        self
     }
 }
 
 impl egui::Widget for UnderlineSelect {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        let padding = ui.spacing().button_padding;
+        let padding = egui::vec2(10.0, 4.0);
         let wrap = (ui.available_width() - padding.x * 2.0).max(0.0);
         let galley = self.text.into_galley(ui, None, wrap, egui::TextStyle::Button);
         let mut size = galley.size() + padding * 2.0;
-        size.y = (size.y + 3.0).max(ui.spacing().interact_size.y);
+        size.y = size.y.max(26.0);
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
         if ui.is_rect_visible(rect) {
-            let text_color = if self.keep_text || !ui.is_enabled() {
-                ui.visuals().text_color()
-            } else if self.selected || response.hovered() {
-                CYAN
+            let hovered = ui.is_enabled() && (response.hovered() || response.highlighted());
+            let pressed = ui.is_enabled() && response.is_pointer_button_down_on();
+            let (fill, _hover, text_color) = chip_colors(ui, self.selected, hovered, pressed);
+            let radius = egui::CornerRadius::same(7);
+            let stroke = if response.has_focus() {
+                egui::Stroke::new(1.5_f32, ui_accent(ui))
             } else {
-                ui.visuals().text_color()
+                egui::Stroke::NONE
             };
-            let text_rect =
-                egui::Align2::LEFT_CENTER.align_size_within_rect(galley.size(), rect.shrink2(padding));
-            ui.painter().galley(text_rect.min, galley, text_color);
-            if self.selected {
-                let y = (text_rect.bottom() + 2.0).min(rect.bottom() - 1.0);
-                ui.painter().hline(
-                    text_rect.x_range(),
-                    y,
-                    egui::Stroke::new(2.0_f32, CYAN),
-                );
-            }
+            let painter = ui.painter();
+            painter.rect(rect, radius, fill, stroke, egui::StrokeKind::Inside);
+            let color = if ui.is_enabled() {
+                text_color
+            } else {
+                ui.visuals().text_color().gamma_multiply(0.45)
+            };
+            let pos = egui::Align2::LEFT_CENTER
+                .align_size_within_rect(galley.size(), rect.shrink2(padding))
+                .min;
+            painter.galley(pos, galley, color);
         }
         response
     }
-}
-
-/// Untere Kante voll, rechte Kante nur die halbe Höhe, am unteren Eck angesetzt.
-pub(crate) fn corner_mark(rect: egui::Rect) -> [(egui::Pos2, egui::Pos2); 2] {
-    let mid_y = rect.center().y;
-    [
-        (rect.left_bottom(), rect.right_bottom()),
-        (rect.right_bottom(), egui::pos2(rect.right(), mid_y)),
-    ]
 }
 
 #[cfg(test)]
@@ -337,7 +835,7 @@ mod tests {
         apply(&mut dark, Theme::Dark);
         assert!(dark.dark_mode);
         assert_eq!(dark.selection.bg_fill, egui::Color32::TRANSPARENT);
-        assert_eq!(dark.selection.stroke.color, CYAN);
+        assert_eq!(dark.selection.stroke.color, ROSE);
         assert_eq!(dark.window_stroke, egui::Stroke::NONE);
         assert_eq!(dark.widgets.noninteractive.bg_stroke, egui::Stroke::NONE);
         assert_eq!(dark.text_color(), egui::Color32::WHITE);
@@ -348,19 +846,20 @@ mod tests {
         apply(&mut light, Theme::Light);
         assert!(!light.dark_mode);
         assert_eq!(light.selection.bg_fill, egui::Color32::TRANSPARENT);
+
+        let mut sakura = egui::Visuals::light();
+        apply(&mut sakura, Theme::Sakura);
+        assert!(!sakura.dark_mode);
+        assert_eq!(sakura.selection.stroke.color, BURGUNDY);
+        assert_eq!(sakura.text_color(), INK);
     }
 
     #[test]
-    fn corner_mark_keeps_the_bottom_and_halves_the_right_edge() {
-        let rect = egui::Rect::from_min_max(egui::pos2(10.0, 20.0), egui::pos2(50.0, 60.0));
-        let [bottom, right] = corner_mark(rect);
-        assert_eq!(bottom.0, rect.left_bottom());
-        assert_eq!(bottom.1, rect.right_bottom());
-        assert_eq!(right.0, rect.right_bottom());
-        assert_eq!(right.1.x, rect.right());
-        assert!((right.1.y - rect.center().y).abs() < 1e-4);
-        let right_len = (right.1.y - right.0.y).abs();
-        assert!((right_len - rect.height() * 0.5).abs() < 1e-4);
-        assert!(right_len < rect.height());
+    fn fold_width_stays_on_the_rail_until_open() {
+        assert!((fold_width(0.0, 188.0) - RAIL_WIDTH).abs() < 1e-4);
+        assert!((fold_width(1.0, 188.0) - 188.0).abs() < 1e-4);
+        let mid = fold_width(0.5, 188.0);
+        assert!(mid > RAIL_WIDTH && mid < 188.0);
     }
+
 }

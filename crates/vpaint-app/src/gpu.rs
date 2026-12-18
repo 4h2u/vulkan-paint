@@ -181,7 +181,7 @@ impl GpuBridge {
         Some(
             engine
                 .apply_effect(input, spec)
-                .map_err(|err| format!("GPU-Effekt „{}“ fehlgeschlagen: {err}", spec.label())),
+                .map_err(|err| format!("GPU effect \"{}\" failed: {err}", spec.label())),
         )
     }
 }

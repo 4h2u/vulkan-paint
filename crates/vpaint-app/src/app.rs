@@ -25,7 +25,8 @@ use crate::{
         PixelateParams, PolarInversionParams, PosterizeParams, RadialBlurParams, RedEyeParams,
         ChromaticParams, ColorizeParams, DuotoneParams, FrostedParams, HalftoneParams,
         KaleidoscopeParams, ReduceNoiseParams, ScanlinesParams, SliceParams, ThermalParams,
-        WaveParams,
+        WaveParams, MirrorParams, OffsetParams, ShearParams, RippleParams, BayerParams,
+        BlockShiftParams, SplitToneParams, BleachParams, CyanotypeParams, NightParams,
         SharpenParams, SoftenParams, SolarizeParams, SurfaceBlurParams, TemperatureTintParams,
         VibranceParams,
         ThresholdParams, TileParams, TwistParams, VignetteParams, ZoomBlurParams,
@@ -52,30 +53,30 @@ pub(crate) enum FileDialog {
 impl FileDialog {
     pub(crate) fn title(self) -> &'static str {
         match self {
-            Self::Open => "Datei öffnen",
-            Self::SaveAs => "Speichern unter",
-            Self::Export => "Als Bild exportieren",
-            Self::ImportLayer => "Bild als Ebene importieren",
-            Self::ExportPdf => "Als PDF exportieren",
+            Self::Open => "Open file",
+            Self::SaveAs => "Save as",
+            Self::Export => "Export as image",
+            Self::ImportLayer => "Import image as layer",
+            Self::ExportPdf => "Export as PDF",
             Self::SavePdn => "Als Paint.NET (.pdn) speichern",
         }
     }
 
     pub(crate) fn hint(self) -> &'static str {
         match self {
-            Self::Open => "Pfad zu .png/.jpg/.jpeg/.webp/.bmp/.gif oder .vpaint (Enter = öffnen)",
+            Self::Open => "Path to .png/.jpg/.jpeg/.webp/.bmp/.gif or .vpaint (Enter = open)",
             Self::SaveAs => {
-                ".vpaint speichert das Projekt (Layer), andere Endungen exportieren ein Bild (Enter = speichern)"
+                ".vpaint saves the project (layers), other extensions export an image (Enter = save)"
             }
-            Self::Export => "Zielpfad für ein Bild, Standardendung .png (Enter = exportieren)",
+            Self::Export => "Target path for an image, default extension .png (Enter = export)",
             Self::ImportLayer => {
-                "Pfad zu einem Bild (.png/.jpg/.jpeg/.webp/.bmp/.gif), das als neue Ebene oben eingefügt wird (Enter = importieren)"
+                "Path to an image (.png/.jpg/.jpeg/.webp/.bmp/.gif) inserted as a new layer on top (Enter = import)"
             }
             Self::ExportPdf => {
-                "Zielpfad für ein PDF, Standardendung .pdf (Enter = weiter zu Seitenformat/Rand)"
+                "Target path for a PDF, default extension .pdf (Enter = continue to page size/margin)"
             }
             Self::SavePdn => {
-                "Zielpfad für einen Paint.NET-Container, Standardendung .pdn (Enter = speichern)"
+                "Target path for a Paint.NET container, default extension .pdn (Enter = save)"
             }
         }
     }
@@ -99,12 +100,12 @@ impl FileDialog {
 
     pub(crate) fn confirm_label(self) -> &'static str {
         match self {
-            Self::Open => "Öffnen",
-            Self::SaveAs => "Speichern",
-            Self::Export => "Exportieren",
-            Self::ImportLayer => "Importieren",
+            Self::Open => "Open",
+            Self::SaveAs => "Save",
+            Self::Export => "Export",
+            Self::ImportLayer => "Import",
             Self::ExportPdf => "PDF",
-            Self::SavePdn => "Speichern",
+            Self::SavePdn => "Save",
         }
     }
 }
@@ -117,11 +118,30 @@ pub(crate) enum PendingAction {
     Quit,
 }
 
+/// Ein oversized Paste wartet auf Expand/Keep/Cancel. Position und interne
+/// Maskengeometrie wurden bereits aus der ursprünglichen Sicht berechnet.
+#[derive(Clone)]
+pub(crate) struct PendingPaste {
+    pub(crate) image: crate::clipboard::ClipboardImage,
+    pub(crate) copied: Option<crate::clipboard::ClipboardCopy>,
+    pub(crate) into_new_layer: bool,
+    pub(crate) at: Point,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PasteCanvasChoice {
+    Expand,
+    Keep,
+    Cancel,
+}
+
 /// Laufender Pinselstrich.
 pub(crate) struct Stroke {
     pub(crate) last: Point,
     pub(crate) kind: BrushKind,
     pub(crate) color: Rgba8,
+    pub(crate) smudge: Option<vpaint_core::brush::SmudgeCarry>,
+    pub(crate) filter: Option<vpaint_core::brush::FilterBrush>,
 }
 
 /// Laufender Recolor-Strich (Ziel-Farbe ist gesampelt).
@@ -173,6 +193,11 @@ pub(crate) enum DragState {
         start: Point,
         current: Point,
     },
+    /// Zuschneiden auf das gezogene Rechteck.
+    Crop {
+        start: Point,
+        current: Point,
+    },
     /// MoveSelection: Maske verschieben (ein History-Schritt beim Loslassen).
     MoveSelection {
         start: Point,
@@ -197,10 +222,10 @@ impl PanelKind {
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Tools => "Werkzeugleiste",
-            Self::History => "Verlauf",
-            Self::Layers => "Ebenen",
-            Self::Colors => "Farben",
+            Self::Tools => "Toolbar",
+            Self::History => "History",
+            Self::Layers => "Layers",
+            Self::Colors => "Colors",
         }
     }
 
@@ -440,40 +465,40 @@ pub(crate) fn sanitize_layer_name(input: &str) -> Option<String> {
 /// Menschenlesbarer aktiver Pfad, z. B. `Ebene 2` oder `Gruppe 2 / Kind 1`.
 pub(crate) fn format_active_path(path: &[usize]) -> String {
     match path {
-        [] => "(keine)".to_owned(),
-        [top] => format!("Ebene {}", top + 1),
-        [top, child] => format!("Ebene {} / Kind {}", top + 1, child + 1),
-        _ => "(ungültig)".to_owned(),
+        [] => "(none)".to_owned(),
+        [top] => format!("Layer {}", top + 1),
+        [top, child] => format!("Layer {} / child {}", top + 1, child + 1),
+        _ => "(invalid)".to_owned(),
     }
 }
 
 /// Zeilen des read-only Dialogs „Bild → Informationen…“.
 pub(crate) fn image_info_rows(doc: &Document, gpu_backend: &str) -> Vec<(&'static str, String)> {
     let selection = match doc.selection() {
-        None => "keine Auswahl".to_owned(),
+        None => "no selection".to_owned(),
         Some(selection) => match selection.bounds() {
             Some(bounds) => format!(
                 "{}×{} bei ({}, {})",
                 bounds.width, bounds.height, bounds.x, bounds.y
             ),
-            None => "leere Auswahl".to_owned(),
+            None => "empty selection".to_owned(),
         },
     };
     let (dpi_x, dpi_y) = doc.dpi();
     vec![
-        ("Maße", format!("{}×{} px", doc.width(), doc.height())),
-        ("Auflösung", format_dpi(dpi_x, dpi_y)),
+        ("Dimensions", format!("{}×{} px", doc.width(), doc.height())),
+        ("Resolution", format_dpi(dpi_x, dpi_y)),
         (
-            "Ebenen",
+            "Layers",
             format!(
-                "{} Top-Level, {} gesamt",
+                "{} top-level, {} total",
                 doc.layers().len(),
                 doc.total_layer_count()
             ),
         ),
-        ("Aktiver Pfad", format_active_path(doc.active_path())),
-        ("Auswahl", selection),
-        ("GPU-Backend", gpu_backend.to_owned()),
+        ("Active path", format_active_path(doc.active_path())),
+        ("Selection", selection),
+        ("GPU backend", gpu_backend.to_owned()),
     ]
 }
 
@@ -635,23 +660,23 @@ pub(crate) fn can_move_path_down(layers: &[Layer], path: &[usize]) -> bool {
 /// `false`, WYSIWYG).
 pub(crate) fn can_merge_down_path(layers: &[Layer], path: &[usize]) -> Option<&'static str> {
     if path.len() > 1 {
-        return Some("die aktive Auswahl ist ein Kind in einer Gruppe");
+        return Some("the active selection is a child in a group");
     }
     let index = path.first().copied().unwrap_or(0);
     if index >= layers.len() {
-        return Some("Ungültige Ebenen-Auswahl");
+        return Some("Invalid layer selection");
     }
     if index == 0 {
-        return Some("die aktive Ebene ist die unterste");
+        return Some("the active layer is the bottommost");
     }
     if layers[index].visible != layers[index - 1].visible {
-        return Some("obere und untere Ebene haben unterschiedliche Sichtbarkeit");
+        return Some("top and bottom layer have different visibility");
     }
     None
 }
 
 /// Tasten, die ein Werkzeug auswählen (Paint.NET-Mapping v1.51).
-pub(crate) const TOOL_SHORTCUT_KEYS: [egui::Key; 14] = [
+pub(crate) const TOOL_SHORTCUT_KEYS: [egui::Key; 20] = [
     egui::Key::B,
     egui::Key::E,
     egui::Key::F,
@@ -666,6 +691,12 @@ pub(crate) const TOOL_SHORTCUT_KEYS: [egui::Key; 14] = [
     egui::Key::S,
     egui::Key::O,
     egui::Key::M,
+    egui::Key::C,
+    egui::Key::N,
+    egui::Key::J,
+    egui::Key::A,
+    egui::Key::D,
+    egui::Key::Q,
 ];
 
 /// Zeichen einer Werkzeug-Taste (für Gruppen-Cycle).
@@ -685,6 +716,12 @@ pub(crate) fn tool_key_char(key: egui::Key) -> Option<char> {
         egui::Key::S => 's',
         egui::Key::O => 'o',
         egui::Key::M => 'm',
+        egui::Key::C => 'c',
+        egui::Key::N => 'n',
+        egui::Key::J => 'j',
+        egui::Key::A => 'a',
+        egui::Key::D => 'd',
+        egui::Key::Q => 'q',
         _ => return None,
     };
     Some(shortcut)
@@ -693,8 +730,8 @@ pub(crate) fn tool_key_char(key: egui::Key) -> Option<char> {
 /// Deutscher Anzeigename einer Form-Option (für Statusmeldungen).
 pub(crate) fn shape_style_label(style: ShapeStyle) -> &'static str {
     match style {
-        ShapeStyle::Filled => "gefüllt",
-        ShapeStyle::Outline => "Kontur",
+        ShapeStyle::Filled => "filled",
+        ShapeStyle::Outline => "Outline",
     }
 }
 
@@ -732,13 +769,13 @@ pub(crate) fn canvas_anchor_grid_index(anchor: CanvasAnchor) -> Option<usize> {
 pub(crate) fn canvas_anchor_label(anchor: CanvasAnchor) -> &'static str {
     match anchor {
         CanvasAnchor::TopLeft => "Oben links",
-        CanvasAnchor::Top => "Oben",
+        CanvasAnchor::Top => "Top",
         CanvasAnchor::TopRight => "Oben rechts",
-        CanvasAnchor::Left => "Links",
-        CanvasAnchor::Center => "Mitte",
-        CanvasAnchor::Right => "Rechts",
+        CanvasAnchor::Left => "Left",
+        CanvasAnchor::Center => "Middle",
+        CanvasAnchor::Right => "Right",
         CanvasAnchor::BottomLeft => "Unten links",
-        CanvasAnchor::Bottom => "Unten",
+        CanvasAnchor::Bottom => "Bottom",
         CanvasAnchor::BottomRight => "Unten rechts",
     }
 }
@@ -865,8 +902,8 @@ pub(crate) fn gradient_kind_label(kind: GradientKind) -> &'static str {
         GradientKind::Diamond => "Raute",
         GradientKind::Radial => "Radial",
         GradientKind::Conical => "Kegel",
-        GradientKind::SpiralClockwise => "Spirale im Uhrzeigersinn",
-        GradientKind::SpiralAnticlockwise => "Spirale gegen den Uhrzeigersinn",
+        GradientKind::SpiralClockwise => "Spiral clockwise",
+        GradientKind::SpiralAnticlockwise => "Spiral counterclockwise",
     }
 }
 
@@ -908,14 +945,14 @@ pub(crate) fn recolor_target_at(surface: &Surface, point: Point) -> Option<Rgba8
 /// History-Label für Pinsel-/Radierer-Striche.
 pub(crate) fn brush_history_label(kind: BrushKind) -> &'static str {
     match kind {
-        BrushKind::Paint => "Pinselstrich",
+        BrushKind::Paint => "Brush stroke",
         BrushKind::Erase => "Radierer",
     }
 }
 
 /// History-Label für einen Effekt: „Effekt: <Name>“.
 pub(crate) fn effect_history_label(spec: &EffectSpec) -> String {
-    format!("Effekt: {}", spec.label())
+    format!("Effect: {}", spec.label())
 }
 
 /// Freiform-Füllung: `true` bei ShapeStyle::Filled.
@@ -1049,7 +1086,7 @@ pub(crate) fn browser_entries_for_dir(
     extensions: &[&str],
 ) -> Result<Vec<BrowserEntry>, String> {
     let entries = std::fs::read_dir(dir)
-        .map_err(|err| format!("Verzeichnis nicht lesbar ({}): {err}", dir.display()))?;
+        .map_err(|err| format!("Directory not readable ({}): {err}", dir.display()))?;
     let mut result = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
@@ -1230,7 +1267,7 @@ pub(crate) fn pdf_page_label(page: vpaint_io::PdfPageSize) -> &'static str {
     match page {
         vpaint_io::PdfPageSize::A4 => "A4",
         vpaint_io::PdfPageSize::Letter => "Letter",
-        vpaint_io::PdfPageSize::ImageSize => "Bildgröße",
+        vpaint_io::PdfPageSize::ImageSize => "Image size",
     }
 }
 
@@ -1322,7 +1359,7 @@ pub(crate) fn format_mib(bytes: u64) -> String {
 
 /// Text fürs Verlauf-Panel: "N komprimiert" (komprimierte Undo-Snapshots).
 pub(crate) fn history_compressed_text(count: usize) -> String {
-    format!("{count} komprimiert")
+    format!("{count} compressed")
 }
 
 /// Text fürs Verlauf-Panel: "3.5 / 1024 MiB" (Limit 0 = unbegrenzt).
@@ -1464,6 +1501,8 @@ pub(crate) struct EditorApp {
     /// Form-Optionen für Rechteck/Ellipse/Linie.
     pub(crate) shape_style: ShapeStyle,
     pub(crate) shape_stroke_width: f32,
+    /// Eckenradius des abgerundeten Rechtecks, in Pixeln.
+    pub(crate) shape_corner_radius: f32,
     /// Krümmung des Kurven-Werkzeugs (−2..=2, 0 = Gerade).
     pub(crate) curve_bend: f32,
     /// Farbverlaufs-Typ für das Gradient-Tool (G).
@@ -1497,11 +1536,17 @@ pub(crate) struct EditorApp {
     pub(crate) show_rulers: bool,
     /// Hell/Dunkel-Theme.
     pub(crate) theme: crate::settings::Theme,
+    /// UI-Schriftfamilie.
+    pub(crate) ui_font: crate::settings::UiFont,
     /// Panel-Sichtbarkeit (F5–F8), persistiert.
     pub(crate) show_tools_panel: bool,
     pub(crate) show_history_panel: bool,
     pub(crate) show_layers_panel: bool,
     pub(crate) show_colors_panel: bool,
+    /// Rechte Einstellungsleiste, unabhängig von F7/F8.
+    pub(crate) show_side_panel: bool,
+    /// Breite der rechten Leiste, solange sie offen ist. Nicht persistiert.
+    pub(crate) side_open_width: f32,
     /// Speicherlimit der History in MiB.
     pub(crate) undo_memory_mb: u32,
     /// 2×2-Schachbrett-Textur (Repeat) hinter transparenten Pixeln.
@@ -1568,6 +1613,14 @@ pub(crate) struct EditorApp {
     pub(crate) layer_properties: LayerPropertiesState,
     pub(crate) show_image_info_dialog: bool,
     pub(crate) drag: Option<DragState>,
+    /// Zuletzt intern kopiertes Bild inklusive ursprünglicher Auswahlgeometrie.
+    pub(crate) copied_from: Option<crate::clipboard::ClipboardCopy>,
+    /// Selection-only Copy/Paste; unabhängig von der Bild-Zwischenablage.
+    pub(crate) copied_selection: Option<vpaint_core::Selection>,
+    /// Oversized Paste wartet auf eine Canvas-Entscheidung.
+    pub(crate) pending_paste: Option<PendingPaste>,
+    /// Move/Deselect direkt nach Paste bleibt im selben History-Schritt.
+    pub(crate) paste_move_pending: bool,
     pub(crate) cursor_doc: Option<Point>,
 
     pub(crate) status: String,
@@ -1737,6 +1790,26 @@ pub(crate) struct EditorApp {
     pub(crate) slice_params: SliceParams,
     pub(crate) show_thermal_dialog: bool,
     pub(crate) thermal_params: ThermalParams,
+    pub(crate) show_mirror_dialog: bool,
+    pub(crate) mirror_params: MirrorParams,
+    pub(crate) show_offset_dialog: bool,
+    pub(crate) offset_params: OffsetParams,
+    pub(crate) show_shear_dialog: bool,
+    pub(crate) shear_params: ShearParams,
+    pub(crate) show_ripple_dialog: bool,
+    pub(crate) ripple_params: RippleParams,
+    pub(crate) show_bayer_dialog: bool,
+    pub(crate) bayer_params: BayerParams,
+    pub(crate) show_block_shift_dialog: bool,
+    pub(crate) block_shift_params: BlockShiftParams,
+    pub(crate) show_split_tone_dialog: bool,
+    pub(crate) split_tone_params: SplitToneParams,
+    pub(crate) show_bleach_dialog: bool,
+    pub(crate) bleach_params: BleachParams,
+    pub(crate) show_cyanotype_dialog: bool,
+    pub(crate) cyanotype_params: CyanotypeParams,
+    pub(crate) show_night_dialog: bool,
+    pub(crate) night_params: NightParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -1793,20 +1866,20 @@ impl EditorApp {
         let portable_root = portable.as_ref().map(|paths| paths.root.as_path());
         let settings = crate::settings::load_in(portable_root);
         let mut doc = Document::new(1280, 800);
-        doc.name = "Unbenannt".to_owned();
+        doc.name = "Unnamed".to_owned();
         let mut path = None;
-        let mut status = "Bereit. Datei per CLI, Drag&Drop oder Datei-Menü öffnen.".to_owned();
+        let mut status = "Ready. Open a file via CLI, drag & drop, or the File menu.".to_owned();
         let mut error = None;
 
         if let Some(p) = initial {
             match actions::load_document(&p) {
                 Ok(loaded) => {
                     doc = loaded;
-                    status = format!("Geöffnet: {}", p.display());
+                    status = format!("Opened: {}", p.display());
                     path = Some(p);
                 }
                 Err(err) => {
-                    error = Some(format!("Öffnen fehlgeschlagen ({}): {err:#}", p.display()));
+                    error = Some(format!("Open failed ({}): {err:#}", p.display()));
                 }
             }
         }
@@ -1873,6 +1946,7 @@ impl EditorApp {
             color_hex_invalid: false,
             shape_style: settings.shape_style,
             shape_stroke_width: settings.shape_stroke_width,
+            shape_corner_radius: 12.0,
             curve_bend: 0.0,
             gradient_kind: settings.gradient_kind,
             show_text_dialog: false,
@@ -1893,10 +1967,13 @@ impl EditorApp {
             grid_size: settings.grid_size,
             show_rulers: settings.show_rulers,
             theme: settings.theme,
+            ui_font: settings.ui_font,
             show_tools_panel: settings.show_tools_panel,
             show_history_panel: settings.show_history_panel,
             show_layers_panel: settings.show_layers_panel,
             show_colors_panel: settings.show_colors_panel,
+            show_side_panel: settings.show_side_panel,
+            side_open_width: 300.0,
             undo_memory_mb: settings.undo_memory_mb,
             checker_texture: checkerboard_texture(ctx),
             layer_thumbnails: crate::thumbs::ThumbnailCache::default(),
@@ -1941,6 +2018,10 @@ impl EditorApp {
             layer_properties: LayerPropertiesState::default(),
             show_image_info_dialog: false,
             drag: None,
+            copied_from: None,
+            copied_selection: None,
+            pending_paste: None,
+            paste_move_pending: false,
             cursor_doc: None,
             status,
             error,
@@ -2072,6 +2153,26 @@ impl EditorApp {
             slice_params: SliceParams::default(),
             show_thermal_dialog: false,
             thermal_params: ThermalParams::default(),
+            show_mirror_dialog: false,
+            mirror_params: MirrorParams::default(),
+            show_offset_dialog: false,
+            offset_params: OffsetParams::default(),
+            show_shear_dialog: false,
+            shear_params: ShearParams::default(),
+            show_ripple_dialog: false,
+            ripple_params: RippleParams::default(),
+            show_bayer_dialog: false,
+            bayer_params: BayerParams::default(),
+            show_block_shift_dialog: false,
+            block_shift_params: BlockShiftParams::default(),
+            show_split_tone_dialog: false,
+            split_tone_params: SplitToneParams::default(),
+            show_bleach_dialog: false,
+            bleach_params: BleachParams::default(),
+            show_cyanotype_dialog: false,
+            cyanotype_params: CyanotypeParams::default(),
+            show_night_dialog: false,
+            night_params: NightParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -2139,10 +2240,12 @@ impl EditorApp {
             grid_size: self.grid_size,
             show_rulers: self.show_rulers,
             theme: self.theme,
+            ui_font: self.ui_font,
             show_tools_panel: self.show_tools_panel,
             show_history_panel: self.show_history_panel,
             show_layers_panel: self.show_layers_panel,
             show_colors_panel: self.show_colors_panel,
+            show_side_panel: self.show_side_panel,
             undo_memory_mb: self.undo_memory_mb,
             brush_radius: self.brush.radius,
             brush_hardness: self.brush.hardness,
@@ -2241,7 +2344,7 @@ impl EditorApp {
     /// Passt das Dokument beim nächsten Frame ins Canvas ein (Ctrl+B).
     pub(crate) fn zoom_to_window(&mut self) {
         self.fit_pending = true;
-        self.status = "Zoom auf Fenster".to_owned();
+        self.status = "Zoom to window".to_owned();
     }
 
     /// Zoomt auf die aktive Auswahl (Ctrl+Shift+B).
@@ -2251,7 +2354,7 @@ impl EditorApp {
             .selection()
             .and_then(|selection| selection.bounds())
         else {
-            self.status = "Zoom auf Auswahl: keine Auswahl vorhanden.".to_owned();
+            self.status = "Zoom to selection: no selection.".to_owned();
             return false;
         };
         let rect = self.canvas_rect;
@@ -2273,7 +2376,7 @@ impl EditorApp {
             rect.height() * 0.5 - center_y,
         );
         self.status = format!(
-            "Zoom auf Auswahl: {}×{} bei {:.0} %",
+            "Zoom to selection: {}×{} at {:.0} %",
             bounds.width,
             bounds.height,
             zoom * 100.0
@@ -2496,6 +2599,16 @@ impl EditorApp {
             || self.show_duotone_dialog
             || self.show_slice_dialog
             || self.show_thermal_dialog
+            || self.show_mirror_dialog
+            || self.show_offset_dialog
+            || self.show_shear_dialog
+            || self.show_ripple_dialog
+            || self.show_bayer_dialog
+            || self.show_block_shift_dialog
+            || self.show_split_tone_dialog
+            || self.show_bleach_dialog
+            || self.show_cyanotype_dialog
+            || self.show_night_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -2672,6 +2785,16 @@ impl EditorApp {
             self.show_duotone_dialog = false;
             self.show_slice_dialog = false;
             self.show_thermal_dialog = false;
+            self.show_mirror_dialog = false;
+            self.show_offset_dialog = false;
+            self.show_shear_dialog = false;
+            self.show_ripple_dialog = false;
+            self.show_bayer_dialog = false;
+            self.show_block_shift_dialog = false;
+            self.show_split_tone_dialog = false;
+            self.show_bleach_dialog = false;
+            self.show_cyanotype_dialog = false;
+            self.show_night_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;
@@ -2723,8 +2846,21 @@ impl EditorApp {
     // ------------------------------------------------------- Eingabe-Hooks
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.wants_keyboard_input() {
-            return;
+        if let Some(focused) = ctx.memory(|memory| memory.focused()) {
+            // Native TextEdit/DragValue behalten ihr eigenes Copy/Cut/Paste.
+            if egui::widgets::text_edit::TextEditState::load(ctx, focused).is_some() {
+                return;
+            }
+            // Buttons/Slider mit Tastaturfokus dürfen Bild-Shortcuts nicht blockieren.
+            let clipboard_chord = ctx.input(|i| {
+                i.modifiers.command
+                    && [egui::Key::C, egui::Key::X, egui::Key::V]
+                        .into_iter()
+                        .any(|key| i.key_pressed(key))
+            });
+            if !clipboard_chord {
+                return;
+            }
         }
         let shortcut = ctx.input(|i| {
             let cmd = i.modifiers.command;
@@ -2925,7 +3061,7 @@ impl EditorApp {
             self.cut_active_layer_to_clipboard();
         }
         if shortcut.paste_new_layer {
-            self.paste_layer_from_clipboard_centered();
+            self.paste_layer_from_clipboard_new_layer();
         }
         if shortcut.paste_new_image {
             self.paste_clipboard_as_new_image();
@@ -3078,16 +3214,48 @@ impl EditorApp {
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         let import_as_layer = ctx.input(|i| i.modifiers.ctrl || i.modifiers.command);
-        if let Some(file) = dropped.into_iter().next() {
-            match file.path {
-                Some(path) if import_as_layer => self.import_layer_from_path(&path),
-                Some(path) => self.request_open_in_active_tab(path),
-                None => {
-                    self.status = format!(
-                        "Drag&Drop von „{}“ ohne lokalen Pfad wird nicht unterstützt.",
-                        file.name
-                    );
+        for (index, file) in dropped.into_iter().enumerate() {
+            let path = file
+                .path
+                .or_else(|| crate::clipboard::local_path_from_text(&file.name));
+            if let Some(path) = path {
+                if import_as_layer {
+                    self.import_layer_from_path(&path);
+                } else if index == 0 {
+                    self.request_open_in_active_tab(path);
+                } else {
+                    // Weitere Dateien als Tabs; ein etwaiger Dirty-Dialog für die
+                    // erste Datei bleibt dabei unverändert erhalten.
+                    self.load_path(path);
                 }
+                continue;
+            }
+            if let Some(bytes) = file.bytes {
+                match crate::clipboard::ClipboardImage::from_encoded(&bytes) {
+                    Some(image) if import_as_layer => {
+                        self.import_clipboard_image_as_layer(&image);
+                    }
+                    Some(image) => {
+                        if let Some(document) = crate::clipboard::document_from_image(&image) {
+                            self.open_document_in_tab(
+                                document,
+                                None,
+                                format!("Image \"{}\" opened from drag & drop", file.name),
+                            );
+                        }
+                    }
+                    None => {
+                        self.status = format!(
+                            "Drag & drop: \"{}\" contains no supported image data.",
+                            file.name
+                        );
+                    }
+                }
+            } else {
+                self.status = format!(
+                    "Drag & drop of \"{}\": neither a local path/file:// URI nor image data.",
+                    file.name
+                );
             }
         }
     }
@@ -3108,14 +3276,16 @@ impl EditorApp {
 
     // ------------------------------------------------------------- Tabs
 
-    /// Setzt das egui-Theme (Dark/Light) vor dem Aufbau der Oberfläche.
+    /// Setzt das egui-Theme vor dem Aufbau der Oberfläche.
     pub(crate) fn apply_theme(&self, ctx: &egui::Context) {
         let mut visuals = match self.theme {
+            crate::settings::Theme::Sakura => egui::Visuals::light(),
             crate::settings::Theme::Dark => egui::Visuals::dark(),
             crate::settings::Theme::Light => egui::Visuals::light(),
         };
         crate::theme::apply(&mut visuals, self.theme);
         ctx.set_visuals(visuals);
+        crate::theme::install_ui_font(ctx, self.ui_font);
     }
 
     /// Wurzelverzeichnis im Portable-Modus (None = XDG-Standard).
@@ -3283,8 +3453,8 @@ impl EditorApp {
     /// Neuer leerer Tab (`+`, Ctrl+N ohne Dialog).
     pub(crate) fn new_empty_tab(&mut self) {
         let mut doc = Document::new(1280, 800);
-        doc.name = "Unbenannt".to_owned();
-        self.open_document_in_tab(doc, None, "Neuer Tab".to_owned());
+        doc.name = "Unnamed".to_owned();
+        self.open_document_in_tab(doc, None, "New tab".to_owned());
     }
 
     /// Entfernt eine Session ohne Rückfrage.
@@ -3298,7 +3468,7 @@ impl EditorApp {
             self.sessions.remove(index);
             if self.sessions.is_empty() {
                 let mut doc = Document::new(1280, 800);
-                doc.name = "Unbenannt".to_owned();
+                doc.name = "Unnamed".to_owned();
                 self.sessions.push(DocumentSession {
                     doc,
                     history: self.fresh_history(),
@@ -3307,7 +3477,7 @@ impl EditorApp {
                     zoom: 1.0,
                     offset: egui::Vec2::ZERO,
                     fit_pending: true,
-                    name: "Unbenannt".to_owned(),
+                    name: "Unnamed".to_owned(),
                 });
                 self.active_session = 0;
             } else {
@@ -3320,7 +3490,7 @@ impl EditorApp {
                 self.active_session -= 1;
             }
         }
-        self.status = "Tab geschlossen".to_owned();
+        self.status = "Tab closed".to_owned();
     }
 
     /// Schließt Tab `index`; bei ungespeicherten Änderungen mit Bestätigungsdialog.
@@ -3394,79 +3564,79 @@ impl EditorApp {
 /// * F5–F8 (Panel-Toggles: es gibt keine andockbaren Panels).
 /// * Alt-Menüzugriff (Alt+Unterstrich-Buchstaben der Menüs).
 pub(crate) const UNSUPPORTED_HOTKEY_FEATURES: &[&str] =
-    &["Tabs", "Acquire/Scanner", "Alt-Menüzugriff"];
+    &["Tabs", "Acquire/Scanner", "Alt menu access"];
 
 /// Paint.NET-Menü-Shortcut-Tabelle (v1.51, korrigiertes Mapping).
 pub(crate) const PAINTNET_MENU_SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+N", "Neues Dokument"),
-    ("Ctrl+O", "Öffnen"),
-    ("Ctrl+S", "Speichern"),
-    ("Ctrl+Shift+S", "Speichern unter"),
-    ("Ctrl+W", "Tab schließen"),
-    ("Ctrl+Tab / Ctrl+PgDn", "Nächster Tab"),
-    ("Ctrl+Shift+Tab / Ctrl+Shift+PgUp", "Vorheriger Tab"),
+    ("Ctrl+N", "New document"),
+    ("Ctrl+O", "Open"),
+    ("Ctrl+S", "Save"),
+    ("Ctrl+Shift+S", "Save as"),
+    ("Ctrl+W", "Close tab"),
+    ("Ctrl+Tab / Ctrl+PgDn", "Next tab"),
+    ("Ctrl+Shift+Tab / Ctrl+Shift+PgUp", "Previous tab"),
     ("Ctrl+1..8", "Tab 1–8"),
-    ("Ctrl+9", "Letzter Tab"),
-    ("Ctrl+Alt+S", "Alle Tabs speichern"),
+    ("Ctrl+9", "Last tab"),
+    ("Ctrl+Alt+S", "Save all tabs"),
     ("Ctrl+Q", "Beenden"),
-    ("Ctrl+Z", "Rückgängig"),
-    ("Ctrl+Y", "Wiederholen"),
-    ("Ctrl+X", "Ausschneiden"),
-    ("Ctrl+C", "Kopieren"),
-    ("Ctrl+V", "Einfügen"),
-    ("Ctrl+Shift+V", "In neue Ebene einfügen (zentriert)"),
-    ("Ctrl+Alt+V", "In neues Bild einfügen"),
-    ("Ctrl+Shift+C", "Kopieren (zusammengeführt)"),
-    ("Delete", "Auswahl löschen"),
-    ("Backspace", "Auswahl mit Primärfarbe füllen"),
-    ("Ctrl+A", "Alles auswählen"),
-    ("Ctrl+D", "Auswahl aufheben"),
-    ("Ctrl+I", "Auswahl umkehren"),
-    ("Ctrl+Shift+X", "Auf Auswahl zuschneiden"),
-    ("Ctrl+R", "Bild skalieren"),
-    ("Ctrl+Shift+R", "Canvas-Größe"),
-    ("Ctrl+H", "Bild 90° im Uhrzeigersinn"),
-    ("Ctrl+G", "Bild 90° gegen den Uhrzeigersinn"),
-    ("Ctrl+Shift+F", "Auf Hintergrund reduzieren"),
-    ("Ctrl+Shift+N", "Neue Ebene"),
-    ("Ctrl+Shift+D", "Ebene duplizieren"),
-    ("Ctrl+M", "Mit darunterliegender zusammenführen"),
-    ("Ctrl+Shift+Delete", "Ebene löschen"),
-    ("Alt+PgUp", "Ebene nach oben"),
-    ("Alt+PgDn", "Ebene nach unten"),
-    ("Ctrl+Alt+Shift+PgUp", "Ebene ganz nach oben"),
-    ("Ctrl+Alt+Shift+PgDn", "Ebene ganz nach unten"),
-    ("F4", "Ebenen-Eigenschaften"),
-    ("Alt+X", "Einstellungen"),
-    ("Ctrl+,", "Aktive Ebene sichtbar/unsichtbar"),
-    ("F5", "Werkzeugleiste ein-/ausblenden"),
-    ("F6", "Verlauf ein-/ausblenden"),
-    ("F7", "Ebenen ein-/ausblenden"),
-    ("F8", "Farben ein-/ausblenden"),
-    ("Ctrl+Shift+F5", "Werkzeugleiste einblenden"),
-    ("Ctrl+Shift+F6", "Verlauf einblenden"),
-    ("Ctrl+Shift+F7", "Ebenen einblenden"),
-    ("Ctrl+Shift+F8", "Farben einblenden"),
-    ("Ctrl+F", "Letzten Effekt wiederholen"),
+    ("Ctrl+Z", "Undo"),
+    ("Ctrl+Y", "Redo"),
+    ("Ctrl+X", "Cut"),
+    ("Ctrl+C", "Copy"),
+    ("Ctrl+V", "Paste"),
+    ("Ctrl+Shift+V", "Paste into new layer (centered)"),
+    ("Ctrl+Alt+V", "Paste into new image"),
+    ("Ctrl+Shift+C", "Copy (merged)"),
+    ("Delete", "Delete selection"),
+    ("Backspace", "Fill selection with primary color"),
+    ("Ctrl+A", "Select all"),
+    ("Ctrl+D", "Deselect"),
+    ("Ctrl+I", "Invert selection"),
+    ("Ctrl+Shift+X", "Crop to selection"),
+    ("Ctrl+R", "Scale image"),
+    ("Ctrl+Shift+R", "Canvas Size"),
+    ("Ctrl+H", "Image 90° clockwise"),
+    ("Ctrl+G", "Image 90° counterclockwise"),
+    ("Ctrl+Shift+F", "Flatten to background"),
+    ("Ctrl+Shift+N", "New layer"),
+    ("Ctrl+Shift+D", "Duplicate layer"),
+    ("Ctrl+M", "Merge down"),
+    ("Ctrl+Shift+Delete", "Delete layer"),
+    ("Alt+PgUp", "Layer up"),
+    ("Alt+PgDn", "Layer down"),
+    ("Ctrl+Alt+Shift+PgUp", "Layer to top"),
+    ("Ctrl+Alt+Shift+PgDn", "Layer to bottom"),
+    ("F4", "Layer Properties"),
+    ("Alt+X", "Settings"),
+    ("Ctrl+,", "Toggle active layer visibility"),
+    ("F5", "Toggle toolbar"),
+    ("F6", "Toggle history panel"),
+    ("F7", "Toggle layers panel"),
+    ("F8", "Toggle colors panel"),
+    ("Ctrl+Shift+F5", "Show toolbar"),
+    ("Ctrl+Shift+F6", "Show history panel"),
+    ("Ctrl+Shift+F7", "Show Layers"),
+    ("Ctrl+Shift+F8", "Show colors panel"),
+    ("Ctrl+F", "Repeat last effect"),
     ("Ctrl+L", "Levels"),
     ("Ctrl+Shift+L", "Auto-Level"),
-    ("Ctrl+Shift+G", "Schwarzweiß"),
-    ("Ctrl+Shift+T", "Helligkeit/Kontrast"),
-    ("Ctrl+Shift+U", "Farbton/Sättigung"),
-    ("Ctrl+Shift+M", "Kurven"),
+    ("Ctrl+Shift+G", "Black and white"),
+    ("Ctrl+Shift+T", "Brightness/Contrast"),
+    ("Ctrl+Shift+U", "Hue/Saturation"),
+    ("Ctrl+Shift+M", "Curves"),
     ("Ctrl+Shift+P", "Posterize"),
-    ("Ctrl+P", "Drucken"),
+    ("Ctrl+P", "Print"),
     ("Ctrl+Shift+E", "Sepia"),
-    ("Ctrl+Shift+I", "Farben invertieren"),
-    ("Ctrl+Alt+I", "Alpha invertieren"),
-    ("Ctrl+B", "Zoom auf Fenster"),
-    ("Ctrl+Shift+B", "Zoom auf Auswahl"),
+    ("Ctrl+Shift+I", "Invert colors"),
+    ("Ctrl+Alt+I", "Invert alpha"),
+    ("Ctrl+B", "Zoom to window"),
+    ("Ctrl+Shift+B", "Zoom to selection"),
     ("Ctrl+0", "Zoom 100 %"),
-    ("Ctrl++", "Vergrößern"),
-    ("Ctrl+-", "Verkleinern"),
-    ("X", "Primär/Sekundärfarbe tauschen"),
-    ("[", "Pinsel kleiner"),
-    ("]", "Pinsel größer"),
+    ("Ctrl++", "Zoom in"),
+    ("Ctrl+-", "Zoom out"),
+    ("X", "Swap primary/secondary color"),
+    ("[", "Brush smaller"),
+    ("]", "Brush bigger"),
 ];
 
 #[derive(Default)]
@@ -3661,7 +3831,7 @@ mod tests {
 
         // Nur obere/untere Nachbarn zählen, nicht die Nachbarn darunter.
         let mut doc = Document::new(4, 4);
-        doc.add_layer("Oben");
+        doc.add_layer("Top");
         doc.layers_mut()[1].visible = false;
         assert!(can_merge_down_path(doc.layers(), &[1]).is_some());
     }
@@ -3670,7 +3840,7 @@ mod tests {
     fn sample_group_document() -> Document {
         let mut doc = Document::new(4, 4);
         doc.add_layer("Top");
-        let group = doc.add_group("Gruppe");
+        let group = doc.add_group("Group");
         doc.add_layer_to_group(group, "Kind A");
         doc.add_layer_to_group(group, "Kind B");
         assert!(doc.set_active_path(&[group, 0]));
@@ -3683,11 +3853,11 @@ mod tests {
         let rows = layer_tree_rows(&doc, &BTreeSet::new());
         assert_eq!(rows.len(), 5);
         assert_eq!(rows[0].path, vec![2]);
-        assert_eq!(rows[0].id, doc.layers()[2].id, "Gruppen-ID");
+        assert_eq!(rows[0].id, doc.layers()[2].id, "Group ID");
         assert!(rows[0].is_group);
         assert_eq!(rows[0].depth, 0);
         assert_eq!(rows[0].child_count, 2);
-        assert_eq!(rows[0].name, "Gruppe");
+        assert_eq!(rows[0].name, "Group");
         assert_eq!(rows[1].path, vec![2, 1]);
         assert_eq!(rows[1].id, doc.layers()[2].children()[1].id);
         assert_eq!(rows[1].depth, 1);
@@ -3720,7 +3890,7 @@ mod tests {
         );
         assert_eq!(
             layer_at_path(&doc, &[2]).map(|layer| layer.name.as_str()),
-            Some("Gruppe")
+            Some("Group")
         );
         assert!(layer_at_path(&doc, &[2, 9]).is_none());
         assert!(layer_at_path(&doc, &[9]).is_none());
@@ -3848,11 +4018,11 @@ mod tests {
         );
         assert_eq!(
             Tool::FreeformShape.shortcut_cycle(false),
-            Some(Tool::LineShape)
+            Some(Tool::RoundedRect)
         );
         assert_eq!(
             Tool::LineShape.shortcut_cycle(true),
-            Some(Tool::FreeformShape)
+            Some(Tool::RoundedRect)
         );
 
         // Gruppe M: Move → Move Selection.
@@ -4070,12 +4240,12 @@ mod tests {
         for spec in EffectSpec::ALL {
             let label = effect_history_label(&spec);
             assert!(
-                label.starts_with("Effekt: "),
-                "Effekt-Label unerwartet: {label}"
+                label.starts_with("Effect: "),
+                "unexpected effect label: {label}"
             );
-            assert!(label.len() > "Effekt: ".len());
+            assert!(label.len() > "Effect: ".len());
         }
-        assert_eq!(brush_history_label(BrushKind::Paint), "Pinselstrich");
+        assert_eq!(brush_history_label(BrushKind::Paint), "Brush stroke");
         assert_eq!(brush_history_label(BrushKind::Erase), "Radierer");
 
         // Klick auf den index-ten Eintrag führt index+1 Schritte aus.
@@ -4091,7 +4261,7 @@ mod tests {
         assert_eq!(pdf_page_label(vpaint_io::PdfPageSize::Letter), "Letter");
         assert_eq!(
             pdf_page_label(vpaint_io::PdfPageSize::ImageSize),
-            "Bildgröße"
+            "Image size"
         );
 
         // Rand: NaN -> Default, geklemmt 0..=144 pt.
@@ -4183,7 +4353,7 @@ mod tests {
     #[test]
     fn partial_upload_union_reset_and_validation() {
         let mut doc = Document::new(8, 8);
-        doc.add_layer("Oben");
+        doc.add_layer("Top");
         doc.set_active_index(0);
         let top_id = doc.layers()[0].id;
         let other_id = doc.layers()[1].id;
@@ -4216,7 +4386,7 @@ mod tests {
         app.record_before_labeled("Testmutation");
         assert!(
             app.gpu_partial_upload.is_none(),
-            "andere Mutationen müssen partial löschen"
+            "other mutations must delete partially"
         );
 
         // Leere/fehlende Rects werden ignoriert.
@@ -4229,7 +4399,7 @@ mod tests {
     #[test]
     fn partial_upload_disabled_for_group_and_group_child() {
         let mut doc = Document::new(8, 8);
-        let group = doc.add_group("Gruppe");
+        let group = doc.add_group("Group");
         doc.add_layer_to_group(group, "Kind").expect("child");
         assert!(doc.set_active_path(&[group]));
         let mut app = EditorApp::test_new(doc);
@@ -4237,14 +4407,14 @@ mod tests {
         app.accumulate_partial_upload(Some(Rect::new(0, 0, 2, 2)));
         assert!(
             app.gpu_partial_upload.is_none(),
-            "Gruppe deaktiviert partielle Uploads"
+            "group disables partial uploads"
         );
 
         assert!(app.doc.set_active_path(&[group, 0]));
         app.accumulate_partial_upload(Some(Rect::new(0, 0, 2, 2)));
         assert!(
             app.gpu_partial_upload.is_none(),
-            "Gruppen-Kind deaktiviert partielle Uploads"
+            "group child disables partial uploads"
         );
     }
     #[test]
@@ -4306,8 +4476,8 @@ mod tests {
     #[test]
     fn layer_name_sanitizing_and_info_rows() {
         assert_eq!(
-            sanitize_layer_name("  Ebene 1  ").as_deref(),
-            Some("Ebene 1")
+            sanitize_layer_name("  Layer 1  ").as_deref(),
+            Some("Layer 1")
         );
         assert_eq!(sanitize_layer_name("   "), None);
         assert_eq!(sanitize_layer_name(""), None);
@@ -4315,12 +4485,12 @@ mod tests {
         let sanitized = sanitize_layer_name(&long).expect("name");
         assert_eq!(sanitized.chars().count(), 128);
 
-        assert_eq!(format_active_path(&[]), "(keine)");
-        assert_eq!(format_active_path(&[0]), "Ebene 1");
-        assert_eq!(format_active_path(&[2, 1]), "Ebene 3 / Kind 2");
+        assert_eq!(format_active_path(&[]), "(none)");
+        assert_eq!(format_active_path(&[0]), "Layer 1");
+        assert_eq!(format_active_path(&[2, 1]), "Layer 3 / child 2");
 
         let mut doc = Document::new_with_dpi(8, 6, 300.0, 150.0);
-        doc.add_layer("Oben");
+        doc.add_layer("Top");
         doc.set_selection(Some(vpaint_core::selection::Selection::rectangle(
             8,
             6,
@@ -4333,21 +4503,21 @@ mod tests {
                 .map(|(_, value)| value.as_str())
                 .unwrap_or("")
         };
-        assert_eq!(find("Maße"), "8×6 px");
-        assert_eq!(find("Auflösung"), "300×150 DPI");
-        assert_eq!(find("Ebenen"), "2 Top-Level, 2 gesamt");
-        assert_eq!(find("Aktiver Pfad"), "Ebene 2");
-        assert_eq!(find("Auswahl"), "3×4 bei (1, 2)");
-        assert_eq!(find("GPU-Backend"), "Vulkan · Test");
+        assert_eq!(find("Dimensions"), "8×6 px");
+        assert_eq!(find("Resolution"), "300×150 DPI");
+        assert_eq!(find("Layers"), "2 top-level, 2 total");
+        assert_eq!(find("Active path"), "Layer 2");
+        assert_eq!(find("Selection"), "3×4 bei (1, 2)");
+        assert_eq!(find("GPU backend"), "Vulkan · Test");
 
         // Ohne Auswahl.
         doc.set_selection(None);
         let rows = image_info_rows(&doc, "CPU");
         assert_eq!(
             rows.iter()
-                .find(|(key, _)| *key == "Auswahl")
+                .find(|(key, _)| *key == "Selection")
                 .map(|(_, value)| value.as_str()),
-            Some("keine Auswahl")
+            Some("no selection")
         );
 
         // Dialogzustand: Defaults und Übernahme aus Layer.
@@ -4370,7 +4540,7 @@ mod tests {
         );
         assert!(FileDialog::SavePdn.hint().contains(".pdn"));
         // Andere Dialog-Titel bleiben unverändert.
-        assert_eq!(FileDialog::ExportPdf.title(), "Als PDF exportieren");
+        assert_eq!(FileDialog::ExportPdf.title(), "Export as PDF");
     }
     #[test]
     fn recolor_tool_mapping_sampling_and_enabled() {
@@ -4390,8 +4560,8 @@ mod tests {
         assert_eq!(app.recolor_target, Some(Rgba8::opaque(10, 20, 30)));
         app.recolor_target = None;
         app.sample_recolor_target(Point::new(9, 0));
-        assert!(app.recolor_target.is_none(), "außerhalb sampelt nicht");
-        assert!(app.status.contains("außerhalb"));
+        assert!(app.recolor_target.is_none(), "outside does not sample");
+        assert!(app.status.contains("outside"));
 
         // Enabled-Logik: Bitmap ja, Gruppe nein.
         let doc = sample_group_document();
@@ -4423,8 +4593,8 @@ mod tests {
         assert_eq!(history_memory_text(0, 0), "0.0 MiB / unbegrenzt");
 
         // Formatierung der komprimierten Anzeige.
-        assert_eq!(history_compressed_text(0), "0 komprimiert");
-        assert_eq!(history_compressed_text(3), "3 komprimiert");
+        assert_eq!(history_compressed_text(0), "0 compressed");
+        assert_eq!(history_compressed_text(3), "3 compressed");
 
         // Startanwendung: Default-Limit und leerer Verbrauch.
         let mut app = EditorApp::test_new(Document::new(4, 4));
@@ -4438,23 +4608,23 @@ mod tests {
         app.record_before_labeled("Test");
         assert!(
             app.history.memory_usage() > 0,
-            "History muss nach einem Eintrag Speicher melden"
+            "history must report memory after an entry"
         );
 
         // Headless-Limit: Kompression/Eviction hält das Byte-Limit ein, die
         // Anzeige bleibt konsistent (komprimierte Einträge <= Undo-Einträge).
         app.history.set_memory_limit(64 * 1024);
         for index in 0..20 {
-            app.record_before_labeled(format!("Schritt {index}"));
+            app.record_before_labeled(format!("Step {index}"));
         }
         assert!(
             app.history.memory_usage() <= app.history.memory_limit(),
-            "Speicherverbrauch muss unter dem Limit bleiben"
+            "memory usage must stay below the limit"
         );
         assert!(app.history.compressed_count() <= app.history.undo_len());
         assert_eq!(
             history_compressed_text(app.history.compressed_count()),
-            format!("{} komprimiert", app.history.compressed_count())
+            format!("{} compressed", app.history.compressed_count())
         );
     }
     #[test]
@@ -4497,7 +4667,7 @@ mod tests {
             assert!(
                 (start.x == end.x && (start.y - end.y).abs() == 1.0)
                     || (start.y == end.y && (start.x - end.x).abs() == 1.0),
-                "keine Einheits-Pixelkante: {start:?}..{end:?}"
+                "no unit pixel edge: {start:?}..{end:?}"
             );
         }
         // Offset-Mapping wird angewendet.
@@ -4580,7 +4750,7 @@ mod tests {
         );
 
         // Fehlerfälle liefern Text statt Panic.
-        let missing = dir.join("gibt-es-nicht");
+        let missing = dir.join("does-not-exist");
         assert!(browser_entries_for_dir(&missing, &["png"]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4649,12 +4819,12 @@ mod tests {
         assert_eq!(
             app.tool,
             Tool::RectSelect,
-            "erster Druck wählt Gruppenerstes"
+            "first press selects group first"
         );
         app.select_tool_shortcut('s', false);
-        assert_eq!(app.tool, Tool::LassoSelect, "zweiter Druck zykliert");
+        assert_eq!(app.tool, Tool::LassoSelect, "second press cycles");
         app.select_tool_shortcut('s', true);
-        assert_eq!(app.tool, Tool::RectSelect, "Shift zykliert rückwärts");
+        assert_eq!(app.tool, Tool::RectSelect, "Shift cycles backwards");
 
         // M-Gruppe: Move → Move Selection.
         app.tool = Tool::Move;
@@ -4695,8 +4865,8 @@ mod tests {
                 Rect::new(50, 20, 40, 20),
             )));
         assert!(app.zoom_to_selection());
-        assert!(app.zoom > 1.0, "Auswahl muss herangezoomt werden");
-        assert!(app.status.contains("Zoom auf Auswahl"));
+        assert!(app.zoom > 1.0, "selection must be zoomed in");
+        assert!(app.status.contains("Zoom to selection"));
         // Auswahlmitte landet in der Canvas-Mitte.
         let center = egui::pos2(400.0, 300.0);
         let mapped = app.doc_to_screen(Point::new(70, 30));
@@ -4712,11 +4882,11 @@ mod tests {
         // Ohne Auswahl: kein Zoom, Status.
         let mut app = EditorApp::test_new(Document::new(10, 10));
         assert!(!app.zoom_to_selection());
-        assert!(app.status.contains("keine Auswahl"));
+        assert!(app.status.contains("no selection"));
 
         // Gekürzte Unsupported-Liste: neue Hotkeys gelten als unterstützt.
         for removed in [
-            "Zoom auf Auswahl",
+            "Zoom to selection",
             "Ctrl+Shift+Delete",
             "Ctrl+Shift+G/T/M",
             "Ctrl+Alt+I",
@@ -4724,7 +4894,7 @@ mod tests {
         ] {
             assert!(
                 !UNSUPPORTED_HOTKEY_FEATURES.contains(&removed),
-                "{removed} darf nicht mehr als un-supported gelten"
+                "{removed} must no longer count as unsupported"
             );
         }
         assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Tabs"));
@@ -4759,18 +4929,18 @@ mod tests {
         assert_ne!(
             app.doc.active_layer().surface,
             base,
-            "Live-Vorschau muss das Canvas ändern"
+            "live preview must change the canvas"
         );
         assert_eq!(
             app.history.undo_len(),
             history_before,
-            "kein History-Eintrag"
+            "no history entry"
         );
         assert!(
             !app.dirty,
-            "Vorschau darf nicht als gespeichert-abweichend gelten"
+            "preview must not count as save-diverged"
         );
-        assert!(app.gpu_dirty, "Canvas muss neu komponiert werden");
+        assert!(app.gpu_dirty, "canvas must be recomposed");
 
         // Gleiche Spec: kein weiteres Update.
         let surface_after_first = app.doc.active_layer().surface.clone();
@@ -4837,7 +5007,7 @@ mod tests {
         assert_eq!(
             combos.len(),
             unique,
-            "Shortcut-Kombinationen müssen eindeutig sein"
+            "shortcut combinations must be unique"
         );
 
         let action = |combo: &str| {
@@ -4847,41 +5017,41 @@ mod tests {
                 .map(|(_, action)| *action)
         };
         // Korrigierte Rotation: Ctrl+H/Ctrl+G statt Flip.
-        assert_eq!(action("Ctrl+H"), Some("Bild 90° im Uhrzeigersinn"));
-        assert_eq!(action("Ctrl+G"), Some("Bild 90° gegen den Uhrzeigersinn"));
+        assert_eq!(action("Ctrl+H"), Some("Image 90° clockwise"));
+        assert_eq!(action("Ctrl+G"), Some("Image 90° counterclockwise"));
         assert_eq!(
             action("Ctrl+Shift+H"),
             None,
             "Flip hat keinen Shortcut mehr"
         );
         // Anpassungen.
-        assert_eq!(action("Ctrl+Shift+G"), Some("Schwarzweiß"));
-        assert_eq!(action("Ctrl+Shift+T"), Some("Helligkeit/Kontrast"));
-        assert_eq!(action("Ctrl+Shift+U"), Some("Farbton/Sättigung"));
+        assert_eq!(action("Ctrl+Shift+G"), Some("Black and white"));
+        assert_eq!(action("Ctrl+Shift+T"), Some("Brightness/Contrast"));
+        assert_eq!(action("Ctrl+Shift+U"), Some("Hue/Saturation"));
         assert_eq!(action("Ctrl+Shift+L"), Some("Auto-Level"));
-        assert_eq!(action("Ctrl+Shift+M"), Some("Kurven"));
+        assert_eq!(action("Ctrl+Shift+M"), Some("Curves"));
         assert_eq!(action("Ctrl+Shift+P"), Some("Posterize"));
         assert_eq!(action("Ctrl+Shift+E"), Some("Sepia"));
-        assert_eq!(action("Ctrl+P"), Some("Drucken"));
-        assert_eq!(action("Ctrl+Shift+I"), Some("Farben invertieren"));
-        assert_eq!(action("Ctrl+Alt+I"), Some("Alpha invertieren"));
+        assert_eq!(action("Ctrl+P"), Some("Print"));
+        assert_eq!(action("Ctrl+Shift+I"), Some("Invert colors"));
+        assert_eq!(action("Ctrl+Alt+I"), Some("Invert alpha"));
         assert_eq!(action("Ctrl+L"), Some("Levels"));
         // Zoom/Fenster/Layer.
-        assert_eq!(action("Ctrl+B"), Some("Zoom auf Fenster"));
-        assert_eq!(action("Ctrl+Shift+B"), Some("Zoom auf Auswahl"));
-        assert_eq!(action("F4"), Some("Ebenen-Eigenschaften"));
-        assert_eq!(action("Alt+X"), Some("Einstellungen"));
-        assert_eq!(action("Ctrl+,"), Some("Aktive Ebene sichtbar/unsichtbar"));
-        assert_eq!(action("Ctrl+Alt+Shift+PgUp"), Some("Ebene ganz nach oben"));
-        assert_eq!(action("Ctrl+Alt+Shift+PgDn"), Some("Ebene ganz nach unten"));
-        assert_eq!(action("Ctrl+Shift+Delete"), Some("Ebene löschen"));
-        assert_eq!(action("Ctrl+W"), Some("Tab schließen"));
-        assert_eq!(action("Ctrl+Tab / Ctrl+PgDn"), Some("Nächster Tab"));
+        assert_eq!(action("Ctrl+B"), Some("Zoom to window"));
+        assert_eq!(action("Ctrl+Shift+B"), Some("Zoom to selection"));
+        assert_eq!(action("F4"), Some("Layer Properties"));
+        assert_eq!(action("Alt+X"), Some("Settings"));
+        assert_eq!(action("Ctrl+,"), Some("Toggle active layer visibility"));
+        assert_eq!(action("Ctrl+Alt+Shift+PgUp"), Some("Layer to top"));
+        assert_eq!(action("Ctrl+Alt+Shift+PgDn"), Some("Layer to bottom"));
+        assert_eq!(action("Ctrl+Shift+Delete"), Some("Delete layer"));
+        assert_eq!(action("Ctrl+W"), Some("Close tab"));
+        assert_eq!(action("Ctrl+Tab / Ctrl+PgDn"), Some("Next tab"));
         assert_eq!(
             action("Ctrl+Shift+Tab / Ctrl+Shift+PgUp"),
-            Some("Vorheriger Tab")
+            Some("Previous tab")
         );
-        assert_eq!(action("Ctrl+Alt+S"), Some("Alle Tabs speichern"));
+        assert_eq!(action("Ctrl+Alt+S"), Some("Save all tabs"));
         assert_eq!(action("Ctrl+Q"), Some("Beenden"));
 
         // Zoom-Fenster-Helfer.
@@ -4889,13 +5059,13 @@ mod tests {
         app.fit_pending = false;
         app.zoom_to_window();
         assert!(app.fit_pending);
-        assert!(app.status.contains("Zoom auf Fenster"));
+        assert!(app.status.contains("Zoom to window"));
 
         // Unsupported-Liste exakt: Tabs, Druck, Acquire, F5–F8, Alt-Menüs.
         assert_eq!(UNSUPPORTED_HOTKEY_FEATURES.len(), 3);
         assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Tabs"));
         assert!(!UNSUPPORTED_HOTKEY_FEATURES.contains(&"F5–F8 (Panel-Toggles)"));
-        assert!(!UNSUPPORTED_HOTKEY_FEATURES.contains(&"Drucken"));
+        assert!(!UNSUPPORTED_HOTKEY_FEATURES.contains(&"Print"));
     }
     #[test]
     fn panel_toggles_defaults_reset_and_persistence() {
@@ -4970,11 +5140,11 @@ mod tests {
         app.new_empty_tab();
         assert_eq!(app.sessions.len(), 2);
         assert_eq!(app.active_session, 1);
-        assert_eq!(app.doc.name, "Unbenannt");
+        assert_eq!(app.doc.name, "Unnamed");
         assert_eq!(app.history.undo_len(), 0);
         app.doc.name = "B".to_owned();
         app.record_before_labeled("B1");
-        let _ = app.doc.add_layer("B-Ebene");
+        let _ = app.doc.add_layer("B layer");
 
         // Zurück zu A: Dokument + History getrennt, Zoom/Offset geladen.
         app.switch_session(0);
@@ -5022,7 +5192,7 @@ mod tests {
         app.remove_session(0);
         assert_eq!(app.sessions.len(), 1);
         assert_eq!(app.active_session, 0);
-        assert_eq!(app.doc.name, "Unbenannt");
+        assert_eq!(app.doc.name, "Unnamed");
         assert_eq!(app.history.undo_len(), 0);
 
         // any_dirty_session berücksichtigt gestashte Tabs.
@@ -5035,14 +5205,14 @@ mod tests {
     #[test]
     fn session_save_updates_name_path_and_dirty() {
         let mut app = EditorApp::test_new(Document::new(4, 4));
-        app.record_before_labeled("Änderung");
+        app.record_before_labeled("Change");
         app.dirty = true;
         let dir = std::env::temp_dir().join(format!("vpaint-tab-save-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("mkdir");
         let path = dir.join("tab.doc.png");
         app.save_to(&path);
-        assert!(app.error.is_none(), "Fehler: {:?}", app.error);
+        assert!(app.error.is_none(), "Error: {:?}", app.error);
         assert!(!app.dirty);
         assert_eq!(app.path.as_deref(), Some(path.as_path()));
         assert_eq!(app.doc.name, "tab.doc");
@@ -5086,7 +5256,7 @@ mod tests {
         assert_eq!(args, vec!["-n", "3", "/tmp/mein bild.pdf"]);
         let (program, args) = print_command(0, &pdf);
         assert_eq!(program, "lp");
-        assert_eq!(args[1], "1", "Kopien werden geklemmt");
+        assert_eq!(args[1], "1", "copies are clamped");
         assert!(
             !args
                 .iter()
@@ -5119,7 +5289,11 @@ mod tests {
         assert!(!Tool::CurveShape.is_paint());
         assert_eq!(Tool::CurveShape.shortcut(), Some('o'));
         assert_eq!(Tool::CurveShape.label(), "Curve");
-        assert_eq!(Tool::COUNT, 22);
+        assert_eq!(Tool::COUNT, 29);
+        assert_eq!(Tool::from_shortcut('c'), Some(Tool::Crop));
+        assert_eq!(Tool::from_shortcut('n'), Some(Tool::Smudge));
+        assert_eq!(tool_key_char(egui::Key::C), Some('c'));
+        assert_eq!(tool_key_char(egui::Key::Q), Some('q'));
 
         // Krümmung: NaN -> 0, Clamp ±2.
         assert_eq!(sanitize_curve_bend(f32::NAN), 0.0);
@@ -5132,7 +5306,7 @@ mod tests {
         assert!((cx - 5.0).abs() < 1e-5 && cy.abs() < 1e-5);
         let (cx, cy) = curve_control_point(Point::new(0, 0), Point::new(10, 0), 1.0);
         assert!((cx - 5.0).abs() < 1e-5);
-        assert!(cy > 0.0, "positive Krümmung zur positiven Normalenseite");
+        assert!(cy > 0.0, "positive curvature toward the positive normal side");
         let (cx0, cy0) = curve_control_point(Point::new(7, 7), Point::new(7, 7), 1.5);
         assert_eq!((cx0, cy0), (7.0, 7.0));
 
@@ -5226,17 +5400,17 @@ mod tests {
         let history_before = app.history.undo_len();
 
         app.save_all();
-        assert!(good_path.is_file(), "Tab mit Pfad muss gespeichert werden");
+        assert!(good_path.is_file(), "tab with path must be saved");
         assert!(!app.sessions[0].dirty);
         assert_eq!(app.sessions[0].name, "gut");
         assert!(
             app.sessions[1].dirty,
-            "unbenannter Tab bleibt ungespeichert"
+            "unnamed tab stays unsaved"
         );
-        assert!(app.sessions[2].dirty, "fehlgeschlagener Tab bleibt dirty");
-        assert!(app.status.contains("1 gespeichert"), "{}", app.status);
-        assert!(app.status.contains("1 unbenannt"));
-        assert!(app.status.contains("1 Fehler"));
+        assert!(app.sessions[2].dirty, "failed tab stays dirty");
+        assert!(app.status.contains("1 saved"), "{}", app.status);
+        assert!(app.status.contains("1 unnamed"));
+        assert!(app.status.contains("1 errors"));
         assert!(app.error.is_some());
         assert!(
             app.error
@@ -5247,7 +5421,7 @@ mod tests {
         assert_eq!(
             app.history.undo_len(),
             history_before,
-            "keine History-Änderung"
+            "no history change"
         );
         assert_eq!(app.active_session, 2);
 
@@ -5257,9 +5431,9 @@ mod tests {
             session.dirty = false;
         }
         app.save_all();
-        assert!(app.status.contains("0 gespeichert"));
-        assert!(app.status.contains("0 unbenannt"));
-        assert!(app.status.contains("0 Fehler"));
+        assert!(app.status.contains("0 saved"));
+        assert!(app.status.contains("0 unnamed"));
+        assert!(app.status.contains("0 errors"));
         assert!(app.error.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -5314,16 +5488,16 @@ mod tests {
         let mut app = EditorApp::test_new(Document::new(4, 4));
         assert_eq!(
             app.theme,
-            crate::settings::Theme::Dark,
-            "Default ist dunkel"
+            crate::settings::Theme::Sakura,
+            "default is Sakura"
         );
         assert_eq!(
             crate::settings::Theme::default(),
-            crate::settings::Theme::Dark
+            crate::settings::Theme::Sakura
         );
 
         app.apply_theme(&ctx);
-        assert!(ctx.style().visuals.dark_mode, "Dark-Visuals");
+        assert!(!ctx.style().visuals.dark_mode, "Sakura-Visuals");
         app.theme = crate::settings::Theme::Light;
         app.apply_theme(&ctx);
         assert!(!ctx.style().visuals.dark_mode, "Light-Visuals");
@@ -5342,7 +5516,7 @@ mod tests {
                 .iter()
                 .map(|theme| theme.label())
                 .collect::<Vec<_>>(),
-            vec!["Dunkel", "Hell"]
+            vec!["Sakura", "Dark", "Light"]
         );
 
         // Startwerte aus den Settings (Light).

@@ -19,19 +19,21 @@ impl EditorApp {
                     self.fit_to(rect);
                     self.fit_pending = false;
                 }
-                self.draw_canvas(ctx, &painter, rect);
+                self.draw_canvas(ctx, ui, &painter, rect);
                 self.interact_canvas(ctx, &response, rect);
             });
     }
 
-    fn draw_canvas(&self, ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect) {
-        painter.rect_filled(rect, 0.0, crate::theme::surface_fill(self.theme));
-
+    fn draw_canvas(&mut self, ctx: &egui::Context, _ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect) {
         let doc_size = egui::vec2(
             self.doc.width().max(1) as f32,
             self.doc.height().max(1) as f32,
         ) * self.zoom;
         let image_rect = egui::Rect::from_min_size(rect.min + self.offset, doc_size);
+
+        // Washi-Arbeitsfläche, Seigaiha + Kirschzweig hinter dem Bild,
+        // Doppelrahmen mit Eck-Marken um das Dokument (nur Sakura dekoriert).
+        crate::theme::paint_canvas_backdrop(ctx, painter, rect, image_rect, self.theme);
 
         if image_rect.intersects(rect) {
             // Transparenz-Hintergrund: optional Schachbrett (Repeat-Textur),
@@ -52,7 +54,7 @@ impl EditorApp {
                     egui::Color32::WHITE,
                 );
             } else {
-                painter.rect_filled(image_rect, 0.0, egui::Color32::from_gray(64));
+                painter.rect_filled(image_rect, 0.0, crate::theme::canvas_paper_fill(self.theme));
             }
             if let Some(texture) = self.texture_id {
                 painter.image(
@@ -62,10 +64,14 @@ impl EditorApp {
                     egui::Color32::WHITE,
                 );
             }
+            let edge = match self.theme {
+                crate::settings::Theme::Sakura => crate::theme::BURGUNDY,
+                _ => egui::Color32::from_gray(130),
+            };
             painter.rect_stroke(
                 image_rect,
                 0.0,
-                egui::Stroke::new(1.0_f32, egui::Color32::from_gray(130)),
+                egui::Stroke::new(1.0_f32, edge),
                 egui::StrokeKind::Outside,
             );
         }
@@ -122,17 +128,23 @@ impl EditorApp {
         // Vorschau der Auswahl, während aufgezogen wird.
         if let Some(DragState::Select { start, current }) = &self.drag {
             let preview = self.screen_rect(Rect::from_points(*start, *current));
-            painter.rect_filled(
-                preview,
-                0.0,
-                egui::Color32::from_rgba_unmultiplied(70, 150, 255, 48),
-            );
-            painter.rect_stroke(
-                preview,
-                0.0,
-                egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(120, 190, 255)),
-                egui::StrokeKind::Middle,
-            );
+            let (tint, line) = match self.theme {
+                crate::settings::Theme::Sakura => (
+                    egui::Color32::from_rgba_unmultiplied(
+                        crate::theme::INDIGO.r(),
+                        crate::theme::INDIGO.g(),
+                        crate::theme::INDIGO.b(),
+                        48,
+                    ),
+                    crate::theme::INDIGO,
+                ),
+                _ => (
+                    egui::Color32::from_rgba_unmultiplied(70, 150, 255, 48),
+                    egui::Color32::from_rgb(120, 190, 255),
+                ),
+            };
+            painter.rect_filled(preview, 0.0, tint);
+            painter.rect_stroke(preview, 0.0, egui::Stroke::new(1.0_f32, line), egui::StrokeKind::Middle);
         }
 
         // Vorschau der Lasso-Auswahl.
@@ -141,9 +153,13 @@ impl EditorApp {
                 points.iter().map(|p| self.doc_to_screen(*p)).collect();
             screen.push(self.doc_to_screen(*current));
             if screen.len() >= 2 {
+                let line = match self.theme {
+                    crate::settings::Theme::Sakura => crate::theme::INDIGO,
+                    _ => egui::Color32::from_rgb(120, 190, 255),
+                };
                 painter.add(egui::Shape::closed_line(
                     screen,
-                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(120, 190, 255)),
+                    egui::Stroke::new(1.0_f32, line),
                 ));
             }
         }
@@ -213,6 +229,14 @@ impl EditorApp {
                 Tool::LineShape => {
                     painter.line_segment([from, to], stroke);
                 }
+                Tool::RoundedRect => {
+                    let radius = self.shape_corner_radius.max(0.0) * self.zoom;
+                    if self.shape_style == vpaint_core::ShapeStyle::Filled {
+                        painter.rect_filled(preview_rect, radius, tint);
+                    } else {
+                        painter.rect_stroke(preview_rect, radius, stroke, egui::StrokeKind::Middle);
+                    }
+                }
                 Tool::CurveShape => {
                     let preview: Vec<egui::Pos2> =
                         crate::app::curve_preview_points(*start, *current, self.curve_bend)
@@ -225,6 +249,19 @@ impl EditorApp {
                 }
                 _ => {}
             }
+        }
+
+        if let Some(DragState::Crop { start, current }) = &self.drag {
+            let preview = egui::Rect::from_two_pos(
+                self.doc_to_screen(*start),
+                self.doc_to_screen(*current),
+            );
+            painter.rect_stroke(
+                preview,
+                0.0,
+                egui::Stroke::new(1.5_f32, crate::theme::accent(self.theme)),
+                egui::StrokeKind::Inside,
+            );
         }
 
         // Live-Vorschau des Gradient-Drags (Linie + Farbpunkte).
@@ -275,7 +312,11 @@ impl EditorApp {
             if let Some(clone) = &self.clone_stroke {
                 let source = crate::app::clone_source_position(clone.last, clone.offset);
                 let pos = self.doc_to_screen(source);
-                let crosshair = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(130, 255, 150));
+                let crosshair_color = match self.theme {
+                    crate::settings::Theme::Sakura => crate::theme::MATCHA,
+                    _ => egui::Color32::from_rgb(130, 255, 150),
+                };
+                let crosshair = egui::Stroke::new(1.5_f32, crosshair_color);
                 painter.line_segment(
                     [
                         egui::pos2(pos.x - 8.0, pos.y),
@@ -304,7 +345,7 @@ impl EditorApp {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Datei hier ablegen, um sie zu öffnen",
+                "Drop a file here to open it",
                 egui::FontId::proportional(24.0),
                 egui::Color32::WHITE,
             );
@@ -322,10 +363,11 @@ impl EditorApp {
         if rect.width() <= thickness || rect.height() <= thickness {
             return;
         }
-        let background = egui::Color32::from_rgba_unmultiplied(24, 26, 30, 235);
-        let border = egui::Color32::from_gray(70);
-        let tick_color = egui::Color32::from_gray(170);
-        let label_color = egui::Color32::from_gray(205);
+        let colors = crate::theme::ruler_colors(self.theme);
+        let background = colors.background;
+        let border = colors.border;
+        let tick_color = colors.tick;
+        let label_color = colors.label;
         let font = egui::FontId::monospace(9.0);
 
         let top_band = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), thickness));
@@ -401,7 +443,7 @@ impl EditorApp {
 
         // Mauspositions-Marker auf beiden Linealen.
         if let Some(cursor) = self.cursor_doc {
-            let marker = egui::Color32::from_rgb(255, 190, 60);
+            let marker = colors.marker;
             let x = image_rect.left() + cursor.x as f32 * self.zoom;
             if x >= rect.left() && x <= rect.right() {
                 painter.line_segment(
@@ -519,6 +561,8 @@ impl EditorApp {
                         }
                     }
                     Tool::MoveSelection => egui::CursorIcon::Move,
+                    Tool::RoundedRect | Tool::Crop | Tool::Smudge | Tool::BlurBrush
+                    | Tool::SharpenBrush | Tool::Dodge | Tool::Burn => egui::CursorIcon::Crosshair,
                 }
             };
             ctx.set_cursor_icon(icon);
@@ -639,7 +683,7 @@ impl EditorApp {
                 if response.drag_stopped_by(primary) {
                     self.commit_shape();
                 } else if response.clicked_by(primary) {
-                    self.status = "Form: mit gedrückter Maustaste aufziehen.".to_owned();
+                    self.status = "Shape: drag with the mouse button held.".to_owned();
                 }
             }
             Tool::Text => {
@@ -651,7 +695,7 @@ impl EditorApp {
                     if inside {
                         self.open_text_dialog(doc_point);
                     } else {
-                        self.status = "Text: Klick innerhalb des Canvas nötig.".to_owned();
+                        self.status = "Text: click inside the canvas needed.".to_owned();
                     }
                 }
             }
@@ -768,6 +812,62 @@ impl EditorApp {
                     self.end_move_selection();
                 }
             }
+            Tool::Smudge => {
+                if response.drag_started_by(primary) {
+                    self.begin_smudge(doc_point);
+                } else if response.dragged_by(primary) {
+                    self.continue_paint(doc_point);
+                }
+                if response.drag_stopped_by(primary) {
+                    self.end_stroke();
+                }
+            }
+            Tool::BlurBrush | Tool::SharpenBrush | Tool::Dodge | Tool::Burn => {
+                let filter = match self.tool {
+                    Tool::SharpenBrush => vpaint_core::brush::FilterBrush::Sharpen,
+                    Tool::Dodge => vpaint_core::brush::FilterBrush::Dodge,
+                    Tool::Burn => vpaint_core::brush::FilterBrush::Burn,
+                    _ => vpaint_core::brush::FilterBrush::Blur,
+                };
+                if response.drag_started_by(primary) {
+                    self.begin_filter(doc_point, filter);
+                } else if response.dragged_by(primary) {
+                    self.continue_paint(doc_point);
+                }
+                if response.drag_stopped_by(primary) {
+                    self.end_stroke();
+                }
+            }
+            Tool::Crop => {
+                if response.drag_started_by(primary) {
+                    self.drag = Some(DragState::Crop {
+                        start: doc_point,
+                        current: doc_point,
+                    });
+                } else if response.dragged_by(primary)
+                    && let Some(DragState::Crop { current, .. }) = self.drag.as_mut()
+                {
+                    *current = doc_point;
+                }
+                if response.drag_stopped_by(primary) {
+                    self.commit_crop();
+                }
+            }
+            Tool::RoundedRect => {
+                if response.drag_started_by(primary) {
+                    self.drag = Some(DragState::Shape {
+                        start: doc_point,
+                        current: doc_point,
+                    });
+                } else if response.dragged_by(primary)
+                    && let Some(DragState::Shape { current, .. }) = self.drag.as_mut()
+                {
+                    *current = doc_point;
+                }
+                if response.drag_stopped_by(primary) {
+                    self.commit_shape();
+                }
+            }
             Tool::Brush | Tool::Eraser => {}
         }
 
@@ -813,6 +913,8 @@ impl EditorApp {
             self.end_move();
         } else if matches!(self.drag, Some(DragState::Shape { .. })) {
             self.commit_shape();
+        } else if matches!(self.drag, Some(DragState::Crop { .. })) {
+            self.commit_crop();
         } else if matches!(self.drag, Some(DragState::Gradient { .. })) {
             self.commit_gradient();
         } else if matches!(self.drag, Some(DragState::MoveSelection { .. })) {

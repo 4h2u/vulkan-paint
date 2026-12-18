@@ -5,8 +5,9 @@
 //! und das Maskieren/Clippen sind hier als testbare, UI-freie Helfer umgesetzt.
 
 use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 
-use vpaint_core::{Document, Rgba8, Selection, Surface, geom::Point};
+use vpaint_core::{Document, Rgba8, Selection, Surface, geom::{Point, Rect}};
 
 /// RGBA8-Bild für die Zwischenablage (testbar, ohne System-Zugriff).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +16,141 @@ pub(crate) struct ClipboardImage {
     pub(crate) height: usize,
     /// Straight-alpha RGBA8, row-major, exakt `width * height * 4` Bytes.
     pub(crate) bytes: Vec<u8>,
+}
+
+/// vkpaint-interne Entsprechung von Paint.NETs `MaskedBitmap`: Das externe
+/// RGBA-Bild bleibt interoperabel, während die ursprüngliche Coverage-Geometrie
+/// für ein erneutes Einfügen in derselben Anwendung erhalten bleibt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClipboardCopy {
+    pub(crate) image: ClipboardImage,
+    /// `None` entspricht Copy ohne Auswahl: volle Layer bei Dokumentursprung.
+    pub(crate) selection: Option<Selection>,
+}
+
+impl ClipboardCopy {
+    pub(crate) fn new(image: ClipboardImage, selection: Option<Selection>) -> Option<Self> {
+        if selection.as_ref().is_some_and(|selection| selection.bounds().is_none()) {
+            return None;
+        }
+        Some(Self { image, selection })
+    }
+
+    pub(crate) fn source_bounds(&self) -> Rect {
+        self.selection
+            .as_ref()
+            .and_then(|selection| selection.bounds())
+            .unwrap_or(Rect::new(
+                0,
+                0,
+                self.image.width.min(u32::MAX as usize) as u32,
+                self.image.height.min(u32::MAX as usize) as u32,
+            ))
+    }
+}
+
+fn contains_rect(outer: Rect, inner: Rect) -> bool {
+    inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.right() <= outer.right()
+        && inner.bottom() <= outer.bottom()
+}
+
+/// Paint.NETs Paste-Offset aus `PasteImageAction.PerformActionImpl`:
+/// sichtbare Masken bleiben am Ort; unsichtbare werden minimal in Viewport und
+/// Dokument geholt. Es gibt weder aktive-Auswahl-Positionierung noch Centering.
+pub(crate) fn paste_offset(source: Rect, document: Rect, visible: Rect) -> Point {
+    if contains_rect(visible, source) {
+        return Point::ZERO;
+    }
+
+    let mut dx = if source.x < visible.x {
+        visible.x.saturating_sub(source.x)
+    } else if source.right() > visible.right() {
+        visible.right().saturating_sub(source.right())
+    } else {
+        0
+    };
+    let mut dy = if source.y < visible.y {
+        visible.y.saturating_sub(source.y)
+    } else if source.bottom() > visible.bottom() {
+        visible.bottom().saturating_sub(source.bottom())
+    } else {
+        0
+    };
+
+    let mut candidate = source.translate(dx, dy);
+    if candidate.x < 0 {
+        dx = dx.saturating_sub(candidate.x);
+    }
+    if candidate.y < 0 {
+        dy = dy.saturating_sub(candidate.y);
+    }
+    candidate = source.translate(dx, dy);
+    if contains_rect(document, candidate) {
+        return Point::new(dx, dy);
+    }
+    if candidate.right() > document.right() {
+        dx = dx.saturating_sub((candidate.right() - document.right()).min(candidate.x));
+    }
+    if candidate.bottom() > document.bottom() {
+        dy = dy.saturating_sub((candidate.bottom() - document.bottom()).min(candidate.y));
+    }
+    Point::new(dx, dy)
+}
+
+/// Rekonstruiert die Paste-Selection in Ziel-Dokumentgröße. Interne Masken
+/// werden mit demselben Offset wie die Pixel verschoben; externe Bilder sind
+/// ein Rechteck über ihren vollständigen Bounds.
+pub(crate) fn pasted_selection(
+    copied: Option<&ClipboardCopy>,
+    image: &ClipboardImage,
+    at: Point,
+    width: u32,
+    height: u32,
+) -> Selection {
+    let mut selection = Selection::empty(width, height);
+    if let Some(source) = copied.and_then(|copied| copied.selection.as_ref()) {
+        let Some(bounds) = source.bounds() else {
+            return selection;
+        };
+        let dx = at.x.saturating_sub(bounds.x);
+        let dy = at.y.saturating_sub(bounds.y);
+        for y in bounds.y..bounds.bottom() {
+            for x in bounds.x..bounds.right() {
+                let coverage = source.coverage(Point::new(x, y));
+                if coverage != 0 {
+                    selection.set_coverage(Point::new(x.saturating_add(dx), y.saturating_add(dy)), coverage);
+                }
+            }
+        }
+    } else {
+        selection.add_rect(Rect::new(
+            at.x,
+            at.y,
+            image.width.min(u32::MAX as usize) as u32,
+            image.height.min(u32::MAX as usize) as u32,
+        ));
+    }
+    selection
+}
+
+/// Kopiert eine Selection ohne Versatz in die Ziel-Dokumentgröße. Dies ist der
+/// Selection-only-Pfad; Pixel werden nicht gespeichert oder verändert.
+pub(crate) fn selection_in_document(source: &Selection, width: u32, height: u32) -> Selection {
+    if source.width() == width && source.height() == height {
+        return source.clone();
+    }
+    let mut out = Selection::empty(width, height);
+    for y in 0..source.height() as i32 {
+        for x in 0..source.width() as i32 {
+            let coverage = source.coverage(Point::new(x, y));
+            if coverage != 0 {
+                out.set_coverage(Point::new(x, y), coverage);
+            }
+        }
+    }
+    out
 }
 
 impl ClipboardImage {
@@ -52,6 +188,56 @@ impl ClipboardImage {
     pub(crate) fn from_arboard(image: &arboard::ImageData<'_>) -> Option<Self> {
         Self::new(image.width, image.height, image.bytes.to_vec())
     }
+
+    pub(crate) fn from_dynamic(image: image::DynamicImage) -> Option<Self> {
+        let rgba = image.to_rgba8();
+        Self::new(rgba.width() as usize, rgba.height() as usize, rgba.into_raw())
+    }
+
+    pub(crate) fn from_encoded(bytes: &[u8]) -> Option<Self> {
+        Self::from_dynamic(image::load_from_memory(bytes).ok()?)
+    }
+
+    pub(crate) fn from_path(path: &Path) -> Option<Self> {
+        Self::from_dynamic(image::open(path).ok()?)
+    }
+}
+
+/// Akzeptiert einen lokalen Pfad oder eine file://-URI aus Text/Drop-Metadaten.
+/// HTTP(S)-URLs werden bewusst nicht stillschweigend aus dem Netz geladen.
+pub(crate) fn local_path_from_text(text: &str) -> Option<PathBuf> {
+    let text = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let encoded = if let Some(uri) = text.strip_prefix("file://") {
+        uri.strip_prefix("localhost").unwrap_or(uri)
+    } else if text.contains("://") {
+        return None;
+    } else {
+        text
+    };
+    if encoded.is_empty() || !encoded.starts_with('/') {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(encoded.len());
+    let raw = encoded.as_bytes();
+    let mut index = 0;
+    while index < raw.len() {
+        if raw[index] == b'%' {
+            if index + 2 >= raw.len() {
+                return None;
+            }
+            let hex = std::str::from_utf8(&raw[index + 1..index + 3]).ok()?;
+            let byte = u8::from_str_radix(hex, 16).ok()?;
+            if byte == 0 {
+                return None;
+            }
+            bytes.push(byte);
+            index += 3;
+        } else {
+            bytes.push(raw[index]);
+            index += 1;
+        }
+    }
+    Some(PathBuf::from(String::from_utf8(bytes).ok()?))
 }
 
 /// Kopiert eine Surface (optional auf Selection-Bounds beschränkt und mit der
@@ -87,6 +273,28 @@ pub(crate) fn copy_surface(
     ClipboardImage::new(width, height, bytes)
 }
 
+/// Wandelt ein Clipboard-Bild in eine kompakte Surface um (1 px Bild = 1 px
+/// Surface, kein Dokument-Rahmen). Basis für Paste und New-Image.
+pub(crate) fn image_to_surface(image: &ClipboardImage) -> Option<Surface> {
+    if !image.validate() {
+        return None;
+    }
+    let mut surface = Surface::transparent(image.width as u32, image.height as u32);
+    for y in 0..image.height {
+        for x in 0..image.width {
+            let index = (y * image.width + x) * 4;
+            let color = Rgba8::new(
+                image.bytes[index],
+                image.bytes[index + 1],
+                image.bytes[index + 2],
+                image.bytes[index + 3],
+            );
+            surface.set(Point::new(x as i32, y as i32), color);
+        }
+    }
+    Some(surface)
+}
+
 /// Baut aus einem Clipboard-Bild eine neue, transparente Dokument-Surface und
 /// kopiert das Bild oben links hinein (größere Bilder werden geclippt).
 pub(crate) fn paste_surface(
@@ -115,40 +323,6 @@ pub(crate) fn paste_surface(
     Some(surface)
 }
 
-/// Zentriert das Clipboard-Bild in eine transparente Dokument-Surface; größere
-/// Bilder werden an den Rändern geclippt (negative Offsets).
-pub(crate) fn paste_surface_centered(
-    image: &ClipboardImage,
-    doc_width: u32,
-    doc_height: u32,
-) -> Option<Surface> {
-    if !image.validate() || doc_width == 0 || doc_height == 0 {
-        return None;
-    }
-    let mut surface = Surface::transparent(doc_width, doc_height);
-    let offset_x = (i64::from(doc_width) - image.width as i64) / 2;
-    let offset_y = (i64::from(doc_height) - image.height as i64) / 2;
-    let start_x = offset_x.max(0);
-    let start_y = offset_y.max(0);
-    let end_x = (offset_x + image.width as i64).min(i64::from(doc_width));
-    let end_y = (offset_y + image.height as i64).min(i64::from(doc_height));
-    for y in start_y..end_y {
-        for x in start_x..end_x {
-            let src_x = (x - offset_x) as usize;
-            let src_y = (y - offset_y) as usize;
-            let index = (src_y * image.width + src_x) * 4;
-            let color = Rgba8::new(
-                image.bytes[index],
-                image.bytes[index + 1],
-                image.bytes[index + 2],
-                image.bytes[index + 3],
-            );
-            surface.set(Point::new(x as i32, y as i32), color);
-        }
-    }
-    Some(surface)
-}
-
 /// Erzeugt ein neues Dokument aus einem Clipboard-Bild (1:1, neue Ebene).
 pub(crate) fn document_from_image(image: &ClipboardImage) -> Option<Document> {
     if !image.validate() {
@@ -158,9 +332,9 @@ pub(crate) fn document_from_image(image: &ClipboardImage) -> Option<Document> {
     let height = image.height as u32;
     let surface = paste_surface(image, width, height)?;
     let mut document = Document::new(width, height);
-    document.name = "Eingefügt".to_owned();
+    document.name = "Pasted".to_owned();
     document.active_layer_mut().surface = surface;
-    document.active_layer_mut().name = "Eingefügt".to_owned();
+    document.active_layer_mut().name = "Pasted".to_owned();
     Some(document)
 }
 
@@ -247,6 +421,49 @@ mod tests {
     }
 
     #[test]
+    fn internal_copy_tracks_source_bounds_and_pastes_the_soft_mask() {
+        let image = ClipboardImage::new(2, 2, vec![255; 16]).expect("image");
+        let mut source = Selection::empty(8, 8);
+        source.set_coverage(Point::new(4, 5), 127);
+        source.set_coverage(Point::new(5, 6), 255);
+        let copied = ClipboardCopy::new(image.clone(), Some(source)).expect("copy");
+        assert_eq!(copied.source_bounds(), Rect::new(4, 5, 2, 2));
+
+        let pasted = pasted_selection(Some(&copied), &image, Point::new(1, 1), 8, 8);
+        assert_eq!(pasted.bounds(), Some(Rect::new(1, 1, 2, 2)));
+        assert_eq!(pasted.coverage(Point::new(1, 1)), 127);
+        assert_eq!(pasted.coverage(Point::new(2, 2)), 255);
+        assert_eq!(pasted.pixel_count(), 2);
+
+        let external = pasted_selection(None, &image, Point::new(3, 2), 8, 8);
+        assert_eq!(external.bounds(), Some(Rect::new(3, 2, 2, 2)));
+        assert_eq!(external.pixel_count(), 4);
+    }
+
+    #[test]
+    fn paste_offset_preserves_visible_origin_and_recovers_offscreen_content() {
+        let document = Rect::new(0, 0, 20, 20);
+        let visible = Rect::new(2, 3, 10, 10);
+        let source = Rect::new(4, 5, 2, 2);
+        assert_eq!(paste_offset(source, document, visible), Point::ZERO);
+        assert_eq!(
+            paste_offset(Rect::new(14, 8, 2, 2), document, visible),
+            Point::new(-4, 0),
+            "right edge moves to the visible right edge"
+        );
+        assert_eq!(
+            paste_offset(Rect::new(-4, 0, 2, 2), document, visible),
+            Point::new(6, 3),
+            "left/top moves into view, never to a negative coordinate"
+        );
+        assert_eq!(
+            paste_offset(Rect::new(18, 18, 4, 4), document, visible),
+            Point::new(-10, -9),
+            "visible right/bottom is followed by the canvas clamp"
+        );
+    }
+
+    #[test]
     fn paste_places_top_left_and_keeps_document_size() {
         let image = ClipboardImage::new(
             2,
@@ -328,51 +545,12 @@ mod tests {
     }
 
     #[test]
-    fn centered_paste_places_and_clips_correctly() {
-        // Kleineres Bild: zentriert auf (3,2) in 10×6.
-        let image = sample_image(4, 2);
-        let surface = paste_surface_centered(&image, 10, 6).expect("paste");
-        assert_eq!(
-            surface.get(Point::new(3, 2)).map(|p| (p.r, p.g)),
-            Some((0, 0))
-        );
-        assert_eq!(
-            surface.get(Point::new(6, 3)).map(|p| (p.r, p.g)),
-            Some((3, 1))
-        );
-        assert_eq!(
-            surface.get(Point::new(2, 2)).map(|p| p.a),
-            Some(0),
-            "links neben dem Bild transparent"
-        );
-        assert_eq!(
-            surface.get(Point::new(7, 4)).map(|p| p.a),
-            Some(0),
-            "rechts/unten transparent"
-        );
-
-        // Größeres Bild: negative Offsets, Ränder werden geclippt.
-        let big = sample_image(6, 4);
-        let clipped = paste_surface_centered(&big, 3, 2).expect("paste");
-        // offset = ((3-6)/2, (2-4)/2) = (-1,-1) [trunc] -> Quelle (1,1) oben links.
-        assert_eq!(
-            clipped.get(Point::new(0, 0)).map(|p| (p.r, p.g)),
-            Some((1, 1))
-        );
-        assert_eq!(
-            clipped.get(Point::new(0, 1)).map(|p| (p.r, p.g)),
-            Some((1, 2))
-        );
-        assert!(paste_surface_centered(&image, 0, 4).is_none());
-    }
-
-    #[test]
     fn document_from_image_has_name_and_pixels() {
         let image = sample_image(3, 2);
         let doc = document_from_image(&image).expect("document");
         assert_eq!((doc.width(), doc.height()), (3, 2));
-        assert_eq!(doc.name, "Eingefügt");
-        assert_eq!(doc.active_layer().name, "Eingefügt");
+        assert_eq!(doc.name, "Pasted");
+        assert_eq!(doc.active_layer().name, "Pasted");
         assert_eq!(
             doc.active_layer()
                 .surface
@@ -386,5 +564,38 @@ mod tests {
             bytes: vec![0; 3],
         };
         assert!(document_from_image(&invalid).is_none());
+    }
+
+    #[test]
+    fn local_paths_and_file_uris_are_decoded() {
+        assert_eq!(
+            local_path_from_text("/tmp/a picture.png"),
+            Some(PathBuf::from("/tmp/a picture.png"))
+        );
+        assert_eq!(
+            local_path_from_text("file:///tmp/a%20picture.png\n"),
+            Some(PathBuf::from("/tmp/a picture.png"))
+        );
+        assert_eq!(
+            local_path_from_text("file://localhost/tmp/%E2%9C%93.png"),
+            Some(PathBuf::from("/tmp/✓.png"))
+        );
+        assert_eq!(local_path_from_text("https://example.com/a.png"), None);
+        assert_eq!(local_path_from_text("relative/a.png"), None);
+        assert_eq!(local_path_from_text("file:///tmp/%00.png"), None);
+    }
+
+    #[test]
+    fn encoded_drop_bytes_decode_as_rgba() {
+        let rgba = image::RgbaImage::from_raw(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 128])
+            .expect("source pixels");
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(rgba)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .expect("encode PNG");
+        let decoded = ClipboardImage::from_encoded(encoded.get_ref()).expect("decode PNG");
+        assert_eq!(decoded.width, 2);
+        assert_eq!(decoded.height, 1);
+        assert_eq!(decoded.bytes, vec![1, 2, 3, 255, 4, 5, 6, 128]);
     }
 }

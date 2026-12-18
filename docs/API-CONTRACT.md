@@ -986,7 +986,11 @@ Zwei neue Werkzeuge (`Tool::COUNT = 18`):
 ## Panel-Toggles F5–F8 (v1.53)
 
 - `show_tools_panel`, `show_history_panel`, `show_layers_panel`,
-  `show_colors_panel` (Default true), persistiert in Settings.
+  `show_colors_panel`, `show_side_panel` (Default true), persistiert in Settings.
+- Die rechte Leiste zeigt fest Ebenen, Ebeneneigenschaften und Farbe.
+  Darunter nur die Settings des gewählten Werkzeugs. Verlauf bleibt F6.
+  Beide Seitenleisten klappen in 0,22 s auf eine 48-px-Schiene ein.
+  Der Chevron sitzt in der Kopfzeile, nicht unter der Scrollfläche.
 - F5 toggelt Werkzeugleiste, F6 Verlauf, F7 Ebenen, F8 Farben;
   Ctrl+Shift+F5..F8 setzt den jeweiligen Toggle auf sichtbar (Reset).
 - Menü „Ansicht“ enthält die vier Toggles mit Shortcut-Labels.
@@ -1276,6 +1280,24 @@ Zwei Effekte (Mode 48/49, `COUNT = 50`):
   amount 0..=48, Identity 0.
 - `Thermal { amount }` (62): Falschfarben-Rampe, Stops 0/64/128/192/255.
   Identity Byte 0.
+- GPU/CPU ≤2 LSB. UI mit Live-Preview.
+
+## Mirror / Offset / Shear / Ripple / Bayer / BlockShift / SplitTone / BleachBypass / Cyanotype / NightVision
+
+`COUNT = 73`. Modi 63–72. Integer-Arithmetik, Alpha des Zielpixels byte-identisch:
+
+- `Mirror { axis, amount }` (63): Achse 0 faltet x, sonst y. Identity Byte 0.
+- `Offset { dx, dy }` (64): Umbruch, ±64. Identity 0/0.
+- `Shear { amount }` (65): `y * amount / 8`, ±32. Identity 0.
+- `Ripple { wavelength, amplitude }` (66): Chebyshev-Ring, wavelength 4..=64,
+  amplitude 0..=16. Identity 0.
+- `Bayer { levels, amount }` (67): 4×4-Dither, levels 2..=8. Identity Byte 0.
+- `BlockShift { cell, amount, seed }` (68): Hash-Versatz, cell 4..=32,
+  amount 0..=16. Identity 0.
+- `SplitTone { shadow rgb, highlight rgb, amount }` (69): Luma 128 bleibt.
+- `BleachBypass { amount }` (70): Kontrast ×3/2, Mix zur Luma.
+- `Cyanotype { amount }` (71): feste Blau-Rampe.
+- `NightVision { amount }` (72): Grün, Zeile `y % 3 == 2` auf 3/4.
 - GPU/CPU ≤2 LSB. UI mit Live-Preview.
 
 ## Release-Tarball + CI (v1.72)

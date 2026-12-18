@@ -95,14 +95,14 @@ pub(crate) fn scanimage_arguments(output: &Path, dpi: u32) -> Vec<String> {
 pub(crate) fn validate_png_file(path: &Path) -> Result<(), String> {
     const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     let metadata = std::fs::metadata(path)
-        .map_err(|err| format!("Scan-Datei fehlt ({}): {err}", path.display()))?;
+        .map_err(|err| format!("Scan file missing ({}): {err}", path.display()))?;
     if metadata.len() == 0 {
-        return Err(format!("Scan-Datei ist leer: {}", path.display()));
+        return Err(format!("Scan file is empty: {}", path.display()));
     }
     let bytes = std::fs::read(path)
-        .map_err(|err| format!("Scan-Datei nicht lesbar ({}): {err}", path.display()))?;
+        .map_err(|err| format!("Scan file not readable ({}): {err}", path.display()))?;
     if !bytes.starts_with(&PNG_SIGNATURE) {
-        return Err(format!("Scan-Datei ist kein PNG: {}", path.display()));
+        return Err(format!("Scan file is not a PNG: {}", path.display()));
     }
     Ok(())
 }
@@ -111,7 +111,7 @@ pub(crate) fn validate_png_file(path: &Path) -> Result<(), String> {
 pub(crate) fn load_scanned_png(path: &Path) -> Result<Document, String> {
     validate_png_file(path)?;
     let mut document = vpaint_io::load_image(path)
-        .map_err(|err| format!("Scan-PNG konnte nicht geladen werden: {err:#}"))?;
+        .map_err(|err| format!("Scan PNG could not be loaded: {err:#}"))?;
     document.name = "Scan".to_owned();
     Ok(document)
 }
@@ -123,7 +123,7 @@ pub(crate) fn load_scanned_png(path: &Path) -> Result<Document, String> {
 pub(crate) fn capture_scan(dpi: u32) -> Result<Document, String> {
     if !scanimage_available() {
         return Err(
-            "scanimage nicht gefunden. Installiere „sane-utils“ (scanimage) und prüfe die Scanner-Verbindung."
+            "scanimage not found. Install \"sane-utils\" (scanimage) and check the scanner connection."
                 .to_owned(),
         );
     }
@@ -133,9 +133,9 @@ pub(crate) fn capture_scan(dpi: u32) -> Result<Document, String> {
         Ok(status) if status.success() => load_scanned_png(&png),
         Ok(status) => Err(format!("scanimage: Exit {status}")),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            Err("scanimage nicht gefunden. Installiere „sane-utils“.".to_owned())
+            Err("scanimage not found. Install \"sane-utils\".".to_owned())
         }
-        Err(err) => Err(format!("scanimage konnte nicht gestartet werden: {err}")),
+        Err(err) => Err(format!("scanimage could not be started: {err}")),
     };
     let _ = std::fs::remove_file(&png);
     outcome
@@ -166,38 +166,38 @@ pub(crate) fn capture_screenshot() -> Result<Document, String> {
         match std::process::Command::new(&program).args(&args).status() {
             Ok(status) if status.success() => {
                 if !png.is_file() {
-                    errors.push(format!("{program}: kein PNG erzeugt (abgebrochen?)"));
+                    errors.push(format!("{program}: no PNG produced (cancelled?)"));
                     continue;
                 }
                 let loaded = vpaint_io::load_image(&png);
                 let _ = std::fs::remove_file(&png);
                 return match loaded {
                     Ok(mut doc) => {
-                        doc.name = "Bildschirmfoto".to_owned();
+                        doc.name = "Screenshot".to_owned();
                         Ok(doc)
                     }
                     Err(err) => Err(format!(
-                        "Screenshot-PNG konnte nicht geladen werden: {err:#}"
+                        "Screenshot PNG could not be loaded: {err:#}"
                     )),
                 };
             }
             Ok(status) => errors.push(format!("{program}: Exit {status}")),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                errors.push(format!("{program}: nicht installiert"));
+                errors.push(format!("{program}: not installed"));
             }
             Err(err) => errors.push(format!("{program}: {err}")),
         }
     }
     let _ = std::fs::remove_file(&png);
     let hint = if available.is_some() {
-        "Das gefundene Werkzeug lieferte kein Bild."
+        "The detected tool produced no image."
     } else {
         "Installiere z. B. „spectacle“, „grim“ oder „scrot“."
     };
     Err(format!(
         "Screenshot fehlgeschlagen ({}). {hint}",
         if errors.is_empty() {
-            "unbekannter Fehler".to_owned()
+            "unknown error".to_owned()
         } else {
             errors.join("; ")
         }
@@ -207,16 +207,16 @@ pub(crate) fn capture_screenshot() -> Result<Document, String> {
 /// Übernimmt ein Bild aus der System-Zwischenablage als Dokument.
 pub(crate) fn capture_clipboard_image() -> Result<Document, String> {
     let mut clipboard = arboard::Clipboard::new()
-        .map_err(|err| format!("Zwischenablage nicht verfügbar: {err}"))?;
+        .map_err(|err| format!("Clipboard not available: {err}"))?;
     let image = clipboard
         .get_image()
-        .map_err(|err| format!("Kein Bild in der Zwischenablage: {err}"))?;
+        .map_err(|err| format!("No image in the clipboard: {err}"))?;
     let width =
-        u32::try_from(image.width).map_err(|_| "Zwischenablage-Bild ist zu breit.".to_owned())?;
+        u32::try_from(image.width).map_err(|_| "Clipboard image is too wide.".to_owned())?;
     let height =
-        u32::try_from(image.height).map_err(|_| "Zwischenablage-Bild ist zu hoch.".to_owned())?;
+        u32::try_from(image.height).map_err(|_| "Clipboard image is too tall.".to_owned())?;
     let surface = rgba_to_surface(width, height, &image.bytes)
-        .ok_or_else(|| "Zwischenablage-Bild hat ungültige RGBA-Daten.".to_owned())?;
+        .ok_or_else(|| "Clipboard image has invalid RGBA data.".to_owned())?;
     let mut doc = Document::new(width.max(1), height.max(1));
     doc.name = "Zwischenablage".to_owned();
     doc.active_layer_mut().surface = surface;
@@ -255,7 +255,7 @@ mod tests {
     fn command_available_and_resolver_do_not_panic() {
         // `sh` existiert auf Unix-Systemen, ein Fantasiename nicht.
         assert!(command_available("sh"));
-        assert!(!command_available("vpaint-definitiv-nicht-vorhanden"));
+        assert!(!command_available("vpaint-definitely-missing"));
         assert!(!command_available(""));
         // Resolver liefert entweder ein sinnvolles Werkzeug oder None.
         if let Some((program, args)) = find_screenshot_command(Path::new("/tmp/x.png")) {
@@ -316,7 +316,7 @@ mod tests {
         assert_eq!(
             scanimage_arguments(&path, 100)[4],
             "75",
-            "nächste erlaubte Auflösung"
+            "next allowed resolution"
         );
         assert_eq!(scanimage_arguments(&path, 500)[4], "600");
         assert_eq!(scanimage_arguments(&path, 0)[4], "75");
@@ -335,11 +335,11 @@ mod tests {
         assert_eq!((document.width(), document.height()), (7, 5));
         assert_eq!(document.name, "Scan");
 
-        let empty = dir.join("leer.png");
+        let empty = dir.join("empty.png");
         std::fs::write(&empty, b"").expect("write empty");
         assert!(validate_png_file(&empty).is_err());
         let text = dir.join("text.png");
-        std::fs::write(&text, b"kein png").expect("write text");
+        std::fs::write(&text, b"no png").expect("write text");
         assert!(validate_png_file(&text).is_err());
         assert!(load_scanned_png(&dir.join("fehlt.png")).is_err());
         let _ = std::fs::remove_dir_all(&dir);

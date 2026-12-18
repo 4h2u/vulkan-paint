@@ -251,6 +251,52 @@ fn transform_surface_bilinear(
     out
 }
 
+/// Free rotate (clockwise degrees) + uniform scale of a surface around its
+/// centre, expanded to the transformed bounding box instead of a fixed canvas.
+///
+/// Returns the transformed surface plus the offset of its top-left corner
+/// relative to the source's top-left corner (source pixel units, fractional).
+/// This is the basis for floating-paste transforms: the caller places the
+/// result at `position + offset`. `None` for empty/invalid input.
+pub fn transform_surface_free(
+    source: &Surface,
+    degrees: f32,
+    scale: f32,
+) -> Option<(Surface, f32, f32)> {
+    if source.is_empty() || !degrees.is_finite() || !scale.is_finite() {
+        return None;
+    }
+    let scale = scale.clamp(0.01, 16.0);
+    if degrees == 0.0 && scale == 1.0 {
+        return Some((source.clone(), 0.0, 0.0));
+    }
+    let w = source.width() as f32;
+    let h = source.height() as f32;
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    // Forward map of the centre-relative corners: scale after clockwise
+    // rotation, matching the inverse mapping in `transform_surface_bilinear`.
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for (u, v) in [(-w / 2.0, -h / 2.0), (w / 2.0, -h / 2.0), (-w / 2.0, h / 2.0), (w / 2.0, h / 2.0)] {
+        let x = (cos * u - sin * v) * scale;
+        let y = (sin * u + cos * v) * scale;
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let out_width = ((max_x - min_x).ceil() as u32).clamp(1, MAX_IMAGE_DIMENSION);
+    let out_height = ((max_y - min_y).ceil() as u32).clamp(1, MAX_IMAGE_DIMENSION);
+    let transformed = transform_surface_bilinear(source, degrees, scale, out_width, out_height);
+    // The transformed content stays centred: its top-left sits at
+    // centre - out/2 relative to the source top-left.
+    let offset_x = w / 2.0 - out_width as f32 / 2.0;
+    let offset_y = h / 2.0 - out_height as f32 / 2.0;
+    Some((transformed, offset_x, offset_y))
+}
+
 /// Place `surface` centred inside a `width` x `height` canvas, cropping or
 /// padding with transparency as needed. Same-size input is returned unchanged.
 fn center_into(surface: Surface, width: u32, height: u32) -> Surface {
@@ -4173,7 +4219,7 @@ mod tests {
         doc.active_layer_mut()
             .surface
             .set(Point::new(4, 3), Rgba8::BLUE);
-        let group = doc.add_group("Gruppe");
+        let group = doc.add_group("Group");
         let child = doc.add_layer_to_group(group, "Kind").unwrap();
         doc.layers_mut()[group].children[child]
             .surface
@@ -4190,7 +4236,7 @@ mod tests {
         let decoded = decode_snapshot(&bytes).expect("valid snapshot decodes");
         assert_eq!(decoded, snapshot);
         // The codec preserves the group structure and metadata.
-        assert_eq!(decoded.layers[group].name, "Gruppe");
+        assert_eq!(decoded.layers[group].name, "Group");
         assert!(decoded.layers[group].is_group());
         assert_eq!(decoded.layers[group].children.len(), 1);
         assert_eq!(decoded.dpi_x, 300.0);
@@ -4205,7 +4251,7 @@ mod tests {
 
     #[test]
     fn snapshot_codec_handles_empty_surfaces_and_documents() {
-        let empty = Document::from_surface(Surface::transparent(0, 0), "leer");
+        let empty = Document::from_surface(Surface::transparent(0, 0), "empty");
         let snapshot = empty.snapshot();
         let bytes = encode_snapshot(&snapshot);
         assert_eq!(decode_snapshot(&bytes), Some(snapshot.clone()));

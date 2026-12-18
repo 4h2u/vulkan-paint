@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn message_roundtrip_handles_spaces_and_empty_parts() {
         let paths = vec![
-            PathBuf::from("/tmp/ein bild.png"),
+            PathBuf::from("/tmp/a picture.png"),
             PathBuf::from("/tmp/projekt.vpaint"),
         ];
         let encoded = encode_message(&paths);
@@ -240,7 +240,7 @@ mod tests {
     fn missing_socket_and_uid_do_not_panic() {
         assert!(
             send_to_primary(
-                Path::new("/tmp/vpaint-definitiv-kein-socket.sock"),
+                Path::new("/tmp/vpaint-definitely-no-socket.sock"),
                 &[PathBuf::from("/tmp/x.png")]
             )
             .is_err()

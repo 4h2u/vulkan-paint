@@ -76,7 +76,7 @@ pub(crate) fn install_hook_in(portable_root: Option<PathBuf>) {
             .downcast_ref::<&str>()
             .map(|text| (*text).to_owned())
             .or_else(|| info.payload().downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "<nicht-String-Panic>".to_owned());
+            .unwrap_or_else(|| "<non-string panic>".to_owned());
         let location = info.location().map(|location| location.to_string());
         let backtrace = Backtrace::force_capture();
         let content = format_crash_log(&message, location.as_deref(), &backtrace);
@@ -121,8 +121,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vpaint-crash-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("crash-1.log");
-        write_crash_log(&path, "Inhalt").expect("write");
-        assert_eq!(std::fs::read_to_string(&path).expect("read"), "Inhalt");
+        write_crash_log(&path, "contents").expect("write");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "contents");
         let _ = std::fs::remove_dir_all(&dir);
         // Unschreibbarer Pfad: Err statt Panik.
         assert!(write_crash_log(Path::new("/dev/null/nope/crash.log"), "x").is_err());

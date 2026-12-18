@@ -33,9 +33,9 @@ fn coverage_pixels(selection: &Selection) -> Vec<(i32, i32, u8)> {
 #[test]
 fn paintnet_tool_catalogue_and_unique_shortcuts() {
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 22);
+    assert_eq!(Tool::COUNT, 29);
     assert_eq!(
-        &Tool::ALL[18..],
+        &Tool::ALL[18..22],
         [Tool::Zoom, Tool::Pan, Tool::MoveSelection, Tool::CurveShape].as_slice()
     );
     assert_eq!(Tool::ALL[21], Tool::CurveShape);
@@ -101,7 +101,8 @@ fn shortcut_groups_cycle_forward_and_backward_with_wrap() {
             Tool::CurveShape,
             Tool::RectangleShape,
             Tool::EllipseShape,
-            Tool::FreeformShape
+            Tool::FreeformShape,
+            Tool::RoundedRect
         ]
     );
     assert_eq!(Tool::MOVE_SHORTCUT_GROUP, [Tool::Move, Tool::MoveSelection]);
@@ -148,7 +149,7 @@ fn shortcut_groups_cycle_forward_and_backward_with_wrap() {
     );
     assert_eq!(
         Tool::FreeformShape.shortcut_cycle(false),
-        Some(Tool::LineShape)
+        Some(Tool::RoundedRect)
     );
     assert_eq!(Tool::Move.shortcut_cycle(false), Some(Tool::MoveSelection));
     assert_eq!(Tool::MoveSelection.shortcut_cycle(false), Some(Tool::Move));
@@ -160,7 +161,7 @@ fn shortcut_groups_cycle_forward_and_backward_with_wrap() {
     );
     assert_eq!(
         Tool::LineShape.shortcut_cycle(true),
-        Some(Tool::FreeformShape)
+        Some(Tool::RoundedRect)
     );
     assert_eq!(Tool::CurveShape.shortcut_cycle(true), Some(Tool::LineShape));
     assert_eq!(Tool::Move.shortcut_cycle(true), Some(Tool::MoveSelection));
@@ -216,7 +217,7 @@ fn paintnet_key_mapping_and_invalid_keys() {
     // Invalid/former keys do not map to the reworked tools.
     assert_ne!(Tool::from_shortcut('i'), Some(Tool::Eyedropper));
     assert_ne!(Tool::from_shortcut('s'), Some(Tool::CloneStamp));
-    for key in ['i', 'u', 'v', 'x', 'y', 'q', '1', ' '] {
+    for key in ['i', 'u', 'v', 'x', 'y', '1', ' '] {
         assert_eq!(Tool::from_shortcut(key), None, "invalid key {key:?}");
     }
 }

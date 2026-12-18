@@ -33,12 +33,12 @@ impl EffectCategory {
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Color => "Farbe",
-            Self::Blur => "Weichzeichnen",
-            Self::Photo => "Foto",
-            Self::Stylize => "Stilisieren",
-            Self::Distort => "Verzerren",
-            Self::Render => "Rendern",
+            Self::Color => "Color",
+            Self::Blur => "Blur",
+            Self::Photo => "Photo",
+            Self::Stylize => "Stylize",
+            Self::Distort => "Distort",
+            Self::Render => "Render",
         }
     }
 }
@@ -107,10 +107,20 @@ pub(crate) enum EffectMenuId {
     Duotone,
     Slice,
     Thermal,
+    Mirror,
+    Offset,
+    Shear,
+    Ripple,
+    Bayer,
+    BlockShift,
+    SplitTone,
+    BleachBypass,
+    Cyanotype,
+    NightVision,
 }
 
 impl EffectMenuId {
-    pub(crate) const ALL: [Self; 61] = [
+    pub(crate) const ALL: [Self; 71] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast,
@@ -172,6 +182,16 @@ impl EffectMenuId {
         Self::Duotone,
         Self::Slice,
         Self::Thermal,
+        Self::Mirror,
+        Self::Offset,
+        Self::Shear,
+        Self::Ripple,
+        Self::Bayer,
+        Self::BlockShift,
+        Self::SplitTone,
+        Self::BleachBypass,
+        Self::Cyanotype,
+        Self::NightVision,
     ];
 
     pub(crate) const fn category(self) -> EffectCategory {
@@ -197,7 +217,10 @@ impl EffectMenuId {
             | Self::Vibrance
             | Self::Colorize
             | Self::Duotone
-            | Self::Thermal => EffectCategory::Color,
+            | Self::Thermal
+            | Self::SplitTone
+            | Self::Cyanotype
+            | Self::NightVision => EffectCategory::Color,
             Self::Blur
             | Self::MotionBlur
             | Self::RadialBlur
@@ -206,9 +229,11 @@ impl EffectMenuId {
             | Self::SurfaceBlur
             | Self::Fragment
             | Self::Soften => EffectCategory::Blur,
-            Self::RedEye | Self::ReduceNoise | Self::Sharpen | Self::ChromaticAberration => {
-                EffectCategory::Photo
-            }
+            Self::RedEye
+            | Self::ReduceNoise
+            | Self::Sharpen
+            | Self::ChromaticAberration
+            | Self::BleachBypass => EffectCategory::Photo,
             Self::Glow
             | Self::OilPaint
             | Self::PencilSketch
@@ -224,7 +249,9 @@ impl EffectMenuId {
             | Self::Scanlines
             | Self::FrostedGlass
             | Self::Halftone
-            | Self::Slice => EffectCategory::Stylize,
+            | Self::Slice
+            | Self::Bayer
+            | Self::BlockShift => EffectCategory::Stylize,
             Self::Bulge
             | Self::Twist
             | Self::Tile
@@ -232,74 +259,88 @@ impl EffectMenuId {
             | Self::Dents
             | Self::PolarInversion
             | Self::Wave
-            | Self::Kaleidoscope => EffectCategory::Distort,
+            | Self::Kaleidoscope
+            | Self::Mirror
+            | Self::Offset
+            | Self::Shear
+            | Self::Ripple => EffectCategory::Distort,
             Self::Clouds | Self::Julia | Self::Mandelbrot => EffectCategory::Render,
         }
     }
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Invert => "Invertieren    Ctrl+Shift+I",
-            Self::Grayscale => "Graustufen",
-            Self::BrightnessContrast => "Helligkeit / Kontrast…    Ctrl+Shift+T",
+            Self::Invert => "Invert    Ctrl+Shift+I",
+            Self::Grayscale => "Grayscale",
+            Self::BrightnessContrast => "Brightness / Contrast…    Ctrl+Shift+T",
             Self::Sepia => "Sepia    Ctrl+Shift+E",
             Self::Levels => "Levels…    Ctrl+L",
             Self::Posterize => "Posterize…    Ctrl+Shift+P",
-            Self::Curves => "Kurven…    Ctrl+Shift+M",
-            Self::HueSaturation => "Farbton/Sättigung…    Ctrl+Shift+U",
-            Self::Exposure => "Belichtung…",
-            Self::TemperatureTint => "Temperatur/Farbton…",
-            Self::Desaturate => "Entsättigen…",
+            Self::Curves => "Curves…    Ctrl+Shift+M",
+            Self::HueSaturation => "Hue/Saturation…    Ctrl+Shift+U",
+            Self::Exposure => "Exposure…",
+            Self::TemperatureTint => "Temperature/Tint…",
+            Self::Desaturate => "Desaturate…",
             Self::InvertAlpha => "Alpha invertieren    Ctrl+Alt+I",
-            Self::AutoLevel => "Automatischer Kontrast    Ctrl+Shift+L",
-            Self::BlackAndWhite => "Schwarzweiß…    Ctrl+Shift+G",
-            Self::ColorBalance => "Farbbalance…",
-            Self::HighlightsShadows => "Lichter & Schatten…",
-            Self::Threshold => "Schwellenwert…",
-            Self::Blur => "Gaußscher Weichzeichner…",
-            Self::MotionBlur => "Bewegungsunschärfe…",
-            Self::RadialBlur => "Radialer Weichzeichner…",
-            Self::ZoomBlur => "Zoom-Weichzeichner…",
+            Self::AutoLevel => "Auto Contrast    Ctrl+Shift+L",
+            Self::BlackAndWhite => "Black and White…    Ctrl+Shift+G",
+            Self::ColorBalance => "Color Balance…",
+            Self::HighlightsShadows => "Highlights & Shadows…",
+            Self::Threshold => "Threshold…",
+            Self::Blur => "Gaussian Blur…",
+            Self::MotionBlur => "Motion Blur…",
+            Self::RadialBlur => "Radial Blur…",
+            Self::ZoomBlur => "Zoom Blur…",
             Self::Median => "Median…",
-            Self::SurfaceBlur => "Oberflächen-Weichzeichner…",
+            Self::SurfaceBlur => "Surface Blur…",
             Self::Fragment => "Fragment…",
-            Self::Soften => "Weichzeichnen…",
-            Self::RedEye => "Rote Augen entfernen…",
-            Self::ReduceNoise => "Rauschen entfernen…",
-            Self::Sharpen => "Scharfzeichnen…",
-            Self::Glow => "Glühen…",
-            Self::OilPaint => "Ölfarbe…",
-            Self::PencilSketch => "Bleistiftskizze…",
-            Self::InkSketch => "Tuscheskizze…",
+            Self::Soften => "Blur…",
+            Self::RedEye => "Red Eye Removal…",
+            Self::ReduceNoise => "Reduce Noise…",
+            Self::Sharpen => "Sharpen…",
+            Self::Glow => "Glow…",
+            Self::OilPaint => "Oil Paint…",
+            Self::PencilSketch => "Pencil Sketch…",
+            Self::InkSketch => "Ink Sketch…",
             Self::Vignette => "Vignette…",
-            Self::DropShadow => "Schlagschatten…",
-            Self::Outline => "Kontur…",
-            Self::Bevel => "Abgeschrägt…",
-            Self::Pixelate => "Pixelieren…",
-            Self::Emboss => "Prägen…",
-            Self::EdgeDetect => "Kanten erkennen…",
-            Self::Noise => "Rauschen…",
-            Self::Bulge => "Ausbeulen…",
-            Self::Twist => "Verdrehen…",
-            Self::Tile => "Kacheln…",
-            Self::Lens => "Linse…",
-            Self::Dents => "Dellen…",
+            Self::DropShadow => "Drop Shadow…",
+            Self::Outline => "Outline…",
+            Self::Bevel => "Bevel…",
+            Self::Pixelate => "Pixelate…",
+            Self::Emboss => "Emboss…",
+            Self::EdgeDetect => "Edge Detect…",
+            Self::Noise => "Noise…",
+            Self::Bulge => "Bulge…",
+            Self::Twist => "Twist…",
+            Self::Tile => "Tile…",
+            Self::Lens => "Lens…",
+            Self::Dents => "Dents…",
             Self::PolarInversion => "Polare Inversion…",
-            Self::Clouds => "Wolken…",
+            Self::Clouds => "Clouds…",
             Self::Julia => "Julia-Fraktal…",
             Self::Mandelbrot => "Mandelbrot…",
-            Self::Solarize => "Solarisation…",
-            Self::Vibrance => "Leuchtkraft…",
-            Self::Colorize => "Einfärben…",
-            Self::Scanlines => "Abtastzeilen…",
+            Self::Solarize => "Solarize…",
+            Self::Vibrance => "Vibrance…",
+            Self::Colorize => "Colorize…",
+            Self::Scanlines => "Scanlines…",
             Self::ChromaticAberration => "Chromatische Aberration…",
             Self::FrostedGlass => "Milchglas…",
             Self::Wave => "Welle…",
             Self::Kaleidoscope => "Kaleidoskop…",
-            Self::Halftone => "Rasterpunkte…",
+            Self::Halftone => "Halftone Dots…",
             Self::Duotone => "Duoton…",
             Self::Slice => "Bandschnitt…",
-            Self::Thermal => "Wärme…",
+            Self::Thermal => "Warmth…",
+            Self::Mirror => "Flip…",
+            Self::Offset => "Offset…",
+            Self::Shear => "Scherung…",
+            Self::Ripple => "Ringwelle…",
+            Self::Bayer => "Ordered Dither…",
+            Self::BlockShift => "Blockversatz…",
+            Self::SplitTone => "Split-Ton…",
+            Self::BleachBypass => "Bleichen…",
+            Self::Cyanotype => "Cyanotype…",
+            Self::NightVision => "Nachtsicht…",
         }
     }
 
@@ -366,6 +407,16 @@ impl EffectMenuId {
             Self::Duotone => "duotone",
             Self::Slice => "slice",
             Self::Thermal => "thermal",
+            Self::Mirror => "mirror",
+            Self::Offset => "offset",
+            Self::Shear => "shear",
+            Self::Ripple => "ripple",
+            Self::Bayer => "bayer",
+            Self::BlockShift => "block_shift",
+            Self::SplitTone => "split_tone",
+            Self::BleachBypass => "bleach_bypass",
+            Self::Cyanotype => "cyanotype",
+            Self::NightVision => "night_vision",
         }
     }
 
@@ -441,6 +492,16 @@ impl EffectMenuId {
             EffectSpec::Duotone { .. } => Self::Duotone,
             EffectSpec::Slice { .. } => Self::Slice,
             EffectSpec::Thermal { .. } => Self::Thermal,
+            EffectSpec::Mirror { .. } => Self::Mirror,
+            EffectSpec::Offset { .. } => Self::Offset,
+            EffectSpec::Shear { .. } => Self::Shear,
+            EffectSpec::Ripple { .. } => Self::Ripple,
+            EffectSpec::Bayer { .. } => Self::Bayer,
+            EffectSpec::BlockShift { .. } => Self::BlockShift,
+            EffectSpec::SplitTone { .. } => Self::SplitTone,
+            EffectSpec::BleachBypass { .. } => Self::BleachBypass,
+            EffectSpec::Cyanotype { .. } => Self::Cyanotype,
+            EffectSpec::NightVision { .. } => Self::NightVision,
         })
     }
 
@@ -555,6 +616,16 @@ impl EditorApp {
             EffectMenuId::Duotone => self.open_duotone_dialog(),
             EffectMenuId::Slice => self.open_slice_dialog(),
             EffectMenuId::Thermal => self.open_thermal_dialog(),
+            EffectMenuId::Mirror => self.open_mirror_dialog(),
+            EffectMenuId::Offset => self.open_offset_dialog(),
+            EffectMenuId::Shear => self.open_shear_dialog(),
+            EffectMenuId::Ripple => self.open_ripple_dialog(),
+            EffectMenuId::Bayer => self.open_bayer_dialog(),
+            EffectMenuId::BlockShift => self.open_block_shift_dialog(),
+            EffectMenuId::SplitTone => self.open_split_tone_dialog(),
+            EffectMenuId::BleachBypass => self.open_bleach_dialog(),
+            EffectMenuId::Cyanotype => self.open_cyanotype_dialog(),
+            EffectMenuId::NightVision => self.open_night_dialog(),
         }
     }
 
@@ -562,18 +633,18 @@ impl EditorApp {
         let has_active = !self.active_is_group();
         let mut preview = self.show_effect_preview;
         if ui
-            .checkbox(&mut preview, "Vorschau vor dem Anwenden")
+            .checkbox(&mut preview, "Preview before applying")
             .on_hover_text(
-                "CPU-Thumbnail (max. 256 px) in Effekt-Dialogen; Direkt-Effekte fragen vorher nach",
+                "CPU thumbnail (max. 256 px) in effect dialogs; direct effects ask first",
             )
             .changed()
         {
             self.show_effect_preview = preview;
         }
         ui.separator();
-        ui.label("Zuletzt verwendet");
+        ui.label("Recently Used");
         if self.recent_effects.is_empty() {
-            ui.add_enabled(false, crate::theme::CornerButton::new("Noch keiner"));
+            ui.add_enabled(false, crate::theme::CornerButton::new("None yet"));
         } else {
             let recent = self.recent_effects.clone();
             for id in recent {
@@ -604,14 +675,14 @@ impl EditorApp {
         if ui
             .add_enabled(
                 has_active && self.last_effect.is_some(),
-                crate::theme::CornerButton::new("Letzten Effekt wiederholen    Ctrl+F"),
+                crate::theme::CornerButton::new("Repeat Last Effect    Ctrl+F"),
             )
             .clicked()
         {
             self.repeat_last_effect();
             ui.close_menu();
         }
-        ui.label("Wirkt auf die aktive Ebene; eine Auswahl maskiert.");
+        ui.label("Applies to the active layer; a selection masks it.");
     }
 }
 

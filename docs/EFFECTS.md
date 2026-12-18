@@ -412,3 +412,24 @@ GPU: Noise im pointwise-Pass (bit-exakt), Sharpen/Emboss im neighborhood-Pass
 - `COUNT = 63`
 - UI: „Welle…“, „Kaleidoskop…“, „Rasterpunkte…“, „Duoton…“, „Bandschnitt…“,
   „Wärme…“ mit Live-Preview
+
+## Spiegeln / Versatz / Scherung / Ringwelle / Rasterdither / Blockversatz / Split-Ton / Bleichen / Cyanotypie / Nachtsicht
+
+- **Mirror** `{ axis, amount }`, mode 63: Achse 0 faltet x, sonst y; Byte-Lerp;
+  Identity amount-Byte 0
+- **Offset** `{ dx, dy }`, mode 64: Umbruch, ±64; Identity 0/0
+- **Shear** `{ amount }`, mode 65: `y * amount / 8`, ±32; Identity 0
+- **Ripple** `{ wavelength, amplitude }`, mode 66: Chebyshev-Ring plus
+  Dreieckswelle; wavelength 4–64, amplitude 0–16; Identity 0
+- **Bayer** `{ levels, amount }`, mode 67: 4×4-Dither, levels 2–8; Identity
+  amount-Byte 0
+- **BlockShift** `{ cell, amount, seed }`, mode 68: Hash-Versatz pro Zelle;
+  cell 4–32, amount 0–16; Identity 0
+- **SplitTone** `{ shadow rgb, highlight rgb, amount }`, mode 69: Mitte
+  (Luma 128) bleibt; Identity amount-Byte 0
+- **BleachBypass** `{ amount }`, mode 70: Kontrast ×3/2, dann Mix zur Luma
+- **Cyanotype** `{ amount }`, mode 71: feste Blau-Rampe
+- **NightVision** `{ amount }`, mode 72: Grün, Zeile `y % 3 == 2` dunkler
+- Alpha bleibt am Zielpixel. `COUNT = 73`
+- UI: „Spiegeln…“, „Versatz…“, „Scherung…“, „Ringwelle…“, „Rasterdither…“,
+  „Blockversatz…“, „Split-Ton…“, „Bleichen…“, „Cyanotypie…“, „Nachtsicht…“

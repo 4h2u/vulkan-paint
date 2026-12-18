@@ -330,11 +330,11 @@ fn decode_worker(rx: Receiver<DecodeJob>, tx: Sender<DecodeDone>) {
 fn load_thumb(path: &Path, max_side: u32, max_bytes: u64) -> ThumbState {
     let len = match std::fs::metadata(path) {
         Ok(meta) => meta.len(),
-        Err(err) => return ThumbState::Failed(format!("nicht lesbar: {err}")),
+        Err(err) => return ThumbState::Failed(format!("not readable: {err}")),
     };
     if len > max_bytes {
         return ThumbState::Skipped(format!(
-            "zu groß für die Vorschau ({})",
+            "too large for the preview ({})",
             format_bytes(len)
         ));
     }
@@ -358,16 +358,16 @@ pub(crate) fn picker_places() -> Vec<Place> {
     let dirs_text =
         std::fs::read_to_string(config_home.join("user-dirs.dirs")).unwrap_or_default();
     let specs = [
-        ("Bilder", "XDG_PICTURES_DIR", &["Bilder", "Pictures"][..]),
+        ("Pictures", "XDG_PICTURES_DIR", &["Bilder", "Pictures"][..]),
         (
             "Desktop",
             "XDG_DESKTOP_DIR",
             &["Desktop", "Schreibtisch"][..],
         ),
         (
-            "Dokumente",
+            "Documents",
             "XDG_DOCUMENTS_DIR",
-            &["Dokumente", "Documents"][..],
+            &["Documents", "Documents"][..],
         ),
         ("Downloads", "XDG_DOWNLOAD_DIR", &["Downloads"][..]),
     ];
@@ -540,7 +540,7 @@ pub(crate) fn is_picker_previewable(name: &str) -> bool {
 
 pub(crate) fn kind_label(name: &str, is_dir: bool) -> &'static str {
     if is_dir {
-        return "Ordner";
+        return "Folder";
     }
     match extension_of(name).as_str() {
         "png" => "PNG",
@@ -551,7 +551,7 @@ pub(crate) fn kind_label(name: &str, is_dir: bool) -> &'static str {
         "vpaint" => "Projekt",
         "pdn" => "Paint.NET",
         "pdf" => "PDF",
-        _ => "Datei",
+        _ => "File",
     }
 }
 
@@ -677,7 +677,7 @@ pub(crate) fn decode_preview(path: &Path, max_side: u32) -> Result<RasterPreview
     );
     if ext == "vpaint" || ext == "pdn" {
         let doc = crate::actions::load_document(path)
-            .map_err(|err| format!("Vorschau nicht möglich: {err}"))?;
+            .map_err(|err| format!("Preview not possible: {err}"))?;
         return preview_from_surface(&doc.composite(), max_side);
     }
     match decode_raster(path, max_side) {
@@ -696,7 +696,7 @@ fn preview_from_surface(
     let source_width = surface.width();
     let source_height = surface.height();
     if source_width == 0 || source_height == 0 {
-        return Err("leeres Bild".to_owned());
+        return Err("empty image".to_owned());
     }
     let (width, height) = fit_side(source_width, source_height, max_side.max(1));
     let small = surface.resampled(
@@ -714,10 +714,10 @@ fn preview_from_surface(
 }
 
 fn decode_raster(path: &Path, max_side: u32) -> Result<RasterPreview, String> {
-    let file = std::fs::File::open(path).map_err(|err| format!("nicht lesbar: {err}"))?;
+    let file = std::fs::File::open(path).map_err(|err| format!("not readable: {err}"))?;
     let mut reader = image::ImageReader::new(std::io::BufReader::new(file))
         .with_guessed_format()
-        .map_err(|err| format!("Format nicht erkannt: {err}"))?;
+        .map_err(|err| format!("Format not recognized: {err}"))?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(vpaint_io::MAX_IMAGE_DIMENSION);
     limits.max_image_height = Some(vpaint_io::MAX_IMAGE_DIMENSION);
@@ -729,7 +729,7 @@ fn decode_raster(path: &Path, max_side: u32) -> Result<RasterPreview, String> {
     let source_width = image.width();
     let source_height = image.height();
     if source_width == 0 || source_height == 0 {
-        return Err("leeres Bild".to_owned());
+        return Err("empty image".to_owned());
     }
     let (width, height) = fit_side(source_width, source_height, max_side.max(1));
     let rgba = if width == source_width && height == source_height {
@@ -956,9 +956,9 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.label(match kind {
                     FileDialog::ImportLayer => {
-                        "Bild wählen. Tab vervollständigt, Doppelklick importiert, Esc bricht ab."
+                        "Choose an image. Tab completes, double-click imports, Esc cancels."
                     }
-                    _ => "Bild oder Projekt wählen. Tab vervollständigt, Doppelklick öffnet, Esc bricht ab.",
+                    _ => "Choose an image or project. Tab completes, double-click opens, Esc cancels.",
                 });
                 ui.weak(format!("Angezeigt: {}", kind.extensions().join(", ")));
                 if let Some(error) = &error {
@@ -966,10 +966,10 @@ impl EditorApp {
                 }
                 ui.separator();
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.weak("Tab vervollständigt · ↑↓←→ wählen · Enter öffnet · Esc abbricht");
+                    ui.weak("Tab completes · ↑↓←→ select · Enter opens · Esc cancels");
                     let target = crate::app::browser_target_path(&dir, self.browser_filename.trim());
                     let confirm = if target.is_dir() {
-                        "Öffnen"
+                        "Open"
                     } else {
                         kind.confirm_label()
                     };
@@ -983,14 +983,14 @@ impl EditorApp {
                         {
                             submit = true;
                         }
-                        if crate::theme::button(ui, "Abbrechen").clicked() {
+                        if crate::theme::button(ui, "Cancel").clicked() {
                             cancel = true;
                         }
                     });
                     if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                         cancel = true;
                     }
-                    ui.weak(format!("Ziel: {}", target.display()));
+                    ui.weak(format!("Target: {}", target.display()));
                     if ctx.memory(|mem| mem.has_focus(text_id)) {
                         let suggestions = filename_suggestions(
                             &entries,
@@ -999,7 +999,7 @@ impl EditorApp {
                         );
                         if !suggestions.is_empty() {
                             ui.horizontal_wrapped(|ui| {
-                                ui.weak("Vorschläge:");
+                                ui.weak("Suggestions:");
                                 for index in suggestions {
                                     let entry = &entries[index];
                                     let label = if entry.is_dir {
@@ -1012,11 +1012,11 @@ impl EditorApp {
                                     }
                                 }
                             });
-                            ui.weak("Tab vervollständigt, ↓ übernimmt den ersten Vorschlag.");
+                            ui.weak("Tab completes, ↓ takes the first suggestion.");
                         }
                     }
                     ui.horizontal(|ui| {
-                        ui.label("Dateiname:");
+                        ui.label("File name:");
                         let response = ui.add(
                             egui::TextEdit::singleline(&mut self.browser_filename)
                                 .id(text_id)
@@ -1048,7 +1048,7 @@ impl EditorApp {
                             .id_salt("vpaint_picker_places")
                             .max_height(columns_h)
                             .show(ui, |ui| {
-                        ui.label(egui::RichText::new("Orte").strong().color(crate::theme::CYAN));
+                        ui.label(egui::RichText::new("Orte").strong().color(ui.visuals().selection.stroke.color));
                         for place in &places {
                             if crate::theme::selectable(ui, place.path == dir, &place.label)
                                 .clicked()
@@ -1057,7 +1057,7 @@ impl EditorApp {
                             }
                         }
                         ui.separator();
-                        ui.label(egui::RichText::new("Zuletzt").strong().color(crate::theme::CYAN));
+                        ui.label(egui::RichText::new("Recent").strong().color(ui.visuals().selection.stroke.color));
                         let mut shown = 0;
                         for path in &recent {
                             if shown >= 6 {
@@ -1088,7 +1088,7 @@ impl EditorApp {
                             }
                         }
                         if shown == 0 {
-                            ui.weak("(keine)");
+                            ui.weak("(none)");
                         }
                             });
                     });
@@ -1099,16 +1099,16 @@ impl EditorApp {
                         ui.horizontal(|ui| {
                             if ui
                                 .button("↑")
-                                .on_hover_text("Übergeordnetes Verzeichnis")
+                                .on_hover_text("Parent directory")
                                 .clicked()
                                 && let Some(parent) = crate::app::browser_parent_dir(&dir)
                             {
                                 navigate = Some(parent);
                             }
-                            if crate::theme::button(ui, "Aktualisieren").clicked() {
+                            if crate::theme::button(ui, "Refresh").clicked() {
                                 reload = true;
                             }
-                            crate::theme::selectable_value(ui, &mut self.browser_view, BrowserView::Grid, "Kacheln");
+                            crate::theme::selectable_value(ui, &mut self.browser_view, BrowserView::Grid, "Tile");
                             crate::theme::selectable_value(ui, &mut self.browser_view, BrowserView::List, "Liste");
                             ui.checkbox(&mut self.browser_show_hidden, "Versteckte");
                         });
@@ -1117,10 +1117,10 @@ impl EditorApp {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.browser_query)
                                     .id(filter_id)
-                                    .hint_text("Name enthält…")
+                                    .hint_text("Name contains…")
                                     .desired_width(220.0),
                             );
-                            if crate::theme::button(ui, "×").on_hover_text("Filter leeren").clicked() {
+                            if crate::theme::button(ui, "×").on_hover_text("Clear filter").clicked() {
                                 self.browser_query.clear();
                             }
                             if self.picker.wanted_len() > 0 {
@@ -1128,7 +1128,7 @@ impl EditorApp {
                                     ui.spinner();
                                 }
                                 ui.weak(format!(
-                                    "Vorschau {}/{}",
+                                    "Preview {}/{}",
                                     self.picker.ready_count(),
                                     self.picker.wanted_len()
                                 ));
@@ -1191,7 +1191,7 @@ impl EditorApp {
                             .max_height(list_h)
                             .show(ui, |ui| {
                                 if visible.is_empty() {
-                                    ui.weak("(keine passenden Einträge)");
+                                    ui.weak("(no matching entries)");
                                     return;
                                 }
                                 if self.browser_view == BrowserView::Grid {
@@ -1265,7 +1265,7 @@ impl EditorApp {
                                     }
                                 }
                             });
-                        ui.weak(format!("{} Einträge", visible.len()));
+                        ui.weak(format!("{} entries", visible.len()));
                     });
                     ui.separator();
                     ui.vertical(|ui| {
@@ -1300,10 +1300,10 @@ impl EditorApp {
 
     fn tile_face(&mut self, ctx: &egui::Context, dir: &Path, entry: &BrowserEntry) -> TileFace {
         if entry.is_dir {
-            return TileFace::Label("Ordner");
+            return TileFace::Label("Folder");
         }
         if !is_picker_previewable(&entry.name) {
-            return TileFace::Label("Datei");
+            return TileFace::Label("File");
         }
         let path = dir.join(&entry.name);
         match self.picker.status(&path) {
@@ -1315,7 +1315,7 @@ impl EditorApp {
                 }
             }
             PreviewStatus::Failed(_) => TileFace::Label("!"),
-            PreviewStatus::Skipped(_) => TileFace::Label("groß"),
+            PreviewStatus::Skipped(_) => TileFace::Label("large"),
             PreviewStatus::Pending | PreviewStatus::Missing => TileFace::Label("…"),
         }
     }
@@ -1344,21 +1344,21 @@ impl EditorApp {
     }
 
     fn preview_column(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, dir: &Path) {
-        ui.label(egui::RichText::new("Vorschau").strong());
+        ui.label(egui::RichText::new("Preview").strong());
         let filename = self.browser_filename.trim().to_owned();
         if filename.is_empty() {
-            ui.weak("Bild anklicken oder Namen tippen.");
+            ui.weak("Click an image or type a name.");
             return;
         }
         let target = crate::app::browser_target_path(dir, &filename);
         ui.label(truncate_name(&filename, 28)).on_hover_text(&filename);
         let Some(facts) = file_facts(&target) else {
-            ui.weak("Nicht in diesem Ordner.");
+            ui.weak("Not in this folder.");
             return;
         };
         if facts.is_dir {
-            ui.label("Ordner");
-            ui.weak("Öffnen wechselt in den Ordner.");
+            ui.label("Folder");
+            ui.weak("Open switches to the folder.");
             return;
         }
         ui.label(kind_label(&filename, false));
@@ -1382,7 +1382,7 @@ impl EditorApp {
                 if let Some((width, height)) = self.picker.probe_size(&target) {
                     ui.label(format!("{width}×{height}"));
                 }
-                ui.weak("Vorschau wird erzeugt…");
+                ui.weak("Generating preview…");
             }
             PreviewStatus::Failed(message) => {
                 ui.colored_label(egui::Color32::from_rgb(255, 110, 110), message);
@@ -1394,7 +1394,7 @@ impl EditorApp {
                 if let Some((width, height)) = self.picker.probe_size(&target) {
                     ui.label(format!("{width}×{height}"));
                 }
-                ui.weak("Noch keine Vorschau.");
+                ui.weak("No preview yet.");
             }
         }
     }
@@ -1561,7 +1561,7 @@ mod tests {
         app.open_dialog(FileDialog::Open);
         assert!(FileDialog::Open.shows_image_wizard());
         assert!(!FileDialog::SaveAs.shows_image_wizard());
-        assert_eq!(FileDialog::Open.confirm_label(), "Öffnen");
+        assert_eq!(FileDialog::Open.confirm_label(), "Open");
         app.browser_dir = dir.clone();
         app.browser_filename = "sub".to_owned();
         app.browser_submit(FileDialog::Open);

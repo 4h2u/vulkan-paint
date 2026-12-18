@@ -156,9 +156,9 @@ pub(crate) enum TextAlign {
 impl TextAlign {
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Left => "Links",
-            Self::Center => "Zentriert",
-            Self::Right => "Rechts",
+            Self::Left => "Left",
+            Self::Center => "Center",
+            Self::Right => "Right",
         }
     }
 }
@@ -645,7 +645,7 @@ mod tests {
     }
     #[test]
     fn all_font_variants_load_and_fallback_to_regular() {
-        assert!(fonts_loaded(), "alle vier DejaVu-Varianten müssen laden");
+        assert!(fonts_loaded(), "all four DejaVu variants must load");
         let styles = [
             TextStyle::default(),
             TextStyle {
@@ -723,7 +723,7 @@ mod tests {
             0.0
         );
         assert_eq!(line_align_offset(TextAlign::Right, 0.0, 40.0), 0.0);
-        assert_eq!(TextAlign::Center.label(), "Zentriert");
+        assert_eq!(TextAlign::Center.label(), "Center");
     }
 
     #[test]
@@ -740,7 +740,7 @@ mod tests {
         );
         assert!(
             bold[0].width > regular[0].width,
-            "fette Schrift muss breiter sein"
+            "bold font must be wider"
         );
 
         for style in [
@@ -812,7 +812,7 @@ mod tests {
         ));
         assert!(
             first_ink_x(&right) > first_ink_x(&left),
-            "rechts ausgerichteter Text muss weiter rechts beginnen"
+            "right-aligned text must start further right"
         );
     }
     #[test]
@@ -858,20 +858,20 @@ mod tests {
             },
         ] {
             let default = font_for_family(default_family(), style).expect("DejaVu");
-            let fallback = font_for_family("Diese-Schrift-Gibt-Es-Nicht", style).expect("Fallback");
+            let fallback = font_for_family("This-Font-Does-Not-Exist", style).expect("Fallback");
             assert!(
                 std::ptr::eq(default, fallback),
-                "unbekannte Familie muss auf DejaVu zurückfallen"
+                "unknown family must fall back to DejaVu"
             );
             // Wiederholter Lookup nutzt den Cache (gleicher Font-Zeiger).
-            let again = font_for_family("Diese-Schrift-Gibt-Es-Nicht", style).expect("cache");
+            let again = font_for_family("This-Font-Does-Not-Exist", style).expect("cache");
             assert!(std::ptr::eq(fallback, again));
         }
     }
 
     #[test]
     fn layout_and_render_with_family_match_default_for_dejavu() {
-        let text = "Hallo Welt mit Umbruch";
+        let text = "Hello world with wrap";
         let default_lines = layout_text(text, 24.0, 120.0, TextStyle::default());
         let family_lines =
             layout_text_with_family(text, 24.0, 120.0, TextStyle::default(), default_family());
@@ -902,7 +902,7 @@ mod tests {
         assert!(painted);
         assert!(
             !surface.bounds().is_empty(),
-            "Text muss Pixel geschrieben haben"
+            "text must have written pixels"
         );
     }
 }

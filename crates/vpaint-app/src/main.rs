@@ -27,6 +27,7 @@ mod selection_ui;
 mod settings;
 mod text;
 mod theme;
+mod tool_icon;
 mod thumbnail;
 mod thumbs;
 
@@ -66,7 +67,7 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(message) => {
             eprintln!("vpaint: {message}");
-            eprintln!("Nutze `vpaint --help` für Hilfe.");
+            eprintln!("Use `vpaint --help` for help.");
             return ExitCode::from(2);
         }
     };
@@ -138,12 +139,26 @@ fn run(
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([960.0, 600.0]);
 
-    let native_options = eframe::NativeOptions {
+    let mut native_options = eframe::NativeOptions {
         viewport,
         renderer: Renderer::Wgpu,
         wgpu_options: vulkan_wgpu_config(),
         ..Default::default()
     };
+    // winit 0.30 has no file drag & drop on Wayland. Under KDE we run through
+    // XWayland instead, where XDND delivers dropped files to the app.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DISPLAY").is_some()
+        && (std::env::var_os("XAUTHORITY").is_some()
+            || std::path::Path::new(&std::env::var("HOME").unwrap_or_default())
+                .join(".Xauthority")
+                .exists())
+    {
+        use winit::platform::x11::EventLoopBuilderExtX11 as _;
+        native_options.event_loop_builder = Some(Box::new(|builder| {
+            builder.with_x11();
+        }));
+    }
 
     let creator: eframe::AppCreator<'_> = Box::new(move |cc| {
         Ok(
@@ -210,26 +225,26 @@ where
             "--thumbnail" => {
                 if index + 3 >= args.len() {
                     return Err(
-                        "--thumbnail erwartet: <Eingabe> <Ausgabe.png> <Größe 16..=1024>"
+                        "--thumbnail expects: <input> <output.png> <size 16..=1024>"
                             .to_owned(),
                     );
                 }
                 let input = PathBuf::from(&args[index + 1]);
                 let output = PathBuf::from(&args[index + 2]);
                 let size = args[index + 3].parse::<u32>().map_err(|_| {
-                    "--thumbnail: Größe muss eine ganze Zahl zwischen 16 und 1024 sein.".to_owned()
+                    "--thumbnail: size must be an integer between 16 and 1024.".to_owned()
                 })?;
                 if !(thumbnail::MIN_THUMBNAIL_SIZE..=thumbnail::MAX_THUMBNAIL_SIZE).contains(&size)
                 {
                     return Err(format!(
-                        "--thumbnail: Größe muss zwischen {} und {} liegen.",
+                        "--thumbnail: size must be between {} and {}.",
                         thumbnail::MIN_THUMBNAIL_SIZE,
                         thumbnail::MAX_THUMBNAIL_SIZE
                     ));
                 }
                 if index + 4 != args.len() {
                     return Err(
-                        "--thumbnail kann nicht mit weiteren Argumenten kombiniert werden."
+                        "--thumbnail cannot be combined with other arguments."
                             .to_owned(),
                     );
                 }
@@ -260,16 +275,16 @@ fn print_help() {
     println!();
     println!("Aufruf: vpaint [OPTIONEN] [PFAD …]");
     println!();
-    println!("  PFAD …                Bild (.png/.jpg/.jpeg/.webp/.bmp/.gif)");
-    println!("                        oder Projekt (.vpaint) öffnen");
-    println!("  -h, --help            Diese Hilfe anzeigen");
-    println!("  -V, --version         Version anzeigen");
-    println!("  --portable            Einstellungen/Plugins/Crashes neben dem Binary");
+    println!("  PATH …                image (.png/.jpg/.jpeg/.webp/.bmp/.gif)");
+    println!("                        or project (.vpaint) to open");
+    println!("  -h, --help            show this help");
+    println!("  -V, --version         show version");
+    println!("  --portable            settings/plugins/crashes next to the binary");
     println!("  --thumbnail <in> <out.png> <size>");
-    println!("                        Vorschau rendern (max. Kantenlänge 16..=1024, PNG)");
+    println!("                        render preview (max. side length 16..=1024, PNG)");
     println!();
-    println!("Im Editor: Datei-Menü, Drag&Drop, B/E/M/F/I, Ctrl+Z/Ctrl+Shift+Z,");
-    println!("Ctrl+S, Entf; Mausrad = Pan, Ctrl+Mausrad = Zoom.");
+    println!("In the editor: File menu, drag & drop, B/E/M/F/I, Ctrl+Z/Ctrl+Shift+Z,");
+    println!("Ctrl+S, Del; mouse wheel = pan, Ctrl+mouse wheel = zoom.");
 }
 
 #[cfg(test)]

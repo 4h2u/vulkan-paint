@@ -6,5 +6,10 @@ target/
 *.webp
 *.bmp
 !docs/**/*.png
+!assets/sakura-branch.png
+!assets/enso-circle.png
+!assets/sakura-cat.png
+!assets/sakura-seigaiha.png
+!assets/sakura-illustration.png
 
 /dist/

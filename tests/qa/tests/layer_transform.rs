@@ -540,6 +540,6 @@ fn ui_parameter_contract_matches_the_headless_rule() {
 fn tool_enum_remains_stable_after_transform_work() {
     // The transform is a document action, not a new tool.
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 22);
+    assert_eq!(Tool::COUNT, 29);
     assert!(!Tool::Brush.is_shape());
 }

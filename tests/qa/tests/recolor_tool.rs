@@ -55,7 +55,7 @@ fn changed_pixels(surface: &Surface, before: &Surface) -> Vec<Point> {
 
 #[test]
 fn recolor_tool_metadata_contract() {
-    assert_eq!(Tool::COUNT, 22);
+    assert_eq!(Tool::COUNT, 29);
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
     assert!(Tool::ALL.contains(&Tool::Recolor));
     assert_eq!(Tool::Recolor.label(), "Recolor");
@@ -95,7 +95,7 @@ fn recolor_tool_metadata_contract() {
     assert_eq!(Tool::default(), Tool::Brush);
     // Unrelated catalogues are unaffected by the tool addition.
     assert_eq!(BlendMode::COUNT, 14);
-    assert_eq!(EffectSpec::COUNT, 63);
+    assert_eq!(EffectSpec::COUNT, 73);
 }
 
 // ---------------------------------------------------------------------------

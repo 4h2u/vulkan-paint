@@ -7,8 +7,18 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 
 ## Status
 
-**v0.1 MVP läuft** (Stand 2026-12-13):
+**v0.1 MVP läuft** (Stand 2026-12-18):
 
+- **Sakura-UI als Default** (Dark/Light bleiben wählbar), **englische Oberfläche**;
+  Theme- und Font-Selector direkt in der Seitenleiste; UI-Standardschrift **Lato Thin**
+  (Lato Light/Regular, DejaVu Sans, Shippori Mincho wählbar), inklusive
+  Shippori-Fallback für Japanisch; sichtbare Hintergrundsymbolik (Seigaiha,
+  Sakura-Zweig, Ensō/朝, Katze, Illustration) hinter den Panels und im
+  Canvas-Hintergrund; Washi-Rahmen und Sakura-Lineale
+- **Drag & Drop:** Bilder aus Dateimanager/Browser/Firefox; unter Linux startet
+  vpaint dafür über **X11/XWayland** (XDND), weil winit unter Wayland kein
+  Datei-DnD liefert; Drop von mehreren Dateien/`file://`-URIs und `Ctrl`-Drop
+  als Ebene werden unterstützt
 - Dokument-/Layer-Modell mit RGBA8-Surfaces, Sichtbarkeit, Opacity,
   **14 Blend-Modi** (Normal … Xor)
 - **Layer-Gruppen** (eine Ebene): Baum-Panel, Gruppen-Opacity/Blend/Visibility,
@@ -78,9 +88,20 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
 - **Release-Tarball** (`scripts/package-release.sh`) und **GitHub-Actions-CI**
 - **System-Schriftfamilien** fürs Text-Werkzeug (fontdb/fontconfig)
 - **Settings-Persistenz** (XDG JSON, atomar), **Einstellungen-Dialog**
-  (Undo-Limit, Undo-Speicher, Checkerboard, **Hell/Dunkel-Theme**), **MRU**
-  (max. 10) und **Clipboard** Copy/Cut/Paste (Ctrl+C/X/V),
-  **Paste in neue Ebene/Bild** (Ctrl+Shift+V/Ctrl+Alt+V)
+  (Undo-Limit, Undo-Speicher, Checkerboard, Grid/Lineale,
+  **Theme- und Font-Selector**), **MRU** (max. 10)
+- **Clipboard nach Paint.NET:** `Ctrl+C` kopiert die Auswahl (mit Maske/Ursprung)
+  oder die aktive Ebene; `Ctrl+X` schneidet aus und lässt die Auswahl bestehen;
+  `Ctrl+V` fügt sofort auf der aktiven Ebene an der Kopier-/Maskenposition ein
+  und startet eine MovePixels-Transaktion (Pixel sofort ausgewählt, kein
+  Enter/Esc-Commit); `Ctrl+Shift+V` fügt in eine neue Ebene darüber ein;
+  `Ctrl+Alt+V` öffnet ein neues Bild/Tab; `Ctrl+Shift+C` kopiert das Composite.
+  Externe Clipboard-Bilder bekommen eine Rechtecksmaske bei `(0,0)`.
+  Ist das Bild größer als der Canvas, fragt vpaint **Expand Canvas / Keep Canvas
+  (clip) / Cancel**; Expand wächst links/oben und erhält Pixel sowie Maskenursprung.
+  **Edit → Copy Selection** und **Edit → Paste Selection** unterstützen
+  Replace / Add (Union) / Subtract / Intersect / Xor für reine Auswahlgeometrie
+  (soft coverage, ein Selection-History-Schritt; App-intern, Pixel unverändert).
 - **Farbwahl** mit HSV-Slidern, Hex-Feld und 24-Farben-Palette für Primär/Sekundär
 - **Canvas-Overlays:** optionales Dokumentraster, Lineale mit Ticks/Labels und
   Mauspositions-Marker
@@ -93,21 +114,24 @@ dienten ausschließlich als Verhaltens-/Architektur-Referenz.
   Parameter-Dialoge, Sample-Plugin Sepia
 - **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
   (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
-- 1763 automatisierte Tests (958 Workspace + 805 QA), Clippy/Fmt clean
+- Automatisierte Tests: `cargo test --workspace` (App-Crate zuletzt 291 Tests), Clippy/Fmt clean
 
-**Noch nicht Paint.NET-paritätisch** (bewusst noch offen, siehe
+**Bewusst noch offen** (Stand 2026-12-18, siehe auch
 `docs/FEATURE-MATRIX.md`):
 
-- Effekt-**Breite** (Noise/Stylize/Curves/Legacy-Effekte, Effekt-Vorschau),
-  Text-/Shape-Tools, Layergruppen, Farbmanagement/ICC, Druck/PDF,
-  Settings-Persistenz, Lokalisierung, Plugin-/Dateityp-ABI, Shell-
-  Integration/Thumbnailer, Installer/Updater.
+- Effekt-**Breite** (Legacy-/Stylize-Effekte, Effect-Broadening), weitere
+  Paint.NET-Detaildialoge.
+- Selection-only Clipboard ist App-intern (kein OS-Clipboard-Roundtrip, keine
+  eigenen Hotkeys); Bild-Clipboard/Browser-Paste bleibt unverändert.
+- Einige UI-/Doku-Texte außerhalb der bereits englischen Oberfläche.
 
 ## Voraussetzungen
 
 - Linux x86_64, Rust **1.98.1** (`rust-toolchain.toml`)
 - Vulkan-Loader + ICD (getestet: Vulkan 1.4.363, AMD Radeon 780M, RADV/Mesa 26.3.1)
-- Für die UI: X11 oder Wayland; kein Windows/WPF nötig
+- Für die UI: X11 oder Wayland; kein Windows/WPF nötig. Für Datei-Drag&Drop
+  unter KDE startet vpaint über X11/XWayland (XDND), da winit/Wayland keine
+  Datei-Drops liefert.
 
 ## Bauen und starten
 
@@ -173,9 +197,12 @@ Damit `vpaint` direkt im Terminal startet, muss `$PREFIX/bin` im `PATH` liegen
 | `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+O`, `Ctrl+N` | Speichern/Speichern unter/Öffnen/Neu |
 | Mausrad / Mittelmaustaste | Pan |
 | `Ctrl+Mausrad` | Zoom (Cursoranker) |
+| `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Auswahl/Ebene kopieren, ausschneiden, nach Paint.NET einfügen (sofort ausgewählt, Move) |
+| `Ctrl+Shift+V`, `Ctrl+Alt+V`, `Ctrl+Shift+C` | In neue Ebene einfügen, neues Bild/Tab, Composite kopieren |
 | `Entf` | Auswahl löschen / Layer leeren |
 | Rechtsklick | Farbe aufnehmen (Pipette) |
 | Drag&Drop | Bild/Projekt öffnen |
+| Theme/Font | Direkt in der rechten Seitenleiste wählbar |
 
 ## Architektur
 
@@ -214,8 +241,9 @@ bash scripts/headless-gpu-check.sh
 bash scripts/test-all.sh --clippy --with-gpu
 ```
 
-Aktuell: **958 Workspace-Tests + 805 QA-Tests grün**, 78 Headless-Vulkan-Tests,
-Adapter `AMD Radeon 780M (RADV PHOENIX)`, Mesa 26.3.1.
+Automatisierte Tests: `cargo test --workspace` (App-Crate zuletzt **291 Tests**;
+Workspace-/QA-Suiten laufen mit). Headless-Vulkan-Checks über
+`scripts/headless-gpu-check.sh`; Adapter zuletzt `AMD Radeon 780M (RADV PHOENIX)`.
 
 ## Reverse-Engineering-Grundlage
 
@@ -226,28 +254,25 @@ Native/Trust, UI) liegt unter:
 /home/fj/Schreibtisch/re tools/reports/paintnet-reverse/
 ```
 
+Speziell Clipboard/Selection/Paste: `60-clipboard-selection.md` (zword, MethodDef-/Artefakt-IDs).
+
 Die dort dokumentierten Tokens/Artefakte sind Referenz, nicht kopierter Code.
 
 ## Bekannte Grenzen
 
-- GUI wurde in dieser Session nicht interaktiv gestartet (kein Display in der
-  Shell); Vulkan/GPU und CLI sind headless verifiziert.
-- GPU-Anzeige nutzt Straight-Alpha in `Rgba8UnormSrgb`; egui erwartet
-  premultiplied Alpha → an halbtransparenten Kanten sind später leichte Säume
-  möglich (v0.2: Premultiply im Shader).
-- History snapshottet das ganze Dokument; bei 4K/Layer viele Schritte teuer.
-- Layer werden bei jedem Composite neu hochgeladen; Dirty-Rect-/Tile-Optimierung
-  ist v0.2.
-- `.vpaint` ist ein JSON+Base64-PNG-Format (kein Paint.NET-`.pdn`-Import).
+- Selection-only Clipboard ist App-intern (kein OS-Clipboard, keine Hotkeys).
+- Effektpalette und einige Paint.NET-Detaildialoge sind noch nicht vollständig.
+- Datei-Drag&Drop benötigt unter Linux den X11/XWayland-Pfad; Wayland-only
+  Umgebungen ohne XWayland können keine Datei-Drops empfangen.
+- Der X11-Start wird nur erzwungen, wenn `DISPLAY` und `XAUTHORITY` (oder
+  `~/.Xauthority`) vorhanden sind; sonst bleibt Wayland aktiv.
 
 ## Nächste Schritte (Priorität)
 
-1. Legacy-Effekt-Parität als Katalog, weitere Stylize-Effekte.
-2. Stylize/Curves/Glow, Effekt-Vorschau.
-3. Lokalisierung, Farbmanagement/ICC.
-4. `.pdn`-Import (klassischer Container, Allow-List) und AVIF/JXL/DDS-Import.
-5. Text-/Shape-Tools, Settings-Persistenz, Clipboard/MRU, Lokalisierung.
-6. Performance: GPU-Dirty-Tracking, Tiling, History-Kompression.
+1. Effekt- und Dialog-Breite weiter an Paint.NET annähern.
+2. Optional: Selection-Clipboard über das OS-Clipboard + eigene Hotkeys.
+3. Weitere UI-/Doku-Texte auf Englisch vereinheitlichen.
+4. Performance und Speicherverbrauch bei großen Dokumenten/Layerstapeln prüfen.
 
 ## Lizenz
 

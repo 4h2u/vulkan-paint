@@ -209,7 +209,7 @@ mod tests {
     fn cache_includes_group_composite_and_children() {
         let ctx = egui::Context::default();
         let mut doc = Document::new(6, 6);
-        let group = doc.add_group("Gruppe");
+        let group = doc.add_group("Group");
         let child = doc.add_layer_to_group(group, "Kind").expect("child");
         doc.layers_mut()[group].children_mut()[child]
             .surface
@@ -235,6 +235,6 @@ mod tests {
             .set(Point::new(0, 0), Rgba8::opaque(9, 9, 9));
         refresh_thumbnail_cache(&ctx, &doc, &mut cache);
         let second = cache.get(id).map(|t| t.id());
-        assert_eq!(first, second, "gleiche ID/Textur wird wiederverwendet");
+        assert_eq!(first, second, "same id/texture is reused");
     }
 }

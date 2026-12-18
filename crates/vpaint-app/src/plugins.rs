@@ -92,12 +92,12 @@ impl PluginEffect {
         values: &[f32],
     ) -> Result<Vec<u8>, String> {
         if width == 0 || height == 0 {
-            return Err(format!("Plugin „{}“: leeres Bild.", self.name));
+            return Err(format!("Plugin \"{}\": empty image.", self.name));
         }
         let expected = width as usize * height as usize * 4;
         if input.len() != expected {
             return Err(format!(
-                "Plugin „{}“: Puffergröße {} passt nicht zu {}×{} RGBA.",
+                "Plugin \"{}\": buffer size {} does not match {}×{} RGBA.",
                 self.name,
                 input.len(),
                 width,
@@ -118,7 +118,7 @@ impl PluginEffect {
         };
         if code != APPLY_OK {
             return Err(format!(
-                "Plugin „{}“ ({}): apply-Fehlercode {code}.",
+                "Plugin \"{}\" ({}): apply error code {code}.",
                 self.plugin, self.name
             ));
         }
@@ -248,7 +248,7 @@ impl PluginHost {
             Err(err) => {
                 self.errors.push(PluginLoadError {
                     path: path.to_path_buf(),
-                    message: format!("Bibliothek konnte nicht geladen werden: {err}"),
+                    message: format!("Library could not be loaded: {err}"),
                 });
                 return;
             }
@@ -309,23 +309,23 @@ unsafe fn validate_plugin(descriptor: *const PluginDesc) -> Result<Vec<PluginEff
     let plugin = unsafe { &*descriptor };
     if plugin.abi_version != ABI_VERSION {
         return Err(format!(
-            "ABI-Version {} wird nicht unterstützt (erwartet {}).",
+            "ABI version {} is not supported (expected {}).",
             plugin.abi_version, ABI_VERSION
         ));
     }
     let plugin_name = unsafe { read_c_string(plugin.name, MAX_PLUGIN_NAME_BYTES) }
-        .ok_or_else(|| "Plugin-Name fehlt oder ist ungültig.".to_owned())?;
+        .ok_or_else(|| "Plugin name missing or invalid.".to_owned())?;
     if plugin.effect_count == 0 {
-        return Err("Plugin enthält keine Effekte.".to_owned());
+        return Err("Plugin contains no effects.".to_owned());
     }
     if plugin.effect_count as usize > MAX_EFFECTS_PER_PLUGIN {
         return Err(format!(
-            "Plugin {} hat zu viele Effekte ({} > {}).",
+            "Plugin {} has too many effects ({} > {}).",
             plugin_name, plugin.effect_count, MAX_EFFECTS_PER_PLUGIN
         ));
     }
     if plugin.effects.is_null() {
-        return Err("Effekt-Array ist NULL.".to_owned());
+        return Err("Effect array is NULL.".to_owned());
     }
     let effects =
         unsafe { std::slice::from_raw_parts(plugin.effects, plugin.effect_count as usize) };
@@ -345,7 +345,7 @@ unsafe fn validate_effect(
     effect: &VpaintEffect,
 ) -> Result<PluginEffect, String> {
     let name = unsafe { read_c_string(effect.name, MAX_NAME_BYTES) }
-        .ok_or_else(|| format!("Plugin {plugin_name}: Effektname fehlt oder ist ungültig."))?;
+        .ok_or_else(|| format!("Plugin {plugin_name}: effect name missing or invalid."))?;
     let apply = effect
         .apply
         .ok_or_else(|| format!("Plugin {plugin_name}/„{name}“: apply-Funktion fehlt."))?;
@@ -358,11 +358,11 @@ unsafe fn validate_effect(
     let mut params = Vec::with_capacity(param_count);
     for (index, raw) in effect.params.iter().take(param_count).enumerate() {
         let param_name = unsafe { read_c_string(raw.name, MAX_NAME_BYTES) }.ok_or_else(|| {
-            format!("Plugin {plugin_name}/„{name}“: Parametername {index} fehlt oder ist ungültig.")
+            format!("Plugin {plugin_name}/\"{name}\": parameter name {index} missing or invalid.")
         })?;
         if !raw.min.is_finite() || !raw.max.is_finite() {
             return Err(format!(
-                "Plugin {plugin_name}/„{name}“/„{param_name}“: min/max nicht endlich."
+                "Plugin {plugin_name}/\"{name}\"/\"{param_name}\": min/max not finite."
             ));
         }
         if raw.min > raw.max {
@@ -372,12 +372,12 @@ unsafe fn validate_effect(
         }
         if !raw.default_value.is_finite() || !(raw.min..=raw.max).contains(&raw.default_value) {
             return Err(format!(
-                "Plugin {plugin_name}/„{name}“/„{param_name}“: Default außerhalb [min, max]."
+                "Plugin {plugin_name}/\"{name}\"/\"{param_name}\": default outside [min, max]."
             ));
         }
         if !raw.step.is_finite() || raw.step <= 0.0 {
             return Err(format!(
-                "Plugin {plugin_name}/„{name}“/„{param_name}“: step muss endlich und > 0 sein."
+                "Plugin {plugin_name}/\"{name}\"/\"{param_name}\": step must be finite and > 0."
             ));
         }
         params.push(PluginParam {
@@ -702,7 +702,7 @@ mod tests {
         let error = failing
             .apply_rgba(2, 3, &input, &[0.5])
             .expect_err("apply must fail");
-        assert!(error.contains("Fehlercode"));
+        assert!(error.contains("error code"));
 
         // Falsche Puffergröße wird abgefangen.
         assert!(effect.apply_rgba(2, 3, &[0u8; 8], &[]).is_err());

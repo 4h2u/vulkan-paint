@@ -428,6 +428,317 @@ fn paint_line_impl(
     dirty
 }
 
+/// Local filter applied by a brush stamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterBrush {
+    Blur,
+    Sharpen,
+    Dodge,
+    Burn,
+}
+
+/// Colour carried from one smudge stamp to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SmudgeCarry {
+    pub color: Rgba8,
+    pub primed: bool,
+}
+
+impl Default for SmudgeCarry {
+    fn default() -> Self {
+        Self {
+            color: Rgba8::TRANSPARENT,
+            primed: false,
+        }
+    }
+}
+
+fn mix_u8(dst: u8, src: u8, t: u8) -> u8 {
+    let t = u16::from(t);
+    ((u16::from(dst) * (255 - t) + u16::from(src) * t) / 255) as u8
+}
+
+fn mix_rgba(dst: Rgba8, src: Rgba8, t: u8) -> Rgba8 {
+    Rgba8::new(
+        mix_u8(dst.r, src.r, t),
+        mix_u8(dst.g, src.g, t),
+        mix_u8(dst.b, src.b, t),
+        mix_u8(dst.a, src.a, t),
+    )
+}
+
+fn coverage_byte(coverage: f32) -> u8 {
+    (coverage.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+struct Patch {
+    x: i32,
+    y: i32,
+    width: i32,
+    pixels: Vec<Rgba8>,
+}
+
+impl Patch {
+    fn capture(surface: &Surface, clip: Rect) -> Self {
+        let width = clip.width as i32;
+        let height = clip.height as i32;
+        let mut pixels = Vec::with_capacity((width.max(0) as usize) * (height.max(0) as usize));
+        for py in 0..height {
+            for px in 0..width {
+                pixels.push(
+                    surface
+                        .get(Point::new(clip.x + px, clip.y + py))
+                        .unwrap_or(Rgba8::TRANSPARENT),
+                );
+            }
+        }
+        Self {
+            x: clip.x,
+            y: clip.y,
+            width,
+            pixels,
+        }
+    }
+
+    fn get(&self, point: Point) -> Option<Rgba8> {
+        let lx = point.x - self.x;
+        let ly = point.y - self.y;
+        if lx < 0 || ly < 0 || lx >= self.width {
+            return None;
+        }
+        let index = i64::from(ly) * i64::from(self.width) + i64::from(lx);
+        usize::try_from(index).ok().and_then(|index| self.pixels.get(index).copied())
+    }
+}
+
+fn channel(color: Rgba8, index: usize) -> u8 {
+    match index {
+        0 => color.r,
+        1 => color.g,
+        2 => color.b,
+        _ => color.a,
+    }
+}
+
+fn blur_at(patch: &Patch, point: Point) -> Option<Rgba8> {
+    let mut sum = [0u32; 4];
+    let mut count = 0u32;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let Some(pixel) = patch.get(Point::new(point.x + dx, point.y + dy)) else {
+                continue;
+            };
+            for index in 0..4 {
+                sum[index] += u32::from(channel(pixel, index));
+            }
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    Some(Rgba8::new(
+        (sum[0] / count) as u8,
+        (sum[1] / count) as u8,
+        (sum[2] / count) as u8,
+        (sum[3] / count) as u8,
+    ))
+}
+
+fn sharpen_at(patch: &Patch, point: Point) -> Option<Rgba8> {
+    let center = patch.get(point)?;
+    let neighbor = |dx, dy| patch.get(Point::new(point.x + dx, point.y + dy)).unwrap_or(center);
+    let sample = |index: usize| {
+        let value = i32::from(channel(center, index)) * 5
+            - i32::from(channel(neighbor(0, -1), index))
+            - i32::from(channel(neighbor(0, 1), index))
+            - i32::from(channel(neighbor(-1, 0), index))
+            - i32::from(channel(neighbor(1, 0), index));
+        value.clamp(0, 255) as u8
+    };
+    Some(Rgba8::new(sample(0), sample(1), sample(2), sample(3)))
+}
+
+fn filter_target(filter: FilterBrush, patch: &Patch, point: Point, source: Rgba8) -> Rgba8 {
+    match filter {
+        FilterBrush::Blur => blur_at(patch, point).unwrap_or(source),
+        FilterBrush::Sharpen => sharpen_at(patch, point).unwrap_or(source),
+        FilterBrush::Dodge => Rgba8::new(
+            mix_u8(source.r, 255, 128),
+            mix_u8(source.g, 255, 128),
+            mix_u8(source.b, 255, 128),
+            source.a,
+        ),
+        FilterBrush::Burn => Rgba8::new(
+            mix_u8(source.r, 0, 128),
+            mix_u8(source.g, 0, 128),
+            mix_u8(source.b, 0, 128),
+            source.a,
+        ),
+    }
+}
+
+fn walk_stamps(from: Point, to: Point, settings: &BrushSettings, mut visit: impl FnMut(Point)) {
+    visit(from);
+    let dx = f64::from(to.x) - f64::from(from.x);
+    let dy = f64::from(to.y) - f64::from(from.y);
+    let distance = dx.hypot(dy);
+    let radius = settings.radius.max(MIN_RADIUS);
+    let step = f64::from((radius * settings.spacing).max(1.0));
+    let requested = if distance.is_finite() && distance > 0.0 {
+        (distance / step).ceil()
+    } else {
+        0.0
+    };
+    let steps = if requested > 0.0 {
+        (requested as u64).min(MAX_LINE_STAMPS)
+    } else {
+        0
+    };
+    for index in 1..=steps {
+        let t = index as f64 / steps as f64;
+        visit(Point::new(
+            (f64::from(from.x) + dx * t).round() as i32,
+            (f64::from(from.y) + dy * t).round() as i32,
+        ));
+    }
+}
+
+fn stamp_patch(surface: &Surface, settings: &BrushSettings, center: Point) -> Option<(DabGeometry, Rect, Patch)> {
+    let geometry = DabGeometry::new(settings);
+    let bounds = geometry.bounds(center);
+    if bounds.is_empty() {
+        return None;
+    }
+    let sample = Rect::new(
+        bounds.x.saturating_sub(1),
+        bounds.y.saturating_sub(1),
+        bounds.width.saturating_add(2),
+        bounds.height.saturating_add(2),
+    );
+    let clip = sample.intersect(surface.bounds())?;
+    Some((geometry, bounds, Patch::capture(surface, clip)))
+}
+
+/// Smear `carry` along the segment. The first stamp picks up the centre pixel.
+/// Pixels outside the radius stay unchanged. Returns the dirty rectangle.
+pub fn paint_smudge_line(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    settings: &BrushSettings,
+    from: Point,
+    to: Point,
+    carry: &mut SmudgeCarry,
+) -> Option<Rect> {
+    if surface.is_empty() {
+        return None;
+    }
+    let settings = settings.sanitized();
+    let mut dirty: Option<Rect> = None;
+    walk_stamps(from, to, &settings, |center| {
+        let Some(pixel) = surface.get(center) else {
+            return;
+        };
+        if !carry.primed {
+            carry.color = pixel;
+            carry.primed = true;
+        }
+        let Some((geometry, bounds, _)) = stamp_patch(surface, &settings, center) else {
+            return;
+        };
+        let clip = bounds.intersect(surface.bounds());
+        let Some(clip) = clip else {
+            return;
+        };
+        let mut wrote = false;
+        for py in clip.y..clip.bottom() {
+            for px in clip.x..clip.right() {
+                let point = Point::new(px, py);
+                let Some(dst) = surface.get(point) else {
+                    continue;
+                };
+                let Some(mut coverage) = geometry.coverage(center, point) else {
+                    continue;
+                };
+                if let Some(mask) = selection {
+                    coverage *= f32::from(mask.coverage(point)) / 255.0;
+                }
+                let t = coverage_byte(coverage);
+                if t == 0 {
+                    continue;
+                }
+                if surface.set(point, mix_rgba(dst, carry.color, t)) {
+                    wrote = true;
+                }
+            }
+        }
+        carry.color = mix_rgba(carry.color, pixel, 96);
+        if wrote {
+            dirty = Some(match dirty {
+                Some(acc) => acc.union(clip).unwrap_or(acc),
+                None => clip,
+            });
+        }
+    });
+    dirty
+}
+
+/// Blur, sharpen, dodge or burn along the segment. Alpha stays put for dodge
+/// and burn. A flat colour is an identity for blur and sharpen. Pixels outside
+/// the radius stay unchanged.
+pub fn paint_filter_line(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    settings: &BrushSettings,
+    filter: FilterBrush,
+    from: Point,
+    to: Point,
+) -> Option<Rect> {
+    if surface.is_empty() {
+        return None;
+    }
+    let settings = settings.sanitized();
+    let mut dirty: Option<Rect> = None;
+    walk_stamps(from, to, &settings, |center| {
+        let Some((geometry, bounds, patch)) = stamp_patch(surface, &settings, center) else {
+            return;
+        };
+        let Some(clip) = bounds.intersect(surface.bounds()) else {
+            return;
+        };
+        let mut wrote = false;
+        for py in clip.y..clip.bottom() {
+            for px in clip.x..clip.right() {
+                let point = Point::new(px, py);
+                let Some(source) = patch.get(point).or_else(|| surface.get(point)) else {
+                    continue;
+                };
+                let Some(mut coverage) = geometry.coverage(center, point) else {
+                    continue;
+                };
+                if let Some(mask) = selection {
+                    coverage *= f32::from(mask.coverage(point)) / 255.0;
+                }
+                let t = coverage_byte(coverage);
+                if t == 0 {
+                    continue;
+                }
+                let target = filter_target(filter, &patch, point, source);
+                if surface.set(point, mix_rgba(source, target, t)) {
+                    wrote = true;
+                }
+            }
+        }
+        if wrote {
+            dirty = Some(match dirty {
+                Some(acc) => acc.union(clip).unwrap_or(acc),
+                None => clip,
+            });
+        }
+    });
+    dirty
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1027,5 +1338,82 @@ mod tests {
         for point in pencil_pixels(&surface) {
             assert!((0..32).contains(&point.x) && (0..32).contains(&point.y));
         }
+    }
+
+    fn hard_brush() -> BrushSettings {
+        BrushSettings {
+            radius: 2.0,
+            hardness: 1.0,
+            spacing: 0.5,
+            opacity: 1.0,
+            ..BrushSettings::default()
+        }
+    }
+
+    #[test]
+    fn filter_brushes_keep_flat_colour_and_leave_distant_pixels() {
+        let settings = hard_brush();
+        let mut flat = Surface::new(16, 16, Rgba8::new(40, 40, 40, 255));
+        paint_filter_line(
+            &mut flat,
+            None,
+            &settings,
+            FilterBrush::Blur,
+            Point::new(4, 4),
+            Point::new(6, 4),
+        );
+        assert_eq!(flat.get(Point::new(4, 4)), Some(Rgba8::new(40, 40, 40, 255)));
+        assert_eq!(flat.get(Point::new(15, 15)), Some(Rgba8::new(40, 40, 40, 255)));
+
+        let mut sharp = Surface::new(16, 16, Rgba8::new(40, 40, 40, 255));
+        paint_filter_line(
+            &mut sharp,
+            None,
+            &settings,
+            FilterBrush::Sharpen,
+            Point::new(4, 4),
+            Point::new(4, 4),
+        );
+        assert_eq!(sharp.get(Point::new(4, 4)), Some(Rgba8::new(40, 40, 40, 255)));
+
+        let mut dark = Surface::new(16, 16, Rgba8::new(0, 0, 0, 255));
+        paint_filter_line(
+            &mut dark,
+            None,
+            &settings,
+            FilterBrush::Dodge,
+            Point::new(4, 4),
+            Point::new(4, 4),
+        );
+        assert!(dark.get(Point::new(4, 4)).unwrap().r > 0);
+        assert_eq!(dark.get(Point::new(15, 15)), Some(Rgba8::new(0, 0, 0, 255)));
+        assert_eq!(dark.get(Point::new(4, 4)).unwrap().a, 255);
+
+        let mut light = Surface::new(16, 16, Rgba8::new(200, 200, 200, 255));
+        paint_filter_line(
+            &mut light,
+            None,
+            &settings,
+            FilterBrush::Burn,
+            Point::new(4, 4),
+            Point::new(4, 4),
+        );
+        assert!(light.get(Point::new(4, 4)).unwrap().r < 200);
+        assert_eq!(light.get(Point::new(15, 15)).unwrap().r, 200);
+
+        let mut smear = Surface::transparent(16, 16);
+        smear.set(Point::new(2, 8), Rgba8::new(255, 0, 0, 255));
+        let mut carry = SmudgeCarry::default();
+        paint_smudge_line(
+            &mut smear,
+            None,
+            &settings,
+            Point::new(2, 8),
+            Point::new(10, 8),
+            &mut carry,
+        );
+        assert!(smear.get(Point::new(8, 8)).unwrap().a > 0);
+        assert_eq!(smear.get(Point::new(0, 0)), Some(Rgba8::TRANSPARENT));
+        assert!(carry.primed);
     }
 }

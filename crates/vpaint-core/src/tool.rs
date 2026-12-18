@@ -44,10 +44,24 @@ pub enum Tool {
     /// Quadratic Bézier curve shape (see
     /// [`crate::shapes::paint_curve_shape`]).
     CurveShape,
+    /// Rounded rectangle in the shape group (`O`).
+    RoundedRect,
+    /// Crop the document to the dragged rectangle.
+    Crop,
+    /// Smear existing colour along the stroke.
+    Smudge,
+    /// Local blur brush.
+    BlurBrush,
+    /// Local sharpen brush.
+    SharpenBrush,
+    /// Lighten along the stroke.
+    Dodge,
+    /// Darken along the stroke.
+    Burn,
 }
 
 impl Tool {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 29] = [
         Self::Brush,
         Self::Eraser,
         Self::RectSelect,
@@ -70,6 +84,13 @@ impl Tool {
         Self::Pan,
         Self::MoveSelection,
         Self::CurveShape,
+        Self::RoundedRect,
+        Self::Crop,
+        Self::Smudge,
+        Self::BlurBrush,
+        Self::SharpenBrush,
+        Self::Dodge,
+        Self::Burn,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -98,6 +119,13 @@ impl Tool {
             Self::Pan => "Pan",
             Self::MoveSelection => "Move Selection",
             Self::CurveShape => "Curve",
+            Self::RoundedRect => "Rounded Rect",
+            Self::Crop => "Crop",
+            Self::Smudge => "Smudge",
+            Self::BlurBrush => "Blur",
+            Self::SharpenBrush => "Sharpen",
+            Self::Dodge => "Dodge",
+            Self::Burn => "Burn",
         }
     }
 
@@ -118,6 +146,11 @@ impl Tool {
                 | Self::CloneStamp
                 | Self::Recolor
                 | Self::Pencil
+                | Self::Smudge
+                | Self::BlurBrush
+                | Self::SharpenBrush
+                | Self::Dodge
+                | Self::Burn
         )
     }
 
@@ -130,6 +163,7 @@ impl Tool {
                 | Self::LineShape
                 | Self::CurveShape
                 | Self::FreeformShape
+                | Self::RoundedRect
         )
     }
 
@@ -146,12 +180,13 @@ impl Tool {
     ];
 
     /// Paint.NET shape group (`O` cycles through it).
-    pub const SHAPE_SHORTCUT_GROUP: [Self; 5] = [
+    pub const SHAPE_SHORTCUT_GROUP: [Self; 6] = [
         Self::LineShape,
         Self::CurveShape,
         Self::RectangleShape,
         Self::EllipseShape,
         Self::FreeformShape,
+        Self::RoundedRect,
     ];
 
     /// Paint.NET move group (`M` cycles through it).
@@ -185,8 +220,15 @@ impl Tool {
             | Self::CurveShape
             | Self::RectangleShape
             | Self::EllipseShape
-            | Self::FreeformShape => Some('o'),
+            | Self::FreeformShape
+            | Self::RoundedRect => Some('o'),
             Self::Move | Self::MoveSelection => Some('m'),
+            Self::Crop => Some('c'),
+            Self::Smudge => Some('n'),
+            Self::BlurBrush => Some('j'),
+            Self::SharpenBrush => Some('a'),
+            Self::Dodge => Some('d'),
+            Self::Burn => Some('q'),
         }
     }
 
@@ -201,7 +243,8 @@ impl Tool {
             | Self::CurveShape
             | Self::RectangleShape
             | Self::EllipseShape
-            | Self::FreeformShape => Some(&Self::SHAPE_SHORTCUT_GROUP),
+            | Self::FreeformShape
+            | Self::RoundedRect => Some(&Self::SHAPE_SHORTCUT_GROUP),
             Self::Move | Self::MoveSelection => Some(&Self::MOVE_SHORTCUT_GROUP),
             _ => None,
         }
@@ -253,6 +296,12 @@ impl Tool {
             's' => Some(Self::SELECT_SHORTCUT_GROUP[0]),
             'o' => Some(Self::SHAPE_SHORTCUT_GROUP[0]),
             'm' => Some(Self::MOVE_SHORTCUT_GROUP[0]),
+            'c' => Some(Self::Crop),
+            'n' => Some(Self::Smudge),
+            'j' => Some(Self::BlurBrush),
+            'a' => Some(Self::SharpenBrush),
+            'd' => Some(Self::Dodge),
+            'q' => Some(Self::Burn),
             _ => None,
         }
     }
@@ -364,7 +413,8 @@ mod tests {
                 Tool::CurveShape,
                 Tool::RectangleShape,
                 Tool::EllipseShape,
-                Tool::FreeformShape
+                Tool::FreeformShape,
+                Tool::RoundedRect
             ]
         );
         assert_eq!(Tool::MOVE_SHORTCUT_GROUP, [Tool::Move, Tool::MoveSelection]);
@@ -419,11 +469,15 @@ mod tests {
         assert_eq!(Tool::CurveShape.shortcut_cycle(true), Some(Tool::LineShape));
         assert_eq!(
             Tool::FreeformShape.shortcut_cycle(false),
+            Some(Tool::RoundedRect)
+        );
+        assert_eq!(
+            Tool::RoundedRect.shortcut_cycle(false),
             Some(Tool::LineShape)
         );
         assert_eq!(
             Tool::LineShape.shortcut_cycle(true),
-            Some(Tool::FreeformShape)
+            Some(Tool::RoundedRect)
         );
         assert_eq!(Tool::Move.shortcut_cycle(false), Some(Tool::MoveSelection));
         assert_eq!(Tool::MoveSelection.shortcut_cycle(false), Some(Tool::Move));
@@ -443,6 +497,12 @@ mod tests {
             ('t', Tool::Text),
             ('z', Tool::Zoom),
             ('h', Tool::Pan),
+            ('c', Tool::Crop),
+            ('n', Tool::Smudge),
+            ('j', Tool::BlurBrush),
+            ('a', Tool::SharpenBrush),
+            ('d', Tool::Dodge),
+            ('q', Tool::Burn),
         ];
         for (key, tool) in unique {
             assert_eq!(tool.shortcut(), Some(key), "{tool:?}");

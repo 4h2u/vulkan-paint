@@ -1637,6 +1637,15 @@ Die Zahlen oben sind der reproduzierbare Endstand; die Rohdaten stehen in
     (Identity amount 0). Thermal legt dieselbe Luma auf die Stops
     0/64/128/192/255. Alpha bleibt am Zielpixel. GPU ≤2 LSB.
 
+128. **Mirror/Offset/Shear/Ripple/Bayer/BlockShift/SplitTone/BleachBypass/Cyanotype/NightVision, COUNT = 73.**
+    Modi 63–72, Integer-Arithmetik. Mirror faltet eine Hälfte (Achse 0 = x).
+    Offset bricht um (±64). Shear verschiebt um `y * amount / 8`. Ripple nutzt
+    den Chebyshev-Abstand zur Mitte. Bayer dithered 4×4 auf 2..=8 Stufen.
+    BlockShift verschiebt Zellen per Hash. SplitTone lässt Luma 128 stehen.
+    BleachBypass mischt Kontrast ×3/2 zur Luma. Cyanotype legt eine feste
+    Blau-Rampe. NightVision färbt grün und dunkelt Zeile `y % 3 == 2`.
+    Alpha bleibt am Zielpixel. GPU ≤2 LSB.
+
 ## Effekt-, Blur- und Selection-Combine-Verifikation (task-18/23)
 
 Die Effekt-Implementierung (`vpaint-core::effects`, `vpaint-gpu`-Compute-Pass,

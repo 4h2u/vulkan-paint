@@ -73,6 +73,67 @@ fn noise_hash(x: u32, y: u32, seed: u32) -> u32 {
     return value ^ (value >> 15u);
 }
 
+// Positive remainder. Must match `vpaint_core::effects::wrap_coord`.
+fn wrap_coord(value: i32, size: i32) -> i32 {
+    if (size <= 0) {
+        return 0;
+    }
+    var wrapped = value % size;
+    if (wrapped < 0) {
+        wrapped = wrapped + size;
+    }
+    return wrapped;
+}
+
+// 4×4 Bayer index 0..15. Must match `BAYER4` in vpaint-core.
+fn bayer4(index: u32) -> u32 {
+    switch (index) {
+        case 0u: { return 0u; }
+        case 1u: { return 8u; }
+        case 2u: { return 2u; }
+        case 3u: { return 10u; }
+        case 4u: { return 12u; }
+        case 5u: { return 4u; }
+        case 6u: { return 14u; }
+        case 7u: { return 6u; }
+        case 8u: { return 3u; }
+        case 9u: { return 11u; }
+        case 10u: { return 1u; }
+        case 11u: { return 9u; }
+        case 12u: { return 15u; }
+        case 13u: { return 7u; }
+        case 14u: { return 13u; }
+        case 15u: { return 5u; }
+        default: { return 0u; }
+    }
+}
+
+fn bayer_channel(channel: u32, x: u32, y: u32, levels: u32) -> u32 {
+    let steps = clamp(levels, 2u, 8u) - 1u;
+    let bayer = bayer4((y & 3u) * 4u + (x & 3u));
+    let scaled = channel * steps + bayer * 16u;
+    let quant = min(scaled / 256u, steps);
+    return quant * 255u / steps;
+}
+
+fn triangle_shift(dist: u32, period: u32, amplitude: u32) -> i32 {
+    if (amplitude == 0u) {
+        return 0;
+    }
+    let half = max(period / 2u, 1u);
+    let t = dist % period;
+    var tri = t;
+    if (t >= half) {
+        tri = period - t;
+    }
+    return i32(tri * 2u * amplitude / half) - i32(amplitude);
+}
+
+fn bleach_channel(channel: u32, luma: u32) -> u32 {
+    let contrasted = clamp(128 + (i32(channel) - 128) * 3 / 2, 0, 255);
+    return blend_byte(u32(contrasted), luma, 160u);
+}
+
 // Integer false-color ramp. Must match `vpaint_core::effects::thermal_channel`.
 fn thermal_channel(luma: u32, a0: u32, a1: u32, a2: u32, a3: u32, a4: u32) -> u32 {
     if (luma <= 64u) {
@@ -820,6 +881,164 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 f32(blend_byte(r, mapped_r, amount)) / 255.0,
                 f32(blend_byte(g, mapped_g, amount)) / 255.0,
                 f32(blend_byte(b, mapped_b, amount)) / 255.0,
+            );
+        }
+    } else if (params.mode == 63u) {
+        let amount = params.seed;
+        if (amount == 0u) {
+            out = vec3<f32>(exact_channel(c.r), exact_channel(c.g), exact_channel(c.b));
+        } else {
+            let dims = textureDimensions(src_tex);
+            var sx = coord.x;
+            var sy = coord.y;
+            if (u32(params.p0) == 0u) {
+                if (u32(coord.x) >= dims.x / 2u && dims.x > 0u) {
+                    sx = i32(dims.x - 1u) - coord.x;
+                }
+            } else if (u32(coord.y) >= dims.y / 2u && dims.y > 0u) {
+                sy = i32(dims.y - 1u) - coord.y;
+            }
+            let sample = sample_exact(sx, sy);
+            let sr = u32(round(exact_channel(c.r) * 255.0));
+            let sg = u32(round(exact_channel(c.g) * 255.0));
+            let sb = u32(round(exact_channel(c.b) * 255.0));
+            out = vec3<f32>(
+                f32(blend_byte(sr, u32(round(sample.r * 255.0)), amount)) / 255.0,
+                f32(blend_byte(sg, u32(round(sample.g * 255.0)), amount)) / 255.0,
+                f32(blend_byte(sb, u32(round(sample.b * 255.0)), amount)) / 255.0,
+            );
+        }
+    } else if (params.mode == 64u) {
+        let dx = i32(params.p0);
+        let dy = i32(params.p1);
+        if (dx == 0 && dy == 0) {
+            out = vec3<f32>(exact_channel(c.r), exact_channel(c.g), exact_channel(c.b));
+        } else {
+            let dims = vec2<i32>(textureDimensions(src_tex));
+            out = sample_exact(wrap_coord(coord.x + dx, dims.x), wrap_coord(coord.y + dy, dims.y)).rgb;
+        }
+    } else if (params.mode == 65u) {
+        let amount = clamp(i32(params.p0), -32, 32);
+        if (amount == 0) {
+            out = vec3<f32>(exact_channel(c.r), exact_channel(c.g), exact_channel(c.b));
+        } else {
+            let shift = (coord.y * amount) / 8;
+            out = sample_exact(coord.x + shift, coord.y).rgb;
+        }
+    } else if (params.mode == 66u) {
+        let amplitude = min(u32(params.p1), 16u);
+        if (amplitude == 0u) {
+            out = vec3<f32>(exact_channel(c.r), exact_channel(c.g), exact_channel(c.b));
+        } else {
+            let dims = textureDimensions(src_tex);
+            let dx = abs(coord.x - i32(dims.x) / 2);
+            let dy = abs(coord.y - i32(dims.y) / 2);
+            let period = clamp(u32(params.p0), 4u, 64u);
+            let shift = triangle_shift(u32(max(dx, dy)), period, amplitude);
+            out = sample_exact(coord.x + shift, coord.y).rgb;
+        }
+    } else if (params.mode == 67u) {
+        let amount = params.seed;
+        if (amount == 0u) {
+            out = vec3<f32>(exact_channel(c.r), exact_channel(c.g), exact_channel(c.b));
+        } else {
+            let levels = u32(params.p0);
+            let r = u32(round(exact_channel(c.r) * 255.0));
+            let g = u32(round(exact_channel(c.g) * 255.0));
+            let b = u32(round(exact_channel(c.b) * 255.0));
+            let x = u32(coord.x);
+            let y = u32(coord.y);
+            out = vec3<f32>(
+                f32(blend_byte(r, bayer_channel(r, x, y, levels), amount)) / 255.0,
+                f32(blend_byte(g, bayer_channel(g, x, y, levels), amount)) / 255.0,
+                f32(blend_byte(b, bayer_channel(b, x, y, levels), amount)) / 255.0,
+            );
+        }
+    } else if (params.mode == 68u) {
+        let amount = u32(params.p1);
+        if (amount == 0u) {
+            out = vec3<f32>(exact_channel(c.r), exact_channel(c.g), exact_channel(c.b));
+        } else {
+            let cell = max(u32(params.p0), 4u);
+            let hash = noise_hash(u32(coord.x) / cell, u32(coord.y) / cell, params.seed);
+            let span = amount * 2u + 1u;
+            let dx = i32(hash % span) - i32(amount);
+            let dy = i32((hash / span) % span) - i32(amount);
+            out = sample_exact(coord.x + dx, coord.y + dy).rgb;
+        }
+    } else if (params.mode == 69u) {
+        let amount = params.seed;
+        let r = u32(round(exact_channel(c.r) * 255.0));
+        let g = u32(round(exact_channel(c.g) * 255.0));
+        let b = u32(round(exact_channel(c.b) * 255.0));
+        if (amount == 0u) {
+            out = vec3<f32>(f32(r) / 255.0, f32(g) / 255.0, f32(b) / 255.0);
+        } else {
+            let luma = (299u * r + 587u * g + 114u * b) / 1000u;
+            var weight = (luma - 128u) * 2u;
+            var tr = u32(params.p3);
+            var tg = u32(params.m0);
+            var tb = u32(params.m1);
+            if (luma < 128u) {
+                weight = (128u - luma) * 2u;
+                tr = u32(params.p0);
+                tg = u32(params.p1);
+                tb = u32(params.p2);
+            }
+            weight = min(weight, 255u);
+            out = vec3<f32>(
+                f32(blend_byte(r, blend_byte(r, tr, weight), amount)) / 255.0,
+                f32(blend_byte(g, blend_byte(g, tg, weight), amount)) / 255.0,
+                f32(blend_byte(b, blend_byte(b, tb, weight), amount)) / 255.0,
+            );
+        }
+    } else if (params.mode == 70u) {
+        let amount = params.seed;
+        let r = u32(round(exact_channel(c.r) * 255.0));
+        let g = u32(round(exact_channel(c.g) * 255.0));
+        let b = u32(round(exact_channel(c.b) * 255.0));
+        if (amount == 0u) {
+            out = vec3<f32>(f32(r) / 255.0, f32(g) / 255.0, f32(b) / 255.0);
+        } else {
+            let luma = (299u * r + 587u * g + 114u * b) / 1000u;
+            out = vec3<f32>(
+                f32(blend_byte(r, bleach_channel(r, luma), amount)) / 255.0,
+                f32(blend_byte(g, bleach_channel(g, luma), amount)) / 255.0,
+                f32(blend_byte(b, bleach_channel(b, luma), amount)) / 255.0,
+            );
+        }
+    } else if (params.mode == 71u) {
+        let amount = params.seed;
+        let r = u32(round(exact_channel(c.r) * 255.0));
+        let g = u32(round(exact_channel(c.g) * 255.0));
+        let b = u32(round(exact_channel(c.b) * 255.0));
+        if (amount == 0u) {
+            out = vec3<f32>(f32(r) / 255.0, f32(g) / 255.0, f32(b) / 255.0);
+        } else {
+            let luma = (299u * r + 587u * g + 114u * b) / 1000u;
+            out = vec3<f32>(
+                f32(blend_byte(r, blend_byte(20u, 230u, luma), amount)) / 255.0,
+                f32(blend_byte(g, blend_byte(40u, 240u, luma), amount)) / 255.0,
+                f32(blend_byte(b, blend_byte(80u, 255u, luma), amount)) / 255.0,
+            );
+        }
+    } else if (params.mode == 72u) {
+        let amount = params.seed;
+        let r = u32(round(exact_channel(c.r) * 255.0));
+        let g = u32(round(exact_channel(c.g) * 255.0));
+        let b = u32(round(exact_channel(c.b) * 255.0));
+        if (amount == 0u) {
+            out = vec3<f32>(f32(r) / 255.0, f32(g) / 255.0, f32(b) / 255.0);
+        } else {
+            let luma = (299u * r + 587u * g + 114u * b) / 1000u;
+            var green = luma;
+            if (u32(coord.y) % 3u == 2u) {
+                green = green * 3u / 4u;
+            }
+            out = vec3<f32>(
+                f32(blend_byte(r, luma / 5u, amount)) / 255.0,
+                f32(blend_byte(g, green, amount)) / 255.0,
+                f32(blend_byte(b, luma / 8u, amount)) / 255.0,
             );
         }
     } else {

@@ -732,10 +732,10 @@ mod tests {
         assert_eq!(
             moved.get(Point::new(4, 3)),
             Some(Rgba8::opaque(10, 20, 30)),
-            "Pixel muss am Offset liegen"
+            "pixel must lie at the offset"
         );
         let source = moved.get(Point::new(2, 2)).expect("source pixel");
-        assert_eq!(source.a, 0, "Quelle muss transparent sein");
+        assert_eq!(source.a, 0, "source must be transparent");
         assert_eq!(moved.get(Point::new(0, 0)), Some(Rgba8::BLACK));
     }
 
@@ -778,7 +778,7 @@ mod tests {
         doc.set_selection(Some(translated_selection(&selection, 2, 1)));
 
         let mut history = vpaint_core::History::new(4);
-        history.record_labeled(before, "Auswahl verschieben");
+        history.record_labeled(before, "Move selection");
         assert_eq!(history.undo_len(), 1);
 
         let snapshot = history.undo(&doc).expect("undo");
@@ -786,7 +786,7 @@ mod tests {
         assert_eq!(
             doc.active_layer().surface.get(Point::new(2, 2)),
             Some(Rgba8::opaque(9, 9, 9)),
-            "Undo muss das Original wiederherstellen"
+            "undo must restore the original"
         );
         assert_eq!(
             doc.selection()

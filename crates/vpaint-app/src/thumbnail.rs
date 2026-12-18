@@ -43,13 +43,13 @@ pub(crate) fn is_png_output(path: &Path) -> bool {
 pub(crate) fn render_thumbnail(input: &Path, output: &Path, max_side: u32) -> Result<(), String> {
     if !is_png_output(output) {
         return Err(format!(
-            "Thumbnail-Ausgabe muss eine .png-Datei sein: {}",
+            "Thumbnail output must be a .png file: {}",
             output.display()
         ));
     }
     let doc = crate::actions::load_document(input).map_err(|err| {
         format!(
-            "Thumbnail: „{}“ konnte nicht geladen werden: {err:#}",
+            "Thumbnail: \"{}\" could not be loaded: {err:#}",
             input.display()
         )
     })?;
@@ -64,7 +64,7 @@ pub(crate) fn render_thumbnail(input: &Path, output: &Path, max_side: u32) -> Re
         .unwrap_or_else(|| "Thumbnail".to_owned());
     vpaint_io::save_image(&thumbnail, output).map_err(|err| {
         format!(
-            "Thumbnail: „{}“ konnte nicht geschrieben werden: {err:#}",
+            "Thumbnail: \"{}\" could not be written: {err:#}",
             output.display()
         )
     })

@@ -367,7 +367,7 @@ fn curve_selection_clipping_none_cases_and_extremes() {
 #[test]
 fn curve_tool_metadata_matches_the_catalogue() {
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 22);
+    assert_eq!(Tool::COUNT, 29);
     assert_eq!(Tool::ALL[21], Tool::CurveShape);
     assert_eq!(Tool::CurveShape.label(), "Curve");
     assert_eq!(Tool::CurveShape.shortcut(), Some('o'));
@@ -391,7 +391,8 @@ fn curve_tool_metadata_matches_the_catalogue() {
             Tool::CurveShape,
             Tool::RectangleShape,
             Tool::EllipseShape,
-            Tool::FreeformShape
+            Tool::FreeformShape,
+            Tool::RoundedRect
         ]
     );
     assert_eq!(Tool::from_shortcut('o'), Some(Tool::LineShape));
@@ -405,11 +406,11 @@ fn curve_tool_metadata_matches_the_catalogue() {
     );
     assert_eq!(
         Tool::FreeformShape.shortcut_cycle(false),
-        Some(Tool::LineShape)
+        Some(Tool::RoundedRect)
     );
     assert_eq!(
         Tool::LineShape.shortcut_cycle(true),
-        Some(Tool::FreeformShape)
+        Some(Tool::RoundedRect)
     );
     for tool in Tool::SHAPE_SHORTCUT_GROUP {
         assert_eq!(tool.shortcut(), Some('o'), "{tool:?}");

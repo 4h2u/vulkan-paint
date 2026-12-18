@@ -101,7 +101,9 @@ pub use effects::{
     sanitize_colorize_saturation, sanitize_frosted_radius, sanitize_halftone_cell,
     sanitize_kaleido_tile, sanitize_scanline_spacing, sanitize_slice_amount,
     sanitize_slice_band, sanitize_wave_amplitude, sanitize_wave_wavelength,
-    blend_amount_byte,
+    sanitize_mirror_axis, sanitize_offset, sanitize_shear, sanitize_ripple_wavelength,
+    sanitize_ripple_amplitude, sanitize_bayer_levels, sanitize_block_cell,
+    sanitize_block_amount, blend_amount_byte,
     sanitize_scanline_strength, sanitize_sharpen_amount, sanitize_solarize_threshold,
     sanitize_soften_amount, sanitize_surface_blur_radius, sanitize_vibrance_amount,
     sanitize_temperature_tint, sanitize_threshold_level, sanitize_tile_intensity,
@@ -123,7 +125,8 @@ pub use selection::{
 pub use shapes::{
     CURVE_BEND_MAX, CURVE_MAX_SEGMENTS, CURVE_MIN_SEGMENTS, MAX_STROKE_WIDTH, ShapeOptions,
     ShapeStyle, paint_curve_shape, paint_ellipse, paint_line_shape, paint_line_shape_dirty,
-    paint_polygon_shape, paint_rect, sanitize_curve_bend, sanitize_stroke_width,
+    paint_polygon_shape, paint_rect, paint_rounded_rect, sanitize_corner_radius,
+    sanitize_curve_bend, sanitize_stroke_width,
 };
 pub use surface::{ResampleFilter, Surface};
 pub use tool::Tool;
@@ -459,7 +462,7 @@ mod api_contract {
                 strength: 0.5
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(63), None);
+        assert_eq!(EffectSpec::from_mode_id(73), None);
         let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
         let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
@@ -776,7 +779,7 @@ mod api_contract {
                 strength: 0.5
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(63), None);
+        assert_eq!(EffectSpec::from_mode_id(73), None);
     }
 
     /// Compile-time check that every signature promised by
@@ -856,7 +859,7 @@ mod api_contract {
         let _: fn(&History) -> Option<&str> = History::redo_label;
         let _: fn(&History) -> usize = |history| history.undo_labels().count();
         let _: fn(&History) -> usize = |history| history.redo_labels().count();
-        assert_eq!(DEFAULT_HISTORY_LABEL, "Änderung");
+        assert_eq!(DEFAULT_HISTORY_LABEL, "Change");
 
         // Brush
         let _: fn(
@@ -1086,7 +1089,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 14);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 63);
+        assert_eq!(EffectSpec::COUNT, 73);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {
@@ -1181,7 +1184,19 @@ mod api_contract {
         assert!(Tool::ALL.contains(&Tool::EllipseShape));
         assert!(Tool::ALL.contains(&Tool::LineShape));
         assert!(Tool::ALL.contains(&Tool::Text));
-        assert_eq!(Tool::COUNT, 22);
+        assert_eq!(Tool::COUNT, 29);
+        assert!(Tool::ALL.contains(&Tool::RoundedRect));
+        assert!(Tool::ALL.contains(&Tool::Crop));
+        assert!(Tool::ALL.contains(&Tool::Smudge));
+        assert!(Tool::ALL.contains(&Tool::BlurBrush));
+        assert!(Tool::ALL.contains(&Tool::SharpenBrush));
+        assert!(Tool::ALL.contains(&Tool::Dodge));
+        assert!(Tool::ALL.contains(&Tool::Burn));
+        assert_eq!(Tool::Crop.shortcut(), Some('c'));
+        assert_eq!(Tool::Smudge.shortcut(), Some('n'));
+        assert!(Tool::RoundedRect.is_shape());
+        assert!(Tool::Smudge.is_paint());
+        assert!(!Tool::Crop.is_paint());
         assert!(Tool::ALL.contains(&Tool::Gradient));
         assert!(Tool::ALL.contains(&Tool::CloneStamp));
         assert_eq!(Tool::CloneStamp.shortcut(), Some('l'));

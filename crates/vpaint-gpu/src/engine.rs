@@ -25,6 +25,8 @@ use vpaint_core::{
     sanitize_scanline_strength,     sanitize_chromatic_offset, sanitize_frosted_radius, sanitize_wave_wavelength,
     sanitize_wave_amplitude, sanitize_kaleido_tile, sanitize_halftone_cell,
     sanitize_slice_band, sanitize_slice_amount, blend_amount_byte,
+    sanitize_mirror_axis, sanitize_offset, sanitize_shear, sanitize_ripple_wavelength,
+    sanitize_ripple_amplitude, sanitize_bayer_levels, sanitize_block_cell, sanitize_block_amount,
 };
 
 use crate::error::GpuError;
@@ -321,6 +323,55 @@ impl EffectParams {
                 params.seed = seed;
             }
             EffectSpec::Thermal { amount } => {
+                params.seed = u32::from(blend_amount_byte(amount));
+            }
+            EffectSpec::Mirror { axis, amount } => {
+                params.p0 = sanitize_mirror_axis(axis) as f32;
+                params.seed = u32::from(blend_amount_byte(amount));
+            }
+            EffectSpec::Offset { dx, dy } => {
+                params.p0 = sanitize_offset(dx) as f32;
+                params.p1 = sanitize_offset(dy) as f32;
+            }
+            EffectSpec::Shear { amount } => {
+                params.p0 = sanitize_shear(amount) as f32;
+            }
+            EffectSpec::Ripple {
+                wavelength,
+                amplitude,
+            } => {
+                params.p0 = sanitize_ripple_wavelength(wavelength) as f32;
+                params.p1 = sanitize_ripple_amplitude(amplitude) as f32;
+            }
+            EffectSpec::Bayer { levels, amount } => {
+                params.p0 = sanitize_bayer_levels(levels) as f32;
+                params.seed = u32::from(blend_amount_byte(amount));
+            }
+            EffectSpec::BlockShift { cell, amount, seed } => {
+                params.p0 = sanitize_block_cell(cell) as f32;
+                params.p1 = sanitize_block_amount(amount) as f32;
+                params.seed = seed;
+            }
+            EffectSpec::SplitTone {
+                shadow_r,
+                shadow_g,
+                shadow_b,
+                highlight_r,
+                highlight_g,
+                highlight_b,
+                amount,
+            } => {
+                params.p0 = f32::from(shadow_r);
+                params.p1 = f32::from(shadow_g);
+                params.p2 = f32::from(shadow_b);
+                params.p3 = f32::from(highlight_r);
+                params.m0 = f32::from(highlight_g);
+                params.m1 = f32::from(highlight_b);
+                params.seed = u32::from(blend_amount_byte(amount));
+            }
+            EffectSpec::BleachBypass { amount }
+            | EffectSpec::Cyanotype { amount }
+            | EffectSpec::NightVision { amount } => {
                 params.seed = u32::from(blend_amount_byte(amount));
             }
             _ => {}

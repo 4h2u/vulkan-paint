@@ -767,6 +767,7 @@ fn tool_enum_covers_shape_and_text_tools() {
                     | Tool::LineShape
                     | Tool::FreeformShape
                     | Tool::CurveShape
+                    | Tool::RoundedRect
             ),
             "is_shape for {tool:?}"
         );

@@ -109,32 +109,36 @@ pub(crate) fn format_hex(rgb: Rgba8) -> String {
     format!("#{:02X}{:02X}{:02X}", rgb.r, rgb.g, rgb.b)
 }
 
-/// 24 Farben der Standardpalette (deckend).
+/// 24 Farben: kuratierte japanische Palette (桜 Sakura, 紅 Beni/Bordeaux,
+/// 墨 Sumi-Tinte, 抹茶 Matcha, 藍 Indigo, 山吹 Yamabuki-Gold, 藤 Fuji-Lila,
+/// 和紙 Washi) plus die nötigen Grundfarben. Deckend.
 pub(crate) const PALETTE: [Rgba8; 24] = [
-    Rgba8::new(0, 0, 0, 255),
-    Rgba8::new(64, 64, 64, 255),
-    Rgba8::new(128, 128, 128, 255),
-    Rgba8::new(192, 192, 192, 255),
-    Rgba8::new(255, 255, 255, 255),
-    Rgba8::new(255, 0, 0, 255),
-    Rgba8::new(255, 128, 0, 255),
-    Rgba8::new(255, 255, 0, 255),
-    Rgba8::new(128, 255, 0, 255),
-    Rgba8::new(0, 255, 0, 255),
-    Rgba8::new(0, 255, 128, 255),
-    Rgba8::new(0, 255, 255, 255),
-    Rgba8::new(0, 128, 255, 255),
-    Rgba8::new(0, 0, 255, 255),
-    Rgba8::new(128, 0, 255, 255),
-    Rgba8::new(255, 0, 255, 255),
-    Rgba8::new(255, 0, 128, 255),
-    Rgba8::new(255, 192, 203, 255),
-    Rgba8::new(128, 0, 0, 255),
-    Rgba8::new(128, 64, 0, 255),
-    Rgba8::new(128, 128, 0, 255),
-    Rgba8::new(0, 128, 0, 255),
-    Rgba8::new(0, 128, 128, 255),
-    Rgba8::new(0, 0, 128, 255),
+    // Reihe 1: Neutraltöne und Rottöne.
+    Rgba8::new(0, 0, 0, 255),          // Schwarz
+    Rgba8::new(0x3d, 0x27, 0x30, 255), // 墨 Sumi-Tinte
+    Rgba8::new(128, 128, 128, 255),    // Grau
+    Rgba8::new(192, 192, 192, 255),    // Silber
+    Rgba8::new(0xfa, 0xf6, 0xee, 255), // 和紙 Washi
+    Rgba8::new(255, 255, 255, 255),    // Weiß
+    Rgba8::new(0xf6, 0xc1, 0xcf, 255), // 桜 Sakura
+    Rgba8::new(0xe7, 0xa3, 0xb4, 255), // Rosé
+    Rgba8::new(0xc7, 0x3e, 0x3a, 255), // 紅 Beni
+    Rgba8::new(0x7a, 0x17, 0x3a, 255), // Bordeaux
+    Rgba8::new(255, 0, 0, 255),        // Rot
+    Rgba8::new(0xe9, 0x54, 0x2b, 255), // 朱 Shu (Vermilion)
+    // Reihe 2: Gold, Grün, Blau, Violett.
+    Rgba8::new(0xd9, 0xa6, 0x2e, 255), // 山吹 Yamabuki-Gold
+    Rgba8::new(255, 200, 0, 255),      // Goldgelb
+    Rgba8::new(255, 128, 0, 255),      // Orange
+    Rgba8::new(0x8a, 0x9a, 0x5b, 255), // 抹茶 Matcha
+    Rgba8::new(0, 128, 0, 255),        // Grün
+    Rgba8::new(0, 255, 0, 255),        // Leuchtgrün
+    Rgba8::new(0, 128, 128, 255),      // Teal
+    Rgba8::new(0, 255, 255, 255),      // Cyan
+    Rgba8::new(0, 128, 255, 255),      // Himmelblau
+    Rgba8::new(0, 0, 255, 255),        // Blau
+    Rgba8::new(0x3b, 0x4a, 0x6b, 255), // 藍 Indigo
+    Rgba8::new(0x8a, 0x7b, 0xa8, 255), // 藤 Fuji-Lila
 ];
 
 /// Ziel des Farb-Pickers im Panel.
@@ -148,8 +152,8 @@ pub(crate) enum ColorTarget {
 impl ColorTarget {
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Primary => "Primär",
-            Self::Secondary => "Sekundär",
+            Self::Primary => "Primary",
+            Self::Secondary => "Secondary",
         }
     }
 }
@@ -318,8 +322,8 @@ mod tests {
             .iter()
             .map(|color| (color.r, color.g, color.b))
             .collect();
-        assert_eq!(distinct.len(), 24, "Palette muss eindeutige Farben haben");
+        assert_eq!(distinct.len(), 24, "palette must have unique colors");
         assert_eq!(ColorTarget::default(), ColorTarget::Primary);
-        assert_eq!(ColorTarget::Secondary.label(), "Sekundär");
+        assert_eq!(ColorTarget::Secondary.label(), "Secondary");
     }
 }

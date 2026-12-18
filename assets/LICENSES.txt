@@ -1,2 +1,14 @@
 DejaVuSans.ttf — DejaVu Fonts, Bitstream Vera/DejaVu license. See https://dejavu-fonts.github.io/License.html
 DejaVuSans-Bold.ttf, DejaVuSans-Oblique.ttf, DejaVuSans-BoldOblique.ttf — DejaVu Fonts, Bitstream Vera/DejaVu license.
+
+Sakura Editorial assets — copied/converted from the local ASCII Wake bundle at
+kwin-alpha-patch/wallpaper/org.fj.asciiwake/contents/ui/:
+- sakura-branch.png: sakura-branch.svg rendered at 900x600 with rsvg-convert.
+- enso-circle.png: enso-circle.svg rendered at 384x384 with rsvg-convert.
+- sakura-cat.png: first frame of sakura-cat.webp, extracted with ImageMagick.
+These project-local illustrations retain their original authorship and licensing.
+
+ShipporiMincho-Regular.ttf — Shippori Mincho Project Authors, SIL OFL 1.1.
+See ShipporiMincho-Regular.ttf.OFL.txt and https://github.com/fontdasu/ShipporiMincho
+
+Lato (Thin/Light/Regular) — Copyright (c) 2010-2015 tyPoland Lukasz Dziedzic, SIL Open Font License 1.1; see Lato-OFL.txt.

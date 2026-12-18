@@ -346,7 +346,7 @@ mod tests {
         assert!(first.is_some());
         assert!(preview.is_cached_for(&base, None, &EffectSpec::Invert));
         let second = preview.texture(&ctx, &base, None, &EffectSpec::Invert);
-        assert_eq!(first, second, "Cache-Hit liefert dieselbe Textur-ID");
+        assert_eq!(first, second, "cache hit returns the same texture id");
 
         // Anderer Effekt -> neuer Cache-Schlüssel (Textur wird aktualisiert).
         let third = preview.texture(&ctx, &base, None, &EffectSpec::Grayscale);
@@ -630,13 +630,13 @@ mod tests {
         };
         let result = apply_effect(&sparse, &outline);
         assert_eq!(result.get(Point::new(4, 4)), sparse.get(Point::new(4, 4)));
-        let ring = result.get(Point::new(4, 2)).expect("ring pixel im Canvas");
-        assert!(ring.a > 0, "Kontur muss Alpha erweitern");
-        assert!(ring.r > 0, "Konturfarbe muss sichtbar sein");
+        let ring = result.get(Point::new(4, 2)).expect("ring pixel in the canvas");
+        assert!(ring.a > 0, "outline must expand alpha");
+        assert!(ring.r > 0, "outline color must be visible");
         assert_eq!(
             sparse.get(Point::new(4, 2)).map(|p| p.a),
             Some(0),
-            "Quelle war dort transparent"
+            "source was transparent there"
         );
     }
     #[test]

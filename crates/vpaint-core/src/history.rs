@@ -7,7 +7,7 @@ use crate::document::{
 };
 
 /// Default label for [`History::record`] entries.
-pub const DEFAULT_HISTORY_LABEL: &str = "Änderung";
+pub const DEFAULT_HISTORY_LABEL: &str = "Change";
 
 /// Stored form of one history entry.
 #[derive(Clone, Debug)]
@@ -126,7 +126,7 @@ impl History {
     }
 
     /// Record the pre-mutation snapshot with a custom label (for example
-    /// `"Pinselstrich"` or `"Effekt: Glow"`).
+    /// `"Brush stroke"` or `"Effekt: Glow"`).
     pub fn record_labeled(&mut self, before: DocumentSnapshot, label: impl Into<String>) {
         self.undo.push(Entry::plain(before, label.into()));
         self.redo.clear();
@@ -344,24 +344,24 @@ mod tests {
         let mut h = History::new(4);
         h.record(doc.snapshot());
         assert_eq!(h.undo_label(), Some(DEFAULT_HISTORY_LABEL));
-        assert_eq!(DEFAULT_HISTORY_LABEL, "Änderung");
+        assert_eq!(DEFAULT_HISTORY_LABEL, "Change");
         solid(&mut doc, Rgba8::BLACK);
-        h.record_labeled(doc.snapshot(), "Pinselstrich");
-        assert_eq!(h.undo_label(), Some("Pinselstrich"));
-        assert_eq!(labels(h.undo_labels()), vec!["Pinselstrich", "Änderung"]);
+        h.record_labeled(doc.snapshot(), "Brush stroke");
+        assert_eq!(h.undo_label(), Some("Brush stroke"));
+        assert_eq!(labels(h.undo_labels()), vec!["Brush stroke", "Change"]);
     }
 
     #[test]
     fn undo_labels_are_newest_first() {
         let mut doc = Document::new(1, 1);
         let mut h = History::new(8);
-        for label in ["Ebene", "Füllen", "Effekt: Glow"] {
+        for label in ["Layer", "Fill", "Effekt: Glow"] {
             h.record_labeled(doc.snapshot(), label);
             solid(&mut doc, Rgba8::BLACK);
         }
         assert_eq!(
             labels(h.undo_labels()),
-            vec!["Effekt: Glow", "Füllen", "Ebene"]
+            vec!["Effekt: Glow", "Fill", "Layer"]
         );
         assert!(labels(h.redo_labels()).is_empty());
     }
@@ -413,11 +413,11 @@ mod tests {
         solid(&mut doc, Rgba8::BLACK);
         doc.restore(h.undo(&doc).unwrap());
         assert_eq!(h.redo_label(), Some("A"));
-        h.record_labeled(doc.snapshot(), "Neu");
+        h.record_labeled(doc.snapshot(), "New");
         assert!(!h.can_redo());
         assert_eq!(h.redo_label(), None);
         assert!(labels(h.redo_labels()).is_empty());
-        assert_eq!(h.undo_label(), Some("Neu"));
+        assert_eq!(h.undo_label(), Some("New"));
     }
 
     #[test]
@@ -585,10 +585,10 @@ mod tests {
 
         // The document name is counted (delta, independent of the base shape).
         let before_name = snapshot_bytes(&doc.snapshot());
-        doc.name = "Ein längerer Name".into();
+        doc.name = "A longer name".into();
         assert_eq!(
             snapshot_bytes(&doc.snapshot()) - before_name,
-            "Ein längerer Name".len() as u64 - "Untitled".len() as u64
+            "A longer name".len() as u64 - "Untitled".len() as u64
         );
 
         // Group children are counted recursively.
@@ -812,7 +812,7 @@ mod tests {
         let snapshot = doc.snapshot();
         let plain_bytes = snapshot_bytes(&snapshot);
         let mut h = History::new(8);
-        h.record_labeled(snapshot.clone(), "Füllen");
+        h.record_labeled(snapshot.clone(), "Fill");
         assert_eq!(h.compressed_count(), 0);
         assert_eq!(h.memory_usage(), plain_bytes);
         h.set_memory_limit(plain_bytes / 2);
@@ -872,10 +872,10 @@ mod tests {
         doc.active_layer_mut().surface.fill(Rgba8::WHITE);
         let first = doc.snapshot();
         let mut h = History::new(8);
-        h.record_labeled(first.clone(), "Weiß");
+        h.record_labeled(first.clone(), "White");
         doc.active_layer_mut().surface.fill(Rgba8::BLACK);
         let second = doc.snapshot();
-        h.record_labeled(second.clone(), "Schwarz");
+        h.record_labeled(second.clone(), "Black");
         h.set_memory_limit(1); // compress as much as possible
         // Eviction may keep only the newest entry; both remaining paths must
         // still be transparent.

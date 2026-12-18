@@ -35,22 +35,56 @@ pub(crate) const MIN_GRID_SIZE: u32 = 4;
 pub(crate) const MAX_GRID_SIZE: u32 = 256;
 /// Default für die Lineale.
 pub(crate) const DEFAULT_SHOW_RULERS: bool = true;
-/// Hell/Dunkel-Theme der Oberfläche.
+/// Editor-Theme der Oberfläche.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Theme {
     #[default]
+    Sakura,
     Dark,
     Light,
 }
 
 impl Theme {
-    pub(crate) const ALL: [Self; 2] = [Self::Dark, Self::Light];
+    pub(crate) const ALL: [Self; 3] = [Self::Sakura, Self::Dark, Self::Light];
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Dunkel",
-            Self::Light => "Hell",
+            Self::Sakura => "Sakura",
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+}
+
+/// UI-Schriftfamilie (gebündelte Fonts, kein System-Lookup nötig).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum UiFont {
+    #[default]
+    LatoThin,
+    LatoLight,
+    LatoRegular,
+    DejaVuSans,
+    ShipporiMincho,
+}
+
+impl UiFont {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::LatoThin,
+        Self::LatoLight,
+        Self::LatoRegular,
+        Self::DejaVuSans,
+        Self::ShipporiMincho,
+    ];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::LatoThin => "Lato Thin",
+            Self::LatoLight => "Lato Light",
+            Self::LatoRegular => "Lato Regular",
+            Self::DejaVuSans => "DejaVu Sans",
+            Self::ShipporiMincho => "Shippori Mincho",
         }
     }
 }
@@ -60,6 +94,8 @@ pub(crate) const DEFAULT_SHOW_TOOLS_PANEL: bool = true;
 pub(crate) const DEFAULT_SHOW_HISTORY_PANEL: bool = true;
 pub(crate) const DEFAULT_SHOW_LAYERS_PANEL: bool = true;
 pub(crate) const DEFAULT_SHOW_COLORS_PANEL: bool = true;
+/// Die rechte Einstellungsleiste ist offen.
+pub(crate) const DEFAULT_SHOW_SIDE_PANEL: bool = true;
 /// Default-Speicherlimit der History in MiB.
 pub(crate) const DEFAULT_UNDO_MEMORY_MB: u32 = 1024;
 /// Grenzen des History-Speicherlimits (MiB).
@@ -101,11 +137,15 @@ pub(crate) struct PersistedSettings {
     pub(crate) show_rulers: bool,
     /// Hell/Dunkel-Theme.
     pub(crate) theme: Theme,
+    /// UI-Schriftfamilie.
+    pub(crate) ui_font: UiFont,
     /// Panel-Sichtbarkeit (F5/F6/F7/F8).
     pub(crate) show_tools_panel: bool,
     pub(crate) show_history_panel: bool,
     pub(crate) show_layers_panel: bool,
     pub(crate) show_colors_panel: bool,
+    /// Rechte Einstellungsleiste ein- oder ausgeklappt.
+    pub(crate) show_side_panel: bool,
     /// Speicherlimit der History in MiB (64..=8192).
     pub(crate) undo_memory_mb: u32,
     /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
@@ -135,10 +175,12 @@ impl Default for PersistedSettings {
             grid_size: DEFAULT_GRID_SIZE,
             show_rulers: DEFAULT_SHOW_RULERS,
             theme: Theme::default(),
+            ui_font: UiFont::default(),
             show_tools_panel: DEFAULT_SHOW_TOOLS_PANEL,
             show_history_panel: DEFAULT_SHOW_HISTORY_PANEL,
             show_layers_panel: DEFAULT_SHOW_LAYERS_PANEL,
             show_colors_panel: DEFAULT_SHOW_COLORS_PANEL,
+            show_side_panel: DEFAULT_SHOW_SIDE_PANEL,
             undo_memory_mb: DEFAULT_UNDO_MEMORY_MB,
             recent_files: Vec::new(),
             recent_effects: Vec::new(),
@@ -265,7 +307,7 @@ pub(crate) fn load_from(path: &Path) -> PersistedSettings {
             Ok(settings) => settings.sanitized(),
             Err(err) => {
                 log::warn!(
-                    "Einstellungen {} konnten nicht gelesen werden ({err}); nutze Defaults.",
+                    "Settings {} could not be read ({err}); using defaults.",
                     path.display()
                 );
                 PersistedSettings::default()
@@ -274,7 +316,7 @@ pub(crate) fn load_from(path: &Path) -> PersistedSettings {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => PersistedSettings::default(),
         Err(err) => {
             log::warn!(
-                "Einstellungen {} nicht lesbar ({err}); nutze Defaults.",
+                "Settings {} not readable ({err}); using defaults.",
                 path.display()
             );
             PersistedSettings::default()
@@ -316,7 +358,7 @@ pub(crate) fn save_in(settings: &PersistedSettings, portable_root: Option<&Path>
     };
     if let Err(err) = save_to(&path, settings) {
         log::warn!(
-            "Einstellungen konnten nicht gespeichert werden ({}): {err}",
+            "Settings could not be saved ({}): {err}",
             path.display()
         );
     }
@@ -354,7 +396,7 @@ mod tests {
         assert!(!settings.show_grid);
         assert_eq!(settings.grid_size, DEFAULT_GRID_SIZE);
         assert!(settings.show_rulers);
-        assert_eq!(settings.theme, Theme::Dark);
+        assert_eq!(settings.theme, Theme::Sakura);
         assert!(settings.show_tools_panel);
         assert!(settings.show_history_panel);
         assert!(settings.show_layers_panel);
@@ -629,7 +671,7 @@ mod tests {
             };
             save_to(&path, &settings).expect("save");
             let loaded = load_from(&path);
-            assert_eq!(loaded.gradient_kind, kind, "Roundtrip für {kind:?}");
+            assert_eq!(loaded.gradient_kind, kind, "roundtrip for {kind:?}");
         }
         // Alte Dateien mit Linear/Radial bleiben lesbar (Default-Serde).
         let legacy = PersistedSettings {

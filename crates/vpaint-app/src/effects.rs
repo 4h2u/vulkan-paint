@@ -79,7 +79,13 @@ use vpaint_core::effects::{
     KALEIDO_MAX_TILE, KALEIDO_MIN_TILE, SCANLINE_DEFAULT_SPACING, SCANLINE_DEFAULT_STRENGTH,
     SCANLINE_MAX_SPACING, SCANLINE_MIN_SPACING, SLICE_DEFAULT_AMOUNT, SLICE_DEFAULT_BAND,
     SLICE_DEFAULT_SEED, SLICE_MAX_AMOUNT, SLICE_MAX_BAND, SLICE_MIN_BAND, SOLARIZE_DEFAULT_THRESHOLD,
-    THERMAL_DEFAULT_AMOUNT, VIBRANCE_DEFAULT_AMOUNT,
+    THERMAL_DEFAULT_AMOUNT, VIBRANCE_DEFAULT_AMOUNT, MIRROR_DEFAULT_AMOUNT, OFFSET_DEFAULT,
+    OFFSET_MAX, SHEAR_DEFAULT, SHEAR_MAX, RIPPLE_DEFAULT_WAVELENGTH, RIPPLE_DEFAULT_AMPLITUDE,
+    RIPPLE_MIN_WAVELENGTH, RIPPLE_MAX_WAVELENGTH, RIPPLE_MAX_AMPLITUDE, BAYER_DEFAULT_LEVELS,
+    BAYER_DEFAULT_AMOUNT, BAYER_MIN_LEVELS, BAYER_MAX_LEVELS, BLOCK_DEFAULT_CELL,
+    BLOCK_DEFAULT_AMOUNT, BLOCK_DEFAULT_SEED, BLOCK_MIN_CELL, BLOCK_MAX_CELL, BLOCK_MAX_AMOUNT,
+    SPLIT_TONE_DEFAULT_AMOUNT, BLEACH_DEFAULT_AMOUNT, CYANOTYPE_DEFAULT_AMOUNT,
+    NIGHT_DEFAULT_AMOUNT,
     WAVE_DEFAULT_AMPLITUDE, WAVE_DEFAULT_WAVELENGTH, WAVE_MAX_AMPLITUDE, WAVE_MAX_WAVELENGTH,
     WAVE_MIN_WAVELENGTH, blend_amount_byte, sanitize_chromatic_offset, sanitize_colorize_amount,
     sanitize_colorize_hue, sanitize_colorize_saturation, sanitize_frosted_radius,
@@ -2342,6 +2348,303 @@ impl ThermalParams {
     }
 }
 
+/// Spiegeln. Achse 0 ist waagerecht, alles andere senkrecht. Stärke `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MirrorParams {
+    pub(crate) axis: u32,
+    pub(crate) amount: f32,
+}
+
+impl Default for MirrorParams {
+    fn default() -> Self {
+        Self {
+            axis: 0,
+            amount: MIRROR_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl MirrorParams {
+    pub(crate) fn is_noop(&self) -> bool {
+        blend_amount_byte(self.amount.clamp(0.0, 1.0)) == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Mirror {
+            axis: self.axis,
+            amount: self.amount.clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// Versatz mit Umbruch. `0/0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct OffsetParams {
+    pub(crate) dx: i32,
+    pub(crate) dy: i32,
+}
+
+impl Default for OffsetParams {
+    fn default() -> Self {
+        Self {
+            dx: OFFSET_DEFAULT,
+            dy: 0,
+        }
+    }
+}
+
+impl OffsetParams {
+    pub(crate) fn is_noop(&self) -> bool {
+        self.dx == 0 && self.dy == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Offset {
+            dx: self.dx.clamp(-OFFSET_MAX, OFFSET_MAX),
+            dy: self.dy.clamp(-OFFSET_MAX, OFFSET_MAX),
+        }
+    }
+}
+
+/// Scherung. `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ShearParams {
+    pub(crate) amount: i32,
+}
+
+impl Default for ShearParams {
+    fn default() -> Self {
+        Self {
+            amount: SHEAR_DEFAULT,
+        }
+    }
+}
+
+impl ShearParams {
+    pub(crate) fn is_noop(&self) -> bool {
+        self.amount == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Shear {
+            amount: self.amount.clamp(-SHEAR_MAX, SHEAR_MAX),
+        }
+    }
+}
+
+/// Ringwelle. Amplitude `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RippleParams {
+    pub(crate) wavelength: u32,
+    pub(crate) amplitude: u32,
+}
+
+impl Default for RippleParams {
+    fn default() -> Self {
+        Self {
+            wavelength: RIPPLE_DEFAULT_WAVELENGTH,
+            amplitude: RIPPLE_DEFAULT_AMPLITUDE,
+        }
+    }
+}
+
+impl RippleParams {
+    pub(crate) fn is_noop(&self) -> bool {
+        self.amplitude == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Ripple {
+            wavelength: self.wavelength.clamp(RIPPLE_MIN_WAVELENGTH, RIPPLE_MAX_WAVELENGTH),
+            amplitude: self.amplitude.min(RIPPLE_MAX_AMPLITUDE),
+        }
+    }
+}
+
+/// Rasterdither. Stärke `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BayerParams {
+    pub(crate) levels: u32,
+    pub(crate) amount: f32,
+}
+
+impl Default for BayerParams {
+    fn default() -> Self {
+        Self {
+            levels: BAYER_DEFAULT_LEVELS,
+            amount: BAYER_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl BayerParams {
+    pub(crate) fn is_noop(&self) -> bool {
+        blend_amount_byte(self.amount.clamp(0.0, 1.0)) == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Bayer {
+            levels: self.levels.clamp(BAYER_MIN_LEVELS, BAYER_MAX_LEVELS),
+            amount: self.amount.clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// Blockversatz. Versatz `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BlockShiftParams {
+    pub(crate) cell: u32,
+    pub(crate) amount: u32,
+    pub(crate) seed: u32,
+}
+
+impl Default for BlockShiftParams {
+    fn default() -> Self {
+        Self {
+            cell: BLOCK_DEFAULT_CELL,
+            amount: BLOCK_DEFAULT_AMOUNT,
+            seed: BLOCK_DEFAULT_SEED,
+        }
+    }
+}
+
+impl BlockShiftParams {
+    pub(crate) fn is_noop(&self) -> bool {
+        self.amount == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::BlockShift {
+            cell: self.cell.clamp(BLOCK_MIN_CELL, BLOCK_MAX_CELL),
+            amount: self.amount.min(BLOCK_MAX_AMOUNT),
+            seed: self.seed,
+        }
+    }
+}
+
+/// Split-Ton. Stärke `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SplitToneParams {
+    pub(crate) shadow_r: u8,
+    pub(crate) shadow_g: u8,
+    pub(crate) shadow_b: u8,
+    pub(crate) highlight_r: u8,
+    pub(crate) highlight_g: u8,
+    pub(crate) highlight_b: u8,
+    pub(crate) amount: f32,
+}
+
+impl Default for SplitToneParams {
+    fn default() -> Self {
+        Self {
+            shadow_r: 20,
+            shadow_g: 40,
+            shadow_b: 90,
+            highlight_r: 255,
+            highlight_g: 210,
+            highlight_b: 140,
+            amount: SPLIT_TONE_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl SplitToneParams {
+    pub(crate) fn is_noop(&self) -> bool {
+        blend_amount_byte(self.amount.clamp(0.0, 1.0)) == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let amount = self.amount.clamp(0.0, 1.0);
+        EffectSpec::SplitTone {
+            shadow_r: self.shadow_r,
+            shadow_g: self.shadow_g,
+            shadow_b: self.shadow_b,
+            highlight_r: self.highlight_r,
+            highlight_g: self.highlight_g,
+            highlight_b: self.highlight_b,
+            amount,
+        }
+    }
+}
+
+/// Bleichen. Stärke `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BleachParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for BleachParams {
+    fn default() -> Self {
+        Self {
+            amount: BLEACH_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl BleachParams {
+    pub(crate) fn is_noop(&self) -> bool {
+        blend_amount_byte(self.amount.clamp(0.0, 1.0)) == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::BleachBypass {
+            amount: self.amount.clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// Cyanotypie. Stärke `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CyanotypeParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for CyanotypeParams {
+    fn default() -> Self {
+        Self {
+            amount: CYANOTYPE_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl CyanotypeParams {
+    pub(crate) fn is_noop(&self) -> bool {
+        blend_amount_byte(self.amount.clamp(0.0, 1.0)) == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Cyanotype {
+            amount: self.amount.clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// Nachtsicht. Stärke `0` ist die Identität.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NightParams {
+    pub(crate) amount: f32,
+}
+
+impl Default for NightParams {
+    fn default() -> Self {
+        Self {
+            amount: NIGHT_DEFAULT_AMOUNT,
+        }
+    }
+}
+
+impl NightParams {
+    pub(crate) fn is_noop(&self) -> bool {
+        blend_amount_byte(self.amount.clamp(0.0, 1.0)) == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::NightVision {
+            amount: self.amount.clamp(0.0, 1.0),
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -2476,14 +2779,14 @@ impl EditorApp {
         }
         if self.doc.active_layer().is_group() {
             self.status =
-                "Effekt: aktive Auswahl ist eine Gruppe — Effekte wirken nur auf Bitmap-Ebenen."
+                "Effect: active selection is a group — effects only work on bitmap layers."
                     .to_owned();
             return;
         }
         let spec = spec.sanitized();
         if effect_is_noop(&spec) {
             self.status = format!(
-                "Effekt „{}“: neutrale Parameter, keine Änderung.",
+                "Effect \"{}\": neutral parameters, no change.",
                 spec.label()
             );
             self.error = None;
@@ -2499,7 +2802,7 @@ impl EditorApp {
         };
 
         let Some(result) = compose_masked_effect(&base, &effected, selection.as_ref()) else {
-            self.error = Some("Effekt abgebrochen: Ergebnisgröße weicht vom Layer ab.".to_owned());
+            self.error = Some("Effect aborted: result size differs from the layer.".to_owned());
             return;
         };
 
@@ -2507,7 +2810,7 @@ impl EditorApp {
         // keinen leeren History-Schritt erzeugen.
         if result == base {
             self.error = gpu_error.map(|message| format!("{message} (CPU-Fallback genutzt)"));
-            self.status = format!("Effekt „{}“: keine Änderung.", spec.label());
+            self.status = format!("Effect \"{}\": no change.", spec.label());
             return;
         }
 
@@ -2522,7 +2825,7 @@ impl EditorApp {
             None => self.error = None,
         }
         self.status = format!(
-            "Effekt „{}“ auf Ebene {}{} angewendet",
+            "Effect \"{}\" applied to layer {}{}",
             spec.label(),
             self.doc.active_index() + 1,
             if selection.is_some() {
@@ -2814,6 +3117,56 @@ impl EditorApp {
         self.show_thermal_dialog = true;
     }
 
+    pub(crate) fn open_mirror_dialog(&mut self) {
+        self.mirror_params = MirrorParams::default();
+        self.show_mirror_dialog = true;
+    }
+
+    pub(crate) fn open_offset_dialog(&mut self) {
+        self.offset_params = OffsetParams::default();
+        self.show_offset_dialog = true;
+    }
+
+    pub(crate) fn open_shear_dialog(&mut self) {
+        self.shear_params = ShearParams::default();
+        self.show_shear_dialog = true;
+    }
+
+    pub(crate) fn open_ripple_dialog(&mut self) {
+        self.ripple_params = RippleParams::default();
+        self.show_ripple_dialog = true;
+    }
+
+    pub(crate) fn open_bayer_dialog(&mut self) {
+        self.bayer_params = BayerParams::default();
+        self.show_bayer_dialog = true;
+    }
+
+    pub(crate) fn open_block_shift_dialog(&mut self) {
+        self.block_shift_params = BlockShiftParams::default();
+        self.show_block_shift_dialog = true;
+    }
+
+    pub(crate) fn open_split_tone_dialog(&mut self) {
+        self.split_tone_params = SplitToneParams::default();
+        self.show_split_tone_dialog = true;
+    }
+
+    pub(crate) fn open_bleach_dialog(&mut self) {
+        self.bleach_params = BleachParams::default();
+        self.show_bleach_dialog = true;
+    }
+
+    pub(crate) fn open_cyanotype_dialog(&mut self) {
+        self.cyanotype_params = CyanotypeParams::default();
+        self.show_cyanotype_dialog = true;
+    }
+
+    pub(crate) fn open_night_dialog(&mut self) {
+        self.night_params = NightParams::default();
+        self.show_night_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -2986,6 +3339,36 @@ impl EditorApp {
         if self.show_thermal_dialog {
             self.show_thermal_window(ctx);
         }
+        if self.show_mirror_dialog {
+            self.show_mirror_window(ctx);
+        }
+        if self.show_offset_dialog {
+            self.show_offset_window(ctx);
+        }
+        if self.show_shear_dialog {
+            self.show_shear_window(ctx);
+        }
+        if self.show_ripple_dialog {
+            self.show_ripple_window(ctx);
+        }
+        if self.show_bayer_dialog {
+            self.show_bayer_window(ctx);
+        }
+        if self.show_block_shift_dialog {
+            self.show_block_shift_window(ctx);
+        }
+        if self.show_split_tone_dialog {
+            self.show_split_tone_window(ctx);
+        }
+        if self.show_bleach_dialog {
+            self.show_bleach_window(ctx);
+        }
+        if self.show_cyanotype_dialog {
+            self.show_cyanotype_window(ctx);
+        }
+        if self.show_night_dialog {
+            self.show_night_window(ctx);
+        }
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
         }
@@ -3004,7 +3387,7 @@ impl EditorApp {
     /// CPU-Vorschau-Toggle + Thumbnail (max. 256 px) für einen Effekt-Dialog.
     fn effect_preview_section(&mut self, ui: &mut egui::Ui, spec: EffectSpec) {
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.show_effect_preview, "Live-Vorschau auf Canvas");
+            ui.checkbox(&mut self.show_effect_preview, "Live preview on canvas");
         });
         if !self.show_effect_preview {
             self.discard_live_effect_preview();
@@ -3012,13 +3395,13 @@ impl EditorApp {
             return;
         }
         if self.doc.active_layer().is_group() {
-            ui.label("Gruppe ausgewählt: keine Vorschau (nur Bitmap-Ebenen).");
+            ui.label("Group selected: no preview (bitmap layers only).");
             return;
         }
         let spec = spec.sanitized();
         self.update_live_effect_preview(spec);
         ui.label(
-            "Live-Vorschau aktiv: Canvas zeigt die aktuelle Wirkung — kein Verlaufseintrag, bis „Anwenden“ gedrückt wird.",
+            "Live preview active: the canvas shows the current effect — no history entry until \"Apply\" is pressed.",
         );
 
         // Optionale Mini-Vorschau aus dem Basis-Dokument (stabile Surface,
@@ -3045,11 +3428,11 @@ impl EditorApp {
                 let size = texture_size * scale;
                 ui.add(egui::Image::new((texture, size)));
                 ui.label(format!(
-                    "Mini-Vorschau: {preview_width}×{preview_height} (CPU, optional)"
+                    "Mini preview: {preview_width}×{preview_height} (CPU, optional)"
                 ));
             }
             _ => {
-                ui.label("Mini-Vorschau nicht verfügbar (leere Ebene?).");
+                ui.label("Mini preview not available (empty layer?).");
             }
         }
     }
@@ -3062,7 +3445,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new(format!("Effekt: {}", spec.label()))
+        egui::Window::new(format!("Effect: {}", spec.label()))
             .id(egui::Id::new("vpaint_effect_direct_preview"))
             .collapsible(false)
             .resizable(true)
@@ -3074,24 +3457,24 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, spec);
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3109,7 +3492,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Helligkeit / Kontrast")
+        egui::Window::new("Brightness / Contrast")
             .id(egui::Id::new("vpaint_effect_bc_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -3121,24 +3504,24 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.effect_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.effect_params.brightness, BRIGHTNESS_RANGE)
-                        .text("Helligkeit")
+                        .text("Brightness")
                         .fixed_decimals(2),
                 );
                 ui.add(
                     egui::Slider::new(&mut self.effect_params.contrast, CONTRAST_RANGE)
-                        .text("Kontrast")
+                        .text("Contrast")
                         .fixed_decimals(2),
                 );
                 ui.label(
@@ -3149,13 +3532,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.effect_params = BrightnessContrastParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3174,7 +3557,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Gaußscher Weichzeichner")
+        egui::Window::new("Gaussian blur")
             .id(egui::Id::new("vpaint_effect_blur_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -3186,14 +3569,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Weichzeichner wird maskiert angewendet.");
+                    ui.label("Selection active: the blur is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.blur_params.into_spec());
                 ui.add(
@@ -3213,13 +3596,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.blur_params = BlurParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3250,24 +3633,24 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.levels_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.levels_params.black, LEVELS_BLACK_RANGE)
-                        .text("Schwarzpunkt")
+                        .text("Black point")
                         .fixed_decimals(2),
                 );
                 ui.add(
                     egui::Slider::new(&mut self.levels_params.white, LEVELS_WHITE_RANGE)
-                        .text("Weißpunkt")
+                        .text("White point")
                         .fixed_decimals(2),
                 );
                 ui.add(
@@ -3279,10 +3662,10 @@ impl EditorApp {
                 if self.levels_params.black >= self.levels_params.white {
                     ui.colored_label(
                         egui::Color32::from_rgb(255, 180, 60),
-                        "Schwarzpunkt ≥ Weißpunkt: der Core normalisiert die Werte.",
+                        "Black point ≥ white point: the core normalizes the values.",
                     );
                 }
-                ui.label("c' = clamp(((c − Schwarzpunkt) / (Weißpunkt − Schwarzpunkt))^(1/Gamma))");
+                ui.label("c' = clamp(((c − black point) / (white point − black point))^(1/Gamma))");
                 ui.label(
                     "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
                      Bildern kann „Anwenden“ kurz dauern.",
@@ -3291,13 +3674,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.levels_params = LevelsParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3328,22 +3711,22 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.posterize_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.posterize_params.levels, POSTERIZE_LEVELS_RANGE)
-                        .text("Stufen")
+                        .text("Levels")
                         .integer(),
                 );
-                ui.label("Reduziert jeden Farbkanal auf die angegebene Anzahl Stufen.");
+                ui.label("Reduces each color channel to the given number of levels.");
                 ui.label(
                     "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
                      Bildern kann „Anwenden“ kurz dauern.",
@@ -3352,13 +3735,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.posterize_params = PosterizeParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3377,7 +3760,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Pixelieren")
+        egui::Window::new("Pixelate")
             .id(egui::Id::new("vpaint_effect_pixelate_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -3389,19 +3772,19 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.pixelate_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.pixelate_params.size, PIXELATE_SIZE_RANGE)
-                        .text("Blockgröße")
+                        .text("Block size")
                         .integer(),
                 );
                 ui.label(
@@ -3416,13 +3799,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.pixelate_params = PixelateParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3441,7 +3824,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Kanten erkennen")
+        egui::Window::new("Edge detect")
             .id(egui::Id::new("vpaint_effect_edge_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -3453,19 +3836,19 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.edge_detect_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.edge_detect_params.strength, EDGE_STRENGTH_RANGE)
-                        .text("Stärke")
+                        .text("Strength")
                         .fixed_decimals(2),
                 );
                 ui.label(
@@ -3481,13 +3864,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.edge_detect_params = EdgeDetectParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3506,7 +3889,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Schwellenwert")
+        egui::Window::new("Threshold")
             .id(egui::Id::new("vpaint_effect_threshold_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -3518,14 +3901,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.threshold_params.into_spec());
                 ui.add(
@@ -3533,7 +3916,7 @@ impl EditorApp {
                         .text("Level")
                         .fixed_decimals(2),
                 );
-                ui.label("Luma ≥ Level wird weiß, sonst schwarz; Alpha bleibt erhalten.");
+                ui.label("Luma ≥ level becomes white, else black; alpha is preserved.");
                 ui.horizontal(|ui| {
                     if crate::theme::small_button(ui, "Level 0,5").clicked() {
                         self.threshold_params = ThresholdParams::default();
@@ -3547,13 +3930,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.threshold_params = ThresholdParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3572,7 +3955,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Rauschen")
+        egui::Window::new("Noise")
             .id(egui::Id::new("vpaint_effect_noise_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -3584,24 +3967,24 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.noise_params.into_spec());
                 ui.add(
                     egui::Slider::new(&mut self.noise_params.amount, NOISE_AMOUNT_RANGE)
-                        .text("Stärke")
+                        .text("Strength")
                         .fixed_decimals(2),
                 );
                 ui.checkbox(
                     &mut self.noise_params.monochrome,
-                    "Monochrom (ein Rauschwert für R/G/B)",
+                    "Monochrome (one noise value for R/G/B)",
                 );
                 ui.label(
                     "Deterministisches additives RGB-Rauschen; Stärke 0 = keine \
@@ -3615,13 +3998,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.noise_params = NoiseParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3640,7 +4023,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Scharfzeichnen")
+        egui::Window::new("Sharpen")
             .id(egui::Id::new("vpaint_effect_sharpen_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -3652,14 +4035,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.sharpen_params.into_spec());
                 ui.add(
@@ -3667,15 +4050,15 @@ impl EditorApp {
                         &mut self.sharpen_params.amount,
                         SHARPEN_STRENGTH_RANGE,
                     )
-                    .text("Stärke")
+                    .text("Strength")
                     .step_by(0.1)
                     .fixed_decimals(1),
                 );
                 if self.sharpen_params.is_noop() {
-                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Strength 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "3×3-Schärfe-Kernel (4c − Nachbarn), mit dem Original gewichtet; Alpha bleibt erhalten.",
+                        "3×3 sharpen kernel (4c − neighbors), weighted with the original; alpha is preserved.",
                     );
                 }
                 ui.label(
@@ -3686,13 +4069,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.sharpen_params = SharpenParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3711,7 +4094,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Prägen")
+        egui::Window::new("Emboss")
             .id(egui::Id::new("vpaint_effect_emboss_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -3723,14 +4106,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.emboss_params.into_spec());
                 ui.add(
@@ -3738,7 +4121,7 @@ impl EditorApp {
                         &mut self.emboss_params.angle,
                         EMBOSS_ANGLE_RANGE,
                     )
-                    .text("Winkel")
+                    .text("Angle")
                     .suffix("°")
                     .fixed_decimals(0),
                 );
@@ -3747,12 +4130,12 @@ impl EditorApp {
                         &mut self.emboss_params.strength,
                         EMBOSS_STRENGTH_RANGE,
                     )
-                    .text("Stärke")
+                    .text("Strength")
                     .step_by(0.1)
                     .fixed_decimals(1),
                 );
                 ui.label(
-                    "Luma-Differenz entlang ±Richtung, um 128 zentriert und grau; nie ein No-Op (Stärke 0 = grau). Alpha bleibt erhalten.",
+                    "Luma difference along ±direction, centered at 128 and gray; never a no-op (strength 0 = gray). Alpha is preserved.",
                 );
                 ui.label(
                     "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
@@ -3762,13 +4145,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.emboss_params = EmbossParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3787,7 +4170,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Kurven")
+        egui::Window::new("Curves")
             .id(egui::Id::new("vpaint_effect_curves_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -3799,19 +4182,19 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(480.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.curves_params.into_spec());
                 ui.separator();
 
-                ui.label("Kurve: fünf Kontrollpunkte an x = 0, 64, 128, 192, 255 ziehen.");
+                ui.label("Curve: drag five control points at x = 0, 64, 128, 192, 255.");
                 let (response, painter) =
                     ui.allocate_painter(egui::vec2(280.0, 190.0), egui::Sense::click_and_drag());
                 let rect = response.rect;
@@ -3898,21 +4281,21 @@ impl EditorApp {
                     }
                 });
                 if self.curves_params.is_identity() {
-                    ui.label("Identitätskurve: keine Änderung (kein Undo-Schritt).");
+                    ui.label("Identity curve: no change (no undo step).");
                 }
 
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.curves_params.reset();
                         self.curves_drag = None;
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3933,7 +4316,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Glühen")
+        egui::Window::new("Glow")
             .id(egui::Id::new("vpaint_effect_glow_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -3945,14 +4328,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.glow_params.into_spec());
                 ui.separator();
@@ -3963,22 +4346,22 @@ impl EditorApp {
                 );
                 ui.add(
                     egui::Slider::new(&mut self.glow_params.intensity, GLOW_INTENSITY_RANGE)
-                        .text("Intensität")
+                        .text("Intensity")
                         .fixed_decimals(2),
                 );
-                ui.label("Radius 0 oder Intensität 0 = keine Änderung (kein Undo-Schritt).");
-                ui.label("Gauß-Blur der RGB-Kanäle, dann Screen-Blend; Alpha bleibt erhalten.");
+                ui.label("Radius 0 or intensity 0 = no change (no undo step).");
+                ui.label("Gaussian blur of the RGB channels, then screen blend; alpha is preserved.");
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.glow_params = GlowParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3997,7 +4380,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Ölfarbe")
+        egui::Window::new("Oil paint")
             .id(egui::Id::new("vpaint_effect_oil_paint_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4009,14 +4392,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.oil_paint_params.into_spec());
                 ui.separator();
@@ -4025,23 +4408,23 @@ impl EditorApp {
                         &mut self.oil_paint_params.brush_size,
                         OIL_BRUSH_SIZE_MIN..=OIL_BRUSH_SIZE_MAX,
                     )
-                    .text("Pinselgröße"),
+                    .text("Brush size"),
                 );
                 ui.label(
-                    "Kuwahara: Quadranten-Mittelwert mit kleinster Varianz; Alpha bleibt erhalten.",
+                    "Kuwahara: quadrant mean with smallest variance; alpha is preserved.",
                 );
-                ui.label("Größere Pinsel erzeugen stärkere Ölmalerei (kleiner = subtiler).");
+                ui.label("Larger brushes produce stronger oil paint (smaller = subtler).");
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.oil_paint_params = OilPaintParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4060,7 +4443,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Bewegungsunschärfe")
+        egui::Window::new("Motion blur")
             .id(egui::Id::new("vpaint_effect_motion_blur_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4072,14 +4455,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.motion_blur_params.into_spec());
                 ui.separator();
@@ -4096,25 +4479,25 @@ impl EditorApp {
                         &mut self.motion_blur_params.angle,
                         MOTION_BLUR_ANGLE_RANGE,
                     )
-                    .text("Winkel")
+                    .text("Angle")
                     .suffix("°")
                     .fixed_decimals(0),
                 );
                 ui.label(
-                    "Verwischung entlang der Richtung (cos, sin); Distanz < 0,5 = keine Änderung (kein Undo-Schritt).",
+                    "Smear along the direction (cos, sin); distance < 0.5 = no change (no undo step).",
                 );
                 ui.label("Alpha bleibt byte-identisch.");
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.motion_blur_params = MotionBlurParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4133,7 +4516,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Bleistiftskizze")
+        egui::Window::new("Pencil sketch")
             .id(egui::Id::new("vpaint_effect_pencil_sketch_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4145,14 +4528,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.pencil_sketch_params.into_spec());
                 ui.separator();
@@ -4161,22 +4544,22 @@ impl EditorApp {
                         &mut self.pencil_sketch_params.strength,
                         PENCIL_STRENGTH_RANGE,
                     )
-                    .text("Stärke")
+                    .text("Strength")
                     .fixed_decimals(2),
                 );
-                ui.label("Sobel-Kanten auf der Luma, Ausgabe als helle Skizze; nie ein No-Op.");
+                ui.label("Sobel edges on the luma, output as a bright sketch; never a no-op.");
                 ui.label("Alpha bleibt byte-identisch.");
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.pencil_sketch_params = PencilSketchParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4195,7 +4578,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Farbton/Sättigung")
+        egui::Window::new("Hue/Saturation")
             .id(egui::Id::new("vpaint_effect_hue_saturation_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4207,14 +4590,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.hue_saturation_params.into_spec());
                 ui.separator();
@@ -4229,7 +4612,7 @@ impl EditorApp {
                         &mut self.hue_saturation_params.saturation,
                         SATURATION_RANGE,
                     )
-                    .text("Sättigung")
+                    .text("Saturation")
                     .fixed_decimals(2),
                 );
                 ui.add(
@@ -4237,14 +4620,14 @@ impl EditorApp {
                         &mut self.hue_saturation_params.lightness,
                         SATURATION_RANGE,
                     )
-                    .text("Helligkeit")
+                    .text("Brightness")
                     .fixed_decimals(2),
                 );
                 ui.label(
-                    "RGB→HSL: Farbton wird gedreht (wrap 360°), Sättigung/Helligkeit addiert und geklemmt.",
+                    "RGB→HSL: hue is rotated (wrap 360°), saturation/lightness added and clamped.",
                 );
                 if self.hue_saturation_params.is_identity() {
-                    ui.label("Neutral: keine Änderung (kein Undo-Schritt).");
+                    ui.label("Neutral: no change (no undo step).");
                 } else {
                     ui.label("Alpha bleibt byte-identisch.");
                 }
@@ -4252,13 +4635,13 @@ impl EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.hue_saturation_params = HueSaturationParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4277,7 +4660,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Belichtung")
+        egui::Window::new("Exposure")
             .id(egui::Id::new("vpaint_effect_exposure_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4289,40 +4672,40 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.exposure_params.into_spec());
                 ui.separator();
                 ui.add(
                     egui::Slider::new(&mut self.exposure_params.amount, EXPOSURE_RANGE)
-                        .text("Belichtung")
+                        .text("Exposure")
                         .suffix(" EV")
                         .step_by(0.05)
                         .fixed_decimals(2),
                 );
                 if self.exposure_params.is_noop() {
-                    ui.label("Neutral: keine Änderung (kein Undo-Schritt).");
+                    ui.label("Neutral: no change (no undo step).");
                 } else {
-                    ui.label("RGB wird mit 2^EV skaliert; Alpha bleibt byte-identisch.");
+                    ui.label("RGB is scaled by 2^EV; alpha stays byte-identical.");
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.exposure_params = ExposureParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4340,7 +4723,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Temperatur/Farbton")
+        egui::Window::new("Temperature/Tint")
             .id(egui::Id::new("vpaint_effect_temperature_tint_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4352,14 +4735,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.temperature_tint_params.into_spec());
                 ui.separator();
@@ -4368,7 +4751,7 @@ impl EditorApp {
                         &mut self.temperature_tint_params.temperature,
                         TEMPERATURE_TINT_RANGE,
                     )
-                    .text("Temperatur")
+                    .text("Temperature")
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
@@ -4382,23 +4765,23 @@ impl EditorApp {
                     .fixed_decimals(2),
                 );
                 if self.temperature_tint_params.is_noop() {
-                    ui.label("Neutral: keine Änderung (kein Undo-Schritt).");
+                    ui.label("Neutral: no change (no undo step).");
                 } else {
                     ui.label(
-                        "Temperatur verschiebt Rot/Blau, Farbton Grün; Alpha bleibt byte-identisch.",
+                        "Temperature shifts red/blue, tint shifts green; alpha stays byte-identical.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.temperature_tint_params = TemperatureTintParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4416,7 +4799,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Entsättigen")
+        egui::Window::new("Desaturate")
             .id(egui::Id::new("vpaint_effect_desaturate_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4428,39 +4811,39 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.desaturate_params.into_spec());
                 ui.separator();
                 ui.add(
                     egui::Slider::new(&mut self.desaturate_params.amount, DESATURATE_RANGE)
-                        .text("Stärke")
+                        .text("Strength")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
                 if self.desaturate_params.is_noop() {
-                    ui.label("Neutral: keine Änderung (kein Undo-Schritt).");
+                    ui.label("Neutral: no change (no undo step).");
                 } else {
-                    ui.label("Mischung zur Rec.601-Luma; Alpha bleibt byte-identisch.");
+                    ui.label("Blend toward Rec.601 luma; alpha stays byte-identical.");
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.desaturate_params = DesaturateParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4490,20 +4873,20 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.vignette_params.into_spec());
                 ui.separator();
                 ui.add(
                     egui::Slider::new(&mut self.vignette_params.amount, VIGNETTE_RANGE)
-                        .text("Stärke")
+                        .text("Strength")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
@@ -4514,23 +4897,23 @@ impl EditorApp {
                         .fixed_decimals(2),
                 );
                 if self.vignette_params.is_noop() {
-                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Strength 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Radialer Dunkelrand ab dem Radius (Eckradius = 1); Alpha bleibt byte-identisch.",
+                        "Radial dark edge from the radius (corner radius = 1); alpha stays byte-identical.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.vignette_params = VignetteParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4548,7 +4931,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Tuscheskizze")
+        egui::Window::new("Ink sketch")
             .id(egui::Id::new("vpaint_effect_ink_sketch_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4560,14 +4943,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.ink_sketch_params.into_spec());
                 ui.separator();
@@ -4576,28 +4959,28 @@ impl EditorApp {
                         &mut self.ink_sketch_params.strength,
                         INK_SKETCH_STRENGTH_RANGE,
                     )
-                    .text("Stärke")
+                    .text("Strength")
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
                 if self.ink_sketch_params.is_noop() {
-                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Strength 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Sobel-Kanten auf der Luma dunkeln die RGB-Kanäle Richtung Schwarz ab; Alpha bleibt byte-identisch.",
+                        "Sobel edges on the luma darken the RGB channels toward black; alpha stays byte-identical.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.ink_sketch_params = InkSketchParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4615,7 +4998,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Wolken")
+        egui::Window::new("Clouds")
             .id(egui::Id::new("vpaint_effect_clouds_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4627,14 +5010,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.clouds_params.into_spec());
                 ui.separator();
@@ -4650,7 +5033,7 @@ impl EditorApp {
                         egui::DragValue::new(&mut self.clouds_params.seed)
                             .speed(1.0),
                     );
-                    if crate::theme::button(ui, "Neu würfeln").clicked() {
+                    if crate::theme::button(ui, "Re-roll").clicked() {
                         let nanos = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|duration| duration.subsec_nanos())
@@ -4659,19 +5042,19 @@ impl EditorApp {
                     }
                 });
                 ui.label(
-                    "Deterministisches Value-Noise-fBm (4 Oktaven); Ausgabe als Graustufen in RGB, Alpha bleibt byte-identisch.",
+                    "Deterministic value-noise fBm (4 octaves); output as grayscale in RGB, alpha stays byte-identical.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.clouds_params = CloudsParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4689,7 +5072,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Schlagschatten")
+        egui::Window::new("Drop shadow")
             .id(egui::Id::new("vpaint_effect_drop_shadow_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4701,14 +5084,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(440.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.drop_shadow_params.into_spec());
                 ui.separator();
@@ -4739,11 +5122,11 @@ impl EditorApp {
                         &mut self.drop_shadow_params.opacity,
                         DROP_SHADOW_OPACITY_RANGE,
                     )
-                    .text("Deckkraft")
+                    .text("Opacity")
                     .fixed_decimals(2),
                 );
                 ui.horizontal(|ui| {
-                    ui.label("Farbe:");
+                    ui.label("Color:");
                     let mut rgb = [
                         self.drop_shadow_params.color.r,
                         self.drop_shadow_params.color.g,
@@ -4764,23 +5147,23 @@ impl EditorApp {
                     }
                 });
                 if self.drop_shadow_params.is_noop() {
-                    ui.label("Deckkraft/Alpha 0 = kein Schatten (kein Undo-Schritt).");
+                    ui.label("Opacity/alpha 0 = no shadow (no undo step).");
                 } else {
                     ui.label(
-                        "Alpha-Maske wird geblurrt und um den Offset versetzt hinter die Quelle gelegt; Alpha = Quelle über Schatten.",
+                        "The alpha mask is blurred and placed behind the source offset by the offset; alpha = source over shadow.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.drop_shadow_params = DropShadowParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4798,7 +5181,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Kontur")
+        egui::Window::new("Outline")
             .id(egui::Id::new("vpaint_effect_outline_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4810,14 +5193,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.outline_params.into_spec());
                 ui.separator();
@@ -4826,10 +5209,10 @@ impl EditorApp {
                         &mut self.outline_params.width,
                         OUTLINE_WIDTH_RANGE,
                     )
-                    .text("Breite (px)"),
+                    .text("Width (px)"),
                 );
                 ui.horizontal(|ui| {
-                    ui.label("Konturfarbe:");
+                    ui.label("Outline color:");
                     let mut rgb = [
                         self.outline_params.color.r,
                         self.outline_params.color.g,
@@ -4850,23 +5233,23 @@ impl EditorApp {
                     }
                 });
                 if self.outline_params.is_noop() {
-                    ui.label("Alpha 0 = unsichtbare Kontur (kein Undo-Schritt).");
+                    ui.label("Alpha 0 = invisible outline (no undo step).");
                 } else {
                     ui.label(
-                        "Alpha-Maske wird per Max-Filter verbreitert und als Kontur hinter die Quelle gelegt; die Alpha-Ausgabe wird komponiert.",
+                        "The alpha mask is widened with a max filter and placed behind the source as an outline; the alpha output is composed.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.outline_params = OutlineParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4884,7 +5267,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Radialer Weichzeichner")
+        egui::Window::new("Radial blur")
             .id(egui::Id::new("vpaint_effect_radial_blur_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4896,14 +5279,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.radial_blur_params.into_spec());
                 ui.separator();
@@ -4912,29 +5295,29 @@ impl EditorApp {
                         &mut self.radial_blur_params.angle_degrees,
                         RADIAL_BLUR_ANGLE_RANGE,
                     )
-                    .text("Winkel")
+                    .text("Angle")
                     .suffix("°")
                     .step_by(1.0)
                     .fixed_decimals(0),
                 );
                 if self.radial_blur_params.is_noop() {
-                    ui.label("Winkel 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Angle 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "16 Samples: Radiusvektor um t·Winkel gedreht; RGBA wird gemittelt (Alpha ändert sich).",
+                        "16 samples: radius vector rotated by t·angle; RGBA is averaged (alpha changes).",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.radial_blur_params = RadialBlurParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -4952,7 +5335,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Zoom-Weichzeichner")
+        egui::Window::new("Zoom blur")
             .id(egui::Id::new("vpaint_effect_zoom_blur_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -4964,14 +5347,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.zoom_blur_params.into_spec());
                 ui.separator();
@@ -4980,28 +5363,28 @@ impl EditorApp {
                         &mut self.zoom_blur_params.amount,
                         ZOOM_BLUR_AMOUNT_RANGE,
                     )
-                    .text("Stärke")
+                    .text("Strength")
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
                 if self.zoom_blur_params.is_noop() {
-                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Strength 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "16 Samples entlang c + v·(1−t·Stärke); RGBA wird gemittelt (Alpha ändert sich).",
+                        "16 samples along c + v·(1−t·strength); RGBA is averaged (alpha changes).",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.zoom_blur_params = ZoomBlurParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5019,7 +5402,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Ausbeulen")
+        egui::Window::new("Bulge")
             .id(egui::Id::new("vpaint_effect_bulge_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -5031,41 +5414,41 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.bulge_params.into_spec());
                 ui.separator();
                 ui.add(
                     egui::Slider::new(&mut self.bulge_params.amount, BULGE_AMOUNT_RANGE)
-                        .text("Stärke")
+                        .text("Strength")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
                 if self.bulge_params.is_noop() {
-                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Strength 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Inverse radiale Abbildung um das Zentrum (Eckradius 1); RGBA des Samples inkl. Alpha.",
+                        "Inverse radial mapping around the center (corner radius 1); RGBA of the sample incl. alpha.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.bulge_params = BulgeParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5083,7 +5466,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Verdrehen")
+        egui::Window::new("Twist")
             .id(egui::Id::new("vpaint_effect_twist_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -5095,14 +5478,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.twist_params.into_spec());
                 ui.separator();
@@ -5111,29 +5494,29 @@ impl EditorApp {
                         &mut self.twist_params.angle_degrees,
                         TWIST_ANGLE_RANGE,
                     )
-                    .text("Winkel")
+                    .text("Angle")
                     .suffix("°")
                     .step_by(1.0)
                     .fixed_decimals(0),
                 );
                 if self.twist_params.is_noop() {
-                    ui.label("Winkel 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Angle 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Quellwinkel θ + Winkel·(1−r): innen stärker verdreht, außen unverändert; RGBA inkl. Alpha.",
+                        "Source angle θ + angle·(1−r): more twisted inside, unchanged outside; RGBA incl. alpha.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.twist_params = TwistParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5151,7 +5534,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Schwarzweiß")
+        egui::Window::new("Black and white")
             .id(egui::Id::new("vpaint_effect_black_and_white_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -5163,14 +5546,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.black_and_white_params.into_spec());
                 ui.separator();
@@ -5179,7 +5562,7 @@ impl EditorApp {
                         &mut self.black_and_white_params.red,
                         BLACK_AND_WHITE_WEIGHT_RANGE,
                     )
-                    .text("Rot-Gewicht")
+                    .text("Red weight")
                     .step_by(0.01)
                     .fixed_decimals(3),
                 );
@@ -5188,7 +5571,7 @@ impl EditorApp {
                         &mut self.black_and_white_params.green,
                         BLACK_AND_WHITE_WEIGHT_RANGE,
                     )
-                    .text("Grün-Gewicht")
+                    .text("Green weight")
                     .step_by(0.01)
                     .fixed_decimals(3),
                 );
@@ -5197,24 +5580,24 @@ impl EditorApp {
                         &mut self.black_and_white_params.blue,
                         BLACK_AND_WHITE_WEIGHT_RANGE,
                     )
-                    .text("Blau-Gewicht")
+                    .text("Blue weight")
                     .step_by(0.01)
                     .fixed_decimals(3),
                 );
                 ui.label(
-                    "RGB wird zur gewichteten Luma (Summe normiert); Alpha bleibt byte-identisch. Nie ein No-Op.",
+                    "RGB is blended toward the weighted luma (sum normalized); alpha stays byte-identical. Never a no-op.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.black_and_white_params = BlackAndWhiteParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5244,14 +5627,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.median_params.into_spec());
                 ui.separator();
@@ -5260,19 +5643,19 @@ impl EditorApp {
                         .text("Radius"),
                 );
                 ui.label(
-                    "Per-Kanal-Median über ein quadratisches Fenster (2r+1)²; Alpha bleibt byte-identisch. Nie ein No-Op.",
+                    "Per-channel median over a square window (2r+1)²; alpha stays byte-identical. Never a no-op.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.median_params = MedianBlurParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5290,7 +5673,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Oberflächen-Weichzeichner")
+        egui::Window::new("Surface blur")
             .id(egui::Id::new("vpaint_effect_surface_blur_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -5302,14 +5685,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.surface_blur_params.into_spec());
                 ui.separator();
@@ -5322,22 +5705,22 @@ impl EditorApp {
                 );
                 ui.add(
                     egui::Slider::new(&mut self.surface_blur_params.threshold, 0..=255)
-                        .text("Schwelle"),
+                        .text("Threshold"),
                 );
                 ui.label(
-                    "Nur Nachbarn mit ähnlicher Luma (Differenz ≤ Schwelle) werden gemittelt; Alpha bleibt byte-identisch. Nie ein No-Op.",
+                    "Only neighbors with similar luma (difference ≤ threshold) are averaged; alpha stays byte-identical. Never a no-op.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.surface_blur_params = SurfaceBlurParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5355,7 +5738,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Rote Augen entfernen")
+        egui::Window::new("Red eye removal")
             .id(egui::Id::new("vpaint_effect_red_eye_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -5367,41 +5750,41 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.red_eye_params.into_spec());
                 ui.separator();
                 ui.add(
                     egui::Slider::new(&mut self.red_eye_params.amount, RED_EYE_AMOUNT_RANGE)
-                        .text("Stärke")
+                        .text("Strength")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
                 if self.red_eye_params.is_noop() {
-                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Strength 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Nur rötliche Pixel (Redness > 0,15) werden Richtung G/B-Mittel entsättigt; Alpha bleibt byte-identisch.",
+                        "Only reddish pixels (redness > 0.15) are desaturated toward the G/B mean; alpha stays byte-identical.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.red_eye_params = RedEyeParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5431,14 +5814,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.fragment_blur_params.into_spec());
                 ui.separator();
@@ -5447,7 +5830,7 @@ impl EditorApp {
                         &mut self.fragment_blur_params.fragments,
                         FRAGMENT_COUNT_RANGE,
                     )
-                    .text("Kopien"),
+                    .text("Copies"),
                 );
                 ui.add(
                     egui::Slider::new(
@@ -5463,29 +5846,29 @@ impl EditorApp {
                         &mut self.fragment_blur_params.rotation_degrees,
                         FRAGMENT_ROTATION_RANGE,
                     )
-                    .text("Winkel")
+                    .text("Angle")
                     .suffix("°")
                     .step_by(1.0)
                     .fixed_decimals(0),
                 );
                 if self.fragment_blur_params.is_noop() {
-                    ui.label("Abstand 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Distance 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Original + Kopien kreisförmig versetzt; RGBA wird gemittelt (Alpha kann sich ändern).",
+                        "Original + copies offset circularly; RGBA is averaged (alpha may change).",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.fragment_blur_params = FragmentBlurParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5503,7 +5886,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Kacheln")
+        egui::Window::new("Tile")
             .id(egui::Id::new("vpaint_effect_tile_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -5515,24 +5898,24 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.tile_params.into_spec());
                 ui.separator();
                 ui.add(
                     egui::Slider::new(&mut self.tile_params.tile_size, TILE_SIZE_RANGE)
-                        .text("Kachelgröße"),
+                        .text("Tile size"),
                 );
                 ui.add(
                     egui::Slider::new(&mut self.tile_params.intensity, TILE_INTENSITY_RANGE)
-                        .text("Stärke")
+                        .text("Strength")
                         .step_by(0.1)
                         .fixed_decimals(1),
                 );
@@ -5541,29 +5924,29 @@ impl EditorApp {
                         &mut self.tile_params.rotation_degrees,
                         TILE_ROTATION_RANGE,
                     )
-                    .text("Winkel")
+                    .text("Angle")
                     .suffix("°")
                     .step_by(1.0)
                     .fixed_decimals(0),
                 );
                 if self.tile_params.is_noop() {
-                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Strength 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Pinta-Displacement (sinusförmig, quadratisch/signiert); RGBA des Samples inkl. Alpha.",
+                        "Pinta displacement (sinusoidal, quadratic/signed); RGBA of the sample incl. alpha.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.tile_params = TileParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5581,7 +5964,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Farbbalance")
+        egui::Window::new("Color balance")
             .id(egui::Id::new("vpaint_effect_color_balance_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -5593,20 +5976,20 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.color_balance_params.into_spec());
                 ui.separator();
                 ui.add(
                     egui::Slider::new(&mut self.color_balance_params.cyan_red, COLOR_BALANCE_RANGE)
-                        .text("Cyan ↔ Rot")
+                        .text("Cyan ↔ Red")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
@@ -5615,7 +5998,7 @@ impl EditorApp {
                         &mut self.color_balance_params.magenta_green,
                         COLOR_BALANCE_RANGE,
                     )
-                    .text("Magenta ↔ Grün")
+                    .text("Magenta ↔ Green")
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
@@ -5624,26 +6007,26 @@ impl EditorApp {
                         &mut self.color_balance_params.yellow_blue,
                         COLOR_BALANCE_RANGE,
                     )
-                    .text("Gelb ↔ Blau")
+                    .text("Yellow ↔ Blue")
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
                 if self.color_balance_params.is_noop() {
-                    ui.label("Alle Regler 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("All sliders 0 = no change (no undo step).");
                 } else {
-                    ui.label("Pro Kanal ±0,2·Regler zum RGB-Wert; Alpha bleibt byte-identisch.");
+                    ui.label("Per channel ±0.2·slider added to the RGB value; alpha stays byte-identical.");
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.color_balance_params = ColorBalanceParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5661,7 +6044,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Lichter & Schatten")
+        egui::Window::new("Highlights & shadows")
             .id(egui::Id::new("vpaint_effect_highlights_shadows_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -5673,14 +6056,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.highlights_shadows_params.into_spec());
                 ui.separator();
@@ -5689,7 +6072,7 @@ impl EditorApp {
                         &mut self.highlights_shadows_params.highlights,
                         HIGHLIGHTS_SHADOWS_RANGE,
                     )
-                    .text("Lichter")
+                    .text("Highlights")
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
@@ -5698,28 +6081,28 @@ impl EditorApp {
                         &mut self.highlights_shadows_params.shadows,
                         HIGHLIGHTS_SHADOWS_RANGE,
                     )
-                    .text("Schatten")
+                    .text("Shadows")
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
                 if self.highlights_shadows_params.is_noop() {
-                    ui.label("Beide Regler 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Both sliders 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Rec.601-Luma: Schatten hellt dunkle, Lichter dunkelt helle Bereiche auf/ab; Alpha bleibt byte-identisch.",
+                        "Rec.601 luma: shadows lightens dark areas, highlights darkens bright areas; alpha stays byte-identical.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.highlights_shadows_params = HighlightsShadowsParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5749,14 +6132,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.julia_params.into_spec());
                 ui.separator();
@@ -5768,7 +6151,7 @@ impl EditorApp {
                 );
                 ui.add(
                     egui::Slider::new(&mut self.julia_params.angle_degrees, JULIA_ANGLE_RANGE)
-                        .text("Winkel")
+                        .text("Angle")
                         .suffix("°")
                         .step_by(1.0)
                         .fixed_decimals(0),
@@ -5781,19 +6164,19 @@ impl EditorApp {
                     .text("Iterationen"),
                 );
                 ui.label(
-                    "Julia-Menge um die Bildmitte; Graustufen aus escape_iter/Iterationen, Alpha bleibt byte-identisch.",
+                    "Julia set around the image center; grayscale from escape_iter/iterations, alpha stays byte-identical.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.julia_params = JuliaFractalParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5823,14 +6206,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.mandelbrot_params.into_spec());
                 ui.separator();
@@ -5848,7 +6231,7 @@ impl EditorApp {
                         &mut self.mandelbrot_params.center_x,
                         MANDELBROT_CENTER_RANGE,
                     )
-                    .text("Mittelpunkt X")
+                    .text("Center X")
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
@@ -5857,24 +6240,24 @@ impl EditorApp {
                         &mut self.mandelbrot_params.center_y,
                         MANDELBROT_CENTER_RANGE,
                     )
-                    .text("Mittelpunkt Y")
+                    .text("Center Y")
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
                 ui.label(
-                    "Mandelbrot-Menge mit fix 128 Iterationen; Graustufen, Alpha bleibt byte-identisch.",
+                    "Mandelbrot set with fixed 128 iterations; grayscale, alpha stays byte-identical.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.mandelbrot_params = MandelbrotParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5892,7 +6275,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Linse")
+        egui::Window::new("Lens")
             .id(egui::Id::new("vpaint_effect_lens_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -5904,41 +6287,41 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.lens_params.into_spec());
                 ui.separator();
                 ui.add(
                     egui::Slider::new(&mut self.lens_params.amount, LENS_AMOUNT_RANGE)
-                        .text("Stärke")
+                        .text("Strength")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
                 if self.lens_params.is_noop() {
-                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Strength 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Inverse radiale Abbildung um die Bildmitte (r=0/1 stabil); RGBA des Samples inkl. Alpha.",
+                        "Inverse radial mapping around the image center (r=0/1 stable); RGBA of the sample incl. alpha.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.lens_params = LensParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -5956,7 +6339,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Dellen")
+        egui::Window::new("Dents")
             .id(egui::Id::new("vpaint_effect_dents_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -5968,14 +6351,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.dents_params.into_spec());
                 ui.separator();
@@ -5992,23 +6375,23 @@ impl EditorApp {
                         .fixed_decimals(1),
                 );
                 if self.dents_params.is_noop() {
-                    ui.label("Tiefe 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Depth 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Deterministisches fBm-Rauschen versetzt die Samples (dx/dy mit Tiefe); RGBA inkl. Alpha.",
+                        "Deterministic fBm noise offsets the samples (dx/dy with depth); RGBA incl. alpha.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.dents_params = DentsParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -6026,7 +6409,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Abgeschrägt")
+        egui::Window::new("Beveled")
             .id(egui::Id::new("vpaint_effect_bevel_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -6038,14 +6421,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.bevel_params.into_spec());
                 ui.separator();
@@ -6054,35 +6437,35 @@ impl EditorApp {
                         &mut self.bevel_params.angle_degrees,
                         BEVEL_ANGLE_RANGE,
                     )
-                    .text("Winkel")
+                    .text("Angle")
                     .suffix("°")
                     .step_by(1.0)
                     .fixed_decimals(0),
                 );
                 ui.add(
                     egui::Slider::new(&mut self.bevel_params.strength, BEVEL_STRENGTH_RANGE)
-                        .text("Stärke")
+                        .text("Strength")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
                 if self.bevel_params.is_noop() {
-                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Strength 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Alpha-Sobelkanten werden je nach Lichtrichtung aufgehellt/abgedunkelt; Alpha bleibt byte-identisch.",
+                        "Alpha Sobel edges are lightened/darkened depending on light direction; alpha stays byte-identical.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.bevel_params = BevelParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -6112,14 +6495,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.polar_inversion_params.into_spec());
                 ui.separator();
@@ -6128,28 +6511,28 @@ impl EditorApp {
                         &mut self.polar_inversion_params.amount,
                         POLAR_INVERSION_AMOUNT_RANGE,
                     )
-                    .text("Stärke")
+                    .text("Strength")
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
                 if self.polar_inversion_params.is_noop() {
-                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Strength 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Radiale Inversion um die Bildmitte; RGBA inkl. Alpha wird gesampelt.",
+                        "Radial inversion around the image center; RGBA incl. alpha is sampled.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.polar_inversion_params = PolarInversionParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -6167,7 +6550,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Weichzeichnen")
+        egui::Window::new("Blur")
             .id(egui::Id::new("vpaint_effect_soften_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -6179,41 +6562,41 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.soften_params.into_spec());
                 ui.separator();
                 ui.add(
                     egui::Slider::new(&mut self.soften_params.amount, SOFTEN_AMOUNT_RANGE)
-                        .text("Stärke")
+                        .text("Strength")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
                 if self.soften_params.is_noop() {
-                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Strength 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Gauß-Weichzeichnen mit Radius Stärke×8; Alpha bleibt byte-identisch.",
+                        "Gaussian blur with radius strength×8; alpha stays byte-identical.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.soften_params = SoftenParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -6231,7 +6614,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Rauschen entfernen")
+        egui::Window::new("Reduce noise")
             .id(egui::Id::new("vpaint_effect_reduce_noise_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -6243,14 +6626,14 @@ impl EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.reduce_noise_params.into_spec());
                 ui.separator();
@@ -6266,28 +6649,28 @@ impl EditorApp {
                         &mut self.reduce_noise_params.strength,
                         REDUCE_NOISE_STRENGTH_RANGE,
                     )
-                    .text("Stärke")
+                    .text("Strength")
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
                 if self.reduce_noise_params.is_noop() {
-                    ui.label("Stärke 0 = keine Änderung (kein Undo-Schritt).");
+                    ui.label("Strength 0 = no change (no undo step).");
                 } else {
                     ui.label(
-                        "Kantenbewahrendes gewichtetes Mittel im Fenster (2r+1)²; Alpha bleibt byte-identisch.",
+                        "Edge-preserving weighted mean in window (2r+1)²; alpha stays byte-identical.",
                     );
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.reduce_noise_params = ReduceNoiseParams::default();
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -6332,20 +6715,20 @@ fn effect_dialog_frame(
 
 impl EditorApp {
     fn show_solarize_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Solarisation", "vpaint_effect_solarize", |ui| {
+        let (apply, close) = effect_dialog_frame(ctx, "Solarize", "vpaint_effect_solarize", |ui| {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.solarize_params.into_spec());
             ui.separator();
             ui.add(
                 egui::Slider::new(&mut self.solarize_params.threshold, 0.0..=1.0)
-                    .text("Schwelle")
+                    .text("Threshold")
                     .step_by(0.01)
                     .fixed_decimals(2),
             );
             ui.label(if self.solarize_params.is_noop() {
-                "Schwelle 1 = keine Änderung (kein Undo-Schritt)."
+                "Threshold 1 = no change (no undo step)."
             } else {
-                "Kanäle über der Schwelle werden invertiert. Alpha bleibt."
+                "Channels above the threshold are inverted. Alpha stays."
             });
             match effect_dialog_buttons(ui) {
                 EffectDialogClick::Reset => {
@@ -6366,20 +6749,20 @@ impl EditorApp {
     }
 
     fn show_vibrance_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Leuchtkraft", "vpaint_effect_vibrance", |ui| {
+        let (apply, close) = effect_dialog_frame(ctx, "Vibrance", "vpaint_effect_vibrance", |ui| {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.vibrance_params.into_spec());
             ui.separator();
             ui.add(
                 egui::Slider::new(&mut self.vibrance_params.amount, -1.0..=1.0)
-                    .text("Stärke")
+                    .text("Strength")
                     .step_by(0.01)
                     .fixed_decimals(2),
             );
             ui.label(if self.vibrance_params.is_noop() {
-                "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+                "Strength 0 = no change (no undo step)."
             } else {
-                "Hebt blasse Farben an und flacht gesättigte ab. Alpha bleibt."
+                "Boosts pale colors and flattens saturated ones. Alpha stays."
             });
             match effect_dialog_buttons(ui) {
                 EffectDialogClick::Reset => {
@@ -6400,7 +6783,7 @@ impl EditorApp {
     }
 
     fn show_colorize_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Einfärben", "vpaint_effect_colorize", |ui| {
+        let (apply, close) = effect_dialog_frame(ctx, "Colorize", "vpaint_effect_colorize", |ui| {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.colorize_params.into_spec());
             ui.separator();
@@ -6412,20 +6795,20 @@ impl EditorApp {
             );
             ui.add(
                 egui::Slider::new(&mut self.colorize_params.saturation, 0.0..=1.0)
-                    .text("Sättigung")
+                    .text("Saturation")
                     .step_by(0.01)
                     .fixed_decimals(2),
             );
             ui.add(
                 egui::Slider::new(&mut self.colorize_params.amount, 0.0..=1.0)
-                    .text("Stärke")
+                    .text("Strength")
                     .step_by(0.01)
                     .fixed_decimals(2),
             );
             ui.label(if self.colorize_params.is_noop() {
-                "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+                "Strength 0 = no change (no undo step)."
             } else {
-                "Färbt auf den Farbton um und behält die Helligkeit. Alpha bleibt."
+                "Shifts to the hue and keeps the lightness. Alpha stays."
             });
             match effect_dialog_buttons(ui) {
                 EffectDialogClick::Reset => {
@@ -6447,7 +6830,7 @@ impl EditorApp {
 
     fn show_scanlines_window(&mut self, ctx: &egui::Context) {
         let (apply, close) =
-            effect_dialog_frame(ctx, "Abtastzeilen", "vpaint_effect_scanlines", |ui| {
+            effect_dialog_frame(ctx, "Scanlines", "vpaint_effect_scanlines", |ui| {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.scanlines_params.into_spec());
                 ui.separator();
@@ -6460,14 +6843,14 @@ impl EditorApp {
                 );
                 ui.add(
                     egui::Slider::new(&mut self.scanlines_params.strength, 0.0..=1.0)
-                        .text("Stärke")
+                        .text("Strength")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
                 ui.label(if self.scanlines_params.is_noop() {
-                    "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+                    "Strength 0 = no change (no undo step)."
                 } else {
-                    "Dunkelt jede n-te Zeile ab. Alpha bleibt byte-identisch."
+                    "Darkens every n-th row. Alpha stays byte-identical."
                 });
                 match effect_dialog_buttons(ui) {
                     EffectDialogClick::Reset => {
@@ -6501,14 +6884,14 @@ impl EditorApp {
                         &mut self.chromatic_params.offset,
                         -CHROMATIC_MAX_OFFSET..=CHROMATIC_MAX_OFFSET,
                     )
-                    .text("Versatz")
+                    .text("Offset")
                     .step_by(1.0)
                     .fixed_decimals(0),
                 );
                 ui.label(if self.chromatic_params.is_noop() {
-                    "Versatz 0 = keine Änderung (kein Undo-Schritt)."
+                    "Offset 0 = no change (no undo step)."
                 } else {
-                    "Rot kommt von links, Blau von rechts. Alpha bleibt am Zielpixel."
+                    "Red comes from the left, blue from the right. Alpha stays on the destination pixel."
                 });
                 match effect_dialog_buttons(ui) {
                     EffectDialogClick::Reset => {
@@ -6540,9 +6923,9 @@ impl EditorApp {
             );
             ui.add(egui::DragValue::new(&mut self.frosted_params.seed).prefix("Seed "));
             ui.label(if self.frosted_params.is_noop() {
-                "Radius 0 = keine Änderung (kein Undo-Schritt)."
+                "Radius 0 = no change (no undo step)."
             } else {
-                "Jeder Pixel holt RGB von einem Hash-Nachbarn. Alpha bleibt am Zielpixel."
+                "Each pixel fetches RGB from a hash neighbor. Alpha stays on the destination pixel."
             });
             match effect_dialog_buttons(ui) {
                 EffectDialogClick::Reset => {
@@ -6572,16 +6955,16 @@ impl EditorApp {
                     &mut self.wave_params.wavelength,
                     WAVE_MIN_WAVELENGTH..=WAVE_MAX_WAVELENGTH,
                 )
-                .text("Wellenlänge"),
+                .text("Wavelength"),
             );
             ui.add(
                 egui::Slider::new(&mut self.wave_params.amplitude, 0..=WAVE_MAX_AMPLITUDE)
                     .text("Amplitude"),
             );
             ui.label(if self.wave_params.is_noop() {
-                "Amplitude 0 = keine Änderung (kein Undo-Schritt)."
+                "Amplitude 0 = no change (no undo step)."
             } else {
-                "Jede Zeile wandert auf einer Dreieckswelle. Alpha bleibt am Zielpixel."
+                "Each row travels on a triangle wave. Alpha stays on the destination pixel."
             });
             match effect_dialog_buttons(ui) {
                 EffectDialogClick::Reset => {
@@ -6612,16 +6995,16 @@ impl EditorApp {
                         &mut self.kaleidoscope_params.tile,
                         KALEIDO_MIN_TILE..=KALEIDO_MAX_TILE,
                     )
-                    .text("Kachel"),
+                    .text("Tile"),
                 );
                 ui.add(
                     egui::Slider::new(&mut self.kaleidoscope_params.amount, 0.0..=1.0)
-                        .text("Stärke"),
+                        .text("Strength"),
                 );
                 ui.label(if self.kaleidoscope_params.is_noop() {
-                    "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+                    "Strength 0 = no change (no undo step)."
                 } else {
-                    "Die X-Achse wird in eine gespiegelte Kachel gefaltet. Alpha bleibt am Zielpixel."
+                    "The x axis is folded into a mirrored tile. Alpha stays on the destination pixel."
                 });
                 match effect_dialog_buttons(ui) {
                     EffectDialogClick::Reset => {
@@ -6643,7 +7026,7 @@ impl EditorApp {
 
     fn show_halftone_window(&mut self, ctx: &egui::Context) {
         let (apply, close) =
-            effect_dialog_frame(ctx, "Rasterpunkte", "vpaint_effect_halftone", |ui| {
+            effect_dialog_frame(ctx, "Halftone dots", "vpaint_effect_halftone", |ui| {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.halftone_params.into_spec());
                 ui.separator();
@@ -6655,12 +7038,12 @@ impl EditorApp {
                     .text("Zelle"),
                 );
                 ui.add(
-                    egui::Slider::new(&mut self.halftone_params.strength, 0.0..=1.0).text("Stärke"),
+                    egui::Slider::new(&mut self.halftone_params.strength, 0.0..=1.0).text("Strength"),
                 );
                 ui.label(if self.halftone_params.is_noop() {
-                    "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+                    "Strength 0 = no change (no undo step)."
                 } else {
-                    "Dunkle Stellen bekommen größere Punkte. Alpha bleibt am Zielpixel."
+                    "Dark areas get larger dots. Alpha stays on the destination pixel."
                 });
                 match effect_dialog_buttons(ui) {
                     EffectDialogClick::Reset => {
@@ -6686,7 +7069,7 @@ impl EditorApp {
             self.effect_preview_section(ui, self.duotone_params.into_spec());
             ui.separator();
             ui.horizontal(|ui| {
-                ui.label("Schatten:");
+                ui.label("Shadows:");
                 let mut rgb = [
                     self.duotone_params.shadow_r,
                     self.duotone_params.shadow_g,
@@ -6711,11 +7094,11 @@ impl EditorApp {
                     self.duotone_params.highlight_b = rgb[2];
                 }
             });
-            ui.add(egui::Slider::new(&mut self.duotone_params.amount, 0.0..=1.0).text("Stärke"));
+            ui.add(egui::Slider::new(&mut self.duotone_params.amount, 0.0..=1.0).text("Strength"));
             ui.label(if self.duotone_params.is_noop() {
-                "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+                "Strength 0 = no change (no undo step)."
             } else {
-                "Die Helligkeit läuft zwischen den zwei Farben. Alpha bleibt am Zielpixel."
+                "Brightness runs between the two colors. Alpha stays on the destination pixel."
             });
             match effect_dialog_buttons(ui) {
                 EffectDialogClick::Reset => {
@@ -6742,17 +7125,17 @@ impl EditorApp {
             ui.separator();
             ui.add(
                 egui::Slider::new(&mut self.slice_params.band, SLICE_MIN_BAND..=SLICE_MAX_BAND)
-                    .text("Bandhöhe"),
+                    .text("Band height"),
             );
             ui.add(
                 egui::Slider::new(&mut self.slice_params.amount, 0..=SLICE_MAX_AMOUNT)
-                    .text("Versatz"),
+                    .text("Offset"),
             );
             ui.add(egui::DragValue::new(&mut self.slice_params.seed).prefix("Seed "));
             ui.label(if self.slice_params.is_noop() {
-                "Versatz 0 = keine Änderung (kein Undo-Schritt)."
+                "Offset 0 = no change (no undo step)."
             } else {
-                "Jedes Zeilenband rutscht um einen Hash-Versatz. Alpha bleibt am Zielpixel."
+                "Each row band shifts by a hash offset. Alpha stays on the destination pixel."
             });
             match effect_dialog_buttons(ui) {
                 EffectDialogClick::Reset => {
@@ -6773,15 +7156,15 @@ impl EditorApp {
     }
 
     fn show_thermal_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Wärme", "vpaint_effect_thermal", |ui| {
+        let (apply, close) = effect_dialog_frame(ctx, "Warmth", "vpaint_effect_thermal", |ui| {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.thermal_params.into_spec());
             ui.separator();
-            ui.add(egui::Slider::new(&mut self.thermal_params.amount, 0.0..=1.0).text("Stärke"));
+            ui.add(egui::Slider::new(&mut self.thermal_params.amount, 0.0..=1.0).text("Strength"));
             ui.label(if self.thermal_params.is_noop() {
-                "Stärke 0 = keine Änderung (kein Undo-Schritt)."
+                "Strength 0 = no change (no undo step)."
             } else {
-                "Die Helligkeit wird auf eine Falschfarben-Rampe gelegt. Alpha bleibt am Zielpixel."
+                "Brightness is mapped to a false-color ramp. Alpha stays on the destination pixel."
             });
             match effect_dialog_buttons(ui) {
                 EffectDialogClick::Reset => {
@@ -6801,16 +7184,380 @@ impl EditorApp {
         }
     }
 
+    fn show_mirror_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Flip", "vpaint_effect_mirror", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.mirror_params.into_spec());
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Achse:");
+                ui.selectable_value(&mut self.mirror_params.axis, 0, "Waagerecht");
+                ui.selectable_value(&mut self.mirror_params.axis, 1, "Senkrecht");
+            });
+            ui.add(egui::Slider::new(&mut self.mirror_params.amount, 0.0..=1.0).text("Strength"));
+            ui.label(if self.mirror_params.is_noop() {
+                "Strength 0 = no change (no undo step)."
+            } else {
+                "One half is folded onto the other. Alpha stays on the destination pixel."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.mirror_params = MirrorParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_mirror_dialog = false;
+            self.apply_effect_to_active_layer(self.mirror_params.into_spec());
+        } else if close {
+            self.show_mirror_dialog = false;
+        }
+    }
+
+    fn show_offset_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Offset", "vpaint_effect_offset", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.offset_params.into_spec());
+            ui.separator();
+            ui.add(
+                egui::Slider::new(&mut self.offset_params.dx, -OFFSET_MAX..=OFFSET_MAX).text("X"),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.offset_params.dy, -OFFSET_MAX..=OFFSET_MAX).text("Y"),
+            );
+            ui.label(if self.offset_params.is_noop() {
+                "Offset 0/0 = no change (no undo step)."
+            } else {
+                "The image wraps around to the other side. Alpha stays on the destination pixel."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.offset_params = OffsetParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_offset_dialog = false;
+            self.apply_effect_to_active_layer(self.offset_params.into_spec());
+        } else if close {
+            self.show_offset_dialog = false;
+        }
+    }
+
+    fn show_shear_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Scherung", "vpaint_effect_shear", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.shear_params.into_spec());
+            ui.separator();
+            ui.add(
+                egui::Slider::new(&mut self.shear_params.amount, -SHEAR_MAX..=SHEAR_MAX)
+                    .text("Strength"),
+            );
+            ui.label(if self.shear_params.is_noop() {
+                "Strength 0 = no change (no undo step)."
+            } else {
+                "Each row shifts by y * strength / 8. Alpha stays on the destination pixel."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.shear_params = ShearParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_shear_dialog = false;
+            self.apply_effect_to_active_layer(self.shear_params.into_spec());
+        } else if close {
+            self.show_shear_dialog = false;
+        }
+    }
+
+    fn show_ripple_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Ringwelle", "vpaint_effect_ripple", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.ripple_params.into_spec());
+            ui.separator();
+            ui.add(
+                egui::Slider::new(
+                    &mut self.ripple_params.wavelength,
+                    RIPPLE_MIN_WAVELENGTH..=RIPPLE_MAX_WAVELENGTH,
+                )
+                .text("Wavelength"),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.ripple_params.amplitude, 0..=RIPPLE_MAX_AMPLITUDE)
+                    .text("Amplitude"),
+            );
+            ui.label(if self.ripple_params.is_noop() {
+                "Amplitude 0 = no change (no undo step)."
+            } else {
+                "Rings around the center shift the row. Alpha stays on the destination pixel."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.ripple_params = RippleParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_ripple_dialog = false;
+            self.apply_effect_to_active_layer(self.ripple_params.into_spec());
+        } else if close {
+            self.show_ripple_dialog = false;
+        }
+    }
+
+    fn show_bayer_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Ordered dither", "vpaint_effect_bayer", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.bayer_params.into_spec());
+            ui.separator();
+            ui.add(
+                egui::Slider::new(
+                    &mut self.bayer_params.levels,
+                    BAYER_MIN_LEVELS..=BAYER_MAX_LEVELS,
+                )
+                .text("Levels"),
+            );
+            ui.add(egui::Slider::new(&mut self.bayer_params.amount, 0.0..=1.0).text("Strength"));
+            ui.label(if self.bayer_params.is_noop() {
+                "Strength 0 = no change (no undo step)."
+            } else {
+                "4×4 Bayer dither onto the levels. Alpha stays on the destination pixel."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.bayer_params = BayerParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_bayer_dialog = false;
+            self.apply_effect_to_active_layer(self.bayer_params.into_spec());
+        } else if close {
+            self.show_bayer_dialog = false;
+        }
+    }
+
+    fn show_block_shift_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) =
+            effect_dialog_frame(ctx, "Blockversatz", "vpaint_effect_block_shift", |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.block_shift_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.block_shift_params.cell,
+                        BLOCK_MIN_CELL..=BLOCK_MAX_CELL,
+                    )
+                    .text("Zelle"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.block_shift_params.amount, 0..=BLOCK_MAX_AMOUNT)
+                        .text("Offset"),
+                );
+                ui.add(egui::DragValue::new(&mut self.block_shift_params.seed).prefix("Seed "));
+                ui.label(if self.block_shift_params.is_noop() {
+                    "Offset 0 = no change (no undo step)."
+                } else {
+                    "Each cell shifts by a hash offset. Alpha stays on the destination pixel."
+                });
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.block_shift_params = BlockShiftParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            });
+        if apply {
+            self.show_block_shift_dialog = false;
+            self.apply_effect_to_active_layer(self.block_shift_params.into_spec());
+        } else if close {
+            self.show_block_shift_dialog = false;
+        }
+    }
+
+    fn show_split_tone_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) =
+            effect_dialog_frame(ctx, "Split-Ton", "vpaint_effect_split_tone", |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.split_tone_params.into_spec());
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Shadows:");
+                    let mut rgb = [
+                        self.split_tone_params.shadow_r,
+                        self.split_tone_params.shadow_g,
+                        self.split_tone_params.shadow_b,
+                    ];
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        self.split_tone_params.shadow_r = rgb[0];
+                        self.split_tone_params.shadow_g = rgb[1];
+                        self.split_tone_params.shadow_b = rgb[2];
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Licht:");
+                    let mut rgb = [
+                        self.split_tone_params.highlight_r,
+                        self.split_tone_params.highlight_g,
+                        self.split_tone_params.highlight_b,
+                    ];
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        self.split_tone_params.highlight_r = rgb[0];
+                        self.split_tone_params.highlight_g = rgb[1];
+                        self.split_tone_params.highlight_b = rgb[2];
+                    }
+                });
+                ui.add(
+                    egui::Slider::new(&mut self.split_tone_params.amount, 0.0..=1.0).text("Strength"),
+                );
+                ui.label(if self.split_tone_params.is_noop() {
+                    "Strength 0 = no change (no undo step)."
+                } else {
+                    "Shadows and highlights are tinted, the midrange stays. Alpha stays on the destination pixel."
+                });
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.split_tone_params = SplitToneParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            });
+        if apply {
+            self.show_split_tone_dialog = false;
+            self.apply_effect_to_active_layer(self.split_tone_params.into_spec());
+        } else if close {
+            self.show_split_tone_dialog = false;
+        }
+    }
+
+    fn show_bleach_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Bleichen", "vpaint_effect_bleach", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.bleach_params.into_spec());
+            ui.separator();
+            ui.add(egui::Slider::new(&mut self.bleach_params.amount, 0.0..=1.0).text("Strength"));
+            ui.label(if self.bleach_params.is_noop() {
+                "Strength 0 = no change (no undo step)."
+            } else {
+                "Contrast rises, then blends toward the luminance. Alpha stays on the destination pixel."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.bleach_params = BleachParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_bleach_dialog = false;
+            self.apply_effect_to_active_layer(self.bleach_params.into_spec());
+        } else if close {
+            self.show_bleach_dialog = false;
+        }
+    }
+
+    fn show_cyanotype_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) =
+            effect_dialog_frame(ctx, "Cyanotype", "vpaint_effect_cyanotype", |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.cyanotype_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.cyanotype_params.amount, 0.0..=1.0).text("Strength"),
+                );
+                ui.label(if self.cyanotype_params.is_noop() {
+                    "Strength 0 = no change (no undo step)."
+                } else {
+                    "Brightness is mapped to a fixed blue. Alpha stays on the destination pixel."
+                });
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.cyanotype_params = CyanotypeParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            });
+        if apply {
+            self.show_cyanotype_dialog = false;
+            self.apply_effect_to_active_layer(self.cyanotype_params.into_spec());
+        } else if close {
+            self.show_cyanotype_dialog = false;
+        }
+    }
+
+    fn show_night_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Nachtsicht", "vpaint_effect_night", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.night_params.into_spec());
+            ui.separator();
+            ui.add(egui::Slider::new(&mut self.night_params.amount, 0.0..=1.0).text("Strength"));
+            ui.label(if self.night_params.is_noop() {
+                "Strength 0 = no change (no undo step)."
+            } else {
+                "Green phosphor, every third row darker. Alpha stays on the destination pixel."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.night_params = NightParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_night_dialog = false;
+            self.apply_effect_to_active_layer(self.night_params.into_spec());
+        } else if close {
+            self.show_night_dialog = false;
+        }
+    }
+
     fn effect_layer_caption(&self, ui: &mut egui::Ui) {
         ui.label(format!(
-            "Ziel: aktive Ebene {} von {}",
+            "Target: active layer {} of {}",
             self.doc.active_index() + 1,
             self.doc.layers().len()
         ));
         if self.doc.selection().is_some() {
-            ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+            ui.label("Selection active: the effect is applied masked.");
         } else {
-            ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+            ui.label("Without a selection the whole layer is edited.");
         }
     }
 }
@@ -6825,13 +7572,13 @@ enum EffectDialogClick {
 fn effect_dialog_buttons(ui: &mut egui::Ui) -> EffectDialogClick {
     let mut click = EffectDialogClick::None;
     ui.horizontal(|ui| {
-        if crate::theme::button(ui, "Zurücksetzen").clicked() {
+        if crate::theme::button(ui, "Reset").clicked() {
             click = EffectDialogClick::Reset;
         }
-        if crate::theme::button(ui, "Anwenden").clicked() {
+        if crate::theme::button(ui, "Apply").clicked() {
             click = EffectDialogClick::Apply;
         }
-        if crate::theme::button(ui, "Abbrechen").clicked() {
+        if crate::theme::button(ui, "Cancel").clicked() {
             click = EffectDialogClick::Cancel;
         }
     });
@@ -7174,7 +7921,7 @@ mod tests {
         .sanitized();
         assert_eq!(nan.radius, 0.0);
         assert_eq!(nan.intensity, GLOW_DEFAULT_INTENSITY);
-        assert!(effect_is_noop(&nan.into_spec()), "Radius 0 = Identität");
+        assert!(effect_is_noop(&nan.into_spec()), "radius 0 = identity");
 
         let out_of_range = GlowParams {
             radius: -5.0,
@@ -7233,7 +7980,7 @@ mod tests {
         for size in OIL_BRUSH_SIZE_MIN..=OIL_BRUSH_SIZE_MAX {
             assert!(
                 !effect_is_noop(&OilPaintParams { brush_size: size }.into_spec()),
-                "Pinselgröße {size} darf kein No-op sein"
+                "brush size {size} must not be a no-op"
             );
         }
     }
@@ -7254,7 +8001,7 @@ mod tests {
         .sanitized();
         assert_eq!(nan.distance, 0.0);
         assert_eq!(nan.angle, 0.0);
-        assert!(effect_is_noop(&nan.into_spec()), "Distanz 0 = Identität");
+        assert!(effect_is_noop(&nan.into_spec()), "distance 0 = identity");
 
         let clamped = MotionBlurParams {
             distance: 999.0,
@@ -7315,7 +8062,7 @@ mod tests {
         for strength in [0.0, 1.0, 2.5, 4.0] {
             assert!(
                 !effect_is_noop(&PencilSketchParams { strength }.into_spec()),
-                "Stärke {strength} darf kein No-op sein"
+                "strength {strength} must not be a no-op"
             );
         }
         let spec = PencilSketchParams { strength: 2.0 }.into_spec();

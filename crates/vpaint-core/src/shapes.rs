@@ -209,6 +209,97 @@ pub fn paint_rect(
     }
 }
 
+/// Hard cap for a rounded-rectangle corner radius.
+pub const ROUNDED_RADIUS_MAX: f32 = 256.0;
+
+/// Clamp a corner radius into `[0, ROUNDED_RADIUS_MAX]`; NaN -> 0.
+pub fn sanitize_corner_radius(radius: f32) -> f32 {
+    if radius.is_nan() {
+        0.0
+    } else {
+        radius.clamp(0.0, ROUNDED_RADIUS_MAX)
+    }
+}
+
+/// Coverage of pixel `(px, py)` by a rounded rectangle, sampled at the pixel
+/// centre. `radius` is clamped to the half-extents so a huge radius stays a pill.
+fn rounded_coverage(px: i32, py: i32, x0: f32, y0: f32, x1: f32, y1: f32, radius: f32) -> f32 {
+    let hx = (x1 - x0) * 0.5;
+    let hy = (y1 - y0) * 0.5;
+    if hx <= 0.0 || hy <= 0.0 {
+        return 0.0;
+    }
+    let radius = radius.min(hx).min(hy).max(0.0);
+    let dx = (px as f32 + 0.5 - (x0 + x1) * 0.5).abs() - (hx - radius);
+    let dy = (py as f32 + 0.5 - (y0 + y1) * 0.5).abs() - (hy - radius);
+    let outside = dx.max(0.0).hypot(dy.max(0.0));
+    let inside = dx.max(dy).min(0.0);
+    (0.5 - (outside + inside - radius)).clamp(0.0, 1.0)
+}
+
+/// Paint a filled or outlined rounded rectangle.
+///
+/// `radius` 0 is a normal rectangle. Outline insets by the stroke width and
+/// keeps the inner corner radius; a stroke wider than the shape fills it.
+pub fn paint_rounded_rect(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    rect: Rect,
+    color: Rgba8,
+    options: ShapeOptions,
+    radius: f32,
+) {
+    if rect.is_empty() || surface.is_empty() {
+        return;
+    }
+    let options = options.sanitized();
+    let radius = sanitize_corner_radius(radius);
+    let x0 = rect.x as f32;
+    let y0 = rect.y as f32;
+    let x1 = x0 + rect.width as f32;
+    let y1 = y0 + rect.height as f32;
+    let expanded = Rect::new(
+        rect.x.saturating_sub(1),
+        rect.y.saturating_sub(1),
+        rect.width.saturating_add(2),
+        rect.height.saturating_add(2),
+    );
+    let Some(clip) = expanded.intersect(surface.bounds()) else {
+        return;
+    };
+    let (inner_x0, inner_y0, inner_x1, inner_y1, inner_radius) = match options.style {
+        ShapeStyle::Filled => (0.0, 0.0, -1.0, -1.0, 0.0),
+        ShapeStyle::Outline => {
+            let inset = options.stroke_width;
+            (
+                x0 + inset,
+                y0 + inset,
+                x1 - inset,
+                y1 - inset,
+                (radius - inset).max(0.0),
+            )
+        }
+    };
+    let has_inner = inner_x1 > inner_x0 && inner_y1 > inner_y0;
+    for py in clip.y..clip.bottom() {
+        for px in clip.x..clip.right() {
+            let outer = rounded_coverage(px, py, x0, y0, x1, y1, radius);
+            let coverage = match options.style {
+                ShapeStyle::Filled => outer,
+                ShapeStyle::Outline => {
+                    let inner = if has_inner {
+                        rounded_coverage(px, py, inner_x0, inner_y0, inner_x1, inner_y1, inner_radius)
+                    } else {
+                        0.0
+                    };
+                    (outer - inner).clamp(0.0, 1.0)
+                }
+            };
+            paint_pixel(surface, selection, Point::new(px, py), color, coverage);
+        }
+    }
+}
+
 /// Paint a filled or outlined ellipse inscribed in `rect`.
 ///
 /// Anti-aliasing uses 4x4 supersampling per pixel. For outlines the inner
@@ -1388,5 +1479,37 @@ mod tests {
             Rgba8::WHITE,
             1024.0,
         );
+    }
+
+    #[test]
+    fn rounded_rect_radius_zero_fills_the_corner_and_a_large_radius_does_not() {
+        let rect = Rect::new(2, 2, 16, 16);
+        let filled = ShapeOptions {
+            style: ShapeStyle::Filled,
+            stroke_width: 1.0,
+        };
+        let mut sharp = Surface::transparent(24, 24);
+        paint_rounded_rect(&mut sharp, None, rect, Rgba8::WHITE, filled, 0.0);
+        assert_eq!(sharp.get(Point::new(2, 2)), Some(Rgba8::WHITE));
+        assert_eq!(sharp.get(Point::new(9, 9)), Some(Rgba8::WHITE));
+        assert_eq!(sharp.get(Point::new(0, 0)), Some(Rgba8::TRANSPARENT));
+
+        let mut round = Surface::transparent(24, 24);
+        paint_rounded_rect(&mut round, None, rect, Rgba8::WHITE, filled, 8.0);
+        assert_eq!(round.get(Point::new(2, 2)), Some(Rgba8::TRANSPARENT));
+        assert_eq!(round.get(Point::new(9, 9)), Some(Rgba8::WHITE));
+
+        let mut nan = Surface::transparent(24, 24);
+        paint_rounded_rect(&mut nan, None, rect, Rgba8::WHITE, filled, f32::NAN);
+        assert_eq!(nan.get(Point::new(2, 2)), Some(Rgba8::WHITE));
+
+        let outline = ShapeOptions {
+            style: ShapeStyle::Outline,
+            stroke_width: 2.0,
+        };
+        let mut stroked = Surface::transparent(24, 24);
+        paint_rounded_rect(&mut stroked, None, rect, Rgba8::WHITE, outline, 4.0);
+        assert_eq!(stroked.get(Point::new(9, 9)), Some(Rgba8::TRANSPARENT));
+        assert!(stroked.get(Point::new(2, 8)).unwrap().a > 0);
     }
 }

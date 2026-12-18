@@ -2,10 +2,11 @@
 
 use eframe::egui;
 use vpaint_core::{
-    GradientKind, Rgba8, ShapeStyle, Tool, blend::BlendMode, surface::ResampleFilter,
+    GradientKind, Rgba8, SelectionCombineMode, ShapeStyle, Tool, blend::BlendMode,
+    surface::ResampleFilter,
 };
 
-use crate::app::{FileDialog, PendingAction, ResizeDialogState};
+use crate::app::{FileDialog, PasteCanvasChoice, PendingAction, ResizeDialogState};
 
 impl super::app::EditorApp {
     // ---------------------------------------------------------------- Menü
@@ -16,19 +17,19 @@ impl super::app::EditorApp {
             .frame(crate::theme::surface_frame(&ctx.style(), self.theme))
             .show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
-                ui.menu_button("Datei", |ui| {
-                    if crate::theme::button(ui, "Neu…    Ctrl+N").clicked() {
+                ui.menu_button("File", |ui| {
+                    if crate::theme::button(ui, "New…    Ctrl+N").clicked() {
                         self.request_new();
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Öffnen…    Ctrl+O").clicked() {
+                    if crate::theme::button(ui, "Open…    Ctrl+O").clicked() {
                         self.open_dialog(FileDialog::Open);
                         ui.close_menu();
                     }
-                    ui.menu_button("Zuletzt geöffnet", |ui| {
+                    ui.menu_button("Recently Opened", |ui| {
                         let recent = self.recent_files.clone();
                         if recent.is_empty() {
-                            ui.label("(keine Dateien)");
+                            ui.label("(no files)");
                         }
                         for path in recent {
                             let exists = path.exists();
@@ -42,7 +43,7 @@ impl super::app::EditorApp {
                             let response = if exists {
                                 response
                             } else {
-                                response.on_disabled_hover_text("Datei existiert nicht mehr")
+                                response.on_disabled_hover_text("File no longer exists")
                             };
                             if response.clicked() {
                                 self.request_open(path);
@@ -61,43 +62,43 @@ impl super::app::EditorApp {
                             ui.close_menu();
                         }
                     });
-                    if crate::theme::button(ui, "Als Ebene importieren…").clicked() {
+                    if crate::theme::button(ui, "Import as Layer…").clicked() {
                         self.open_dialog(FileDialog::ImportLayer);
                         ui.close_menu();
                     }
                     ui.separator();
-                    if crate::theme::button(ui, "Speichern    Ctrl+S").clicked() {
+                    if crate::theme::button(ui, "Save    Ctrl+S").clicked() {
                         self.save_current();
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Speichern unter…    Ctrl+Shift+S").clicked() {
+                    if crate::theme::button(ui, "Save As…    Ctrl+Shift+S").clicked() {
                         self.save_as_dialog();
                         ui.close_menu();
                     }
                     if ui
                         .add_enabled(
                             self.any_dirty_session(),
-                            crate::theme::CornerButton::new("Alle speichern    Ctrl+Alt+S"),
+                            crate::theme::CornerButton::new("Save All    Ctrl+Alt+S"),
                         )
                         .clicked()
                     {
                         self.save_all();
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Als Bild exportieren…").clicked() {
+                    if crate::theme::button(ui, "Export as Image…").clicked() {
                         self.export_dialog();
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Als PDF exportieren…").clicked() {
+                    if crate::theme::button(ui, "Export as PDF…").clicked() {
                         self.open_dialog(FileDialog::ExportPdf);
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Drucken…    Ctrl+P").clicked() {
+                    if crate::theme::button(ui, "Print…    Ctrl+P").clicked() {
                         self.open_print_dialog();
                         ui.close_menu();
                     }
                     ui.menu_button("Acquire", |ui| {
-                        if crate::theme::button(ui, "Bildschirmfoto…").clicked() {
+                        if crate::theme::button(ui, "Screenshot…").clicked() {
                             self.acquire_screenshot();
                             ui.close_menu();
                         }
@@ -121,11 +122,11 @@ impl super::app::EditorApp {
                     }
                 });
 
-                ui.menu_button("Bearbeiten", |ui| {
+                ui.menu_button("Edit", |ui| {
                     if ui
                         .add_enabled(
                             self.history.can_undo(),
-                            crate::theme::CornerButton::new("Rückgängig    Ctrl+Z"),
+                            crate::theme::CornerButton::new("Undo    Ctrl+Z"),
                         )
                         .clicked()
                     {
@@ -135,7 +136,7 @@ impl super::app::EditorApp {
                     if ui
                         .add_enabled(
                             self.history.can_redo(),
-                            crate::theme::CornerButton::new("Wiederholen    Ctrl+Y"),
+                            crate::theme::CornerButton::new("Redo    Ctrl+Y"),
                         )
                         .clicked()
                     {
@@ -143,11 +144,11 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     ui.separator();
-                    if crate::theme::button(ui, "Alles auswählen    Ctrl+A").clicked() {
+                    if crate::theme::button(ui, "Select All    Ctrl+A").clicked() {
                         self.select_all_selection();
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Auswahl invertieren    Ctrl+I").clicked() {
+                    if crate::theme::button(ui, "Invert Selection    Ctrl+I").clicked() {
                         self.invert_selection();
                         ui.close_menu();
                     }
@@ -155,25 +156,25 @@ impl super::app::EditorApp {
                     if ui
                         .add_enabled(
                             self.doc.selection().is_some(),
-                            crate::theme::CornerButton::new("Auswahl aufheben    Ctrl+D"),
+                            crate::theme::CornerButton::new("Deselect    Ctrl+D"),
                         )
                         .clicked()
                     {
                         self.deselect();
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Auswahl löschen    Entf").clicked() {
+                    if crate::theme::button(ui, "Delete Selection    Del").clicked() {
                         self.delete_selection();
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Auswahl füllen (Primärfarbe)    Backspace").clicked() {
+                    if crate::theme::button(ui, "Fill Selection (primary color)    Backspace").clicked() {
                         self.fill_selection_with_primary();
                         ui.close_menu();
                     }
                     if ui
                         .add_enabled(
                             self.doc.selection().is_some(),
-                            crate::theme::CornerButton::new("Auswahl weichzeichnen…"),
+                            crate::theme::CornerButton::new("Blur Selection…"),
                         )
                         .clicked()
                     {
@@ -183,7 +184,7 @@ impl super::app::EditorApp {
                     if ui
                         .add_enabled(
                             self.doc.selection().is_some(),
-                            crate::theme::CornerButton::new("Auswahl transformieren…"),
+                            crate::theme::CornerButton::new("Transform Selection…"),
                         )
                         .clicked()
                     {
@@ -193,88 +194,118 @@ impl super::app::EditorApp {
                     ui.separator();
                     let has_bitmap = !self.active_is_group();
                     if ui
-                        .add_enabled(has_bitmap, crate::theme::CornerButton::new("Kopieren    Ctrl+C"))
+                        .add_enabled(has_bitmap, crate::theme::CornerButton::new("Copy    Ctrl+C"))
                         .clicked()
                     {
                         self.copy_active_layer_to_clipboard();
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(has_bitmap, crate::theme::CornerButton::new("Ausschneiden    Ctrl+X"))
+                        .add_enabled(has_bitmap, crate::theme::CornerButton::new("Cut    Ctrl+X"))
                         .clicked()
                     {
                         self.cut_active_layer_to_clipboard();
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Einfügen    Ctrl+V").clicked() {
+                    if crate::theme::button(ui, "Paste    Ctrl+V").clicked() {
                         self.paste_layer_from_clipboard();
                         ui.close_menu();
                     }
                     if ui
-                        .button("In neue Ebene einfügen (zentriert)    Ctrl+Shift+V")
+                        .button("Paste into New Layer    Ctrl+Shift+V")
                         .clicked()
                     {
-                        self.paste_layer_from_clipboard_centered();
+                        self.paste_layer_from_clipboard_new_layer();
                         ui.close_menu();
                     }
                     if ui
-                        .button("In neues Bild einfügen    Ctrl+Alt+V")
+                        .button("Paste into New Image    Ctrl+Alt+V")
                         .clicked()
                     {
                         self.paste_clipboard_as_new_image();
                         ui.close_menu();
                     }
                     if ui
-                        .button("Kopieren (zusammengeführt)    Ctrl+Shift+C")
+                        .button("Copy (merged)    Ctrl+Shift+C")
                         .clicked()
                     {
                         self.copy_merged_to_clipboard();
                         ui.close_menu();
                     }
+                    if ui
+                        .add_enabled(
+                            self.doc.selection().is_some_and(|selection| selection.bounds().is_some()),
+                            crate::theme::CornerButton::new("Copy Selection"),
+                        )
+                        .clicked()
+                    {
+                        self.copy_selection_to_clipboard();
+                        ui.close_menu();
+                    }
+                    ui.menu_button("Paste Selection", |ui| {
+                        for (mode, label) in [
+                            (SelectionCombineMode::Replace, "Replace"),
+                            (SelectionCombineMode::Add, "Add (Union)"),
+                            (SelectionCombineMode::Subtract, "Subtract"),
+                            (SelectionCombineMode::Intersect, "Intersect"),
+                            (SelectionCombineMode::Xor, "Xor"),
+                        ] {
+                            if ui
+                                .add_enabled(
+                                    self.copied_selection.is_some(),
+                                    crate::theme::CornerButton::new(label),
+                                )
+                                .clicked()
+                            {
+                                self.paste_selection_from_clipboard(mode);
+                                ui.close_menu();
+                            }
+                        }
+                    });
                     ui.separator();
-                    if crate::theme::button(ui, "Einstellungen…    Alt+X").clicked() {
+                    if crate::theme::button(ui, "Settings…    Alt+X").clicked() {
                         self.show_settings_dialog = true;
                         ui.close_menu();
                     }
                 });
 
-                ui.menu_button("Bild", |ui| {
+                ui.menu_button("Image", |ui| {
                     let has_selection = self.doc.selection().is_some();
                     if ui
-                        .add_enabled(has_selection, crate::theme::CornerButton::new("Auf Auswahl zuschneiden    Ctrl+Shift+X"))
+                        .add_enabled(has_selection, crate::theme::CornerButton::new("Crop to Selection    Ctrl+Shift+X"))
                         .clicked()
                     {
                         self.crop_to_selection();
                         ui.close_menu();
                     }
                     ui.separator();
-                    if crate::theme::button(ui, "Bild skalieren…    Ctrl+R").clicked() {
+                    if crate::theme::button(ui, "Scale Image…    Ctrl+R").clicked() {
                         self.open_resize_dialog();
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Canvas-Größe…    Ctrl+Shift+R").clicked() {
+                    if crate::theme::button(ui, "Canvas Size…    Ctrl+Shift+R").clicked() {
                         self.open_canvas_size_dialog();
                         ui.close_menu();
                     }
                     ui.separator();
-                    if crate::theme::button(ui, "90° im Uhrzeigersinn drehen    Ctrl+H").clicked() {
+                    if crate::theme::button(ui, "Rotate 90° clockwise    Ctrl+H").clicked() {
                         self.rotate_quarter(true);
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "90° gegen den Uhrzeigersinn drehen    Ctrl+G").clicked() {
+                    if crate::theme::button(ui, "Rotate 90° counterclockwise    Ctrl+G").clicked() {
                         self.rotate_quarter(false);
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Drehen…").clicked() {
+                    if crate::theme::button(ui, "Rotate…").clicked() {
                         self.open_rotate_dialog();
                         ui.close_menu();
                     }
                     ui.separator();
-                    if crate::theme::button(ui, "Horizontal spiegeln").clicked() {
+                    if crate::theme::button(ui, "Flip Horizontally").clicked() {
                         self.flip_image(true);
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Vertikal spiegeln").clicked() {
+                    if crate::theme::button(ui, "Flip Vertically").clicked() {
                         self.flip_image(false);
                         ui.close_menu();
                     }
@@ -284,25 +315,25 @@ impl super::app::EditorApp {
                         ui.close_menu();
                     }
                     ui.label(format!(
-                        "Dokument: {}×{}",
+                        "Document: {}×{}",
                         self.doc.width(),
                         self.doc.height()
                     ));
                 });
 
-                ui.menu_button("Ebene", |ui| {
-                    if crate::theme::button(ui, "Neue Ebene    Ctrl+Shift+N").clicked() {
+                ui.menu_button("Layer", |ui| {
+                    if crate::theme::button(ui, "New Layer    Ctrl+Shift+N").clicked() {
                         self.add_layer();
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Neue Gruppe").clicked() {
+                    if crate::theme::button(ui, "New group").clicked() {
                         self.add_group();
                         ui.close_menu();
                     }
                     let path = self.active_path();
                     let can_group = crate::app::can_group_path(self.doc.layers(), &path);
                     if ui
-                        .add_enabled(can_group, crate::theme::CornerButton::new("Ebene in Gruppe umwandeln"))
+                        .add_enabled(can_group, crate::theme::CornerButton::new("Convert layer into group"))
                         .clicked()
                     {
                         self.group_active_layer();
@@ -310,7 +341,7 @@ impl super::app::EditorApp {
                     }
                     let can_ungroup = crate::app::can_ungroup_path(self.doc.layers(), &path);
                     if ui
-                        .add_enabled(can_ungroup, crate::theme::CornerButton::new("Gruppe auflösen"))
+                        .add_enabled(can_ungroup, crate::theme::CornerButton::new("Ungroup"))
                         .clicked()
                     {
                         self.ungroup_active_group();
@@ -318,7 +349,7 @@ impl super::app::EditorApp {
                     }
                     let can_child = crate::app::can_add_child_to_path(self.doc.layers(), &path);
                     if ui
-                        .add_enabled(can_child, crate::theme::CornerButton::new("Neuer Layer in Gruppe"))
+                        .add_enabled(can_child, crate::theme::CornerButton::new("New layer in group"))
                         .clicked()
                     {
                         self.add_layer_to_group();
@@ -326,12 +357,12 @@ impl super::app::EditorApp {
                     }
                     let can_transform = crate::app::can_transform_layer(self.doc.layers(), &path);
                     ui.add_enabled_ui(can_transform, |ui| {
-                        ui.menu_button("Ebene transformieren", |ui| {
-                            if crate::theme::button(ui, "90° im Uhrzeigersinn").clicked() {
+                        ui.menu_button("Transform layer", |ui| {
+                            if crate::theme::button(ui, "90° clockwise").clicked() {
                                 self.rotate_active_layer(90.0);
                                 ui.close_menu();
                             }
-                            if crate::theme::button(ui, "90° gegen den Uhrzeigersinn").clicked() {
+                            if crate::theme::button(ui, "90° counterclockwise").clicked() {
                                 self.rotate_active_layer(-90.0);
                                 ui.close_menu();
                             }
@@ -340,23 +371,23 @@ impl super::app::EditorApp {
                                 ui.close_menu();
                             }
                             ui.separator();
-                            if crate::theme::button(ui, "Horizontal spiegeln").clicked() {
+                            if crate::theme::button(ui, "Flip Horizontally").clicked() {
                                 self.flip_active_layer(true);
                                 ui.close_menu();
                             }
-                            if crate::theme::button(ui, "Vertikal spiegeln").clicked() {
+                            if crate::theme::button(ui, "Flip Vertically").clicked() {
                                 self.flip_active_layer(false);
                                 ui.close_menu();
                             }
                         });
                     });
                     if !can_transform {
-                        ui.label("(Gruppe ausgewählt: keine Bitmap-Transformationen)");
+                        ui.label("(group selected: no bitmap transformations)");
                     }
                     if ui
                         .add_enabled(
                             can_transform,
-                            crate::theme::CornerButton::new("Ebene drehen/skalieren…"),
+                            crate::theme::CornerButton::new("Rotate/Scale Layer…"),
                         )
                         .clicked()
                     {
@@ -371,7 +402,7 @@ impl super::app::EditorApp {
                     if ui
                         .add_enabled(
                             crate::app::can_duplicate_path(&path),
-                            crate::theme::CornerButton::new("Ebene duplizieren    Ctrl+Shift+D"),
+                            crate::theme::CornerButton::new("Duplicate Layer    Ctrl+Shift+D"),
                         )
                         .clicked()
                     {
@@ -381,7 +412,7 @@ impl super::app::EditorApp {
                     if ui
                         .add_enabled(
                             crate::app::can_delete_path(self.doc.layers(), &path),
-                            crate::theme::CornerButton::new("Ebene/Kind löschen    Ctrl+Shift+Delete"),
+                            crate::theme::CornerButton::new("Delete Layer/Child    Ctrl+Shift+Delete"),
                         )
                         .clicked()
                     {
@@ -392,11 +423,11 @@ impl super::app::EditorApp {
                     let block = crate::app::can_merge_down_path(self.doc.layers(), &path);
                     let merge = ui.add_enabled(
                         block.is_none(),
-                        crate::theme::CornerButton::new("Mit darunterliegender zusammenführen    Ctrl+M"),
+                        crate::theme::CornerButton::new("Merge Down    Ctrl+M"),
                     );
                     let merge = match block {
                         Some(reason) => {
-                            merge.on_disabled_hover_text(format!("Nicht möglich: {reason}."))
+                            merge.on_disabled_hover_text(format!("Not possible: {reason}."))
                         }
                         None => merge,
                     };
@@ -408,7 +439,7 @@ impl super::app::EditorApp {
                     if ui
                         .add_enabled(
                             crate::app::can_move_path_up(self.doc.layers(), &path),
-                            crate::theme::CornerButton::new("Ebene nach oben"),
+                            crate::theme::CornerButton::new("Layer up"),
                         )
                         .clicked()
                     {
@@ -418,7 +449,7 @@ impl super::app::EditorApp {
                     if ui
                         .add_enabled(
                             crate::app::can_move_path_down(self.doc.layers(), &path),
-                            crate::theme::CornerButton::new("Ebene nach unten"),
+                            crate::theme::CornerButton::new("Layer down"),
                         )
                         .clicked()
                     {
@@ -437,10 +468,10 @@ impl super::app::EditorApp {
                         .map(|(index, layer)| (index, layer.name.clone()))
                         .collect();
                     if groups.is_empty() {
-                        ui.add_enabled(false, crate::theme::CornerButton::new("In Gruppe verschieben…"));
+                        ui.add_enabled(false, crate::theme::CornerButton::new("Move into Group…"));
                     } else {
                         ui.add_enabled_ui(can_move_in, |ui| {
-                            ui.menu_button("In Gruppe verschieben…", |ui| {
+                            ui.menu_button("Move into Group…", |ui| {
                                 for (index, name) in groups {
                                     ui.push_id(index, |ui| {
                                         if crate::theme::button(ui, name).clicked() {
@@ -453,13 +484,13 @@ impl super::app::EditorApp {
                         });
                     }
                     ui.separator();
-                    if crate::theme::button(ui, "Ebenen zusammenführen").clicked() {
+                    if crate::theme::button(ui, "Merge layers").clicked() {
                         self.flatten_document();
                         ui.close_menu();
                     }
                 });
 
-                ui.menu_button("Effekte", |ui| {
+                ui.menu_button("Effects", |ui| {
                     self.show_effects_menu(ui);
                 });
 
@@ -473,9 +504,9 @@ impl super::app::EditorApp {
                         .map(|(index, effect)| (index, effect.label()))
                         .collect();
                     if self.plugin_host.is_empty() {
-                        ui.add_enabled(false, crate::theme::CornerButton::new("Keine Plugins geladen"));
+                        ui.add_enabled(false, crate::theme::CornerButton::new("No plugins loaded"));
                         ui.label(format!(
-                            "Ordner: {}",
+                            "Folder: {}",
                             self.plugin_dir().display()
                         ));
                     } else {
@@ -496,10 +527,10 @@ impl super::app::EditorApp {
                         );
                     }
                     ui.separator();
-                    ui.label("Native Effekt-Plugins (ABI v1, in-process).");
+                    ui.label("Native effect plugins (ABI v1, in-process).");
                 });
 
-                ui.menu_button("Ansicht", |ui| {
+                ui.menu_button("View", |ui| {
                     for panel in crate::app::PanelKind::ALL {
                         let mut visible = self.panel_visible(panel);
                         let shortcut = panel.function_key();
@@ -524,23 +555,23 @@ impl super::app::EditorApp {
                         }
                     }
                     ui.separator();
-                    if crate::theme::button(ui, "Nächster Tab    Ctrl+Tab").clicked() {
+                    if crate::theme::button(ui, "Next Tab    Ctrl+Tab").clicked() {
                         self.select_next_tab();
                         ui.close_menu();
                     }
                     if ui
-                        .button("Vorheriger Tab    Ctrl+Shift+Tab")
+                        .button("Previous Tab    Ctrl+Shift+Tab")
                         .clicked()
                     {
                         self.select_previous_tab();
                         ui.close_menu();
                     }
                     ui.separator();
-                    if crate::theme::button(ui, "Vergrößern    +").clicked() {
+                    if crate::theme::button(ui, "Zoom In    +").clicked() {
                         self.zoom_by(1.25);
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Verkleinern    −").clicked() {
+                    if crate::theme::button(ui, "Zoom out    −").clicked() {
                         self.zoom_by(0.8);
                         ui.close_menu();
                     }
@@ -548,11 +579,11 @@ impl super::app::EditorApp {
                         self.set_zoom(1.0);
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Einpassen    Ctrl+B").clicked() {
+                    if crate::theme::button(ui, "Fit to Window    Ctrl+B").clicked() {
                         self.fit_pending = true;
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Auf Auswahl zoomen    Ctrl+Shift+B").clicked() {
+                    if crate::theme::button(ui, "Zoom to Selection    Ctrl+Shift+B").clicked() {
                         self.zoom_to_selection();
                         ui.close_menu();
                     }
@@ -563,17 +594,20 @@ impl super::app::EditorApp {
                     }
                 });
 
-                ui.menu_button("Hilfe", |ui| {
-                    if crate::theme::button(ui, "Tastenkürzel").clicked() {
+                ui.menu_button("Help", |ui| {
+                    if crate::theme::button(ui, "Keyboard Shortcuts").clicked() {
                         self.show_shortcuts = true;
                         ui.close_menu();
                     }
-                    if crate::theme::button(ui, "Über Vulkan Paint").clicked() {
+                    if crate::theme::button(ui, "About Vulkan Paint").clicked() {
                         self.show_about = true;
                         ui.close_menu();
                     }
                 });
             });
+            // Washi-Chrom: Brand-Zeichen rechts, Rosé-Hairline unten.
+            crate::theme::paint_brand(ui, self.theme);
+            crate::theme::chrome_rule(ui, self.theme, true);
         });
     }
 
@@ -592,7 +626,7 @@ impl super::app::EditorApp {
                     session.dirty
                 };
                 let name = if session.name.is_empty() {
-                    format!("Unbenannt {}", index + 1)
+                    format!("Unnamed {}", index + 1)
                 } else {
                     session.name.clone()
                 };
@@ -618,21 +652,22 @@ impl super::app::EditorApp {
                     {
                         switch_to = Some(*index);
                     }
-                    if crate::theme::small_button(ui, "×")
-                        .on_hover_text("Tab schließen (Ctrl+W)")
+                    if crate::theme::icon_button(ui, "×")
+                        .on_hover_text("Close tab (Ctrl+W)")
                         .clicked()
                     {
                         close_tab = Some(*index);
                     }
                     ui.separator();
                 }
-                if crate::theme::small_button(ui, "+")
-                    .on_hover_text("Neuer Tab (Ctrl+N)")
+                if crate::theme::icon_button(ui, "+")
+                    .on_hover_text("New tab (Ctrl+N)")
                     .clicked()
                 {
                     new_tab = true;
                 }
             });
+            crate::theme::chrome_rule(ui, self.theme, true);
         });
         if new_tab {
             self.new_empty_tab();
@@ -646,112 +681,292 @@ impl super::app::EditorApp {
     }
 
     pub(crate) fn toolbar(&mut self, ctx: &egui::Context) {
-        if !self.show_tools_panel {
-            return;
-        }
+        let open = self.show_tools_panel;
+        let amount = crate::theme::fold_amount(ctx, "vpaint_tools_fold", open);
+        let width = crate::theme::fold_width(amount, 200.0);
+        let frame = crate::theme::toolbar_frame(&ctx.style(), self.theme)
+            .inner_margin(egui::Margin::same(6));
         egui::SidePanel::left("vpaint_toolbar")
             .resizable(false)
-            .exact_width(148.0)
+            .exact_width(width)
             .show_separator_line(false)
-            .frame(crate::theme::toolbar_frame(&ctx.style(), self.theme))
+            .frame(frame)
             .show(ctx, |ui| {
-                ui.add_space(4.0);
-                crate::theme::heading(ui, "Werkzeuge");
-                ui.add_space(2.0);
-                for tool in Tool::ALL {
-                    let hint = match tool.shortcut() {
-                        Some(key) if tool.shortcut_group().is_some() => format!(
-                            "{} (Gruppe: mehrfach drücken, Shift rückwärts) — {}",
-                            key.to_ascii_uppercase(),
-                            tool.label()
-                        ),
-                        Some(key) => format!("{} — {}", key.to_ascii_uppercase(), tool.label()),
-                        None => format!("{} (ziehen)", tool.label()),
-                    };
-                    if crate::theme::tool_selectable(ui, self.tool == tool, tool.label())
-                        .on_hover_text(hint)
-                        .clicked()
-                    {
-                        self.tool = tool;
-                    }
+                crate::theme::paint_panel_motif(ui, self.theme, false);
+                self.toolbar_fold_row(ui, open, width);
+                if width < 96.0 {
+                    return;
                 }
-
-                ui.separator();
-                crate::theme::heading(ui, "Ansicht");
-                ui.horizontal(|ui| {
-                    if crate::theme::small_button(ui, "−").clicked() {
-                        self.zoom_by(0.8);
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.add_space(4.0);
+                    ui.label(format!("Zoom: {:.0} %", self.zoom * 100.0));
+                    if crate::theme::button(ui, "Fit").clicked() {
+                        self.fit_pending = true;
                     }
-                    if crate::theme::small_button(ui, "+").clicked() {
-                        self.zoom_by(1.25);
-                    }
-                    if crate::theme::small_button(ui, "1:1").clicked() {
-                        self.set_zoom(1.0);
-                    }
+                    ui.horizontal(|ui| {
+                        if crate::theme::icon_button(ui, "−").clicked() {
+                            self.zoom_by(0.8);
+                        }
+                        if crate::theme::icon_button(ui, "+").clicked() {
+                            self.zoom_by(1.25);
+                        }
+                        if crate::theme::small_button(ui, "1:1").clicked() {
+                            self.set_zoom(1.0);
+                        }
+                    });
+                    crate::theme::jp_heading(ui, "VIEW", "表示");
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                                for tool in Tool::ALL {
+                                    // Kuratierte Gruppen (japanischer Untertitel als Akzent).
+                                    let group = match tool {
+                                        Tool::Brush => Some(("PAINT", "筆")),
+                                        Tool::RectSelect => Some(("SELECT", "選択")),
+                                        Tool::RectangleShape => Some(("SHAPES", "形")),
+                                        Tool::Zoom => Some(("NAVIGATE", "移動")),
+                                        Tool::Smudge => Some(("RETOUCH", "修正")),
+                                        _ => None,
+                                    };
+                                    if let Some((en, jp)) = group {
+                                        ui.add_space(5.0);
+                                        crate::theme::tool_group_heading(ui, en, jp);
+                                    }
+                                    let hint = match tool.shortcut() {
+                                        Some(key) if tool.shortcut_group().is_some() => format!(
+                                            "{} (group: press repeatedly, Shift backwards) — {}",
+                                            key.to_ascii_uppercase(),
+                                            tool.label()
+                                        ),
+                                        Some(key) => {
+                                            format!("{} — {}", key.to_ascii_uppercase(), tool.label())
+                                        }
+                                        None => format!("{} (drag)", tool.label()),
+                                    };
+                                    if crate::tool_icon::tool_row(ui, self.tool == tool, tool)
+                                        .on_hover_text(hint)
+                                        .clicked()
+                                    {
+                                        self.select_tool(tool);
+                                    }
+                                }
+                            });
+                        });
                 });
-                if crate::theme::button(ui, "Einpassen").clicked() {
-                    self.fit_pending = true;
-                }
-                ui.label(format!("Zoom: {:.0} %", self.zoom * 100.0));
             });
+    }
+
+    fn toolbar_fold_row(&mut self, ui: &mut egui::Ui, open: bool, width: f32) {
+        ui.horizontal(|ui| {
+            if width >= 96.0 {
+                crate::theme::jp_heading(ui, "TOOLS", "道具");
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let tip = if open {
+                    "Collapse toolbar (F5)"
+                } else {
+                    "Expand toolbar (F5)"
+                };
+                if crate::theme::fold_button(ui, !open)
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    self.show_tools_panel = !open;
+                }
+            });
+        });
     }
 
     // ------------------------------------------------------- Rechtes Panel
 
     pub(crate) fn side_panel(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::right("vpaint_side")
-            .resizable(true)
-            .default_width(300.0)
-            .width_range(260.0..=520.0)
+        let open = self.show_side_panel;
+        let amount = crate::theme::fold_amount(ctx, "vpaint_side_fold", open);
+        let fully_open = open && amount > 0.999;
+        let width = crate::theme::fold_width(amount, self.side_open_width);
+        let frame = crate::theme::toolbar_frame(&ctx.style(), self.theme)
+            .inner_margin(egui::Margin::same(6));
+        let mut panel = egui::SidePanel::right("vpaint_side")
             .show_separator_line(false)
-            .frame(crate::theme::surface_frame(&ctx.style(), self.theme))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    if self.show_layers_panel {
-                        self.layers_section(ui);
-                        ui.separator();
-                        self.layer_properties_section(ui);
-                        ui.separator();
-                    }
-                    if self.show_colors_panel {
-                        self.color_section(ui);
-                        ui.separator();
-                        self.gradient_section(ui);
-                        ui.separator();
-                    }
-                    self.brush_section(ui);
-                    ui.separator();
-                    if self.tool == Tool::Recolor {
-                        self.recolor_section(ui);
-                        ui.separator();
-                    }
-                    self.shape_section(ui);
-                    ui.separator();
-                    self.selection_section(ui);
-                    if self.show_history_panel {
-                        ui.separator();
-                        self.history_section(ui);
-                    }
-                });
+            .frame(frame);
+        if fully_open {
+            panel = panel
+                .resizable(true)
+                .default_width(self.side_open_width)
+                .width_range(260.0..=520.0);
+        } else {
+            panel = panel.resizable(false).exact_width(width);
+        }
+        let shown = panel.show(ctx, |ui| {
+            crate::theme::use_toolbar_fill(ui, self.theme);
+            crate::theme::enlarge_panel_text(ui);
+            crate::theme::paint_panel_motif(ui, self.theme, true);
+            ui.horizontal(|ui| {
+                let tip = if open {
+                    "Collapse settings"
+                } else {
+                    "Expand settings"
+                };
+                if crate::theme::fold_button(ui, open)
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    self.show_side_panel = !open;
+                }
+                if width >= 120.0 {
+                    crate::theme::jp_heading(ui, "SETTINGS", "設定");
+                }
             });
+            if width < 120.0 {
+                return;
+            }
+            ui.horizontal(|ui| {
+                ui.label("Theme:");
+                egui::ComboBox::from_id_salt("vpaint_theme_sidebar")
+                    .selected_text(self.theme.label())
+                    .show_ui(ui, |ui| {
+                        for theme in crate::settings::Theme::ALL {
+                            crate::theme::selectable_value(ui, &mut self.theme, theme, theme.label());
+                        }
+                    });
+            });
+            ui.horizontal(|ui| {
+                ui.label("Font:");
+                egui::ComboBox::from_id_salt("vpaint_font_sidebar")
+                    .selected_text(self.ui_font.label())
+                    .show_ui(ui, |ui| {
+                        for font in crate::settings::UiFont::ALL {
+                            crate::theme::selectable_value(ui, &mut self.ui_font, font, font.label());
+                        }
+                    });
+            });
+            ui.separator();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                if self.show_layers_panel {
+                    self.layers_section(ui);
+                    ui.separator();
+                    self.layer_properties_section(ui);
+                    ui.separator();
+                }
+                if self.show_colors_panel {
+                    self.color_section(ui);
+                }
+                self.tool_settings_section(ui);
+                if self.show_history_panel {
+                    ui.separator();
+                    self.history_section(ui);
+                }
+            });
+        });
+        if fully_open {
+            let measured = shown.response.rect.width();
+            if (260.0..=520.0).contains(&measured) {
+                self.side_open_width = measured;
+            }
+        }
+    }
+
+    fn tool_settings_section(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        crate::theme::heading(ui, self.tool.label());
+        match self.tool {
+            Tool::Brush
+            | Tool::Eraser
+            | Tool::Smudge
+            | Tool::BlurBrush
+            | Tool::SharpenBrush
+            | Tool::Dodge
+            | Tool::Burn
+            | Tool::CloneStamp
+            | Tool::Recolor => {
+                self.brush_section(ui);
+                if self.tool == Tool::Recolor {
+                    ui.separator();
+                    self.recolor_section(ui);
+                }
+                if self.tool == Tool::CloneStamp {
+                    ui.label("Alt+click sets the source, dragging stamps.");
+                }
+            }
+            Tool::Gradient => self.gradient_section(ui),
+            Tool::RectangleShape
+            | Tool::EllipseShape
+            | Tool::LineShape
+            | Tool::CurveShape
+            | Tool::FreeformShape
+            | Tool::RoundedRect => self.shape_section(ui),
+            Tool::Pencil => {
+                ui.label("1-px line in the primary color.");
+            }
+            Tool::RectSelect | Tool::EllipseSelect | Tool::LassoSelect | Tool::MagicWand => {
+                self.selection_section(ui);
+            }
+            Tool::Text => self.text_tool_section(ui),
+            Tool::Fill => {
+                ui.label("Click fills the connected area with the primary color.");
+            }
+            Tool::Eyedropper => {
+                ui.label("Click picks the color under the pointer as the primary color.");
+            }
+            Tool::Zoom => {
+                ui.label("Left-click zooms in, right-click zooms out.");
+            }
+            Tool::Pan => {
+                ui.label("Drag pans the view.");
+            }
+            Tool::Move => {
+                ui.label("Drag moves the active layer.");
+            }
+            Tool::MoveSelection => {
+                ui.label("Drag moves the selection.");
+            }
+            Tool::Crop => {
+                ui.label("Drag out a rectangle. Releasing crops the document.");
+            }
+        }
+    }
+
+    fn text_tool_section(&mut self, ui: &mut egui::Ui) {
+        ui.add(
+            egui::DragValue::new(&mut self.text_params.size)
+                .range(crate::text::MIN_TEXT_SIZE..=crate::text::MAX_TEXT_SIZE)
+                .speed(1.0)
+                .prefix("Size "),
+        );
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.text_params.bold, "Fett");
+            ui.checkbox(&mut self.text_params.italic, "Kursiv");
+        });
+        ui.horizontal(|ui| {
+            for align in [
+                crate::text::TextAlign::Left,
+                crate::text::TextAlign::Center,
+                crate::text::TextAlign::Right,
+            ] {
+                ui.radio_value(&mut self.text_params.align, align, align.label());
+            }
+        });
+        ui.label("Click on the canvas opens the text and stamps it.");
     }
 
     fn layers_section(&mut self, ui: &mut egui::Ui) {
         let previous_styles = ui.style().text_styles.clone();
         crate::theme::enlarge_layers_text(ui);
-        crate::theme::heading(ui, "Ebenen");
+        crate::theme::jp_heading(ui, "LAYERS", "層");
         let path = self.active_path();
         let total_layers = self.doc.total_layer_count();
 
         ui.horizontal(|ui| {
-            if crate::theme::small_button(ui, "+ Ebene")
-                .on_hover_text("Neue Top-Level-Ebene")
+            if crate::theme::small_button(ui, "+ Layer")
+                .on_hover_text("New top-level layer")
                 .clicked()
             {
                 self.add_layer();
             }
-            if crate::theme::small_button(ui, "+ Gruppe")
-                .on_hover_text("Neue, leere Gruppe")
+            if crate::theme::small_button(ui, "+ Group")
+                .on_hover_text("New, empty group")
                 .clicked()
             {
                 self.add_group();
@@ -759,9 +974,9 @@ impl super::app::EditorApp {
             if ui
                 .add_enabled(
                     crate::app::can_add_child_to_path(self.doc.layers(), &path),
-                    crate::theme::CornerButton::new("+ Kind").small(),
+                    crate::theme::CornerButton::new("+ Child").small(),
                 )
-                .on_hover_text("Neuer Layer in der aktiven Gruppe")
+                .on_hover_text("New layer in the active group")
                 .clicked()
             {
                 self.add_layer_to_group();
@@ -771,9 +986,9 @@ impl super::app::EditorApp {
             if ui
                 .add_enabled(
                     crate::app::can_group_path(self.doc.layers(), &path),
-                    crate::theme::CornerButton::new("Gruppieren").small(),
+                    crate::theme::CornerButton::new("Group").small(),
                 )
-                .on_hover_text("Ausgewählte Bitmap-Ebene in eine neue Gruppe wrappen")
+                .on_hover_text("Wrap selected bitmap layer into a new group")
                 .clicked()
             {
                 self.group_active_layer();
@@ -781,9 +996,9 @@ impl super::app::EditorApp {
             if ui
                 .add_enabled(
                     crate::app::can_ungroup_path(self.doc.layers(), &path),
-                    crate::theme::CornerButton::new("Auflösen").small(),
+                    crate::theme::CornerButton::new("Ungroup").small(),
                 )
-                .on_hover_text("Gruppe auflösen (Kinder auf Top-Level)")
+                .on_hover_text("Ungroup (children to top level)")
                 .clicked()
             {
                 self.ungroup_active_group();
@@ -791,9 +1006,9 @@ impl super::app::EditorApp {
             if ui
                 .add_enabled(
                     crate::app::can_duplicate_path(&path),
-                    crate::theme::CornerButton::new("Duplizieren").small(),
+                    crate::theme::CornerButton::new("Duplicate").small(),
                 )
-                .on_hover_text("Ebene duplizieren (nicht für Gruppen-Kinder)")
+                .on_hover_text("Duplicate layer (not for group children)")
                 .clicked()
             {
                 self.duplicate_active_layer();
@@ -801,9 +1016,9 @@ impl super::app::EditorApp {
             if ui
                 .add_enabled(
                     crate::app::can_delete_path(self.doc.layers(), &path),
-                    crate::theme::CornerButton::new("Löschen").small(),
+                    crate::theme::CornerButton::new("Delete").small(),
                 )
-                .on_hover_text("Ebene/Kind löschen")
+                .on_hover_text("Delete layer/child")
                 .clicked()
             {
                 self.delete_active_layer();
@@ -849,7 +1064,7 @@ impl super::app::EditorApp {
                         } else if row.is_group {
                             let arrow = if row.group_collapsed { "▸" } else { "▾" };
                             if crate::theme::small_button(ui, arrow)
-                                .on_hover_text("Gruppe ein-/ausklappen")
+                                .on_hover_text("Expand/collapse group")
                                 .clicked()
                             {
                                 self.toggle_group_collapsed(row.path[0]);
@@ -866,7 +1081,7 @@ impl super::app::EditorApp {
                             let display =
                                 egui::vec2((width * scale).max(1.0), (height * scale).max(1.0));
                             ui.add(egui::Image::new((texture.id(), display)))
-                                .on_hover_text("Ebenen-Vorschau");
+                                .on_hover_text("Layer preview");
                         } else {
                             let (rect, _) = ui.allocate_exact_size(
                                 egui::vec2(THUMB_BOX, THUMB_BOX),
@@ -884,22 +1099,22 @@ impl super::app::EditorApp {
                         let mut visible = row.visible;
                         if ui
                             .checkbox(&mut visible, "")
-                            .on_hover_text("Sichtbar")
+                            .on_hover_text("Visible")
                             .changed()
                         {
-                            self.record_before_labeled("Ebene: Sichtbarkeit");
+                            self.record_before_labeled("Layer: visibility");
                             self.set_layer_visible_at(&row.path, visible);
                         }
                         let label = if row.is_group {
-                            format!("{}  [Gruppe · {} Kinder]", row.name, row.child_count)
+                            format!("{}  [group · {} children]", row.name, row.child_count)
                         } else {
                             row.name.clone()
                         };
                         let response = crate::theme::selectable(ui, row.selected, label).on_hover_text(
                             if row.is_group {
-                                "Gruppe auswählen (Bitmap-Aktionen gesperrt)"
+                                "Select group (bitmap actions disabled)"
                             } else {
-                                "Ebene auswählen"
+                                "Select layer"
                             },
                         );
                         if response.clicked() {
@@ -916,7 +1131,7 @@ impl super::app::EditorApp {
     }
 
     fn layer_properties_section(&mut self, ui: &mut egui::Ui) {
-        crate::theme::heading(ui, "Ebeneneigenschaften");
+        crate::theme::jp_heading(ui, "PROPERTIES", "特性");
         let (name, is_group) = {
             let layer = self.doc.active_layer();
             (layer.name.clone(), layer.is_group())
@@ -924,9 +1139,9 @@ impl super::app::EditorApp {
         if is_group {
             ui.colored_label(
                 egui::Color32::from_rgb(255, 180, 60),
-                format!("{name} (Gruppe)"),
+                format!("{name} (group)"),
             );
-            ui.label("Bitmap-Werkzeuge und Effekte sind für Gruppen gesperrt.");
+            ui.label("Bitmap tools and effects are disabled for groups.");
         } else {
             ui.label(name);
         }
@@ -934,12 +1149,12 @@ impl super::app::EditorApp {
         let mut opacity = self.doc.active_layer().opacity;
         let response = ui.add(
             egui::Slider::new(&mut opacity, 0.0..=1.0)
-                .text("Deckkraft")
+                .text("Opacity")
                 .fixed_decimals(2),
         );
         if response.changed() {
             if !self.opacity_edit {
-                self.record_before_labeled("Ebene: Deckkraft");
+                self.record_before_labeled("Layer: opacity");
                 self.opacity_edit = true;
             }
             self.set_active_layer_opacity(opacity);
@@ -958,20 +1173,20 @@ impl super::app::EditorApp {
                 }
             });
         if blend != before {
-            self.record_before_labeled("Ebene: Mischmodus");
+            self.record_before_labeled("Layer: blend mode");
             self.set_active_layer_blend(blend);
         }
     }
 
     fn history_section(&mut self, ui: &mut egui::Ui) {
-        crate::theme::heading(ui, "Verlauf");
+        crate::theme::jp_heading(ui, "HISTORY", "履歴");
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(self.history.can_undo(), crate::theme::CornerButton::new("Undo"))
                 .on_hover_text(
                     self.history
                         .undo_label()
-                        .map_or("Rückgängig (Ctrl+Z)", |label| label),
+                        .map_or("Undo (Ctrl+Z)", |label| label),
                 )
                 .clicked()
             {
@@ -982,7 +1197,7 @@ impl super::app::EditorApp {
                 .on_hover_text(
                     self.history
                         .redo_label()
-                        .map_or("Wiederholen (Ctrl+Shift+Z)", |label| label),
+                        .map_or("Redo (Ctrl+Shift+Z)", |label| label),
                 )
                 .clicked()
             {
@@ -991,7 +1206,7 @@ impl super::app::EditorApp {
         });
         ui.label(
             egui::RichText::new(format!(
-                "Speicher: {}",
+                "Memory: {}",
                 crate::app::history_memory_text(
                     self.history.memory_usage(),
                     self.history.memory_limit(),
@@ -1002,15 +1217,15 @@ impl super::app::EditorApp {
         let compressed = self.history.compressed_count();
         ui.label(egui::RichText::new(crate::app::history_compressed_text(compressed)).monospace());
         if !self.history.can_undo() && !self.history.can_redo() {
-            ui.label("(kein Verlauf)");
+            ui.label("(no history)");
             return;
         }
 
         // Undo-Liste: neueste zuerst; Klick macht entsprechend viele Schritte.
-        ui.label("Rückgängig (neueste zuerst):");
+        ui.label("Undo (newest first):");
         let undo_labels: Vec<String> = self.history.undo_labels().map(str::to_owned).collect();
         if undo_labels.is_empty() {
-            ui.label("(leer)");
+            ui.label("(empty)");
         }
         let mut undo_steps = None;
         egui::ScrollArea::vertical()
@@ -1020,7 +1235,7 @@ impl super::app::EditorApp {
                 for (index, label) in undo_labels.iter().enumerate() {
                     if crate::theme::selectable(ui, false, label.as_str())
                         .on_hover_text(format!(
-                            "{} Schritt(e) rückgängig",
+                            "{} step(s) undone",
                             crate::app::undo_steps_for_entry(index)
                         ))
                         .clicked()
@@ -1034,10 +1249,10 @@ impl super::app::EditorApp {
         }
 
         ui.separator();
-        ui.label("Wiederholen:");
+        ui.label("Redo:");
         let redo_labels: Vec<String> = self.history.redo_labels().map(str::to_owned).collect();
         if redo_labels.is_empty() {
-            ui.label("(leer)");
+            ui.label("(empty)");
         }
         let mut redo_steps = None;
         egui::ScrollArea::vertical()
@@ -1047,7 +1262,7 @@ impl super::app::EditorApp {
                 for (index, label) in redo_labels.iter().enumerate() {
                     if crate::theme::selectable(ui, false, label.as_str())
                         .on_hover_text(format!(
-                            "{} Schritt(e) wiederholen",
+                            "{} step(s) to redo",
                             crate::app::redo_steps_for_entry(index)
                         ))
                         .clicked()
@@ -1076,22 +1291,22 @@ impl super::app::EditorApp {
     }
 
     fn color_section(&mut self, ui: &mut egui::Ui) {
-        crate::theme::heading(ui, "Farbe");
+        crate::theme::jp_heading(ui, "COLOR", "色");
         ui.horizontal(|ui| {
-            ui.label("Picker für:");
+            ui.label("Picker for:");
             ui.radio_value(
                 &mut self.color_target,
                 crate::color_ui::ColorTarget::Primary,
-                "Primär",
+                "Primary",
             );
             ui.radio_value(
                 &mut self.color_target,
                 crate::color_ui::ColorTarget::Secondary,
-                "Sekundär",
+                "Secondary",
             );
         });
         ui.horizontal(|ui| {
-            ui.label("Primär:");
+            ui.label("Primary:");
             let mut rgb = [self.color.r, self.color.g, self.color.b];
             if ui.color_edit_button_srgb(&mut rgb).changed() {
                 self.color = Rgba8::new(rgb[0], rgb[1], rgb[2], self.color.a);
@@ -1105,7 +1320,7 @@ impl super::app::EditorApp {
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Sekundär:");
+            ui.label("Secondary:");
             let mut rgb = [self.color2.r, self.color2.g, self.color2.b];
             if ui.color_edit_button_srgb(&mut rgb).changed() {
                 self.color2 = Rgba8::new(rgb[0], rgb[1], rgb[2], self.color2.a);
@@ -1181,7 +1396,7 @@ impl super::app::EditorApp {
             if self.color_hex_invalid {
                 ui.colored_label(
                     egui::Color32::from_rgb(230, 120, 90),
-                    "ungültig (unverändert)",
+                    "invalid (unchanged)",
                 );
             } else if !response.has_focus() {
                 let expected = crate::color_ui::format_hex(self.target_color(target));
@@ -1193,7 +1408,7 @@ impl super::app::EditorApp {
         });
 
         // Standardpalette: Klick = Primär, Rechtsklick/Strg/Shift = Sekundär.
-        ui.label("Palette (Klick = Primär, Rechtsklick/Strg = Sekundär):");
+        ui.label("Palette (click = primary, right-click/Ctrl = secondary):");
         for row in crate::color_ui::PALETTE.chunks(12) {
             ui.horizontal(|ui| {
                 for color in row {
@@ -1234,7 +1449,6 @@ impl super::app::EditorApp {
     }
 
     fn gradient_section(&mut self, ui: &mut egui::Ui) {
-        crate::theme::heading(ui, "Farbverlauf (G)");
         egui::ComboBox::from_id_salt("vpaint_gradient_kind")
             .selected_text(crate::app::gradient_kind_label(self.gradient_kind))
             .show_ui(ui, |ui| {
@@ -1246,9 +1460,9 @@ impl super::app::EditorApp {
                     );
                 }
             });
-        ui.label("Startfarbe = aktuelle Primärfarbe, Endfarbe = zweite Farbe.");
+        ui.label("Start color = current primary color, end color = second color.");
         ui.horizontal(|ui| {
-            ui.label("Zweite Farbe:");
+            ui.label("Second color:");
             let mut rgb = [self.color2.r, self.color2.g, self.color2.b];
             if ui.color_edit_button_srgb(&mut rgb).changed() {
                 let alpha = self.color2.a;
@@ -1263,15 +1477,14 @@ impl super::app::EditorApp {
             }
         });
         if !crate::app::can_paint_bitmap_layer(self.doc.layers(), &self.active_path()) {
-            ui.label("Gruppe aktiv: Farbverlauf wirkt nur auf Bitmap-Ebenen.");
+            ui.label("Group active: gradient only works on bitmap layers.");
         }
     }
 
     fn recolor_section(&mut self, ui: &mut egui::Ui) {
-        crate::theme::heading(ui, "Farbe ersetzen (R)");
-        ui.add(egui::Slider::new(&mut self.recolor_tolerance, 0..=255).text("Toleranz"));
+        ui.add(egui::Slider::new(&mut self.recolor_tolerance, 0..=255).text("Tolerance"));
         ui.horizontal(|ui| {
-            ui.label("Ziel-Farbe:");
+            ui.label("Target color:");
             match self.recolor_target {
                 Some(color) => {
                     let mut rgb = [color.r, color.g, color.b];
@@ -1288,20 +1501,19 @@ impl super::app::EditorApp {
                     );
                 }
                 None => {
-                    ui.label("(noch nicht gesampelt — Klick auf die Ebene)");
+                    ui.label("(not sampled yet — click on the layer)");
                 }
             }
         });
         ui.label(
-            "Klick sampelt die Ziel-Farbe, Ziehen ersetzt passende Pixel mit der Primärfarbe (Alpha bleibt).",
+            "Click samples the target color, dragging replaces matching pixels with the primary color (alpha stays).",
         );
         if !crate::app::can_paint_bitmap_layer(self.doc.layers(), &self.active_path()) {
-            ui.label("Gruppe aktiv: Farbe ersetzen wirkt nur auf Bitmap-Ebenen.");
+            ui.label("Group active: replace color only works on bitmap layers.");
         }
     }
 
     fn brush_section(&mut self, ui: &mut egui::Ui) {
-        crate::theme::heading(ui, "Pinsel");
         ui.add(
             egui::Slider::new(&mut self.brush.radius, 1.0..=128.0)
                 .text("Radius")
@@ -1310,63 +1522,65 @@ impl super::app::EditorApp {
         );
         ui.add(
             egui::Slider::new(&mut self.brush.hardness, 0.0..=1.0)
-                .text("Härte")
+                .text("Hardness")
                 .fixed_decimals(2),
         );
         ui.add(
             egui::Slider::new(&mut self.brush.opacity, 0.01..=1.0)
-                .text("Fluss")
+                .text("Flow")
                 .fixed_decimals(2),
         );
         ui.add(
             egui::Slider::new(&mut self.brush.spacing, 0.05..=2.0)
-                .text("Abstand")
+                .text("Spacing")
                 .fixed_decimals(2),
         );
-        if crate::theme::small_button(ui, "Zurücksetzen").clicked() {
+        if crate::theme::small_button(ui, "Reset").clicked() {
             self.brush = vpaint_core::brush::BrushSettings::default();
         }
     }
 
     fn shape_section(&mut self, ui: &mut egui::Ui) {
-        crate::theme::heading(ui, "Formen");
-        ui.label(
-            "U = Rechteck · O = Ellipse · L = Linie · K = Freiform · P = Bleistift · T = Text",
-        );
-
         ui.horizontal(|ui| {
-            ui.radio_value(&mut self.shape_style, ShapeStyle::Filled, "Gefüllt");
-            ui.radio_value(&mut self.shape_style, ShapeStyle::Outline, "Kontur");
+            ui.radio_value(&mut self.shape_style, ShapeStyle::Filled, "Filled");
+            ui.radio_value(&mut self.shape_style, ShapeStyle::Outline, "Outline");
         });
         ui.add(
             egui::Slider::new(&mut self.shape_stroke_width, 1.0..=64.0)
-                .text("Konturbreite")
+                .text("Outline width")
                 .fixed_decimals(1),
         );
-        ui.label("Gilt für Rechteck/Ellipse/Freiform/Kurve (Kontur) und Linien (Breite).");
+        ui.label("Outline width applies to rectangle, ellipse, freeform, and curve. Lines use it as width.");
+        if self.tool == Tool::RoundedRect {
+            ui.add(
+                egui::Slider::new(&mut self.shape_corner_radius, 0.0..=64.0)
+                    .text("Corner radius")
+                    .fixed_decimals(0),
+            );
+        }
 
         if self.tool == Tool::CurveShape {
             ui.separator();
             ui.add(
                 egui::Slider::new(&mut self.curve_bend, -2.0..=2.0)
-                    .text("Krümmung")
+                    .text("Curvature")
                     .step_by(0.01)
                     .fixed_decimals(2),
             );
-            ui.label("0 = Gerade; positive/negative Werte krümmen zur jeweiligen Normalenseite.");
+            ui.label("0 = straight; positive/negative values bend toward the respective normal side.");
         }
 
         if self.tool == Tool::FreeformShape {
             ui.separator();
             ui.label(format!(
-                "Freiform: {} Punkt(e) — Klick fügt hinzu, Doppelklick/Enter schließt.",
+                "Freeform: {} point(s) — click adds, double-click/Enter closes.",
                 self.freeform_points.len()
             ));
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(
                         self.freeform_points.len() >= 3,
-                        crate::theme::CornerButton::new("Schließen (Enter)"),
+                        crate::theme::CornerButton::new("Close (Enter)"),
                     )
                     .clicked()
                 {
@@ -1375,22 +1589,17 @@ impl super::app::EditorApp {
                 if ui
                     .add_enabled(
                         !self.freeform_points.is_empty(),
-                        crate::theme::CornerButton::new("Verwerfen (Esc)"),
+                        crate::theme::CornerButton::new("Discard (Esc)"),
                     )
                     .clicked()
                 {
                     self.discard_freeform_shape();
                 }
             });
-        } else if self.tool == Tool::Pencil {
-            ui.separator();
-            ui.label("Bleistift: 1-px-Linie in der Primärfarbe (keine Brush-Einstellungen).");
         }
     }
 
     fn selection_section(&mut self, ui: &mut egui::Ui) {
-        crate::theme::heading(ui, "Auswahl");
-
         let mut mode = self.selection_mode;
         egui::ComboBox::from_id_salt("vpaint_selection_combine")
             .selected_text(crate::selection_ui::combine_label(mode))
@@ -1405,21 +1614,21 @@ impl super::app::EditorApp {
             });
         if mode != self.selection_mode {
             self.selection_mode = mode;
-            self.status = format!("Auswahlmodus: {}", crate::selection_ui::combine_label(mode));
+            self.status = format!("Selection mode: {}", crate::selection_ui::combine_label(mode));
         }
-        ui.label("Shift = Hinzufügen · Alt = Subtrahieren · Shift+Alt = Schnittmenge · Strg = XOR");
+        ui.label("Shift = add · Alt = subtract · Shift+Alt = intersect · Ctrl = XOR");
 
         match self.doc.selection().and_then(|sel| sel.bounds()) {
             Some(bounds) => ui.label(format!(
                 "{}×{} bei ({}, {})",
                 bounds.width, bounds.height, bounds.x, bounds.y
             )),
-            None => ui.label("Keine Auswahl"),
+            None => ui.label("No selection"),
         };
         if ui
             .add_enabled(
                 self.doc.selection().is_some(),
-                crate::theme::CornerButton::new("Auswahl aufheben (Esc)"),
+                crate::theme::CornerButton::new("Deselect (Esc)"),
             )
             .clicked()
         {
@@ -1428,25 +1637,25 @@ impl super::app::EditorApp {
         if ui
             .add_enabled(
                 self.doc.selection().is_some(),
-                crate::theme::CornerButton::new("Weichzeichnen…"),
+                crate::theme::CornerButton::new("Blur…"),
             )
             .clicked()
         {
             self.open_feather_dialog();
         }
 
-        ui.separator();
-        crate::theme::heading(ui, "Zauberstab");
-        ui.label("Wirkt auf die aktive Ebene (W-Taste).");
-        ui.add(
-            egui::Slider::new(&mut self.magic_wand_tolerance, 0..=255)
-                .text("Toleranz")
-                .integer(),
-        );
-        ui.checkbox(
-            &mut self.magic_wand_contiguous,
-            "Zusammenhängend (Contiguous)",
-        );
+        if self.tool == Tool::MagicWand {
+            ui.separator();
+            ui.add(
+                egui::Slider::new(&mut self.magic_wand_tolerance, 0..=255)
+                    .text("Tolerance")
+                    .integer(),
+            );
+            ui.checkbox(
+                &mut self.magic_wand_contiguous,
+                "Contiguous",
+            );
+        }
     }
 
     // ----------------------------------------------------------- Statusbar
@@ -1456,6 +1665,14 @@ impl super::app::EditorApp {
             .show_separator_line(false)
             .frame(crate::theme::surface_frame(&ctx.style(), self.theme))
             .show(ctx, |ui| {
+            if self.theme == crate::settings::Theme::Sakura {
+                let rect = ui.max_rect();
+                ui.painter().hline(
+                    rect.x_range(),
+                    rect.top() + 0.5,
+                    egui::Stroke::new(1.5_f32, crate::theme::BURGUNDY),
+                );
+            }
             ui.horizontal(|ui| {
                 ui.label(format!("{}×{}", self.doc.width(), self.doc.height()));
                 ui.separator();
@@ -1472,7 +1689,7 @@ impl super::app::EditorApp {
                 ui.label(self.tool.label());
                 ui.separator();
                 ui.label(format!(
-                    "{} Ebenen ({} Top-Level)",
+                    "{} layers ({} top-level)",
                     self.doc.total_layer_count(),
                     self.doc.layers().len()
                 ));
@@ -1488,14 +1705,18 @@ impl super::app::EditorApp {
                 ));
                 ui.separator();
                 if self.dirty {
-                    ui.colored_label(egui::Color32::from_rgb(255, 180, 60), "● ungespeichert");
+                    let dot = match self.theme {
+                        crate::settings::Theme::Sakura => crate::theme::YAMABUKI,
+                        _ => egui::Color32::from_rgb(255, 180, 60),
+                    };
+                    ui.colored_label(dot, "● unsaved");
                 }
                 match &self.path {
                     Some(path) => {
                         ui.label(path.display().to_string());
                     }
                     None => {
-                        ui.label("nicht gespeichert");
+                        ui.label("not saved");
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1534,20 +1755,20 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
-                    "Plugin: {} — Effekt: {}",
+                    "Plugin: {} — effect: {}",
                     effect.plugin, effect.name
                 ));
                 ui.label(format!(
-                    "Ziel: aktive Ebene {} von {}",
+                    "Target: active layer {} of {}",
                     self.doc.active_index() + 1,
                     self.doc.layers().len()
                 ));
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Effekt wird maskiert angewendet.");
+                    ui.label("Selection active: the effect is applied masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird die ganze Ebene bearbeitet.");
+                    ui.label("Without a selection the whole layer is edited.");
                 }
-                ui.label("Kein EffectPreview (Plugin-CPU, in-process).");
+                ui.label("No EffectPreview (plugin CPU, in-process).");
                 ui.separator();
                 for (param_index, param) in effect.params.iter().enumerate() {
                     let mut value = self
@@ -1568,19 +1789,19 @@ impl super::app::EditorApp {
                     }
                 }
                 if effect.params.is_empty() {
-                    ui.label("Dieser Effekt hat keine Parameter.");
+                    ui.label("This effect has no parameters.");
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         reset = true;
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -1629,6 +1850,9 @@ impl super::app::EditorApp {
         if self.show_selection_transform_dialog {
             self.selection_transform_dialog(ctx);
         }
+        if self.pending_paste.is_some() {
+            self.paste_canvas_dialog(ctx);
+        }
         if self.show_canvas_size_dialog {
             self.canvas_size_dialog(ctx);
         }
@@ -1658,11 +1882,69 @@ impl super::app::EditorApp {
         }
     }
 
+    fn paste_canvas_dialog(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.pending_paste.as_ref() else {
+            return;
+        };
+        let expand_width = self
+            .doc
+            .width()
+            .max((pending.at.x.max(0) as u64 + pending.image.width as u64).min(u32::MAX as u64) as u32);
+        let expand_height = self
+            .doc
+            .height()
+            .max((pending.at.y.max(0) as u64 + pending.image.height as u64).min(u32::MAX as u64) as u32);
+        let mut window_open = true;
+        let mut choice = None;
+        egui::Window::new("Paste — Canvas Size")
+            .id(egui::Id::new("vpaint_paste_canvas_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut window_open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(460.0);
+                ui.label(format!(
+                    "The clipboard image is {}×{}; the document is {}×{}.",
+                    pending.image.width,
+                    pending.image.height,
+                    self.doc.width(),
+                    self.doc.height()
+                ));
+                ui.label(format!(
+                    "Expand Canvas grows to {expand_width}×{expand_height}. Keep Canvas clips at the current bounds."
+                ));
+                if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    choice = Some(PasteCanvasChoice::Expand);
+                }
+                if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    choice = Some(PasteCanvasChoice::Cancel);
+                }
+                ui.horizontal(|ui| {
+                    if crate::theme::button(ui, "Expand Canvas").clicked() {
+                        choice = Some(PasteCanvasChoice::Expand);
+                    }
+                    if crate::theme::button(ui, "Keep Canvas (clip)").clicked() {
+                        choice = Some(PasteCanvasChoice::Keep);
+                    }
+                    if crate::theme::button(ui, "Cancel").clicked() {
+                        choice = Some(PasteCanvasChoice::Cancel);
+                    }
+                });
+            });
+        if !window_open && choice.is_none() {
+            choice = Some(PasteCanvasChoice::Cancel);
+        }
+        if let Some(choice) = choice {
+            self.resolve_paste_canvas(choice);
+        }
+    }
+
     fn layer_properties_dialog(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Ebenen-Eigenschaften")
+        egui::Window::new("Layer Properties")
             .id(egui::Id::new("vpaint_layer_properties_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -1671,7 +1953,7 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(440.0);
                 ui.label(format!(
-                    "Pfad: {}",
+                    "Path: {}",
                     crate::app::format_active_path(&self.layer_properties.path)
                 ));
                 ui.horizontal(|ui| {
@@ -1690,17 +1972,17 @@ impl super::app::EditorApp {
                 if !valid_name {
                     ui.colored_label(
                         egui::Color32::from_rgb(230, 120, 90),
-                        "Name darf nicht leer sein.",
+                        "Name must not be empty.",
                     );
                 }
-                ui.checkbox(&mut self.layer_properties.visible, "Sichtbar");
+                ui.checkbox(&mut self.layer_properties.visible, "Visible");
                 ui.add(
                     egui::Slider::new(&mut self.layer_properties.opacity, 0.0..=1.0)
-                        .text("Deckkraft")
+                        .text("Opacity")
                         .fixed_decimals(2),
                 );
                 ui.horizontal(|ui| {
-                    ui.label("Blend-Modus:");
+                    ui.label("Blend mode:");
                     egui::ComboBox::from_id_salt("vpaint_layer_properties_blend")
                         .selected_text(self.layer_properties.blend.label())
                         .show_ui(ui, |ui| {
@@ -1718,12 +2000,12 @@ impl super::app::EditorApp {
                 }
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(valid_name, crate::theme::CornerButton::new("Übernehmen"))
+                        .add_enabled(valid_name, crate::theme::CornerButton::new("Apply"))
                         .clicked()
                     {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -1747,7 +2029,7 @@ impl super::app::EditorApp {
     fn image_info_dialog(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut close = false;
-        egui::Window::new("Bild-Informationen")
+        egui::Window::new("Image Information")
             .id(egui::Id::new("vpaint_image_info_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -1770,7 +2052,7 @@ impl super::app::EditorApp {
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     close = true;
                 }
-                if crate::theme::button(ui, "Schließen").clicked() {
+                if crate::theme::button(ui, "Close").clicked() {
                     close = true;
                 }
             });
@@ -1783,7 +2065,7 @@ impl super::app::EditorApp {
         let mut window_open = true;
         let mut ok = false;
         let mut cancel = false;
-        egui::Window::new("Einstellungen")
+        egui::Window::new("Settings")
             .id(egui::Id::new("vpaint_settings_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -1795,7 +2077,7 @@ impl super::app::EditorApp {
                 ui.horizontal(|ui| {
                     ui.label("Undo-Limit:");
                     if ui
-                        .add(egui::Slider::new(&mut limit, 1..=256).text("Schritte"))
+                        .add(egui::Slider::new(&mut limit, 1..=256).text("Steps"))
                         .changed()
                     {
                         self.undo_limit = limit as usize;
@@ -1803,7 +2085,7 @@ impl super::app::EditorApp {
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Undo-Speicher:");
+                    ui.label("Undo memory:");
                     let mut memory = self.undo_memory_mb.clamp(64, 8192);
                     if ui
                         .add(egui::Slider::new(&mut memory, 64..=8192).text("MiB"))
@@ -1830,41 +2112,51 @@ impl super::app::EditorApp {
                             }
                         });
                 });
+                ui.horizontal(|ui| {
+                    ui.label("Font:");
+                    egui::ComboBox::from_id_salt("vpaint_font")
+                        .selected_text(self.ui_font.label())
+                        .show_ui(ui, |ui| {
+                            for font in crate::settings::UiFont::ALL {
+                                crate::theme::selectable_value(ui, &mut self.ui_font, font, font.label());
+                            }
+                        });
+                });
                 ui.checkbox(
                     &mut self.checkerboard,
-                    "Transparenz als Schachbrett anzeigen",
+                    "Show transparency as checkerboard",
                 );
                 ui.add_enabled(
                     self.checkerboard,
-                    egui::Slider::new(&mut self.checker_size, 4..=64).text("Zellgröße"),
+                    egui::Slider::new(&mut self.checker_size, 4..=64).text("Cell size"),
                 );
                 ui.label(
-                    "Die Zellgröße skaliert mit dem Zoom; der Außenbereich des Canvas bleibt unverändert.",
+                    "The cell size scales with zoom; the area outside the canvas stays unchanged.",
                 );
                 ui.separator();
-                ui.checkbox(&mut self.show_grid, "Dokumentraster anzeigen");
+                ui.checkbox(&mut self.show_grid, "Show document grid");
                 ui.add_enabled(
                     self.show_grid,
-                    egui::Slider::new(&mut self.grid_size, 4..=256).text("Rasterweite"),
+                    egui::Slider::new(&mut self.grid_size, 4..=256).text("Grid spacing"),
                 );
                 ui.label(
-                    "Rasterlinien im Dokumentraster (skaliert mit dem Zoom, an der Bild-Origin verankert).",
+                    "Grid lines in document grid (scales with zoom, anchored at the image origin).",
                 );
-                ui.checkbox(&mut self.show_rulers, "Lineale oben/links anzeigen");
+                ui.checkbox(&mut self.show_rulers, "Show rulers at top/left");
                 ui.separator();
-                ui.label("GPU-Backend:");
+                ui.label("GPU backend:");
                 ui.label(egui::RichText::new(self.gpu.backend.clone()).monospace());
                 if let Some(error) = &self.gpu.error {
                     ui.colored_label(egui::Color32::from_rgb(230, 120, 90), error);
                 }
                 ui.label(
-                    "Änderungen werden sofort angewendet und automatisch gespeichert.",
+                    "Changes are applied immediately and saved automatically.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         let (
                             limit,
                             checkerboard,
@@ -1901,7 +2193,7 @@ impl super::app::EditorApp {
         let mut window_open = true;
         let mut export = false;
         let mut cancel = false;
-        egui::Window::new("PDF-Export")
+        egui::Window::new("PDF export")
             .id(egui::Id::new("vpaint_pdf_export_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -1910,11 +2202,11 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(440.0);
                 match &self.pdf_path {
-                    Some(path) => ui.label(format!("Ziel: {}", path.display())),
-                    None => ui.label("Kein Zielpfad gewählt."),
+                    Some(path) => ui.label(format!("Target: {}", path.display())),
+                    None => ui.label("No target path chosen."),
                 };
                 ui.add_space(4.0);
-                ui.label("Seitenformat:");
+                ui.label("Page size:");
                 ui.horizontal(|ui| {
                     for page in [
                         vpaint_io::PdfPageSize::A4,
@@ -1928,18 +2220,18 @@ impl super::app::EditorApp {
                 ui.add_enabled(
                     !image_size,
                     egui::Slider::new(&mut self.pdf_margin, 0.0..=crate::app::MAX_PDF_MARGIN_PT)
-                        .text("Rand")
+                        .text("Margin")
                         .suffix(" pt")
                         .fixed_decimals(0),
                 );
                 if image_size {
-                    ui.label("Bildgröße: Seite = Bildmaß (1 px = 1 pt), der Rand entfällt.");
+                    ui.label("Image size: page = image size (1 px = 1 pt), no margin.");
                 } else {
                     ui.label(
-                        "Das Bild wird proportional in die Seite eingepasst, weißer Hintergrund.",
+                        "The image is fitted proportionally into the page, white background.",
                     );
                 }
-                ui.label("Sichtbare Ebenen werden zusammengeführt; Alpha über Weiß.");
+                ui.label("Visible layers are merged; alpha over white.");
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
@@ -1947,13 +2239,13 @@ impl super::app::EditorApp {
                     if ui
                         .add_enabled(
                             crate::app::pdf_export_ready(self.pdf_path.as_deref(), &self.doc),
-                            crate::theme::CornerButton::new("Exportieren"),
+                            crate::theme::CornerButton::new("Export"),
                         )
                         .clicked()
                     {
                         export = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -1998,7 +2290,7 @@ impl super::app::EditorApp {
                 ui.horizontal(|ui| {
                     if ui
                         .button("..")
-                        .on_hover_text("Übergeordnetes Verzeichnis")
+                        .on_hover_text("Parent directory")
                         .clicked()
                         && let Some(parent) = crate::app::browser_parent_dir(&dir)
                     {
@@ -2007,10 +2299,10 @@ impl super::app::EditorApp {
                     if crate::theme::button(ui, "Home").clicked() {
                         navigate = Some(crate::app::home_dir());
                     }
-                    if crate::theme::button(ui, "Aktualisieren").clicked() {
+                    if crate::theme::button(ui, "Refresh").clicked() {
                         reload = true;
                     }
-                    ui.label(format!("Ordner: {}", dir.display()));
+                    ui.label(format!("Folder: {}", dir.display()));
                 });
                 if let Some(error) = &error {
                     ui.colored_label(egui::Color32::from_rgb(255, 110, 110), format!("⚠ {error}"));
@@ -2021,7 +2313,7 @@ impl super::app::EditorApp {
                     .max_height(220.0)
                     .show(ui, |ui| {
                         if entries.is_empty() {
-                            ui.label("(keine passenden Einträge)");
+                            ui.label("(no matching entries)");
                         }
                         for entry in &entries {
                             let label = if entry.is_dir {
@@ -2040,7 +2332,7 @@ impl super::app::EditorApp {
                     });
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.label("Dateiname:");
+                    ui.label("File name:");
                     let response = ui.add_sized(
                         [440.0, 22.0],
                         egui::TextEdit::singleline(&mut self.browser_filename)
@@ -2051,7 +2343,7 @@ impl super::app::EditorApp {
                     }
                 });
                 ui.label(format!(
-                    "Ziel: {}",
+                    "Target: {}",
                     crate::app::browser_target_path(&dir, self.browser_filename.trim()).display()
                 ));
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -2061,7 +2353,7 @@ impl super::app::EditorApp {
                     if crate::theme::button(ui, "OK").clicked() {
                         submit = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -2095,7 +2387,7 @@ impl super::app::EditorApp {
         let mut print = false;
         let mut preview = false;
         let mut cancel = false;
-        egui::Window::new("Drucken")
+        egui::Window::new("Print")
             .id(egui::Id::new("vpaint_print_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -2103,9 +2395,9 @@ impl super::app::EditorApp {
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_min_width(360.0);
-                ui.label("Druckt über lp (CUPS). Ohne lp bitte „Als PDF exportieren…“ nutzen.");
+                ui.label("Prints via lp (CUPS). Without lp please use \"Export as PDF…\".");
                 ui.horizontal(|ui| {
-                    ui.label("Seitenformat:");
+                    ui.label("Page size:");
                     let mut page = self.print_state.page;
                     for candidate in [
                         vpaint_io::PdfPageSize::A4,
@@ -2125,11 +2417,11 @@ impl super::app::EditorApp {
                         &mut self.print_state.margin,
                         crate::app::MIN_PRINT_MARGIN_PT..=crate::app::MAX_PRINT_MARGIN_PT,
                     )
-                    .text("Rand (pt)")
+                    .text("Margin (pt)")
                     .fixed_decimals(0),
                 );
                 ui.horizontal(|ui| {
-                    ui.label("Kopien:");
+                    ui.label("Copies:");
                     ui.add(
                         egui::DragValue::new(&mut self.print_state.copies)
                             .range(crate::app::MIN_PRINT_COPIES..=crate::app::MAX_PRINT_COPIES)
@@ -2141,13 +2433,13 @@ impl super::app::EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Drucken").clicked() {
+                    if crate::theme::button(ui, "Print").clicked() {
                         print = true;
                     }
-                    if crate::theme::button(ui, "PDF-Vorschau").clicked() {
+                    if crate::theme::button(ui, "PDF preview").clicked() {
                         preview = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -2170,7 +2462,7 @@ impl super::app::EditorApp {
         let mut window_open = true;
         let mut create = false;
         let mut cancel = false;
-        egui::Window::new("Neues Dokument")
+        egui::Window::new("New document")
             .id(egui::Id::new("vpaint_new_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -2179,13 +2471,13 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(320.0);
                 ui.horizontal(|ui| {
-                    ui.label("Breite:");
+                    ui.label("Width:");
                     ui.add(
                         egui::DragValue::new(&mut self.new_width)
                             .range(1..=16384)
                             .speed(1.0),
                     );
-                    ui.label("Höhe:");
+                    ui.label("Height:");
                     ui.add(
                         egui::DragValue::new(&mut self.new_height)
                             .range(1..=16384)
@@ -2220,15 +2512,15 @@ impl super::app::EditorApp {
                         self.new_height = 600;
                     }
                 });
-                ui.label("Hintergrund: weiß");
+                ui.label("Background: white");
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Erstellen").clicked() {
+                    if crate::theme::button(ui, "Create").clicked() {
                         create = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -2251,7 +2543,7 @@ impl super::app::EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Bild skalieren")
+        egui::Window::new("Scale image")
             .id(egui::Id::new("vpaint_resize_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -2269,10 +2561,10 @@ impl super::app::EditorApp {
                 let mut width = self.resize_state.width;
                 let mut height = self.resize_state.height;
                 ui.horizontal(|ui| {
-                    ui.label("Breite:");
+                    ui.label("Width:");
                     let width_response =
                         ui.add(egui::DragValue::new(&mut width).range(1..=max).speed(1.0));
-                    ui.label("Höhe:");
+                    ui.label("Height:");
                     let height_response =
                         ui.add(egui::DragValue::new(&mut height).range(1..=max).speed(1.0));
                     if width_response.changed() && !height_response.changed() {
@@ -2287,7 +2579,7 @@ impl super::app::EditorApp {
 
                 let mut keep_aspect = self.resize_state.keep_aspect;
                 if ui
-                    .checkbox(&mut keep_aspect, "Seitenverhältnis beibehalten")
+                    .checkbox(&mut keep_aspect, "Keep aspect ratio")
                     .changed()
                 {
                     self.resize_state.set_keep_aspect(keep_aspect);
@@ -2322,11 +2614,11 @@ impl super::app::EditorApp {
                     );
                 });
                 ui.label(format!(
-                    "Ziel: {}×{}{}",
+                    "Target: {}×{}{}",
                     self.resize_state.width,
                     self.resize_state.height,
                     if self.resize_state.keep_aspect {
-                        " · Seitenverhältnis gesperrt"
+                        " · aspect ratio locked"
                     } else {
                         ""
                     }
@@ -2335,7 +2627,7 @@ impl super::app::EditorApp {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Originalgröße").clicked() {
+                    if crate::theme::button(ui, "Original size").clicked() {
                         let (dpi_x, dpi_y) = self.doc.dpi();
                         self.resize_state = ResizeDialogState::with_dpi(
                             self.doc.width(),
@@ -2344,10 +2636,10 @@ impl super::app::EditorApp {
                             dpi_y,
                         );
                     }
-                    if crate::theme::button(ui, "Skalieren").clicked() {
+                    if crate::theme::button(ui, "Scale").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -2359,7 +2651,7 @@ impl super::app::EditorApp {
                 Some((width, height, filter, dpi_x, dpi_y)) => {
                     self.resize_image_to_with_dpi(width, height, filter, dpi_x, dpi_y)
                 }
-                None => self.error = Some("Bild skalieren: ungültige Größe.".to_owned()),
+                None => self.error = Some("Scale image: invalid size.".to_owned()),
             }
         } else if cancel || !window_open {
             self.show_resize_dialog = false;
@@ -2371,7 +2663,7 @@ impl super::app::EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Auswahl weichzeichnen")
+        egui::Window::new("Blur selection")
             .id(egui::Id::new("vpaint_feather_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -2379,7 +2671,7 @@ impl super::app::EditorApp {
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_min_width(380.0);
-                ui.label("Weichzeichnet die Kante der aktuellen Auswahl (Gauß).");
+                ui.label("Blurs the edge of the current selection (Gaussian).");
                 ui.add(
                     egui::Slider::new(
                         &mut self.feather_radius,
@@ -2388,18 +2680,18 @@ impl super::app::EditorApp {
                     .text("Radius")
                     .fixed_decimals(1),
                 );
-                ui.label("Radius 0 = unverändert (kein Undo-Schritt).");
+                ui.label("Radius 0 = unchanged (no undo step).");
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.feather_radius = crate::selection_ui::DEFAULT_FEATHER_RADIUS;
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -2418,7 +2710,7 @@ impl super::app::EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Canvas-Größe")
+        egui::Window::new("Canvas Size")
             .id(egui::Id::new("vpaint_canvas_size_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -2427,14 +2719,14 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(400.0);
                 ui.label(format!(
-                    "Aktuelles Bild: {}×{}",
+                    "Current image: {}×{}",
                     self.doc.width(),
                     self.doc.height()
                 ));
 
                 let max = vpaint_io::MAX_IMAGE_DIMENSION;
                 ui.horizontal(|ui| {
-                    ui.label("Breite:");
+                    ui.label("Width:");
                     if ui
                         .add(
                             egui::DragValue::new(&mut self.canvas_size_state.width)
@@ -2448,7 +2740,7 @@ impl super::app::EditorApp {
                                 self.canvas_size_state.width,
                             );
                     }
-                    ui.label("Höhe:");
+                    ui.label("Height:");
                     if ui
                         .add(
                             egui::DragValue::new(&mut self.canvas_size_state.height)
@@ -2465,7 +2757,7 @@ impl super::app::EditorApp {
                 });
 
                 ui.add_space(4.0);
-                ui.label("Ankerpunkt (bestehende Pixel bleiben hier):");
+                ui.label("Anchor point (existing pixels stay here):");
                 for row in crate::app::CANVAS_ANCHOR_GRID {
                     ui.horizontal(|ui| {
                         for anchor in row {
@@ -2486,7 +2778,7 @@ impl super::app::EditorApp {
 
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    ui.label("Hintergrundfarbe (neue Fläche):");
+                    ui.label("Background color (new area):");
                     let mut rgb = [
                         self.canvas_size_state.fill.r,
                         self.canvas_size_state.fill.g,
@@ -2510,10 +2802,10 @@ impl super::app::EditorApp {
                     if crate::theme::small_button(ui, "Transparent").clicked() {
                         self.canvas_size_state.fill = vpaint_core::Rgba8::TRANSPARENT;
                     }
-                    if crate::theme::small_button(ui, "Weiß").clicked() {
+                    if crate::theme::small_button(ui, "White").clicked() {
                         self.canvas_size_state.fill = vpaint_core::Rgba8::WHITE;
                     }
-                    if crate::theme::small_button(ui, "Aktuelle Farbe").clicked() {
+                    if crate::theme::small_button(ui, "Current color").clicked() {
                         self.canvas_size_state.fill = self.color;
                     }
                 });
@@ -2522,41 +2814,41 @@ impl super::app::EditorApp {
                     (self.canvas_size_state.width, self.canvas_size_state.height);
                 let (old_width, old_height) = (self.doc.width(), self.doc.height());
                 ui.label(format!(
-                    "Neue Canvas-Fläche: {new_width}×{new_height} (Anker: {})",
+                    "New canvas area: {new_width}×{new_height} (anchor: {})",
                     crate::app::canvas_anchor_label(self.canvas_size_state.anchor)
                 ));
                 let grows = new_width > old_width || new_height > old_height;
                 let shrinks = new_width < old_width || new_height < old_height;
                 if grows && shrinks {
                     ui.label(
-                        "Gemischt: teils mit der Hintergrundfarbe aufgefüllt, teils abgeschnitten.",
+                        "Mixed: partly filled with the background color, partly clipped.",
                     );
                 } else if grows {
                     if self.canvas_size_state.fill.a == 0 {
-                        ui.label("Neue Fläche wird transparent aufgefüllt.");
+                        ui.label("New area is filled transparent.");
                     } else {
-                        ui.label("Neue Fläche wird mit der Hintergrundfarbe gefüllt.");
+                        ui.label("New area is filled with the background color.");
                     }
                 } else if shrinks {
-                    ui.label("Außerhalb liegende Pixel werden abgeschnitten.");
+                    ui.label("Pixels outside are clipped.");
                 } else {
-                    ui.label("Größe unverändert.");
+                    ui.label("Size unchanged.");
                 }
 
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Originalgröße").clicked() {
+                    if crate::theme::button(ui, "Original size").clicked() {
                         self.canvas_size_state = crate::app::CanvasSizeDialogState::new(
                             self.doc.width(),
                             self.doc.height(),
                         );
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -2569,7 +2861,7 @@ impl super::app::EditorApp {
                     self.resize_canvas_anchored(width, height, anchor, fill);
                 }
                 None => {
-                    self.error = Some("Canvas-Größe: ungültige Maße.".to_owned());
+                    self.error = Some("Canvas size: invalid dimensions.".to_owned());
                 }
             }
         } else if cancel || !window_open {
@@ -2582,7 +2874,7 @@ impl super::app::EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Ebene drehen/skalieren")
+        egui::Window::new("Rotate/scale layer")
             .id(egui::Id::new("vpaint_layer_transform_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -2591,24 +2883,24 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(460.0);
                 ui.label(format!(
-                    "Aktive Ebene: {} ({}×{} dokumentweit)",
+                    "Active layer: {} ({}×{} document-wide)",
                     self.doc.active_layer().name,
                     self.doc.width(),
                     self.doc.height()
                 ));
                 ui.label(
-                    "Dreht und skaliert nur die aktive Bitmap-Ebene um ihr Zentrum;                      die Dokumentgröße bleibt, außerhalb wird transparent.",
+                    "Rotates and scales only the active bitmap layer around its center;                      the document size stays, outside becomes transparent.",
                 );
                 ui.add(
                     egui::Slider::new(&mut self.layer_transform_angle, -180.0..=180.0)
-                        .text("Winkel")
+                        .text("Angle")
                         .suffix("°")
                         .step_by(0.1)
                         .fixed_decimals(1),
                 );
                 ui.add(
                     egui::Slider::new(&mut self.layer_transform_scale, 0.1..=4.0)
-                        .text("Skalierung")
+                        .text("Scale")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
@@ -2623,7 +2915,7 @@ impl super::app::EditorApp {
                             self.layer_transform_angle = angle;
                         }
                     }
-                    if crate::theme::small_button(ui, "Skalierung 1").clicked() {
+                    if crate::theme::small_button(ui, "Scale 1").clicked() {
                         self.layer_transform_scale = 1.0;
                     }
                 });
@@ -2631,24 +2923,24 @@ impl super::app::EditorApp {
                     crate::app::sanitize_rotation_degrees(self.layer_transform_angle);
                 let scale = crate::app::sanitize_layer_scale(self.layer_transform_scale);
                 if crate::app::layer_transform_is_noop(angle, scale) {
-                    ui.label("Neutral: keine Änderung (kein Undo-Schritt).");
+                    ui.label("Neutral: no change (no undo step).");
                 } else {
                     ui.label(format!(
-                        "Wirksam: Winkel {angle:.1}°, Skalierung {scale:.2} (ein Undo-Schritt)."
+                        "Effective: angle {angle:.1}°, scale {scale:.2} (one undo step)."
                     ));
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.layer_transform_angle = 0.0;
                         self.layer_transform_scale = 1.0;
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -2666,7 +2958,7 @@ impl super::app::EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Drehen")
+        egui::Window::new("Rotate")
             .id(egui::Id::new("vpaint_rotate_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -2675,7 +2967,7 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(440.0);
                 ui.label(format!(
-                    "Aktuelles Bild: {}×{}",
+                    "Current image: {}×{}",
                     self.doc.width(),
                     self.doc.height()
                 ));
@@ -2686,7 +2978,7 @@ impl super::app::EditorApp {
                 );
                 ui.add(
                     egui::Slider::new(&mut self.rotate_degrees, -180.0..=180.0)
-                        .text("Winkel")
+                        .text("Angle")
                         .suffix("°")
                         .step_by(0.1)
                         .fixed_decimals(1),
@@ -2708,23 +3000,23 @@ impl super::app::EditorApp {
                 let (new_width, new_height) =
                     vpaint_core::rotated_canvas_size(self.doc.width(), self.doc.height(), degrees);
                 ui.label(format!(
-                    "Voraussichtliche Canvas-Größe: {new_width}×{new_height}"
+                    "Expected canvas size: {new_width}×{new_height}"
                 ));
                 if crate::app::rotation_is_noop(degrees) {
-                    ui.label("0° = keine Änderung (kein Undo-Schritt).");
+                    ui.label("0° = no change (no undo step).");
                 }
 
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.rotate_degrees = 0.0;
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -2744,7 +3036,7 @@ impl super::app::EditorApp {
         let mut apply = false;
         let mut cancel = false;
         let mut reset = false;
-        egui::Window::new("Auswahl transformieren")
+        egui::Window::new("Transform selection")
             .id(egui::Id::new("vpaint_selection_transform_dialog"))
             .collapsible(false)
             .resizable(false)
@@ -2752,14 +3044,14 @@ impl super::app::EditorApp {
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_min_width(380.0);
-                ui.label("Skaliert und rotiert die aktive Auswahlmaske (weiche Kanten bleiben erhalten).");
+                ui.label("Scales and rotates the active selection mask (soft edges are preserved).");
                 ui.add(
                     egui::Slider::new(
                         &mut self.selection_transform_state.scale_x_percent,
                         crate::app::SELECTION_TRANSFORM_MIN_PERCENT
                             ..=crate::app::SELECTION_TRANSFORM_MAX_PERCENT,
                     )
-                    .text("Skalierung X (%)")
+                    .text("Scale X (%)")
                     .step_by(1.0)
                     .fixed_decimals(0),
                 );
@@ -2769,7 +3061,7 @@ impl super::app::EditorApp {
                         crate::app::SELECTION_TRANSFORM_MIN_PERCENT
                             ..=crate::app::SELECTION_TRANSFORM_MAX_PERCENT,
                     )
-                    .text("Skalierung Y (%)")
+                    .text("Scale Y (%)")
                     .step_by(1.0)
                     .fixed_decimals(0),
                 );
@@ -2786,19 +3078,19 @@ impl super::app::EditorApp {
                 );
                 let state = self.selection_transform_state.sanitized();
                 if state.is_identity() {
-                    ui.label("100 % / 100 % / 0° = keine Änderung (kein Undo-Schritt).");
+                    ui.label("100 % / 100 % / 0° = no change (no undo step).");
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         reset = true;
                     }
-                    if crate::theme::button(ui, "Anwenden").clicked() {
+                    if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -2826,9 +3118,9 @@ impl super::app::EditorApp {
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_min_width(380.0);
-                ui.label("Scan über SANE (scanimage) aufnehmen und als neuen Tab öffnen.");
+                ui.label("Capture a scan via SANE (scanimage) and open it as a new tab.");
                 ui.horizontal(|ui| {
-                    ui.label("Auflösung:");
+                    ui.label("Resolution:");
                     egui::ComboBox::from_id_salt("vpaint_scan_dpi")
                         .selected_text(format!("{} dpi", self.scan_dpi))
                         .show_ui(ui, |ui| {
@@ -2838,16 +3130,16 @@ impl super::app::EditorApp {
                         });
                 });
                 ui.label(
-                    "Hinweis: benötigt „sane-utils“ (scanimage) und einen eingerichteten Scanner.",
+                    "Note: requires \"sane-utils\" (scanimage) and a configured scanner.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Scannen").clicked() {
+                    if crate::theme::button(ui, "Scan").clicked() {
                         scan = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -2872,13 +3164,13 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(460.0);
                 ui.label(format!(
-                    "Position: ({}, {}) · Ebene {}",
+                    "Position: ({}, {}) · layer {}",
                     self.text_position.x,
                     self.text_position.y,
                     self.doc.active_index() + 1
                 ));
                 ui.horizontal(|ui| {
-                    ui.label("Schrift:");
+                    ui.label("Font:");
                     let families = crate::text::system_families();
                     egui::ComboBox::from_id_salt("vpaint_text_family")
                         .selected_text(self.text_params.family.clone())
@@ -2899,7 +3191,7 @@ impl super::app::EditorApp {
                         ui.label("(Fallback: DejaVu Sans)");
                     }
                 });
-                ui.label("Text (Enter = neue Zeile, Umbruch an der Canvas-Breite):");
+                ui.label("Text (Enter = new line, wraps at canvas width):");
                 ui.add(
                     egui::TextEdit::multiline(&mut self.text_params.text)
                         .desired_rows(4)
@@ -2908,13 +3200,13 @@ impl super::app::EditorApp {
                 );
 
                 ui.horizontal(|ui| {
-                    ui.label("Größe:");
+                    ui.label("Size:");
                     ui.add(
                         egui::DragValue::new(&mut self.text_params.size)
                             .range(crate::text::MIN_TEXT_SIZE..=crate::text::MAX_TEXT_SIZE)
                             .speed(1.0),
                     );
-                    ui.label("Farbe:");
+                    ui.label("Color:");
                     let mut rgb = [
                         self.text_params.color.r,
                         self.text_params.color.g,
@@ -2949,7 +3241,7 @@ impl super::app::EditorApp {
                 });
                 if !crate::text::fonts_loaded() {
                     ui.label(
-                        "Hinweis: nicht alle eingebetteten Schriftvarianten geladen — Fallback ist Regular.",
+                        "Note: not all embedded font variants loaded — fallback is Regular.",
                     );
                 }
                 ui.label(format!(
@@ -2963,19 +3255,19 @@ impl super::app::EditorApp {
                 ));
 
                 if self.doc.selection().is_some() {
-                    ui.label("Auswahl aktiv: der Text wird maskiert gestempelt.");
+                    ui.label("Selection active: the text is stamped masked.");
                 } else {
-                    ui.label("Ohne Auswahl wird direkt auf die aktive Ebene gestempelt.");
+                    ui.label("Without a selection the stamp goes directly onto the active layer.");
                 }
                 if self.text_params.text.trim().is_empty() {
-                    ui.label("Leerer Text = keine Änderung.");
+                    ui.label("Empty text = no change.");
                 }
 
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Zurücksetzen").clicked() {
+                    if crate::theme::button(ui, "Reset").clicked() {
                         self.text_params = crate::app::TextParams {
                             color: self.color,
                             ..crate::app::TextParams::default()
@@ -2988,7 +3280,7 @@ impl super::app::EditorApp {
                     {
                         apply = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3008,25 +3300,25 @@ impl super::app::EditorApp {
         };
         let (title, detail) = match &pending {
             PendingAction::OpenInActiveTab(path) => (
-                "Ungespeicherte Änderungen",
+                "Unsaved Changes",
                 format!(
-                    "Änderungen verwerfen und „{}“ im aktiven Tab öffnen?",
+                    "Discard changes and open \"{}\" in the active tab?",
                     path.display()
                 ),
             ),
             PendingAction::CloseTab(index) => (
-                "Tab schließen",
+                "Close tab",
                 format!(
-                    "Tab „{}“ hat ungespeicherte Änderungen. Verwerfen und schließen?",
+                    "Tab \"{}\" has unsaved changes. Discard and close?",
                     self.sessions
                         .get(*index)
                         .map(|session| session.name.as_str())
-                        .unwrap_or("Unbenannt")
+                        .unwrap_or("Unnamed")
                 ),
             ),
             PendingAction::Quit => (
-                "Ungespeicherte Änderungen",
-                "Beenden und Änderungen verwerfen?".to_owned(),
+                "Unsaved Changes",
+                "Quit and discard changes?".to_owned(),
             ),
         };
 
@@ -3043,13 +3335,13 @@ impl super::app::EditorApp {
                 ui.label(detail);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if crate::theme::button(ui, "Speichern und fortfahren").clicked() {
+                    if crate::theme::button(ui, "Save and continue").clicked() {
                         save = true;
                     }
-                    if crate::theme::button(ui, "Verwerfen").clicked() {
+                    if crate::theme::button(ui, "Discard").clicked() {
                         discard = true;
                     }
-                    if crate::theme::button(ui, "Abbrechen").clicked() {
+                    if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
@@ -3066,7 +3358,7 @@ impl super::app::EditorApp {
 
     fn about_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
-        egui::Window::new("Über Vulkan Paint")
+        egui::Window::new("About Vulkan Paint")
             .collapsible(false)
             .resizable(false)
             .open(&mut window_open)
@@ -3074,11 +3366,11 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 crate::theme::heading(ui, "Vulkan Paint");
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                ui.label("Native Paint.NET-Alternative auf Rust + egui/eframe + Vulkan/wgpu.");
-                ui.label("Dokumentmodell: vpaint-core · Komposition: vpaint-gpu · I/O: vpaint-io");
+                ui.label("Native Paint.NET alternative built on Rust + egui/eframe + Vulkan/wgpu.");
+                ui.label("Document model: vpaint-core · compositing: vpaint-gpu · I/O: vpaint-io");
                 ui.separator();
-                ui.label("Paint.NET-Hotkeys (v1.51): Werkzeuge inkl. Gruppen-Cycle <1 s;");
-                ui.label("nicht unterstützte Features sind im Code dokumentiert:");
+                ui.label("Paint.NET hotkeys (v1.51): tools incl. group cycle <1 s;");
+                ui.label("unsupported features are documented in the code:");
                 for feature in crate::app::UNSUPPORTED_HOTKEY_FEATURES {
                     ui.label(format!("  • {feature}"));
                 }
@@ -3087,7 +3379,7 @@ impl super::app::EditorApp {
                 if !self.gpu.is_gpu() {
                     ui.colored_label(
                         egui::Color32::from_rgb(255, 160, 80),
-                        "Keine GPU-Komposition aktiv (CPU-Fallback).",
+                        "No GPU composition active (CPU fallback).",
                     );
                 }
                 if let Some(error) = self.gpu.error_message() {
@@ -3101,21 +3393,21 @@ impl super::app::EditorApp {
 
     fn shortcuts_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
-        egui::Window::new("Tastenkürzel")
+        egui::Window::new("Keyboard Shortcuts")
             .collapsible(false)
             .resizable(false)
             .open(&mut window_open)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                    crate::theme::heading(ui, "Werkzeuge");
+                    crate::theme::heading(ui, "Tools");
                     for (keys, action) in [
-                        ("B/E/F/G/P/L/R/K/T", "Pinsel/Radierer/Füllen/Gradient/Bleistift/Kopierstempel/Recolor/Pipette/Text"),
-                        ("Z/H", "Zoom (Links rein, Rechts raus) / Pan"),
-                        ("S (mehrfach)", "Rechteck → Lasso → Ellipse → Zauberstab"),
-                        ("O (mehrfach)", "Linie → Rechteck → Ellipse → Freiform"),
-                        ("M (mehrfach)", "Verschieben → Auswahl verschieben"),
-                        ("Shift + Taste", "Gruppe rückwärts zyklieren"),
+                        ("B/E/F/G/P/L/R/K/T", "Brush/Eraser/Fill/Gradient/Pencil/Clone Stamp/Recolor/Eyedropper/Text"),
+                        ("Z/H", "Zoom (left in, right out) / Pan"),
+                        ("S (repeatedly)", "Rectangle → Lasso → Ellipse → Magic Wand"),
+                        ("O (repeatedly)", "Line → Rectangle → Ellipse → Freeform"),
+                        ("M (repeatedly)", "Move → Move Selection"),
+                        ("Shift + key", "Cycle group backwards"),
                     ] {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(keys).monospace().strong());
@@ -3123,7 +3415,7 @@ impl super::app::EditorApp {
                         });
                     }
                     ui.separator();
-                    crate::theme::heading(ui, "Menü-Shortcuts (Paint.NET)");
+                    crate::theme::heading(ui, "Menu shortcuts (Paint.NET)");
                     for (keys, action) in crate::app::PAINTNET_MENU_SHORTCUTS {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(*keys).monospace().strong());
@@ -3131,11 +3423,11 @@ impl super::app::EditorApp {
                         });
                     }
                     ui.separator();
-                    ui.label(egui::RichText::new("Maus").strong());
+                    ui.label(egui::RichText::new("Mouse").strong());
                     for (keys, action) in [
-                        ("Alt+Klick (Kopierstempel)", "Quelle setzen"),
-                        ("Mittlere Maustaste ziehen", "Verschieben (Pan)"),
-                        ("Mausrad", "Scrollen/Pan, Ctrl+Mausrad = Zoom"),
+                        ("Alt+click (clone stamp)", "Set source"),
+                        ("Drag middle mouse button", "Pan"),
+                        ("Mausrad", "Scroll/pan, Ctrl+mouse wheel = zoom"),
                     ] {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(keys).monospace().strong());
@@ -3143,7 +3435,7 @@ impl super::app::EditorApp {
                         });
                     }
                     ui.separator();
-                    ui.label(egui::RichText::new("Nicht unterstützt").strong());
+                    ui.label(egui::RichText::new("Not supported").strong());
                     for feature in crate::app::UNSUPPORTED_HOTKEY_FEATURES {
                         ui.label(format!("  • {feature}"));
                     }
