@@ -101,8 +101,8 @@ impl UiFont {
     }
 }
 
-/// Panel-/Fensterarchitektur. Radial verwendet vorerst dieselben unabhängigen
-/// Fenster wie Floating; der radiale Window-Selector wird separat ergänzt.
+/// Panel-/Fensterarchitektur. Radial benutzt dieselben unabhängigen Fenster
+/// wie Floating; das Window-Menü öffnet dort ein Kreis-Menü.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum WindowDesign {

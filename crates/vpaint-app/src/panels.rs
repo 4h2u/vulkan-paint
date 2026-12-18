@@ -577,20 +577,24 @@ impl super::app::EditorApp {
                 });
 
                 if self.window_design == crate::settings::WindowDesign::Radial {
+                    let mut button = egui::Button::new("Window");
+                    if self.radial_menu_open {
+                        button = button.fill(ui.visuals().widgets.open.weak_bg_fill);
+                        button = button.stroke(ui.visuals().widgets.open.bg_stroke);
+                    }
                     let response = ui
-                        .add(
-                            egui::Button::new("Window")
-                                .menu_button()
-                                .selected(self.radial_menu_open),
-                        )
+                        .add(button)
                         .on_hover_text("Radial menu. Alt+X still opens the Settings dialog.");
                     self.radial_anchor = Some(response.rect);
                     if response.clicked() {
                         self.radial_menu_open = !self.radial_menu_open;
+                        if self.radial_menu_open {
+                            self.radial_suppress_dismiss = true;
+                            self.status = "Radial pie menu".to_owned();
+                        }
                     }
                 } else {
-                    self.radial_menu_open = false;
-                    ui.menu_button("Window", |ui| {
+                    let menu = ui.menu_button("Window", |ui| {
                         for panel in crate::app::PanelKind::ALL {
                             let mut visible = self.panel_visible(panel);
                             let shortcut = panel.function_key();
@@ -622,11 +626,17 @@ impl super::app::EditorApp {
                                     )
                                     .clicked()
                                     {
+                                        // Radial opens the pie in the same click.
+                                        // Close this dropdown so it cannot cover it.
                                         self.set_window_design(design);
+                                        ui.close_menu();
                                     }
                                 }
                             },
                         );
+                        if self.window_design == crate::settings::WindowDesign::Radial {
+                            ui.close_menu();
+                        }
                         ui.separator();
                         if crate::theme::button(ui, "Show All Panels").clicked() {
                             self.set_all_panels_visible(true);
@@ -637,6 +647,7 @@ impl super::app::EditorApp {
                             ui.close_menu();
                         }
                     });
+                    self.radial_anchor = Some(menu.response.rect);
                 }
 
                 ui.menu_button("Help", |ui| {
@@ -995,11 +1006,9 @@ impl super::app::EditorApp {
         if !self.radial_menu_open {
             return;
         }
-        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-            self.radial_menu_open = false;
-            return;
-        }
-        let screen = ctx.content_rect();
+        ctx.request_repaint();
+        let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        let screen = ctx.screen_rect();
         let anchor = self.radial_anchor.unwrap_or_else(|| {
             egui::Rect::from_center_size(
                 egui::pos2(screen.center().x, screen.top() + 18.0),
@@ -1007,15 +1016,21 @@ impl super::app::EditorApp {
             )
         });
         let wheel = crate::radial::place_wheel(anchor, screen, crate::radial::OUTER_RADIUS);
-        let mut close = false;
+        let mut clicked_outside = false;
         egui::Area::new(egui::Id::new("vpaint_radial_dismiss"))
             .order(egui::Order::Foreground)
             .fixed_pos(egui::Pos2::ZERO)
+            .constrain(false)
             .interactable(true)
             .show(ctx, |ui| {
                 let response = ui.allocate_rect(screen, egui::Sense::click());
+                ui.painter().rect_filled(
+                    screen,
+                    0.0,
+                    egui::Color32::BLACK.gamma_multiply(0.45),
+                );
                 if response.clicked() {
-                    close = true;
+                    clicked_outside = true;
                 }
             });
         let pad = 10.0;
@@ -1025,8 +1040,9 @@ impl super::app::EditorApp {
         let mut design_choice = None;
         let mut show_all = None;
         egui::Area::new(egui::Id::new("vpaint_radial_menu"))
-            .order(egui::Order::Tooltip)
+            .order(egui::Order::Foreground)
             .fixed_pos(origin)
+            .constrain(false)
             .interactable(true)
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(
@@ -1054,20 +1070,20 @@ impl super::app::EditorApp {
                 for (index, panel) in crate::app::PanelKind::ALL.into_iter().enumerate() {
                     let active = self.panel_visible(panel);
                     let hot = hovered == Some(index);
-                    if active || hot {
-                        let points = crate::radial::sector_points(wheel, index, 18);
-                        if points.len() >= 3 {
-                            let fill = if hot {
-                                accent.gamma_multiply(0.55)
-                            } else {
-                                accent.gamma_multiply(0.28)
-                            };
-                            painter.add(egui::Shape::convex_polygon(
-                                points,
-                                fill,
-                                egui::Stroke::new(if active { 1.5 } else { 0.0 }, accent),
-                            ));
-                        }
+                    let points = crate::radial::sector_points(wheel, index, 18);
+                    if points.len() >= 3 {
+                        let fill = if hot {
+                            accent.gamma_multiply(0.72)
+                        } else if active {
+                            accent.gamma_multiply(0.38)
+                        } else {
+                            egui::Color32::from_black_alpha(150)
+                        };
+                        painter.add(egui::Shape::convex_polygon(
+                            points,
+                            fill,
+                            egui::Stroke::new(1.5_f32, accent),
+                        ));
                     }
                     if let Some((start, _)) = wheel.segment_angles(index) {
                         painter.line_segment(
@@ -1140,7 +1156,11 @@ impl super::app::EditorApp {
         if let Some(index) = toggle
             && let Some(panel) = crate::radial::panel_for_segment(index)
         {
-            self.toggle_panel(panel);
+            let before = crate::app::PanelKind::ALL.map(|panel| self.panel_visible(panel));
+            let after = crate::radial::apply_radial_toggle(before, Some(index));
+            if after != before {
+                self.toggle_panel(panel);
+            }
         }
         if let Some(visible) = show_all {
             self.set_all_panels_visible(visible);
@@ -1148,9 +1168,14 @@ impl super::app::EditorApp {
         if let Some(design) = design_choice {
             self.set_window_design(design);
         }
-        if close {
+        if crate::radial::radial_should_dismiss(
+            self.radial_suppress_dismiss,
+            escape,
+            clicked_outside,
+        ) {
             self.radial_menu_open = false;
         }
+        self.radial_suppress_dismiss = false;
     }
 
     /// Floating und Radial teilen dieselben unabhängigen Panel-Fenster.

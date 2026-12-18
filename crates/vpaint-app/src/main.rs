@@ -22,6 +22,7 @@ mod panels;
 mod picker;
 mod plugins;
 mod portable;
+mod radial;
 mod preview;
 mod selection_ui;
 mod settings;
