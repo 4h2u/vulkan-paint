@@ -2964,16 +2964,6 @@ impl EditorApp {
             if egui::widgets::text_edit::TextEditState::load(ctx, focused).is_some() {
                 return;
             }
-            // Buttons/Slider mit Tastaturfokus dürfen Bild-Shortcuts nicht blockieren.
-            let clipboard_chord = ctx.input(|i| {
-                i.modifiers.command
-                    && [egui::Key::C, egui::Key::X, egui::Key::V]
-                        .into_iter()
-                        .any(|key| i.key_pressed(key))
-            });
-            if !clipboard_chord {
-                return;
-            }
         }
         let shortcut = ctx.input(|i| {
             let cmd = i.modifiers.command;
@@ -2981,6 +2971,12 @@ impl EditorApp {
             let shift = i.modifiers.shift;
             let alt = i.modifiers.alt;
             let key = |k| i.key_pressed(k);
+            // egui-winit converts Ctrl+C/X into Event::Copy/Cut instead of
+            // Key events, and swallows Ctrl+V entirely when the clipboard
+            // contains an image without text (the Key V release still
+            // arrives). Detect those real events so image clipboard shortcuts
+            // work even when a toolbar button has keyboard focus.
+            let clipboard = clipboard_shortcut_flags(&i.events, i.modifiers);
             let tool_key = if ctrl || alt {
                 None
             } else {
@@ -3026,18 +3022,20 @@ impl EditorApp {
                 select_all: cmd && !shift && key(egui::Key::A),
                 deselect: cmd && !shift && key(egui::Key::D),
                 invert_selection: cmd && !shift && key(egui::Key::I),
-                copy_merged: cmd && shift && key(egui::Key::C),
+                copy_merged: (cmd && shift && key(egui::Key::C)) || clipboard.copy_merged,
                 actual_size: cmd && key(egui::Key::Num0),
                 zoom_in: cmd && key(egui::Key::Plus),
                 zoom_out: cmd && key(egui::Key::Minus),
-                copy: cmd && !shift && key(egui::Key::C),
-                cut: cmd && !shift && key(egui::Key::X),
-                paste: cmd && !shift && !alt && key(egui::Key::V),
-                paste_new_layer: cmd && shift && key(egui::Key::V),
-                paste_new_image: cmd && alt && key(egui::Key::V),
+                copy: (cmd && !shift && key(egui::Key::C)) || clipboard.copy,
+                cut: (cmd && !shift && key(egui::Key::X)) || clipboard.cut,
+                // Auch Text-Paste läuft über V-Release; kein zusätzlicher
+                // Key-Press-Pfad, sonst würde ein einzelnes Ctrl+V doppelt wirken.
+                paste: clipboard.paste,
+                paste_new_layer: clipboard.paste_new_layer,
+                paste_new_image: clipboard.paste_new_image,
                 resize_image: cmd && !shift && key(egui::Key::R),
                 canvas_size: cmd && shift && key(egui::Key::R),
-                crop: cmd && shift && key(egui::Key::X),
+                crop: (cmd && shift && key(egui::Key::X)) || clipboard.crop,
                 rotate_cw: ctrl && !shift && key(egui::Key::H),
                 rotate_ccw: ctrl && !shift && key(egui::Key::G),
                 flatten: cmd && shift && key(egui::Key::F),
@@ -3753,6 +3751,50 @@ pub(crate) const PAINTNET_MENU_SHORTCUTS: &[(&str, &str)] = &[
     ("]", "Brush bigger"),
 ];
 
+#[derive(Default, Debug, PartialEq, Eq)]
+struct ClipboardShortcutFlags {
+    copy: bool,
+    copy_merged: bool,
+    cut: bool,
+    crop: bool,
+    paste: bool,
+    paste_new_layer: bool,
+    paste_new_image: bool,
+}
+
+/// Translate egui's clipboard events (and the Key V release that egui-winit
+/// still emits for image clipboards) into Paint.NET-style clipboard shortcuts.
+fn clipboard_shortcut_flags(
+    events: &[egui::Event],
+    modifiers: egui::Modifiers,
+) -> ClipboardShortcutFlags {
+    let copy_event = events.iter().any(|event| matches!(event, egui::Event::Copy));
+    let cut_event = events.iter().any(|event| matches!(event, egui::Event::Cut));
+    let paste_released = events.iter().any(|event| {
+        matches!(
+            event,
+            egui::Event::Key {
+                key: egui::Key::V,
+                pressed: false,
+                ..
+            }
+        )
+    });
+    let cmd = modifiers.command;
+    let ctrl = modifiers.ctrl || cmd;
+    let shift = modifiers.shift;
+    let alt = modifiers.alt;
+    ClipboardShortcutFlags {
+        copy: ctrl && copy_event && !shift,
+        copy_merged: ctrl && copy_event && shift,
+        cut: ctrl && cut_event && !shift,
+        crop: ctrl && cut_event && shift,
+        paste: ctrl && !shift && !alt && paste_released,
+        paste_new_layer: ctrl && shift && !alt && paste_released,
+        paste_new_image: ctrl && alt && !shift && paste_released,
+    }
+}
+
 #[derive(Default)]
 struct Shortcuts {
     undo: bool,
@@ -3872,6 +3914,114 @@ mod tests {
     /// Test-Helfer: Werkzeugtaste über die Paint.NET-Tabelle.
     fn tool_from_key(key: egui::Key) -> Option<Tool> {
         tool_key_char(key).and_then(Tool::from_shortcut)
+    }
+
+    #[test]
+    fn clipboard_shortcuts_use_egui_events_and_image_paste_release() {
+        let ctrl = egui::Modifiers {
+            command: true,
+            ctrl: true,
+            ..Default::default()
+        };
+        let ctrl_shift = egui::Modifiers {
+            shift: true,
+            ..ctrl
+        };
+        let ctrl_alt = egui::Modifiers {
+            alt: true,
+            ..ctrl
+        };
+        let paste_release = egui::Event::Key {
+            key: egui::Key::V,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: ctrl,
+        };
+        let copy = clipboard_shortcut_flags(&[egui::Event::Copy], ctrl);
+        assert!(copy.copy && !copy.copy_merged);
+        let copy_shift = clipboard_shortcut_flags(&[egui::Event::Copy], ctrl_shift);
+        assert!(copy_shift.copy_merged && !copy_shift.copy);
+        let cut = clipboard_shortcut_flags(&[egui::Event::Cut], ctrl);
+        assert!(cut.cut && !cut.crop);
+        let crop = clipboard_shortcut_flags(&[egui::Event::Cut], ctrl_shift);
+        assert!(crop.crop && !crop.cut);
+        let paste = clipboard_shortcut_flags(&[paste_release.clone()], ctrl);
+        assert!(paste.paste && !paste.paste_new_layer && !paste.paste_new_image);
+        let new_layer = clipboard_shortcut_flags(&[paste_release.clone()], ctrl_shift);
+        assert!(new_layer.paste_new_layer && !new_layer.paste);
+        let new_image = clipboard_shortcut_flags(&[paste_release], ctrl_alt);
+        assert!(new_image.paste_new_image && !new_image.paste);
+        let plain = clipboard_shortcut_flags(&[egui::Event::Copy], egui::Modifiers::default());
+        assert!(!plain.copy && !plain.copy_merged);
+        let plain = clipboard_shortcut_flags(&[egui::Event::Cut], egui::Modifiers::default());
+        assert!(!plain.cut && !plain.crop);
+    }
+
+    #[test]
+    fn raw_input_reaches_clipboard_handler_and_never_double_pastes() {
+        let ctrl = egui::Modifiers {
+            command: true,
+            ctrl: true,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(4, 4, Rect::new(1, 1, 2, 2))));
+        // Ein Toolbar-/Button-Fokus ist kein TextEdit und darf nicht blockieren.
+        let toolbar_focus = egui::Id::new("test_rectangle_select_button");
+        ctx.memory_mut(|memory| memory.request_focus(toolbar_focus));
+        let mut observed = ClipboardShortcutFlags::default();
+        let _ = ctx.run(
+            egui::RawInput {
+                modifiers: ctrl,
+                events: vec![egui::Event::Copy],
+                ..Default::default()
+            },
+            |ctx| {
+                observed = ctx.input(|input| clipboard_shortcut_flags(&input.events, input.modifiers));
+                app.handle_shortcuts(ctx);
+            },
+        );
+        assert!(observed.copy && !observed.copy_merged);
+        assert!(
+            app.copied_from.is_some()
+                || app.status.contains("Copied")
+                || app.status.contains("Clipboard"),
+            "Copy event did not reach the action: {}",
+            app.status
+        );
+
+        let press = egui::Event::Key {
+            key: egui::Key::V,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: ctrl,
+        };
+        let release = egui::Event::Key {
+            key: egui::Key::V,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: ctrl,
+        };
+        let _ = ctx.run(
+            egui::RawInput {
+                modifiers: ctrl,
+                // Text-Paste wird bewusst ignoriert; nur Release löst aus.
+                events: vec![press, egui::Event::Paste("ignored".to_owned()), release],
+                ..Default::default()
+            },
+            |ctx| app.handle_shortcuts(ctx),
+        );
+        assert!(
+            app.paste_transform.is_some() || app.status.starts_with("Paste"),
+            "V release did not reach paste: {}",
+            app.status
+        );
+        assert!(app.history.undo_len() <= 1, "press + text + release double-pasted");
     }
 
     #[test]
