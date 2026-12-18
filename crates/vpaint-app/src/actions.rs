@@ -3357,8 +3357,25 @@ impl EditorApp {
     }
 
     pub(crate) fn open_new_dialog(&mut self) {
-        self.new_width = self.doc.width().max(1);
-        self.new_height = self.doc.height().max(1);
+        // Wie bei Paint.NET bietet New die zuletzt kopierte Bild-/Auswahlgröße
+        // an. Der interne Copy-Cache erhält Origin/Maske und ist daher der
+        // bevorzugte Weg; ohne ihn dient ein externes Clipboard-Bild als Fallback.
+        let clipboard_size = self
+            .copied_from
+            .as_ref()
+            .map(|copied| (copied.image.width, copied.image.height))
+            .or_else(|| {
+                self.read_clipboard_image()
+                    .ok()
+                    .map(|image| (image.width, image.height))
+            });
+        let max = vpaint_io::MAX_IMAGE_DIMENSION as usize;
+        self.new_width = clipboard_size
+            .map_or(self.doc.width(), |(width, _)| width.min(max) as u32)
+            .max(1);
+        self.new_height = clipboard_size
+            .map_or(self.doc.height(), |(_, height)| height.min(max) as u32)
+            .max(1);
         self.show_new_dialog = true;
     }
 
@@ -3772,6 +3789,24 @@ mod tests {
         // Clamping/NaN über den UI-Pfad.
         app.new_document_with_dpi(2, 2, 0.0, f32::NAN);
         assert_eq!(app.doc.dpi(), (1.0, 96.0));
+    }
+
+    #[test]
+    fn new_dialog_uses_the_copied_selection_dimensions() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        let image = colored_clipboard_image(3, 2);
+        let selection = Selection::rectangle(8, 8, Rect::new(2, 1, 3, 2));
+        app.copied_from = crate::clipboard::ClipboardCopy::new(image, Some(selection));
+
+        app.open_new_dialog();
+        assert!(app.show_new_dialog);
+        assert_eq!((app.new_width, app.new_height), (3, 2));
+        // Die Defaults bleiben editierbar; unverändert übernimmt Create die
+        // Clipboard-Maße (eine unbenutzte leere Session wird dabei ersetzt).
+        app.new_document_with_dpi(app.new_width, app.new_height, 96.0, 96.0);
+        assert_eq!((app.doc.width(), app.doc.height()), (3, 2));
+        assert!(app.path.is_none());
+        assert_eq!(app.history.undo_len(), 0);
     }
 
     #[test]
