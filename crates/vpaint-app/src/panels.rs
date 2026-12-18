@@ -856,6 +856,21 @@ impl super::app::EditorApp {
                     });
             });
             ui.horizontal(|ui| {
+                ui.label("Theme color:");
+                let mut rgb = self.theme_accent;
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    self.theme_accent = rgb;
+                    self.status = "Theme color updated".to_owned();
+                }
+                if crate::theme::small_button(ui, "Sakura")
+                    .on_hover_text("Reset theme color to Sakura rose")
+                    .clicked()
+                {
+                    self.theme_accent = crate::settings::DEFAULT_THEME_ACCENT;
+                    self.status = "Theme color reset to Sakura".to_owned();
+                }
+            });
+            ui.horizontal(|ui| {
                 ui.label("Font:");
                 egui::ComboBox::from_id_salt("vpaint_font_sidebar")
                     .selected_text(self.ui_font.label())
@@ -2149,6 +2164,19 @@ impl super::app::EditorApp {
                         });
                 });
                 ui.horizontal(|ui| {
+                    ui.label("Theme color:");
+                    let mut rgb = self.theme_accent;
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        self.theme_accent = rgb;
+                    }
+                    if crate::theme::small_button(ui, "Sakura")
+                        .on_hover_text("Reset theme color to Sakura rose")
+                        .clicked()
+                    {
+                        self.theme_accent = crate::settings::DEFAULT_THEME_ACCENT;
+                    }
+                });
+                ui.horizontal(|ui| {
                     ui.label("Font:");
                     egui::ComboBox::from_id_salt("vpaint_font")
                         .selected_text(self.ui_font.label())
@@ -2202,6 +2230,8 @@ impl super::app::EditorApp {
                             show_rulers,
                             undo_memory_mb,
                         ) = crate::app::reset_settings_values();
+                        self.theme = crate::settings::Theme::Sakura;
+                        self.theme_accent = crate::settings::DEFAULT_THEME_ACCENT;
                         self.undo_limit = limit;
                         self.checkerboard = checkerboard;
                         self.checker_size = checker_size;

@@ -1670,6 +1670,8 @@ pub(crate) struct EditorApp {
     pub(crate) show_grid: bool,
     pub(crate) grid_size: u32,
     pub(crate) show_rulers: bool,
+    /// Manuell gewählte Theme-Akzentfarbe.
+    pub(crate) theme_accent: [u8; 3],
     /// Hell/Dunkel-Theme.
     pub(crate) theme: crate::settings::Theme,
     /// UI-Schriftfamilie.
@@ -2113,6 +2115,7 @@ impl EditorApp {
             show_rulers: settings.show_rulers,
             theme: settings.theme,
             ui_font: settings.ui_font,
+            theme_accent: settings.theme_accent,
             show_tools_panel: settings.show_tools_panel,
             show_history_panel: settings.show_history_panel,
             show_layers_panel: settings.show_layers_panel,
@@ -2392,6 +2395,7 @@ impl EditorApp {
             show_rulers: self.show_rulers,
             theme: self.theme,
             ui_font: self.ui_font,
+            theme_accent: self.theme_accent,
             show_tools_panel: self.show_tools_panel,
             show_history_panel: self.show_history_panel,
             show_layers_panel: self.show_layers_panel,
@@ -3503,6 +3507,14 @@ impl EditorApp {
 
     // ------------------------------------------------------------- Tabs
 
+    pub(crate) fn accent_color(&self) -> egui::Color32 {
+        egui::Color32::from_rgb(
+            self.theme_accent[0],
+            self.theme_accent[1],
+            self.theme_accent[2],
+        )
+    }
+
     /// Setzt das egui-Theme vor dem Aufbau der Oberfläche.
     pub(crate) fn apply_theme(&self, ctx: &egui::Context) {
         let mut visuals = match self.theme {
@@ -3510,7 +3522,7 @@ impl EditorApp {
             crate::settings::Theme::Dark => egui::Visuals::dark(),
             crate::settings::Theme::Light => egui::Visuals::light(),
         };
-        crate::theme::apply(&mut visuals, self.theme);
+        crate::theme::apply(&mut visuals, self.theme, self.accent_color());
         ctx.set_visuals(visuals);
         crate::theme::install_ui_font(ctx, self.ui_font);
     }
@@ -4015,7 +4027,7 @@ impl eframe::App for EditorApp {
         self.status_bar(ctx);
         self.canvas(ctx);
         self.show_windows(ctx);
-        crate::theme::solid_slider_handles(ctx, self.theme);
+        crate::theme::solid_slider_handles(ctx, self.theme, self.accent_color());
         self.finish_live_effect_preview();
         self.update_title(ctx);
         self.persist_settings_if_needed();

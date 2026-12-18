@@ -23,13 +23,6 @@ fn rose_ink() -> egui::Color32 {
     egui::Color32::from_rgb(0xb5, 0x6a, 0x7d)
 }
 
-pub(crate) fn accent(theme: Theme) -> egui::Color32 {
-    match theme {
-        Theme::Dark => ROSE,
-        Theme::Light | Theme::Sakura => BURGUNDY,
-    }
-}
-
 fn ui_accent(ui: &egui::Ui) -> egui::Color32 {
     ui.visuals().selection.stroke.color
 }
@@ -86,12 +79,11 @@ fn flat_widget(fill: egui::Color32, fg: egui::Color32) -> egui::style::WidgetVis
 }
 
 /// Flacht die egui-Visuals ab und setzt den Theme-Akzent. `dark_mode` bleibt.
-pub(crate) fn apply(visuals: &mut egui::Visuals, theme: Theme) {
+pub(crate) fn apply(visuals: &mut egui::Visuals, theme: Theme, accent: egui::Color32) {
     let text = text_color(theme);
     let surface = surface_fill(theme);
     let field = field_fill(theme);
     let track = track_fill(theme);
-    let accent = accent(theme);
     visuals.panel_fill = surface;
     visuals.window_fill = surface;
     visuals.faint_bg_color = surface;
@@ -548,9 +540,12 @@ pub(crate) fn enlarge_layers_text(ui: &mut egui::Ui) {
 
 /// Reglerknopf ist bei egui Füllung = Schiene, Rand = Textfarbe. Danach nur
 /// Kreise mit genau dieser Kombination auf die einfarbige Akzentfarbe setzen.
-pub(crate) fn solid_slider_handles(ctx: &egui::Context, theme: Theme) {
+pub(crate) fn solid_slider_handles(
+    ctx: &egui::Context,
+    theme: Theme,
+    accent: egui::Color32,
+) {
     let rail = track_fill(theme);
-    let accent = accent(theme);
     let layers: Vec<egui::LayerId> = ctx.memory(|memory| memory.layer_ids().collect());
     ctx.graphics_mut(|graphics| {
         for layer_id in layers {
@@ -879,7 +874,7 @@ mod tests {
     #[test]
     fn apply_keeps_mode_and_drops_selection_fill() {
         let mut dark = egui::Visuals::dark();
-        apply(&mut dark, Theme::Dark);
+        apply(&mut dark, Theme::Dark, ROSE);
         assert!(dark.dark_mode);
         assert_eq!(dark.selection.bg_fill, egui::Color32::TRANSPARENT);
         assert_eq!(dark.selection.stroke.color, ROSE);
@@ -890,15 +885,20 @@ mod tests {
         assert!(toolbar_fill(Theme::Dark).r() < surface_fill(Theme::Dark).r());
 
         let mut light = egui::Visuals::light();
-        apply(&mut light, Theme::Light);
+        apply(&mut light, Theme::Light, BURGUNDY);
         assert!(!light.dark_mode);
         assert_eq!(light.selection.bg_fill, egui::Color32::TRANSPARENT);
 
         let mut sakura = egui::Visuals::light();
-        apply(&mut sakura, Theme::Sakura);
+        apply(&mut sakura, Theme::Sakura, BURGUNDY);
         assert!(!sakura.dark_mode);
         assert_eq!(sakura.selection.stroke.color, BURGUNDY);
         assert_eq!(sakura.text_color(), INK);
+
+        let custom = egui::Color32::from_rgb(10, 20, 30);
+        apply(&mut sakura, Theme::Sakura, custom);
+        assert_eq!(sakura.selection.stroke.color, custom);
+        assert_eq!(sakura.hyperlink_color, custom);
     }
 
     #[test]

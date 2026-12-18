@@ -117,7 +117,7 @@ impl EditorApp {
         // Aktive Auswahl als echte Kontur (Lasso/Magic-Wand-Form, Marching-Ants-
         // Basis); gezeichnet wird auf die sichtbare Bildfläche geclippt.
         if let Some(selection) = self.doc.selection() {
-            let stroke = egui::Stroke::new(1.5_f32, crate::theme::accent(self.theme));
+            let stroke = egui::Stroke::new(1.5_f32, self.accent_color());
             let clip = image_rect.intersect(rect);
             if clip.width() > 0.0 && clip.height() > 0.0 {
                 let outline_painter = painter.with_clip_rect(clip);
@@ -132,7 +132,7 @@ impl EditorApp {
         // Vorschau der Auswahl, während aufgezogen wird.
         if let Some(DragState::Select { start, current }) = &self.drag {
             let preview = self.screen_rect(Rect::from_points(*start, *current));
-            let accent = crate::theme::accent(self.theme);
+            let accent = self.accent_color();
             let tint = egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 48);
             painter.rect_filled(preview, 0.0, tint);
             painter.rect_stroke(
@@ -149,7 +149,7 @@ impl EditorApp {
                 points.iter().map(|p| self.doc_to_screen(*p)).collect();
             screen.push(self.doc_to_screen(*current));
             if screen.len() >= 2 {
-                let line = crate::theme::accent(self.theme);
+                let line = self.accent_color();
                 painter.add(egui::Shape::closed_line(
                     screen,
                     egui::Stroke::new(1.0_f32, line),
@@ -252,7 +252,7 @@ impl EditorApp {
             painter.rect_stroke(
                 preview,
                 0.0,
-                egui::Stroke::new(1.5_f32, crate::theme::accent(self.theme)),
+                egui::Stroke::new(1.5_f32, self.accent_color()),
                 egui::StrokeKind::Inside,
             );
         }
@@ -354,7 +354,7 @@ impl EditorApp {
         let Some(state) = self.paste_transform.as_ref() else {
             return;
         };
-        let accent = crate::theme::accent(self.theme);
+        let accent = self.accent_color();
         let frame: Vec<egui::Pos2> = state
             .corners()
             .iter()

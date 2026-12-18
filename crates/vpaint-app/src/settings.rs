@@ -37,6 +37,13 @@ pub(crate) const MIN_GRID_SIZE: u32 = 4;
 pub(crate) const MAX_GRID_SIZE: u32 = 256;
 /// Default für die Lineale.
 pub(crate) const DEFAULT_SHOW_RULERS: bool = true;
+/// Standard-Akzentfarbe: Sakura-Rosé.
+pub(crate) const DEFAULT_THEME_ACCENT: [u8; 3] = [0xe7, 0xa3, 0xb4];
+
+fn default_theme_accent() -> [u8; 3] {
+    DEFAULT_THEME_ACCENT
+}
+
 /// Editor-Theme der Oberfläche.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -141,6 +148,9 @@ pub(crate) struct PersistedSettings {
     pub(crate) theme: Theme,
     /// UI-Schriftfamilie.
     pub(crate) ui_font: UiFont,
+    /// Manuell gewählte Theme-Akzentfarbe (Default: Sakura-Rosé).
+    #[serde(default = "default_theme_accent")]
+    pub(crate) theme_accent: [u8; 3],
     /// Panel-Sichtbarkeit (F5/F6/F7/F8).
     pub(crate) show_tools_panel: bool,
     pub(crate) show_history_panel: bool,
@@ -180,6 +190,7 @@ impl Default for PersistedSettings {
             show_rulers: DEFAULT_SHOW_RULERS,
             theme: Theme::default(),
             ui_font: UiFont::default(),
+            theme_accent: DEFAULT_THEME_ACCENT,
             show_tools_panel: DEFAULT_SHOW_TOOLS_PANEL,
             show_history_panel: DEFAULT_SHOW_HISTORY_PANEL,
             show_layers_panel: DEFAULT_SHOW_LAYERS_PANEL,
@@ -446,6 +457,7 @@ mod tests {
         assert_eq!(settings.grid_size, DEFAULT_GRID_SIZE);
         assert!(settings.show_rulers);
         assert_eq!(settings.theme, Theme::Sakura);
+        assert_eq!(settings.theme_accent, DEFAULT_THEME_ACCENT);
         assert!(settings.show_tools_panel);
         assert!(settings.show_history_panel);
         assert!(settings.show_layers_panel);
@@ -472,6 +484,7 @@ mod tests {
             grid_size: 64,
             show_rulers: false,
             theme: Theme::Light,
+            theme_accent: [12, 34, 56],
             show_tools_panel: false,
             show_history_panel: false,
             show_layers_panel: false,
@@ -500,6 +513,7 @@ mod tests {
         assert_eq!(loaded.grid_size, 64);
         assert!(!loaded.show_rulers);
         assert_eq!(loaded.theme, Theme::Light);
+        assert_eq!(loaded.theme_accent, [12, 34, 56]);
         assert_eq!(loaded.undo_memory_mb, 2048);
         assert!(!loaded.show_tools_panel);
         assert!(!loaded.show_history_panel);
