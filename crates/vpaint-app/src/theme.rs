@@ -7,7 +7,9 @@ use eframe::egui;
 use crate::settings::{Theme, UiFont};
 
 /// Kernpalette (Tokyo Atelier): Kirschrot, Rosé, Sumi-Tinte.
+#[cfg(test)]
 pub(crate) const BURGUNDY: egui::Color32 = egui::Color32::from_rgb(0x7a, 0x17, 0x3a);
+#[cfg(test)]
 pub(crate) const ROSE: egui::Color32 = egui::Color32::from_rgb(0xe7, 0xa3, 0xb4);
 pub(crate) const INK: egui::Color32 = egui::Color32::from_rgb(0x3d, 0x27, 0x30);
 
