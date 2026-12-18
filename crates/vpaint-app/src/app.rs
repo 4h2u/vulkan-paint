@@ -1795,6 +1795,8 @@ pub(crate) struct EditorApp {
     /// Zuletzt in die Radiale synchronisierte Auswahl.
     pub(crate) radial_synced_tool: Tool,
     pub(crate) radial_synced_path: Vec<usize>,
+    /// Persistente Außenbreite des Bild-Picker-Dialogs (nicht in Settings).
+    pub(crate) picker_dialog_width: f32,
     /// Laufender Resize-Drag eines Radial-Rads (links vom Rand ziehen).
     pub(crate) radial_resize_panel: Option<PanelKind>,
     pub(crate) radial_resize_start_radius: f32,
@@ -2258,6 +2260,7 @@ impl EditorApp {
             radial_rotation_target: [-std::f32::consts::FRAC_PI_2; 5],
             radial_synced_tool: Tool::Brush,
             radial_synced_path: Vec::new(),
+            picker_dialog_width: 960.0,
             radial_resize_panel: None,
             radial_resize_start_radius: 0.0,
             radial_resize_start_distance: 0.0,
