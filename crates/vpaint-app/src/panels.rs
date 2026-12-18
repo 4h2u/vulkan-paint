@@ -4512,6 +4512,7 @@ impl super::app::EditorApp {
         };
 
         let mut save = false;
+        let mut save_copy = false;
         let mut discard = false;
         let mut cancel = false;
         egui::Window::new(title)
@@ -4522,10 +4523,19 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(detail);
+                ui.add_space(4.0);
+                let copy_path = self.copy_save_path();
+                ui.weak(format!("Save under new name: {}", copy_path.display()));
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if crate::theme::button(ui, "Save and continue").clicked() {
                         save = true;
+                    }
+                    if crate::theme::button(ui, "Save under new name")
+                        .on_hover_text(format!("Save as {} and continue", copy_path.display()))
+                        .clicked()
+                    {
+                        save_copy = true;
                     }
                     if crate::theme::button(ui, "Discard").clicked() {
                         discard = true;
@@ -4538,6 +4548,8 @@ impl super::app::EditorApp {
 
         if save {
             self.save_then_continue(ctx);
+        } else if save_copy {
+            self.save_copy_then_continue(ctx);
         } else if discard {
             self.perform_pending(ctx);
         } else if cancel {
