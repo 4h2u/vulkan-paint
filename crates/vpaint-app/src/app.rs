@@ -235,6 +235,34 @@ pub(crate) struct MagicWandLive {
     pub(crate) recorded: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SelectionPreviewKind {
+    Feather,
+    Transform,
+}
+
+/// Ausgangszustand eines modalen Selection-Live-Dialogs. Vorschauen erzeugen
+/// noch keine History; Apply/Cancel entscheiden über die Transaktion.
+#[derive(Clone)]
+pub(crate) struct SelectionPreview {
+    pub(crate) kind: SelectionPreviewKind,
+    pub(crate) before: DocumentSnapshot,
+    pub(crate) previous_dirty: bool,
+}
+
+/// Abgeschlossener Recolor-Stroke, aus dem Tolerance/Target live neu berechnet
+/// werden können. Der ursprüngliche History-Snapshot bleibt unverändert.
+#[derive(Clone)]
+pub(crate) struct RecolorLive {
+    pub(crate) layer_path: Vec<usize>,
+    pub(crate) base_surface: Surface,
+    pub(crate) points: Vec<Point>,
+    pub(crate) target: Rgba8,
+    pub(crate) color: Rgba8,
+    pub(crate) selection: Option<Selection>,
+    pub(crate) settings: BrushSettings,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum PasteTransformDrag {
     Move { last: egui::Pos2 },
@@ -256,6 +284,7 @@ pub(crate) struct RecolorStroke {
     pub(crate) last: Point,
     /// Snapshot vor dem ersten tatsächlich ändernden Dab (lazy History).
     pub(crate) before: Option<DocumentSnapshot>,
+    pub(crate) live: RecolorLive,
 }
 
 /// Default-Toleranz des Recolor-Werkzeugs (0..=255).
@@ -1940,6 +1969,8 @@ pub(crate) struct EditorApp {
     pub(crate) magic_wand_contiguous: bool,
     /// Letzter Magic-Wand-Klick fuer Live-Updates von Tolerance/Contiguous.
     pub(crate) magic_wand_live: Option<MagicWandLive>,
+    pub(crate) selection_preview: Option<SelectionPreview>,
+    pub(crate) recolor_live: Option<RecolorLive>,
     /// Dialog „Canvas-Größe…“ offen (Bild-Menü).
     pub(crate) show_canvas_size_dialog: bool,
     pub(crate) canvas_size_state: CanvasSizeDialogState,
@@ -2303,6 +2334,8 @@ impl EditorApp {
             magic_wand_tolerance: 24,
             magic_wand_contiguous: true,
             magic_wand_live: None,
+            selection_preview: None,
+            recolor_live: None,
             show_canvas_size_dialog: false,
             canvas_size_state: CanvasSizeDialogState::new(1280, 800),
             show_rotate_dialog: false,
@@ -2566,6 +2599,16 @@ impl EditorApp {
 
     /// Öffnet den Feather-Dialog für die aktuelle Auswahl.
     pub(crate) fn open_feather_dialog(&mut self) {
+        self.cancel_selection_preview();
+        if self.doc.selection().is_none() {
+            self.status = "Blur: no selection.".to_owned();
+            return;
+        }
+        self.selection_preview = Some(crate::app::SelectionPreview {
+            kind: crate::app::SelectionPreviewKind::Feather,
+            before: self.doc.snapshot(),
+            previous_dirty: self.dirty,
+        });
         self.show_feather_dialog = true;
     }
 
@@ -2812,6 +2855,9 @@ impl EditorApp {
     }
 
     pub(crate) fn close_transient_dialogs(&mut self) -> bool {
+        if self.selection_preview.is_some() {
+            self.cancel_selection_preview();
+        }
         let any = self.show_brightness_contrast
             || self.show_blur_dialog
             || self.show_resize_dialog

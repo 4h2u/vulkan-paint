@@ -1488,7 +1488,12 @@ impl super::app::EditorApp {
     }
 
     fn recolor_section(&mut self, ui: &mut egui::Ui) {
-        ui.add(egui::Slider::new(&mut self.recolor_tolerance, 0..=255).text("Tolerance"));
+        if ui
+            .add(egui::Slider::new(&mut self.recolor_tolerance, 0..=255).text("Tolerance"))
+            .changed()
+        {
+            self.refresh_recolor_preview();
+        }
         ui.horizontal(|ui| {
             ui.label("Target color:");
             match self.recolor_target {
@@ -1497,6 +1502,7 @@ impl super::app::EditorApp {
                     if ui.color_edit_button_srgb(&mut rgb).changed() {
                         self.recolor_target =
                             Some(vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], color.a));
+                        self.refresh_recolor_preview();
                     }
                     ui.label(
                         egui::RichText::new(format!(
@@ -2236,7 +2242,8 @@ impl super::app::EditorApp {
                         .text("Margin")
                         .suffix(" pt")
                         .fixed_decimals(0),
-                );
+                )
+                .changed();
                 if image_size {
                     ui.label("Image size: page = image size (1 px = 1 pt), no margin.");
                 } else {
@@ -2474,7 +2481,8 @@ impl super::app::EditorApp {
                     )
                     .text("Margin (pt)")
                     .fixed_decimals(0),
-                );
+                )
+                .changed();
                 ui.horizontal(|ui| {
                     ui.label("Copies:");
                     ui.add(
@@ -2727,14 +2735,17 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(380.0);
                 ui.label("Blurs the edge of the current selection (Gaussian).");
-                ui.add(
+                let radius_changed = ui.add(
                     egui::Slider::new(
                         &mut self.feather_radius,
                         0.0..=crate::selection_ui::MAX_FEATHER_RADIUS,
                     )
                     .text("Radius")
                     .fixed_decimals(1),
-                );
+                ).changed();
+                if radius_changed {
+                    self.preview_feather_selection();
+                }
                 ui.label("Radius 0 = unchanged (no undo step).");
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -2742,6 +2753,7 @@ impl super::app::EditorApp {
                 ui.horizontal(|ui| {
                     if crate::theme::button(ui, "Reset").clicked() {
                         self.feather_radius = crate::selection_ui::DEFAULT_FEATHER_RADIUS;
+                        self.preview_feather_selection();
                     }
                     if crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
@@ -2757,6 +2769,7 @@ impl super::app::EditorApp {
             self.feather_selection();
         } else if cancel || !window_open {
             self.show_feather_dialog = false;
+            self.cancel_selection_preview();
         }
     }
 
@@ -3091,6 +3104,7 @@ impl super::app::EditorApp {
         let mut apply = false;
         let mut cancel = false;
         let mut reset = false;
+        let mut changed = false;
         egui::Window::new("Transform selection")
             .id(egui::Id::new("vpaint_selection_transform_dialog"))
             .collapsible(false)
@@ -3100,7 +3114,7 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(380.0);
                 ui.label("Scales and rotates the active selection mask (soft edges are preserved).");
-                ui.add(
+                changed |= ui.add(
                     egui::Slider::new(
                         &mut self.selection_transform_state.scale_x_percent,
                         crate::app::SELECTION_TRANSFORM_MIN_PERCENT
@@ -3109,8 +3123,9 @@ impl super::app::EditorApp {
                     .text("Scale X (%)")
                     .step_by(1.0)
                     .fixed_decimals(0),
-                );
-                ui.add(
+                )
+                .changed();
+                changed |= ui.add(
                     egui::Slider::new(
                         &mut self.selection_transform_state.scale_y_percent,
                         crate::app::SELECTION_TRANSFORM_MIN_PERCENT
@@ -3119,8 +3134,9 @@ impl super::app::EditorApp {
                     .text("Scale Y (%)")
                     .step_by(1.0)
                     .fixed_decimals(0),
-                );
-                ui.add(
+                )
+                .changed();
+                changed |= ui.add(
                     egui::Slider::new(
                         &mut self.selection_transform_state.angle_degrees,
                         crate::app::SELECTION_TRANSFORM_MIN_ANGLE
@@ -3130,7 +3146,8 @@ impl super::app::EditorApp {
                     .suffix("°")
                     .step_by(1.0)
                     .fixed_decimals(0),
-                );
+                )
+                .changed();
                 let state = self.selection_transform_state.sanitized();
                 if state.is_identity() {
                     ui.label("100 % / 100 % / 0° = no change (no undo step).");
@@ -3150,14 +3167,19 @@ impl super::app::EditorApp {
                     }
                 });
             });
+        if changed {
+            self.preview_selection_transform();
+        }
         if reset {
             self.selection_transform_state = crate::app::SelectionTransformDialogState::default();
+            self.preview_selection_transform();
         }
         if apply {
             self.show_selection_transform_dialog = false;
             self.apply_selection_transform();
         } else if cancel || !window_open {
             self.show_selection_transform_dialog = false;
+            self.cancel_selection_preview();
         }
     }
 

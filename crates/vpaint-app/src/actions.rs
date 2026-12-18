@@ -205,6 +205,8 @@ impl EditorApp {
 
     /// Snapshot vor einer Mutation ablegen und Dirty-Flags setzen.
     pub(crate) fn record_before_labeled(&mut self, label: impl Into<String>) {
+        self.recolor_live = None;
+        self.selection_preview = None;
         self.paste_transform = None;
         self.paste_drag = None;
         self.paste_move_pending = false;
@@ -281,6 +283,8 @@ impl EditorApp {
     }
 
     pub(crate) fn undo(&mut self) {
+        self.cancel_selection_preview();
+        self.recolor_live = None;
         self.magic_wand_live = None;
         self.paste_transform = None;
         self.paste_drag = None;
@@ -306,6 +310,8 @@ impl EditorApp {
     }
 
     pub(crate) fn redo(&mut self) {
+        self.cancel_selection_preview();
+        self.recolor_live = None;
         self.magic_wand_live = None;
         self.paste_transform = None;
         self.paste_drag = None;
@@ -638,8 +644,60 @@ impl EditorApp {
         self.apply_selection_shape(selection, "Lasso", mode);
     }
 
+    /// Vorschau ohne History, stets vom Ausgangszustand des Dialogs.
+    pub(crate) fn preview_feather_selection(&mut self) {
+        let Some(preview) = self.selection_preview.as_ref().filter(|preview| {
+            preview.kind == crate::app::SelectionPreviewKind::Feather
+        }) else {
+            return;
+        };
+        let before = preview.before.clone();
+        let previous_dirty = preview.previous_dirty;
+        let Some(original) = before.selection.clone() else {
+            return;
+        };
+        let radius = selection_ui::feather_radius_sanitized(self.feather_radius);
+        self.doc.restore(before.clone());
+        if radius > 0.0 {
+            let feathered = selection_ui::feathered_selection(&original, radius);
+            self.doc.set_selection((!feathered.is_empty()).then_some(feathered));
+        }
+        self.dirty = previous_dirty || self.doc.selection() != before.selection.as_ref();
+        self.gpu_dirty = true;
+        self.status = format!("Selection blur preview (radius {radius:.1})");
+    }
+
+    pub(crate) fn cancel_selection_preview(&mut self) {
+        let Some(preview) = self.selection_preview.take() else {
+            return;
+        };
+        self.doc.restore(preview.before);
+        self.dirty = preview.previous_dirty;
+        self.gpu_dirty = true;
+        self.status = "Selection preview cancelled.".to_owned();
+    }
+
     /// Feather (weiche Kante) auf die aktuelle Auswahl anwenden.
     pub(crate) fn feather_selection(&mut self) {
+        if self
+            .selection_preview
+            .as_ref()
+            .is_some_and(|preview| preview.kind == crate::app::SelectionPreviewKind::Feather)
+        {
+            self.preview_feather_selection();
+            let Some(preview) = self.selection_preview.take() else {
+                return;
+            };
+            if self.doc.selection() != preview.before.selection.as_ref() {
+                self.history.record_labeled(preview.before, "Blur selection");
+                self.dirty = true;
+            } else {
+                self.dirty = preview.previous_dirty;
+            }
+            self.gpu_dirty = true;
+            self.status = format!("Selection blurred (radius {:.1})", self.feather_radius);
+            return;
+        }
         let Some(current) = self.doc.selection().cloned() else {
             self.status = "Blur: no selection.".to_owned();
             return;
@@ -839,11 +897,62 @@ impl EditorApp {
             return;
         }
         self.selection_transform_state = crate::app::SelectionTransformDialogState::default();
+        self.selection_preview = Some(crate::app::SelectionPreview {
+            kind: crate::app::SelectionPreviewKind::Transform,
+            before: self.doc.snapshot(),
+            previous_dirty: self.dirty,
+        });
         self.show_selection_transform_dialog = true;
+    }
+
+    pub(crate) fn preview_selection_transform(&mut self) {
+        let Some(preview) = self.selection_preview.as_ref().filter(|preview| {
+            preview.kind == crate::app::SelectionPreviewKind::Transform
+        }) else {
+            return;
+        };
+        let before = preview.before.clone();
+        let previous_dirty = preview.previous_dirty;
+        let Some(original) = before.selection.clone() else {
+            return;
+        };
+        let state = self.selection_transform_state.sanitized();
+        let transformed = original.transformed(
+            state.scale_x_percent / 100.0,
+            state.scale_y_percent / 100.0,
+            state.angle_degrees,
+        );
+        self.doc.restore(before.clone());
+        self.doc.set_selection(Some(transformed));
+        self.dirty = previous_dirty || self.doc.selection() != before.selection.as_ref();
+        self.gpu_dirty = true;
+        self.status = format!(
+            "Selection transform preview ({} %, {} %, {:.0}°)",
+            state.scale_x_percent, state.scale_y_percent, state.angle_degrees
+        );
     }
 
     /// Skaliert/rotiert die aktive Auswahlmaske (ein History-Schritt).
     pub(crate) fn apply_selection_transform(&mut self) {
+        if self
+            .selection_preview
+            .as_ref()
+            .is_some_and(|preview| preview.kind == crate::app::SelectionPreviewKind::Transform)
+        {
+            self.preview_selection_transform();
+            let Some(preview) = self.selection_preview.take() else {
+                return;
+            };
+            if self.doc.selection() != preview.before.selection.as_ref() {
+                self.history.record_labeled(preview.before, "Transform selection");
+                self.dirty = true;
+            } else {
+                self.dirty = preview.previous_dirty;
+            }
+            self.gpu_dirty = true;
+            self.status = "Selection transformed".to_owned();
+            return;
+        }
         let Some(selection) = self.doc.selection().cloned() else {
             self.status = "Transform selection: no selection.".to_owned();
             return;
@@ -1263,6 +1372,8 @@ impl EditorApp {
         }
         let settings = self.brush.clone();
         let selection = self.doc.selection().cloned();
+        let layer_path = self.active_path();
+        let base_surface = self.doc.active_layer().surface.clone();
         let before = self.doc.snapshot();
         let tolerance = self.recolor_tolerance;
         let rect = {
@@ -1288,7 +1399,17 @@ impl EditorApp {
         self.recolor_stroke = Some(crate::app::RecolorStroke {
             last: point,
             before: pending_before,
+            live: crate::app::RecolorLive {
+                layer_path,
+                base_surface,
+                points: vec![point],
+                target,
+                color,
+                selection,
+                settings,
+            },
         });
+        self.recolor_live = None;
         self.status = format!(
             "Replace color: target RGBA({},{},{},{}), tolerance {}",
             target.r, target.g, target.b, target.a, tolerance
@@ -1329,6 +1450,9 @@ impl EditorApp {
         let changed = rect.is_some();
         if let Some(stroke) = self.recolor_stroke.as_mut() {
             stroke.last = point;
+            // Auch ursprünglich nicht getroffene Punkte merken: eine höhere
+            // Live-Tolerance muss sie später aus der Basis treffen können.
+            stroke.live.points.push(point);
         }
         if changed {
             let pending = self
@@ -1344,9 +1468,59 @@ impl EditorApp {
     }
 
     pub(crate) fn end_recolor_stroke(&mut self) {
-        if self.recolor_stroke.take().is_some() {
+        if let Some(stroke) = self.recolor_stroke.take() {
+            self.recolor_live = if stroke.before.is_none() {
+                Some(stroke.live)
+            } else {
+                None
+            };
             self.status = "Replace color: stroke finished.".to_owned();
         }
+    }
+
+    /// Rechnet den letzten Recolor-Stroke aus seiner Original-Layer neu. Weder
+    /// Tolerance noch Target erzeugen dabei zusätzliche Undo-Schritte.
+    pub(crate) fn refresh_recolor_preview(&mut self) {
+        let Some(live) = self.recolor_live.clone() else {
+            return;
+        };
+        if self.active_path() != live.layer_path || live.points.is_empty() {
+            return;
+        }
+        let target = self.recolor_target.unwrap_or(live.target);
+        let tolerance = self.recolor_tolerance;
+        let mut surface = live.base_surface.clone();
+        let first = live.points[0];
+        recolor_stamp(
+            &mut surface,
+            live.selection.as_ref(),
+            target,
+            live.color,
+            tolerance,
+            &live.settings,
+            first,
+        );
+        for segment in live.points.windows(2) {
+            recolor_line(
+                &mut surface,
+                live.selection.as_ref(),
+                target,
+                live.color,
+                tolerance,
+                &live.settings,
+                segment[0],
+                segment[1],
+            );
+        }
+        if self.doc.active_layer().surface != surface {
+            self.doc.active_layer_mut().surface = surface;
+            self.dirty = true;
+            self.gpu_dirty = true;
+        }
+        self.clear_partial_upload();
+        self.status = format!(
+            "Replace color: tolerance {tolerance}, live updated (one undo step)"
+        );
     }
 
     pub(crate) fn deselect(&mut self) {
@@ -1480,6 +1654,7 @@ impl EditorApp {
     }
 
     pub(crate) fn set_active_path(&mut self, path: &[usize]) {
+        self.recolor_live = None;
         self.commit_paste_transform();
         if !self.doc.set_active_path(path) {
             self.status = "Invalid layer selection.".to_owned();
@@ -4081,6 +4256,44 @@ mod tests {
             "undo restores the original"
         );
     }
+
+    #[test]
+    fn recolor_tolerance_and_target_recompute_the_finished_stroke_once() {
+        let original = [
+            Rgba8::opaque(200, 0, 0),
+            Rgba8::opaque(205, 5, 0),
+            Rgba8::opaque(0, 0, 255),
+        ];
+        let mut doc = Document::new(3, 1);
+        for (index, color) in original.into_iter().enumerate() {
+            doc.active_layer_mut().surface.set(Point::new(index as i32, 0), color);
+        }
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.recolor_tolerance = 0;
+        app.color = Rgba8::opaque(0, 255, 0);
+        app.sample_recolor_target(Point::new(0, 0));
+        app.begin_recolor_stroke(Point::new(0, 0));
+        app.continue_recolor_stroke(Point::new(1, 0));
+        app.end_recolor_stroke();
+        assert_ne!(app.doc.active_layer().surface.get(Point::new(0, 0)), Some(original[0]));
+        assert_eq!(app.doc.active_layer().surface.get(Point::new(1, 0)), Some(original[1]));
+        assert_eq!(app.history.undo_len(), 1);
+
+        app.recolor_tolerance = 10;
+        app.refresh_recolor_preview();
+        assert_ne!(app.doc.active_layer().surface.get(Point::new(1, 0)), Some(original[1]));
+        assert_eq!(app.history.undo_len(), 1, "tolerance must not add history");
+
+        app.recolor_target = Some(original[2]);
+        app.refresh_recolor_preview();
+        assert_eq!(app.doc.active_layer().surface.get(Point::new(0, 0)), Some(original[0]));
+        assert_eq!(app.doc.active_layer().surface.get(Point::new(1, 0)), Some(original[1]));
+        assert_eq!(app.history.undo_len(), 1, "target edit recomputes from the base");
+        app.undo();
+        for (index, color) in original.into_iter().enumerate() {
+            assert_eq!(app.doc.active_layer().surface.get(Point::new(index as i32, 0)), Some(color));
+        }
+    }
     #[test]
     fn jump_history_undo_redo_multi_step_no_new_entry_and_noop() {
         let mut app = crate::app::EditorApp::test_new(Document::new(2, 2));
@@ -4480,6 +4693,65 @@ mod tests {
                 Rect::new(0, 0, 0, 0),
             )));
         app.apply_selection_transform();
+        assert_eq!(app.history.undo_len(), 0);
+    }
+
+    #[test]
+    fn selection_transform_previews_from_base_and_apply_or_cancel_once() {
+        let original = Selection::rectangle(8, 8, Rect::new(2, 2, 2, 2));
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        app.doc.set_selection(Some(original.clone()));
+        app.open_selection_transform_dialog();
+        app.selection_transform_state.scale_x_percent = 200.0;
+        app.selection_transform_state.scale_y_percent = 200.0;
+        app.preview_selection_transform();
+        assert_ne!(app.doc.selection(), Some(&original));
+        assert_eq!(app.history.undo_len(), 0, "preview has no history");
+
+        app.selection_transform_state.angle_degrees = 45.0;
+        app.preview_selection_transform();
+        assert_eq!(app.history.undo_len(), 0, "second slider still has no history");
+        app.apply_selection_transform();
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.selection_preview.is_none());
+        app.undo();
+        assert_eq!(app.doc.selection(), Some(&original));
+
+        app.open_selection_transform_dialog();
+        app.selection_transform_state.scale_x_percent = 150.0;
+        app.preview_selection_transform();
+        app.cancel_selection_preview();
+        assert_eq!(app.doc.selection(), Some(&original));
+        assert_eq!(app.history.undo_len(), 0);
+    }
+
+    #[test]
+    fn feather_slider_previews_from_original_and_cancel_restores_it() {
+        let original = Selection::rectangle(8, 8, Rect::new(1, 1, 4, 4));
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        app.doc.set_selection(Some(original.clone()));
+        app.open_feather_dialog();
+        app.feather_radius = 4.0;
+        app.preview_feather_selection();
+        assert_ne!(app.doc.selection(), Some(&original));
+        assert_eq!(app.history.undo_len(), 0);
+
+        app.feather_radius = 1.0;
+        app.preview_feather_selection();
+        let expected = crate::selection_ui::feathered_selection(&original, 1.0);
+        assert_eq!(app.doc.selection(), Some(&expected));
+        assert_eq!(app.history.undo_len(), 0, "preview is not cumulative");
+        app.feather_selection();
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.selection_preview.is_none());
+        app.undo();
+        assert_eq!(app.doc.selection(), Some(&original));
+
+        app.open_feather_dialog();
+        app.feather_radius = 3.0;
+        app.preview_feather_selection();
+        app.cancel_selection_preview();
+        assert_eq!(app.doc.selection(), Some(&original));
         assert_eq!(app.history.undo_len(), 0);
     }
     fn colored_clipboard_image(width: usize, height: usize) -> crate::clipboard::ClipboardImage {
