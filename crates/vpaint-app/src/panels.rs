@@ -1607,6 +1607,7 @@ impl super::app::EditorApp {
                 // often past a narrow edge tolerance.
                 let press_origin = ctx.input(|input| input.pointer.press_origin());
                 if self.radial_resize_panel.is_none()
+                    && response.hovered()
                     && ctx.input(|input| input.pointer.primary_down())
                     && response.is_pointer_button_down_on()
                     && let Some(origin) = press_origin
@@ -1693,6 +1694,10 @@ impl super::app::EditorApp {
     pub(crate) fn floating_panels(&mut self, ctx: &egui::Context) {
         if !self.window_design.uses_floating_panels() {
             return;
+        }
+        // Never let a released press keep a stale resize mode.
+        if !ctx.input(|input| input.pointer.primary_down()) {
+            self.radial_resize_panel = None;
         }
         if self.window_design == crate::settings::WindowDesign::Radial {
             for panel in crate::app::PanelKind::ALL {
