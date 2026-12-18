@@ -1789,6 +1789,9 @@ pub(crate) struct EditorApp {
     pub(crate) radial_pages: [usize; 5],
     pub(crate) radial_outer_radius: f32,
     pub(crate) radial_radii: [f32; 5],
+    /// Aktuelle und Zielrotation jedes Radial-Rads (nicht persistiert).
+    pub(crate) radial_rotation: [f32; 5],
+    pub(crate) radial_rotation_target: [f32; 5],
     /// Laufender Resize-Drag eines Radial-Rads (links vom Rand ziehen).
     pub(crate) radial_resize_panel: Option<PanelKind>,
     pub(crate) radial_resize_start_radius: f32,
@@ -2240,6 +2243,8 @@ impl EditorApp {
             radial_pages: [0; 5],
             radial_outer_radius: settings.radial_outer_radius,
             radial_radii: settings.radial_radii,
+            radial_rotation: [-std::f32::consts::FRAC_PI_2; 5],
+            radial_rotation_target: [-std::f32::consts::FRAC_PI_2; 5],
             radial_resize_panel: None,
             radial_resize_start_radius: 0.0,
             radial_resize_start_distance: 0.0,
@@ -2738,6 +2743,19 @@ impl EditorApp {
         self.panel_geometry[index].width = diameter;
         self.panel_geometry[index].height = diameter;
         self.settings_dirty = true;
+    }
+
+    /// Dreht das Rad so, dass das geklickte Segment oben zentriert wird.
+    pub(crate) fn rotate_radial_to_slot(
+        &mut self,
+        panel: PanelKind,
+        segment_index: usize,
+        segments: usize,
+    ) {
+        let index = panel as usize;
+        let current = self.radial_rotation[index];
+        self.radial_rotation_target[index] =
+            crate::radial::radial_top_angle(current, segment_index, segments);
     }
 
     pub(crate) fn set_radial_click_button(&mut self, button: crate::settings::RadialClickButton) {

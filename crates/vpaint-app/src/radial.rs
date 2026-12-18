@@ -179,6 +179,17 @@ pub(crate) fn fit_label(
     (text, font)
 }
 
+/// Ziel-Startwinkel, damit Segment `index` eines Rings mittig oben steht.
+/// `current` wird fuer den kuerzesten Drehweg beruecksichtigt.
+pub(crate) fn radial_top_angle(current: f32, index: usize, segments: usize) -> f32 {
+    if segments == 0 {
+        return current;
+    }
+    let span = std::f32::consts::TAU / segments as f32;
+    let raw = -std::f32::consts::FRAC_PI_2 - (index as f32 + 0.5) * span;
+    raw + ((current - raw) / std::f32::consts::TAU).round() * std::f32::consts::TAU
+}
+
 pub(crate) fn radial_ring_hit(
     wheel: RadialWheel,
     point: egui::Pos2,

@@ -1321,14 +1321,28 @@ impl super::app::EditorApp {
         let model = self.radial_panel_model(panel);
         let stored = self.panel_rect(panel);
         let outer = self.radial_radii[panel as usize];
+        let panel_index = panel as usize;
+        let target = self.radial_rotation_target[panel_index];
+        let delta = target - self.radial_rotation[panel_index];
+        if delta.abs() > 0.0005 {
+            let dt = ctx.input(|input| input.stable_dt).min(0.05);
+            let step = 1.0 - (-dt * 14.0).exp();
+            self.radial_rotation[panel_index] += delta * step;
+            ctx.request_repaint();
+        } else {
+            self.radial_rotation[panel_index] = target;
+        }
+        let rotation = self.radial_rotation[panel_index];
         let pad = 16.0;
         let origin = egui::pos2(stored.x, stored.y);
         let center = origin + egui::vec2(outer + pad, outer + pad);
-        let wheel = RadialWheel::with_outer_radius(center, model.items.len(), outer);
+        let mut wheel = RadialWheel::with_outer_radius(center, model.items.len(), outer);
+        wheel.start_angle = rotation;
         let has_titles = !model.top_title.is_empty() || !model.bottom_title.is_empty();
         let title_band = if has_titles { (outer * 0.18).clamp(18.0, 28.0) } else { 0.0 };
         let content_outer = (outer - title_band).max(outer * 0.55);
-        let content_wheel = RadialWheel::with_outer_radius(center, model.items.len(), content_outer);
+        let mut content_wheel = RadialWheel::with_outer_radius(center, model.items.len(), content_outer);
+        content_wheel.start_angle = rotation;
         let activation = if self.radial_click_button == crate::settings::RadialClickButton::Right {
             egui::PointerButton::Secondary
         } else {
@@ -1638,6 +1652,12 @@ impl super::app::EditorApp {
                             .nth(ring_index)
                             .filter(|item| item.enabled)
                         {
+                            let segments = if ring == crate::radial::RadialRing::Outer {
+                                outer_count
+                            } else {
+                                inner_count
+                            };
+                            self.rotate_radial_to_slot(panel, ring_index, segments);
                             action = item.action.clone();
                         }
                     } else if crate::radial::radial_center_hit(content_wheel, point) {
