@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use vpaint_core::{
     CanvasAnchor, Document, DocumentSnapshot, EffectSpec, GradientKind, History, Layer, LayerId,
-    Point, Rect, Rgba8, SelectionCombineMode, ShapeStyle, Surface, Tool,
+    Point, Rect, Rgba8, Selection, SelectionCombineMode, ShapeStyle, Surface, Tool,
     blend::BlendMode,
     brush::{BrushKind, BrushSettings},
     surface::ResampleFilter,
@@ -224,6 +224,15 @@ impl PasteTransform {
             (tl_y + tr_y) / 2.0 - edge_x / len * reach,
         )
     }
+}
+
+/// Aktive Magic-Wand-Transaktion fuer Live-Tolerance ohne neue Klicks.
+#[derive(Clone)]
+pub(crate) struct MagicWandLive {
+    pub(crate) seed: Point,
+    pub(crate) mode: SelectionCombineMode,
+    pub(crate) base_selection: Option<Selection>,
+    pub(crate) recorded: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1929,6 +1938,8 @@ pub(crate) struct EditorApp {
     /// Zauberstab-Parameter (Toleranz 0..=255, Contiguous oder global).
     pub(crate) magic_wand_tolerance: u8,
     pub(crate) magic_wand_contiguous: bool,
+    /// Letzter Magic-Wand-Klick fuer Live-Updates von Tolerance/Contiguous.
+    pub(crate) magic_wand_live: Option<MagicWandLive>,
     /// Dialog „Canvas-Größe…“ offen (Bild-Menü).
     pub(crate) show_canvas_size_dialog: bool,
     pub(crate) canvas_size_state: CanvasSizeDialogState,
@@ -2291,6 +2302,7 @@ impl EditorApp {
             selection_transform_state: SelectionTransformDialogState::default(),
             magic_wand_tolerance: 24,
             magic_wand_contiguous: true,
+            magic_wand_live: None,
             show_canvas_size_dialog: false,
             canvas_size_state: CanvasSizeDialogState::new(1280, 800),
             show_rotate_dialog: false,

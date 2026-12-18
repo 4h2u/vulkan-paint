@@ -281,6 +281,7 @@ impl EditorApp {
     }
 
     pub(crate) fn undo(&mut self) {
+        self.magic_wand_live = None;
         self.paste_transform = None;
         self.paste_drag = None;
         self.paste_move_pending = false;
@@ -305,6 +306,7 @@ impl EditorApp {
     }
 
     pub(crate) fn redo(&mut self) {
+        self.magic_wand_live = None;
         self.paste_transform = None;
         self.paste_drag = None;
         self.paste_move_pending = false;
@@ -660,17 +662,80 @@ impl EditorApp {
 
     /// Zauberstab-Auswahl auf der aktiven Ebene, kombiniert mit dem Modus.
     pub(crate) fn apply_magic_wand(&mut self, seed: Point, mode: SelectionCombineMode) {
-        let tolerance = self.magic_wand_tolerance;
-        let contiguous = self.magic_wand_contiguous;
         let candidate = {
             let surface = &self.doc.active_layer().surface;
-            selection_ui::magic_wand_candidate(surface, seed, tolerance, contiguous)
+            selection_ui::magic_wand_candidate(
+                surface,
+                seed,
+                self.magic_wand_tolerance,
+                self.magic_wand_contiguous,
+            )
+        };
+        if candidate.is_none() {
+            self.magic_wand_live = None;
+            self.status = "Magic wand: no area hit (start point outside?).".to_owned();
+            return;
+        }
+        let base_selection = self.doc.selection().cloned();
+        self.magic_wand_live = Some(crate::app::MagicWandLive {
+            seed,
+            mode,
+            base_selection,
+            recorded: false,
+        });
+        self.refresh_magic_wand_preview();
+    }
+
+    /// Berechnet die Magic-Wand-Auswahl fuer den letzten Klick mit den
+    /// aktuellen Tolerance/Contiguous-Werten neu, ohne einen neuen Klick und
+    /// ohne pro Slider-Bewegung einen zusaetzlichen History-Schritt anzulegen.
+    pub(crate) fn refresh_magic_wand_preview(&mut self) {
+        let Some(state) = self.magic_wand_live.as_ref() else {
+            return;
+        };
+        let seed = state.seed;
+        let mode = state.mode;
+        let base = state.base_selection.clone();
+        let recorded = state.recorded;
+        let candidate = {
+            let surface = &self.doc.active_layer().surface;
+            selection_ui::magic_wand_candidate(
+                surface,
+                seed,
+                self.magic_wand_tolerance,
+                self.magic_wand_contiguous,
+            )
         };
         let Some(candidate) = candidate else {
             self.status = "Magic wand: no area hit (start point outside?).".to_owned();
             return;
         };
-        self.apply_selection_shape(candidate, "Zauberstab", mode);
+        let current = self.doc.selection().cloned();
+        let combined = selection_ui::combine_selection(base.as_ref(), &candidate, mode);
+        let kind = if self.magic_wand_contiguous {
+            "contiguous"
+        } else {
+            "global"
+        };
+        if current == combined {
+            self.status = format!(
+                "Magic wand: tolerance {} ({kind}), selection unchanged",
+                self.magic_wand_tolerance
+            );
+            return;
+        }
+        if !recorded {
+            self.record_before_labeled("Magic wand");
+            if let Some(state) = self.magic_wand_live.as_mut() {
+                state.recorded = true;
+            }
+        }
+        self.doc.set_selection(combined);
+        self.gpu_dirty = true;
+        self.status = format!(
+            "Magic wand: tolerance {} ({kind}), live updated",
+            self.magic_wand_tolerance
+        );
     }
 
     // -------------------------------------------------- Formen / Text
@@ -1285,6 +1350,7 @@ impl EditorApp {
     }
 
     pub(crate) fn deselect(&mut self) {
+        self.magic_wand_live = None;
         if self.doc.selection().is_some() {
             // Der Paste-Snapshot enthält bereits Layer und alte Auswahl.
             if self.paste_move_pending {
@@ -1301,6 +1367,7 @@ impl EditorApp {
 
     /// Alles auswählen (Ctrl+A); History nur, wenn sich etwas ändert.
     pub(crate) fn select_all_selection(&mut self) {
+        self.magic_wand_live = None;
         self.paste_transform = None;
         self.paste_drag = None;
         self.paste_move_pending = false;
@@ -1325,6 +1392,7 @@ impl EditorApp {
 
     /// Auswahl invertieren (Ctrl+I); ohne Auswahl wird alles ausgewählt.
     pub(crate) fn invert_selection(&mut self) {
+        self.magic_wand_live = None;
         self.paste_transform = None;
         self.paste_drag = None;
         self.paste_move_pending = false;
@@ -2039,6 +2107,9 @@ impl EditorApp {
     pub(crate) fn select_tool(&mut self, tool: Tool) {
         if tool == self.tool {
             return;
+        }
+        if tool != Tool::MagicWand {
+            self.magic_wand_live = None;
         }
         if tool != Tool::Move {
             self.paste_transform = None;
@@ -4419,6 +4490,75 @@ mod tests {
             }
         }
         crate::clipboard::ClipboardImage::new(width, height, bytes).expect("image")
+    }
+
+    #[test]
+    fn magic_wand_tolerance_updates_live_without_extra_history() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 4));
+        app.doc
+            .active_layer_mut()
+            .surface
+            .fill(Rgba8::new(100, 100, 100, 255));
+        app.doc
+            .active_layer_mut()
+            .surface
+            .set(Point::new(2, 1), Rgba8::new(110, 100, 100, 255));
+        app.doc
+            .active_layer_mut()
+            .surface
+            .set(Point::new(3, 1), Rgba8::new(140, 100, 100, 255));
+        app.select_tool(Tool::MagicWand);
+        app.magic_wand_tolerance = 0;
+        app.magic_wand_contiguous = true;
+        app.apply_magic_wand(Point::new(0, 0), SelectionCombineMode::Replace);
+        let first = app.doc.selection().expect("initial wand selection");
+        assert_eq!(first.coverage(Point::new(2, 1)), 0);
+        assert_eq!(app.history.undo_len(), 1);
+
+        app.magic_wand_tolerance = 10;
+        app.refresh_magic_wand_preview();
+        let second = app.doc.selection().expect("live tolerance selection");
+        assert!(second.coverage(Point::new(2, 1)) > 0);
+        assert_eq!(second.coverage(Point::new(3, 1)), 0);
+        assert_eq!(app.history.undo_len(), 1, "slider must not add history steps");
+
+        app.magic_wand_tolerance = 40;
+        app.refresh_magic_wand_preview();
+        let third = app.doc.selection().expect("larger live tolerance selection");
+        assert!(third.coverage(Point::new(3, 1)) > 0);
+        assert_eq!(app.history.undo_len(), 1);
+
+        app.undo();
+        assert!(app.doc.selection().is_none());
+        assert!(app.magic_wand_live.is_none());
+    }
+
+    #[test]
+    fn magic_wand_live_preview_keeps_the_base_selection_for_combine_modes() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(6, 3));
+        app.doc
+            .active_layer_mut()
+            .surface
+            .fill(Rgba8::new(10, 20, 30, 255));
+        app.doc
+            .active_layer_mut()
+            .surface
+            .set(Point::new(3, 1), Rgba8::new(30, 20, 30, 255));
+        let base = Selection::rectangle(6, 3, Rect::new(0, 0, 1, 1));
+        app.doc.set_selection(Some(base.clone()));
+        app.magic_wand_tolerance = 0;
+        app.magic_wand_contiguous = true;
+        app.apply_magic_wand(Point::new(2, 1), SelectionCombineMode::Add);
+        let combined = app.doc.selection().expect("combined selection");
+        assert!(combined.coverage(Point::new(0, 0)) > 0, "base selection kept");
+        assert!(combined.coverage(Point::new(2, 1)) > 0);
+        assert_eq!(combined.coverage(Point::new(3, 1)), 0);
+
+        app.magic_wand_tolerance = 20;
+        app.refresh_magic_wand_preview();
+        let updated = app.doc.selection().expect("live combined selection");
+        assert!(updated.coverage(Point::new(0, 0)) > 0, "base survives live update");
+        assert!(updated.coverage(Point::new(3, 1)) > 0);
     }
 
     #[test]

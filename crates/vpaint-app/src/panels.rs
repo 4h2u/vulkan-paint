@@ -1649,6 +1649,8 @@ impl super::app::EditorApp {
 
         if self.tool == Tool::MagicWand {
             ui.separator();
+            let old_tolerance = self.magic_wand_tolerance;
+            let old_contiguous = self.magic_wand_contiguous;
             ui.add(
                 egui::Slider::new(&mut self.magic_wand_tolerance, 0..=255)
                     .text("Tolerance")
@@ -1658,6 +1660,11 @@ impl super::app::EditorApp {
                 &mut self.magic_wand_contiguous,
                 "Contiguous",
             );
+            if self.magic_wand_tolerance != old_tolerance
+                || self.magic_wand_contiguous != old_contiguous
+            {
+                self.refresh_magic_wand_preview();
+            }
         }
     }
 
