@@ -970,33 +970,38 @@ impl super::app::EditorApp {
 
     fn radial_settings_section(&mut self, ui: &mut egui::Ui, id_salt: &str) {
         crate::theme::heading(ui, "Radial panels");
+        let mut radius = self.radial_outer_radius;
         if ui.add(
             egui::Slider::new(
-                &mut self.radial_outer_radius,
+                &mut radius,
                 crate::settings::MIN_RADIAL_OUTER_RADIUS..=crate::settings::MAX_RADIAL_OUTER_RADIUS,
             )
             .text("Radial size")
             .fixed_decimals(0),
         ).changed() {
-            let radius = self.radial_outer_radius;
             self.set_radial_outer_radius(radius);
         }
         ui.horizontal(|ui| {
             ui.label("Activate with:");
+            let mut clicked = self.radial_click_button;
+            let mut choice = None;
             egui::ComboBox::from_id_salt(format!("{id_salt}_radial_click"))
-                .selected_text(self.radial_click_button.label())
+                .selected_text(clicked.label())
                 .show_ui(ui, |ui| {
                     for button in crate::settings::RadialClickButton::ALL {
                         if crate::theme::selectable_value(
                             ui,
-                            &mut self.radial_click_button,
+                            &mut clicked,
                             button,
                             button.label(),
                         ).changed() {
-                            self.set_radial_click_button(button);
+                            choice = Some(button);
                         }
                     }
                 });
+            if let Some(button) = choice {
+                self.set_radial_click_button(button);
+            }
         });
         ui.label("Left-drag moves a radial panel; the other mouse button never activates it.");
         ui.label("Custom radial colors (RGB, max. 64 unique swatches):");
@@ -1200,6 +1205,13 @@ impl super::app::EditorApp {
                             enabled: true,
                             color: None,
                             action: RadialAction::FontDialog,
+                        },
+                        RadialItem {
+                            label: "Tool settings…".to_owned(),
+                            selected: self.show_settings_dialog,
+                            enabled: true,
+                            color: None,
+                            action: RadialAction::SettingsDialog,
                         },
                         RadialItem {
                             label: format!("Design: {}", next_design.label()),
@@ -2753,11 +2765,16 @@ impl super::app::EditorApp {
         egui::Window::new("Settings")
             .id(egui::Id::new("vpaint_settings_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .default_size(egui::vec2(520.0, 700.0))
             .open(&mut window_open)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_min_width(440.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("vpaint_settings_dialog_scroll")
+                    .max_height((ctx.screen_rect().height() * 0.7).max(300.0))
+                    .show(ui, |ui| {
                 let mut limit = self.undo_limit.clamp(1, 256) as u32;
                 ui.horizontal(|ui| {
                     ui.label("Undo-Limit:");
@@ -2814,6 +2831,8 @@ impl super::app::EditorApp {
                 self.font_selector(ui, "vpaint_font");
                 ui.separator();
                 self.radial_settings_section(ui, "dialog");
+                ui.separator();
+                self.tool_settings_section(ui);
                 ui.separator();
                 ui.checkbox(
                     &mut self.checkerboard,
@@ -2877,6 +2896,7 @@ impl super::app::EditorApp {
                         ok = true;
                     }
                 });
+                    });
             });
 
         if ok || cancel || !window_open {
