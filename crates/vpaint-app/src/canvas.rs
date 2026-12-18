@@ -5,6 +5,10 @@ use vpaint_core::{SelectionCombineMode, Tool, brush::BrushKind, geom::Rect};
 
 use crate::app::{DragState, EditorApp};
 
+fn midpoint(a: egui::Pos2, b: egui::Pos2) -> egui::Pos2 {
+    egui::pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
+}
+
 impl EditorApp {
     pub(crate) fn canvas(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default()
@@ -351,7 +355,57 @@ impl EditorApp {
             );
         }
 
+        self.draw_paste_transform(painter);
         self.draw_rulers(painter, rect, image_rect);
+    }
+
+    /// Sichtbarer Paste/Move-Modus: Rahmen, acht Skalierungsgriffe und
+    /// Rotationsgriff oberhalb der aktuell transformierten Auswahl.
+    fn draw_paste_transform(&self, painter: &egui::Painter) {
+        let Some(state) = self.paste_transform.as_ref() else {
+            return;
+        };
+        let accent = crate::theme::accent(self.theme);
+        let frame: Vec<egui::Pos2> = state
+            .corners()
+            .iter()
+            .map(|(x, y)| self.doc_pos_to_screen(*x, *y))
+            .collect();
+        painter.add(egui::Shape::closed_line(
+            frame.clone(),
+            egui::Stroke::new(3.0_f32, egui::Color32::WHITE),
+        ));
+        painter.add(egui::Shape::closed_line(
+            frame.clone(),
+            egui::Stroke::new(1.5_f32, accent),
+        ));
+        let mut handles = frame.clone();
+        for index in 0..4 {
+            handles.push(midpoint(frame[index], frame[(index + 1) % 4]));
+        }
+        for center in handles {
+            let rect = egui::Rect::from_center_size(center, egui::vec2(11.0, 11.0));
+            painter.rect_filled(rect, 1.0, egui::Color32::WHITE);
+            painter.rect_stroke(
+                rect,
+                1.0,
+                egui::Stroke::new(1.5_f32, accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let (hx, hy) = state.rotate_handle(26.0 / self.zoom.max(0.01));
+        let handle = self.doc_pos_to_screen(hx, hy);
+        let mid_top = midpoint(frame[0], frame[1]);
+        painter.line_segment([mid_top, handle], egui::Stroke::new(1.5_f32, accent));
+        painter.circle_filled(handle, 7.0, egui::Color32::WHITE);
+        painter.circle_stroke(handle, 7.0, egui::Stroke::new(1.5_f32, accent));
+        painter.text(
+            handle,
+            egui::Align2::CENTER_CENTER,
+            "↻",
+            egui::FontId::proportional(10.0),
+            accent,
+        );
     }
 
     /// Zeichnet die 18-px-Lineale oben/links samt Ticks, Labels und Mausmarker.
@@ -525,6 +579,11 @@ impl EditorApp {
 
         // Cursorposition in Dokumentkoordinaten merken.
         self.cursor_doc = response.hover_pos().map(|pos| self.screen_to_doc(pos));
+
+        if self.paste_transform.is_some() {
+            self.interact_paste_transform(ctx, response);
+            return;
+        }
 
         // Cursor-Icon.
         if response.hovered() {
@@ -892,6 +951,130 @@ impl EditorApp {
         }
 
         self.finish_released(ctx);
+    }
+
+    fn interact_paste_transform(&mut self, ctx: &egui::Context, response: &egui::Response) {
+        #[derive(Clone, Copy)]
+        enum Hit {
+            Move,
+            Scale,
+            Rotate,
+        }
+
+        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.cancel_paste_transform();
+            return;
+        }
+        let Some(state) = self.paste_transform.as_ref() else {
+            return;
+        };
+        let frame: Vec<egui::Pos2> = state
+            .corners()
+            .iter()
+            .map(|(x, y)| self.doc_pos_to_screen(*x, *y))
+            .collect();
+        let mut handles = frame.clone();
+        for index in 0..4 {
+            handles.push(midpoint(frame[index], frame[(index + 1) % 4]));
+        }
+        let (hx, hy) = state.rotate_handle(26.0 / self.zoom.max(0.01));
+        let rotate = self.doc_pos_to_screen(hx, hy);
+        let (cx, cy) = state.center();
+        let center = self.doc_pos_to_screen(cx, cy);
+        let hit = |pointer: egui::Pos2| {
+            if pointer.distance(rotate) <= 10.0 {
+                return Some(Hit::Rotate);
+            }
+            if handles.iter().any(|handle| pointer.distance(*handle) <= 9.0) {
+                return Some(Hit::Scale);
+            }
+            let mut sign = 0.0_f32;
+            for index in 0..4 {
+                let a = frame[index];
+                let b = frame[(index + 1) % 4];
+                let cross = (b.x - a.x) * (pointer.y - a.y) - (b.y - a.y) * (pointer.x - a.x);
+                if cross != 0.0 {
+                    if sign == 0.0 {
+                        sign = cross.signum();
+                    } else if sign != cross.signum() {
+                        return None;
+                    }
+                }
+            }
+            Some(Hit::Move)
+        };
+
+        if let Some(pointer) = response.hover_pos() {
+            let cursor = match hit(pointer) {
+                Some(Hit::Rotate) => egui::CursorIcon::PointingHand,
+                Some(Hit::Scale) => egui::CursorIcon::ResizeNwSe,
+                Some(Hit::Move) => egui::CursorIcon::Move,
+                None => egui::CursorIcon::Default,
+            };
+            ctx.set_cursor_icon(cursor);
+        }
+
+        let primary = egui::PointerButton::Primary;
+        if response.drag_started_by(primary) {
+            let Some(pointer) = response.interact_pointer_pos() else {
+                return;
+            };
+            self.paste_drag = match hit(pointer) {
+                Some(Hit::Rotate) => Some(crate::app::PasteTransformDrag::Rotate {
+                    start_pointer_angle: (pointer.y - center.y).atan2(pointer.x - center.x),
+                    start_angle: self.paste_transform.as_ref().map_or(0.0, |state| state.angle),
+                }),
+                Some(Hit::Scale) => Some(crate::app::PasteTransformDrag::Scale {
+                    start_distance: pointer.distance(center).max(1.0),
+                    start_scale: self.paste_transform.as_ref().map_or(1.0, |state| state.scale),
+                }),
+                Some(Hit::Move) => Some(crate::app::PasteTransformDrag::Move { last: pointer }),
+                None => {
+                    self.commit_paste_transform();
+                    None
+                }
+            };
+        } else if response.dragged_by(primary)
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            match self.paste_drag {
+                Some(crate::app::PasteTransformDrag::Move { last }) => {
+                    let delta = (pointer - last) / self.zoom.max(0.01);
+                    self.move_paste_by(delta.x, delta.y);
+                    self.paste_drag = Some(crate::app::PasteTransformDrag::Move { last: pointer });
+                }
+                Some(crate::app::PasteTransformDrag::Scale {
+                    start_distance,
+                    start_scale,
+                }) => {
+                    let factor = pointer.distance(center) / start_distance.max(1.0);
+                    let target = start_scale * factor;
+                    let current = self.paste_transform.as_ref().map_or(1.0, |state| state.scale);
+                    self.scale_paste_by(target / current);
+                }
+                Some(crate::app::PasteTransformDrag::Rotate {
+                    start_pointer_angle,
+                    start_angle,
+                }) => {
+                    let angle = (pointer.y - center.y).atan2(pointer.x - center.x);
+                    let target = start_angle + (angle - start_pointer_angle).to_degrees();
+                    let current = self.paste_transform.as_ref().map_or(0.0, |state| state.angle);
+                    self.rotate_paste_by(target - current);
+                }
+                None => {}
+            }
+        }
+        if response.drag_stopped_by(primary) {
+            let moving = matches!(self.paste_drag, Some(crate::app::PasteTransformDrag::Move { .. }));
+            self.paste_drag = None;
+            if moving {
+                if let Some(state) = self.paste_transform.as_mut() {
+                    state.x = state.x.round();
+                    state.y = state.y.round();
+                }
+                self.apply_paste_transform();
+            }
+        }
     }
 
     /// Beendet Strich/Drag, wenn die Maustaste außerhalb des Canvas losgelassen

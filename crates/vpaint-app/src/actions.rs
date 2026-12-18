@@ -205,6 +205,8 @@ impl EditorApp {
 
     /// Snapshot vor einer Mutation ablegen und Dirty-Flags setzen.
     pub(crate) fn record_before_labeled(&mut self, label: impl Into<String>) {
+        self.paste_transform = None;
+        self.paste_drag = None;
         self.paste_move_pending = false;
         self.history.record_labeled(self.doc.snapshot(), label);
         self.dirty = true;
@@ -279,6 +281,8 @@ impl EditorApp {
     }
 
     pub(crate) fn undo(&mut self) {
+        self.paste_transform = None;
+        self.paste_drag = None;
         self.paste_move_pending = false;
         let label = self.history.undo_label().map(str::to_owned);
         self.clear_partial_upload();
@@ -301,6 +305,8 @@ impl EditorApp {
     }
 
     pub(crate) fn redo(&mut self) {
+        self.paste_transform = None;
+        self.paste_drag = None;
         self.paste_move_pending = false;
         let label = self.history.redo_label().map(str::to_owned);
         self.clear_partial_upload();
@@ -1282,6 +1288,8 @@ impl EditorApp {
         if self.doc.selection().is_some() {
             // Der Paste-Snapshot enthält bereits Layer und alte Auswahl.
             if self.paste_move_pending {
+                self.paste_transform = None;
+                self.paste_drag = None;
                 self.paste_move_pending = false;
             } else {
                 self.record_before_labeled("Deselect");
@@ -1293,6 +1301,8 @@ impl EditorApp {
 
     /// Alles auswählen (Ctrl+A); History nur, wenn sich etwas ändert.
     pub(crate) fn select_all_selection(&mut self) {
+        self.paste_transform = None;
+        self.paste_drag = None;
         self.paste_move_pending = false;
         if selection_covers_document(self.doc.selection(), self.doc.width(), self.doc.height()) {
             self.status = "Everything is already selected.".to_owned();
@@ -1315,6 +1325,8 @@ impl EditorApp {
 
     /// Auswahl invertieren (Ctrl+I); ohne Auswahl wird alles ausgewählt.
     pub(crate) fn invert_selection(&mut self) {
+        self.paste_transform = None;
+        self.paste_drag = None;
         self.paste_move_pending = false;
         if apply_selection_change_with_history(
             &mut self.doc,
@@ -1400,6 +1412,7 @@ impl EditorApp {
     }
 
     pub(crate) fn set_active_path(&mut self, path: &[usize]) {
+        self.commit_paste_transform();
         if !self.doc.set_active_path(path) {
             self.status = "Invalid layer selection.".to_owned();
         }
@@ -2028,6 +2041,8 @@ impl EditorApp {
             return;
         }
         if tool != Tool::Move {
+            self.paste_transform = None;
+            self.paste_drag = None;
             self.paste_move_pending = false;
         }
         if self.pencil_last.is_some() {
@@ -2867,6 +2882,9 @@ impl EditorApp {
     }
 
     fn perform_paste(&mut self, pending: crate::app::PendingPaste, expand: bool) {
+        let previous_tool = self.tool;
+        let previous_dirty = self.dirty;
+        let history_undo_len = self.history.undo_len();
         let crate::app::PendingPaste {
             image,
             copied,
@@ -2897,22 +2915,139 @@ impl EditorApp {
         let width = self.doc.width();
         let height = self.doc.height();
         let selection = crate::clipboard::pasted_selection(copied.as_ref(), &image, at, width, height);
+        let layer_path = self.active_path();
+        let layer_base = self.doc.active_layer().surface.clone();
         self.record_before_labeled("Paste");
         self.doc.active_layer_mut().surface.copy_from(&content, at);
         self.doc.set_selection(Some(selection));
+        self.paste_transform = Some(crate::app::PasteTransform::new(
+            content.clone(),
+            self.doc.selection().expect("paste selection"),
+            layer_base,
+            layer_path,
+            at,
+            previous_tool,
+            previous_dirty,
+            history_undo_len,
+        ));
+        self.paste_drag = None;
         self.tool = Tool::Move;
         self.paste_move_pending = true;
         self.dirty = true;
         self.gpu_dirty = true;
         self.error = None;
         self.status = format!(
-            "Pasted into {} ({}×{}) at ({}, {}) — selected; drag with Move",
+            "Pasted into {} ({}×{}) at ({}, {}) — Paste/Move: drag = move, corners/edges = scale, top handle = rotate; Esc = cancel",
             if into_new_layer { "new layer" } else { "active layer" },
             content.width(),
             content.height(),
             at.x,
             at.y,
         );
+    }
+
+    /// Rendert den aktuellen Paste-Transform aus den Originaldaten. Dadurch
+    /// akkumulieren Move/Scale/Rotate keine Resampling- oder History-Fehler.
+    pub(crate) fn apply_paste_transform(&mut self) {
+        let Some(state) = self.paste_transform.as_ref() else {
+            return;
+        };
+        let (content, mask, dx, dy) = if state.angle == 0.0 && state.scale == 1.0 {
+            (state.content.clone(), state.mask.clone(), 0.0, 0.0)
+        } else {
+            match (
+                vpaint_core::document::transform_surface_free(&state.content, state.angle, state.scale),
+                vpaint_core::document::transform_surface_free(&state.mask, state.angle, state.scale),
+            ) {
+                (Some((content, dx, dy)), Some((mask, _, _))) => (content, mask, dx, dy),
+                _ => (state.content.clone(), state.mask.clone(), 0.0, 0.0),
+            }
+        };
+        let at = Point::new((state.x + dx).round() as i32, (state.y + dy).round() as i32);
+        let mut surface = state.layer_base.clone();
+        surface.copy_from(&content, at);
+        let mut selection = Selection::empty(self.doc.width(), self.doc.height());
+        for y in 0..mask.height() as i32 {
+            for x in 0..mask.width() as i32 {
+                if let Some(pixel) = mask.get(Point::new(x, y))
+                    && pixel.a != 0
+                {
+                    selection.set_coverage(Point::new(at.x + x, at.y + y), pixel.a);
+                }
+            }
+        }
+        if let Some(layer) = crate::app::layer_at_path_mut(&mut self.doc, &state.layer_path) {
+            layer.surface = surface;
+        }
+        self.doc.set_selection(Some(selection));
+        self.dirty = true;
+        self.gpu_dirty = true;
+        self.clear_partial_upload();
+    }
+
+    pub(crate) fn move_paste_by(&mut self, dx: f32, dy: f32) {
+        if let Some(state) = self.paste_transform.as_mut() {
+            state.x += dx;
+            state.y += dy;
+        }
+        self.apply_paste_transform();
+    }
+
+    pub(crate) fn set_paste_scale(&mut self, scale: f32) {
+        if !scale.is_finite() || scale <= 0.0 {
+            return;
+        }
+        if let Some(state) = self.paste_transform.as_mut() {
+            let (cx, cy) = state.center();
+            state.scale = scale.clamp(0.05, 16.0);
+            state.x = cx - state.content.width() as f32 * state.scale / 2.0;
+            state.y = cy - state.content.height() as f32 * state.scale / 2.0;
+        }
+        self.apply_paste_transform();
+    }
+
+    pub(crate) fn scale_paste_by(&mut self, factor: f32) {
+        let Some(state) = self.paste_transform.as_ref() else {
+            return;
+        };
+        self.set_paste_scale(state.scale * factor);
+    }
+
+    pub(crate) fn rotate_paste_by(&mut self, degrees: f32) {
+        if !degrees.is_finite() {
+            return;
+        }
+        if let Some(state) = self.paste_transform.as_mut() {
+            state.angle = (state.angle + degrees).rem_euclid(360.0);
+        }
+        self.apply_paste_transform();
+    }
+
+    /// Toolwechsel/Klick außerhalb legt die aktuelle Transformation ab, ohne
+    /// zusätzlichen History-Schritt und ohne die Auswahl zu verlieren.
+    pub(crate) fn commit_paste_transform(&mut self) {
+        if self.paste_transform.take().is_some() {
+            self.paste_drag = None;
+            self.paste_move_pending = false;
+            self.status = "Paste/Move committed; pixels remain selected.".to_owned();
+        }
+    }
+
+    /// Esc entspricht Undo aller zu diesem Paste gehörenden Mementos und
+    /// stellt auch das vorherige Werkzeug wieder her.
+    pub(crate) fn cancel_paste_transform(&mut self) {
+        let Some(state) = self.paste_transform.take() else {
+            return;
+        };
+        self.paste_drag = None;
+        self.paste_move_pending = false;
+        while self.history.undo_len() > state.history_undo_len {
+            self.undo();
+        }
+        self.tool = state.previous_tool;
+        self.status = "Paste cancelled; previous tool and selection restored.".to_owned();
+        self.dirty = state.previous_dirty;
+        self.gpu_dirty = true;
     }
 
     pub(crate) fn resolve_paste_canvas(&mut self, choice: crate::app::PasteCanvasChoice) {
@@ -4254,6 +4389,8 @@ mod tests {
         assert_eq!(app.doc.layers().len(), 1, "Ctrl+V must not add a layer");
         assert_eq!(app.tool, Tool::Move);
         assert!(app.paste_move_pending);
+        assert!(app.paste_transform.is_some(), "paste exposes visible transform handles");
+        assert_eq!(app.paste_transform.as_ref().map(|state| state.corners().len()), Some(4));
         assert_eq!(app.history.undo_len(), 1);
         assert_eq!(app.doc.selection(), Some(&mask), "soft mask and origin survive");
         assert_eq!(
@@ -4274,12 +4411,74 @@ mod tests {
     }
 
     #[test]
+    fn paste_move_scale_rotate_commit_and_cancel_are_interactive_and_undoable() {
+        let image = colored_clipboard_image(2, 2);
+        let mask = Selection::rectangle(12, 12, Rect::new(2, 2, 2, 2));
+        let copied = crate::clipboard::ClipboardCopy::new(image.clone(), Some(mask)).expect("copy");
+        let mut app = crate::app::EditorApp::test_new(Document::new(12, 12));
+        app.doc.active_layer_mut().surface.fill(Rgba8::opaque(10, 20, 30));
+        app.paste_clipboard_image(&image, Some(copied), false);
+        assert_eq!(app.tool, Tool::Move);
+        assert!(app.paste_transform.is_some());
+
+        app.move_paste_by(3.0, 1.0);
+        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(5, 3, 2, 2)));
+        assert_eq!(app.doc.active_layer().surface.get(Point::new(5, 3)), Some(Rgba8::new(0, 0, 9, 255)));
+        assert_eq!(app.doc.active_layer().surface.get(Point::new(2, 2)), Some(Rgba8::opaque(10, 20, 30)));
+        assert_eq!(app.history.undo_len(), 1);
+
+        app.scale_paste_by(2.0);
+        let scaled = app.doc.selection().and_then(Selection::bounds).expect("scaled selection");
+        assert_eq!((scaled.width, scaled.height), (4, 4));
+        assert_eq!(app.paste_transform.as_ref().map(|state| state.scale), Some(2.0));
+        let before_rotate = app.doc.active_layer().surface.clone();
+        app.rotate_paste_by(90.0);
+        assert_eq!(app.paste_transform.as_ref().map(|state| state.angle), Some(90.0));
+        assert_ne!(app.doc.active_layer().surface, before_rotate);
+        assert!(app.doc.selection().is_some());
+        assert_eq!(app.history.undo_len(), 1, "all gestures share the Paste memento");
+
+        app.select_tool(Tool::Brush);
+        assert!(app.paste_transform.is_none());
+        assert!(!app.paste_move_pending);
+        assert!(app.doc.selection().is_some(), "commit keeps the pasted pixels selected");
+        assert_eq!(app.history.undo_len(), 1);
+        app.undo();
+        assert_eq!(app.doc.active_layer().surface.get(Point::new(5, 3)), Some(Rgba8::opaque(10, 20, 30)));
+
+        let old_selection = Selection::rectangle(12, 12, Rect::new(0, 0, 1, 1));
+        let mut app = crate::app::EditorApp::test_new(Document::new(12, 12));
+        app.tool = Tool::RectSelect;
+        app.doc.set_selection(Some(old_selection.clone()));
+        let mask = Selection::rectangle(12, 12, Rect::new(2, 2, 2, 2));
+        let copied = crate::clipboard::ClipboardCopy::new(image.clone(), Some(mask)).expect("copy");
+        app.paste_clipboard_image(&image, Some(copied), false);
+        app.move_paste_by(2.0, 0.0);
+        app.cancel_paste_transform();
+        assert!(app.paste_transform.is_none());
+        assert_eq!(app.tool, Tool::RectSelect);
+        assert_eq!(app.doc.selection(), Some(&old_selection));
+        assert_eq!(app.history.undo_len(), 0);
+        assert!(!app.dirty, "cancel restores the clean document flag");
+        assert_eq!(app.doc.active_layer().surface.get(Point::new(4, 2)), Some(Rgba8::WHITE));
+
+        let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
+        app.paste_clipboard_image(&image, None, true);
+        assert_eq!(app.doc.layers().len(), 2);
+        assert_eq!(app.history.undo_len(), 2);
+        app.cancel_paste_transform();
+        assert_eq!(app.doc.layers().len(), 1, "cancel also removes the new layer");
+        assert_eq!(app.history.undo_len(), 0);
+    }
+
+    #[test]
     fn external_paste_uses_zero_origin_not_the_active_selection() {
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 6));
         app.doc.set_selection(Some(Selection::rectangle(8, 6, Rect::new(5, 4, 2, 2))));
         let image = colored_clipboard_image(2, 2);
         app.paste_clipboard_image(&image, None, false);
         assert!(app.pending_paste.is_none(), "a fitting image never prompts");
+        assert!(app.paste_transform.is_some(), "external rectangle also gets handles");
         let selection = app.doc.selection().expect("pasted pixels selected");
         assert_eq!(selection.bounds(), Some(Rect::new(0, 0, 2, 2)));
         assert_eq!(selection.mask(), Selection::rectangle(8, 6, Rect::new(0, 0, 2, 2)).mask());
@@ -4444,6 +4643,7 @@ mod tests {
         app.paste_clipboard_image(&image, None, true);
 
         assert_eq!(app.doc.layers().len(), 3);
+        assert!(app.paste_transform.is_some(), "new-layer paste uses the same visible mode");
         assert_eq!(app.doc.layers()[1].name, "Layer 3");
         assert_eq!(app.doc.active_path(), &[1]);
         assert_eq!(app.doc.layers()[1].surface.get(Point::new(0, 0)), Some(Rgba8::new(0, 0, 9, 255)));

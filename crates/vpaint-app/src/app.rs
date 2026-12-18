@@ -135,6 +135,104 @@ pub(crate) enum PasteCanvasChoice {
     Cancel,
 }
 
+/// Sofort aktive Paste/Move-Transformation. Die bereits eingefügten Pixel und
+/// deren Auswahl bleiben sichtbar; jede Geste rendert aus den Originaldaten neu.
+pub(crate) struct PasteTransform {
+    pub(crate) content: Surface,
+    pub(crate) mask: Surface,
+    pub(crate) layer_base: Surface,
+    pub(crate) layer_path: Vec<usize>,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) angle: f32,
+    pub(crate) scale: f32,
+    pub(crate) previous_tool: Tool,
+    pub(crate) previous_dirty: bool,
+    pub(crate) history_undo_len: usize,
+}
+
+impl PasteTransform {
+    pub(crate) fn new(
+        content: Surface,
+        selection: &vpaint_core::Selection,
+        layer_base: Surface,
+        layer_path: Vec<usize>,
+        at: Point,
+        previous_tool: Tool,
+        previous_dirty: bool,
+        history_undo_len: usize,
+    ) -> Self {
+        let bounds = selection.bounds().unwrap_or(vpaint_core::geom::Rect::new(
+            0,
+            0,
+            content.width(),
+            content.height(),
+        ));
+        let mut mask = Surface::transparent(bounds.width, bounds.height);
+        for y in bounds.y..bounds.bottom() {
+            for x in bounds.x..bounds.right() {
+                let coverage = selection.coverage(Point::new(x, y));
+                mask.set(
+                    Point::new(x - bounds.x, y - bounds.y),
+                    Rgba8::new(0, 0, 0, coverage),
+                );
+            }
+        }
+        Self {
+            content,
+            mask,
+            layer_base,
+            layer_path,
+            x: at.x as f32,
+            y: at.y as f32,
+            angle: 0.0,
+            scale: 1.0,
+            previous_tool,
+            previous_dirty,
+            history_undo_len,
+        }
+    }
+
+    pub(crate) fn center(&self) -> (f32, f32) {
+        (
+            self.x + self.content.width() as f32 * self.scale / 2.0,
+            self.y + self.content.height() as f32 * self.scale / 2.0,
+        )
+    }
+
+    pub(crate) fn corners(&self) -> [(f32, f32); 4] {
+        let (cx, cy) = self.center();
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        let map = |u: f32, v: f32| {
+            (
+                cx + (cos * u - sin * v) * self.scale,
+                cy + (sin * u + cos * v) * self.scale,
+            )
+        };
+        let hw = self.content.width() as f32 / 2.0;
+        let hh = self.content.height() as f32 / 2.0;
+        [map(-hw, -hh), map(hw, -hh), map(hw, hh), map(-hw, hh)]
+    }
+
+    pub(crate) fn rotate_handle(&self, reach: f32) -> (f32, f32) {
+        let [(tl_x, tl_y), (tr_x, tr_y), _, _] = self.corners();
+        let edge_x = tr_x - tl_x;
+        let edge_y = tr_y - tl_y;
+        let len = (edge_x * edge_x + edge_y * edge_y).sqrt().max(1e-3);
+        (
+            (tl_x + tr_x) / 2.0 + edge_y / len * reach,
+            (tl_y + tr_y) / 2.0 - edge_x / len * reach,
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PasteTransformDrag {
+    Move { last: egui::Pos2 },
+    Scale { start_distance: f32, start_scale: f32 },
+    Rotate { start_pointer_angle: f32, start_angle: f32 },
+}
+
 /// Laufender Pinselstrich.
 pub(crate) struct Stroke {
     pub(crate) last: Point,
@@ -1619,6 +1717,9 @@ pub(crate) struct EditorApp {
     pub(crate) copied_selection: Option<vpaint_core::Selection>,
     /// Oversized Paste wartet auf eine Canvas-Entscheidung.
     pub(crate) pending_paste: Option<PendingPaste>,
+    /// Sichtbarer Paste/Move-Modus mit Transform-Handles.
+    pub(crate) paste_transform: Option<PasteTransform>,
+    pub(crate) paste_drag: Option<PasteTransformDrag>,
     /// Move/Deselect direkt nach Paste bleibt im selben History-Schritt.
     pub(crate) paste_move_pending: bool,
     pub(crate) cursor_doc: Option<Point>,
@@ -2021,6 +2122,8 @@ impl EditorApp {
             copied_from: None,
             copied_selection: None,
             pending_paste: None,
+            paste_transform: None,
+            paste_drag: None,
             paste_move_pending: false,
             cursor_doc: None,
             status,
@@ -2836,6 +2939,16 @@ impl EditorApp {
         egui::pos2(x, y)
     }
 
+    pub(crate) fn doc_pos_to_screen(&self, x: f32, y: f32) -> egui::Pos2 {
+        let (sx, sy) = crate::ops::doc_to_screen_math(
+            (x, y),
+            (self.canvas_rect.min.x, self.canvas_rect.min.y),
+            (self.offset.x, self.offset.y),
+            self.zoom,
+        );
+        egui::pos2(sx, sy)
+    }
+
     pub(crate) fn screen_rect(&self, rect: vpaint_core::geom::Rect) -> egui::Rect {
         egui::Rect::from_min_max(
             self.doc_to_screen(Point::new(rect.x, rect.y)),
@@ -2983,6 +3096,7 @@ impl EditorApp {
                 match () {
                     _ if self.dialog.is_some() => self.dialog = None,
                     _ if self.pending.is_some() => self.pending = None,
+                    _ if self.paste_transform.is_some() => self.cancel_paste_transform(),
                     _ if !self.freeform_points.is_empty() => self.discard_freeform_shape(),
                     _ if self.doc.selection().is_some() => self.deselect(),
                     _ => {
