@@ -117,7 +117,7 @@ impl EditorApp {
         // Aktive Auswahl als echte Kontur (Lasso/Magic-Wand-Form, Marching-Ants-
         // Basis); gezeichnet wird auf die sichtbare Bildfläche geclippt.
         if let Some(selection) = self.doc.selection() {
-            let stroke = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 214, 64));
+            let stroke = egui::Stroke::new(1.5_f32, crate::theme::accent(self.theme));
             let clip = image_rect.intersect(rect);
             if clip.width() > 0.0 && clip.height() > 0.0 {
                 let outline_painter = painter.with_clip_rect(clip);
@@ -132,23 +132,15 @@ impl EditorApp {
         // Vorschau der Auswahl, während aufgezogen wird.
         if let Some(DragState::Select { start, current }) = &self.drag {
             let preview = self.screen_rect(Rect::from_points(*start, *current));
-            let (tint, line) = match self.theme {
-                crate::settings::Theme::Sakura => (
-                    egui::Color32::from_rgba_unmultiplied(
-                        crate::theme::INDIGO.r(),
-                        crate::theme::INDIGO.g(),
-                        crate::theme::INDIGO.b(),
-                        48,
-                    ),
-                    crate::theme::INDIGO,
-                ),
-                _ => (
-                    egui::Color32::from_rgba_unmultiplied(70, 150, 255, 48),
-                    egui::Color32::from_rgb(120, 190, 255),
-                ),
-            };
+            let accent = crate::theme::accent(self.theme);
+            let tint = egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 48);
             painter.rect_filled(preview, 0.0, tint);
-            painter.rect_stroke(preview, 0.0, egui::Stroke::new(1.0_f32, line), egui::StrokeKind::Middle);
+            painter.rect_stroke(
+                preview,
+                0.0,
+                egui::Stroke::new(1.0_f32, accent),
+                egui::StrokeKind::Middle,
+            );
         }
 
         // Vorschau der Lasso-Auswahl.
@@ -157,10 +149,7 @@ impl EditorApp {
                 points.iter().map(|p| self.doc_to_screen(*p)).collect();
             screen.push(self.doc_to_screen(*current));
             if screen.len() >= 2 {
-                let line = match self.theme {
-                    crate::settings::Theme::Sakura => crate::theme::INDIGO,
-                    _ => egui::Color32::from_rgb(120, 190, 255),
-                };
+                let line = crate::theme::accent(self.theme);
                 painter.add(egui::Shape::closed_line(
                     screen,
                     egui::Stroke::new(1.0_f32, line),

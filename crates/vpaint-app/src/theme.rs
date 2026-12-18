@@ -15,7 +15,6 @@ pub(crate) const INK: egui::Color32 = egui::Color32::from_rgb(0x3d, 0x27, 0x30);
 pub(crate) const SAKURA: egui::Color32 = egui::Color32::from_rgb(0xf6, 0xc1, 0xcf);
 pub(crate) const BENI: egui::Color32 = egui::Color32::from_rgb(0xc7, 0x3e, 0x3a);
 pub(crate) const MATCHA: egui::Color32 = egui::Color32::from_rgb(0x8a, 0x9a, 0x5b);
-pub(crate) const INDIGO: egui::Color32 = egui::Color32::from_rgb(0x3b, 0x4a, 0x6b);
 pub(crate) const YAMABUKI: egui::Color32 = egui::Color32::from_rgb(0xd9, 0xa6, 0x2e);
 pub(crate) const FUJI: egui::Color32 = egui::Color32::from_rgb(0x8a, 0x7b, 0xa8);
 pub(crate) const WASHI: egui::Color32 = egui::Color32::from_rgb(0xfa, 0xf6, 0xee);
