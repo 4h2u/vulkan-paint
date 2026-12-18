@@ -4525,7 +4525,12 @@ impl super::app::EditorApp {
                 ui.label(detail);
                 ui.add_space(4.0);
                 let copy_path = self.copy_save_path();
-                ui.weak(format!("Save under new name: {}", copy_path.display()));
+                let copy_name = copy_path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| copy_path.display().to_string());
+                ui.weak(format!("Copy name: {copy_name}"))
+                    .on_hover_text(copy_path.display().to_string());
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     if crate::theme::button(ui, "Save and continue").clicked() {

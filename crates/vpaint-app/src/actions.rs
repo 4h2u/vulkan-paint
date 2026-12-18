@@ -3828,6 +3828,25 @@ mod tests {
     }
 
     #[test]
+    fn copy_save_path_uses_the_actual_loaded_filename() {
+        let dir = std::env::temp_dir().join(format!(
+            "vpaint-copy-name-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let original = dir.join("echtes-bild.jpg");
+        std::fs::write(&original, b"x").expect("original");
+        let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
+        app.path = Some(original.clone());
+        assert_eq!(app.copy_save_path(), dir.join("echtes-bild(1).jpg"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn project_extension_detection_is_case_insensitive() {
         assert!(is_project_path(Path::new("a.vpaint")));
         assert!(is_project_path(Path::new("a.VPAINT")));
