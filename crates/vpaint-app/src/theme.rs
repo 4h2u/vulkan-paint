@@ -731,6 +731,36 @@ fn chip_colors(ui: &egui::Ui, selected: bool, hovered: bool, pressed: bool) -> (
     }
 }
 
+/// Gibt einem egui-Untermenü-Button (z. B. „Recently Opened“) denselben
+/// Chip-Look wie [`CornerButton`], inklusive Hover- und Offen-Zustand.
+pub(crate) fn style_menu_submenu_button(ui: &mut egui::Ui) {
+    let (base, hover, normal_text) = chip_colors(ui, false, false, false);
+    let accent = ui_accent(ui);
+    let dark = ui.visuals().dark_mode;
+    let pressed_text = if dark { INK } else { egui::Color32::WHITE };
+    let style = ui.style_mut();
+    style.spacing.button_padding = egui::vec2(11.0, 5.0);
+    style.spacing.interact_size.y = 27.0;
+    style.visuals.button_frame = true;
+    for widget in [
+        &mut style.visuals.widgets.inactive,
+        &mut style.visuals.widgets.hovered,
+        &mut style.visuals.widgets.active,
+        &mut style.visuals.widgets.open,
+    ] {
+        widget.corner_radius = egui::CornerRadius::same(7);
+        widget.expansion = 0.0;
+    }
+    style.visuals.widgets.inactive.weak_bg_fill = base;
+    style.visuals.widgets.inactive.fg_stroke.color = normal_text;
+    style.visuals.widgets.hovered.weak_bg_fill = hover;
+    style.visuals.widgets.hovered.fg_stroke.color = accent;
+    style.visuals.widgets.open.weak_bg_fill = base;
+    style.visuals.widgets.open.fg_stroke.color = accent;
+    style.visuals.widgets.active.weak_bg_fill = accent;
+    style.visuals.widgets.active.fg_stroke.color = pressed_text;
+}
+
 impl egui::Widget for CornerButton {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let padding = if self.icon {

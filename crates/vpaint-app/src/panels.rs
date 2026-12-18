@@ -26,41 +26,44 @@ impl super::app::EditorApp {
                         self.open_dialog(FileDialog::Open);
                         ui.close_menu();
                     }
-                    ui.menu_button("Recently Opened", |ui| {
-                        let recent = self.recent_files.clone();
-                        if recent.is_empty() {
-                            ui.label("(no files)");
-                        }
-                        for path in recent {
-                            let exists = path.exists();
-                            let label = path
-                                .file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| path.display().to_string());
-                            let response = ui
-                                .add_enabled(exists, crate::theme::CornerButton::new(label))
-                                .on_hover_text(path.display().to_string());
-                            let response = if exists {
-                                response
-                            } else {
-                                response.on_disabled_hover_text("File no longer exists")
-                            };
-                            if response.clicked() {
-                                self.request_open(path);
+                    ui.scope(|ui| {
+                        crate::theme::style_menu_submenu_button(ui);
+                        ui.menu_button("Recently Opened", |ui| {
+                            let recent = self.recent_files.clone();
+                            if recent.is_empty() {
+                                ui.label("(no files)");
+                            }
+                            for path in recent {
+                                let exists = path.exists();
+                                let label = path
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| path.display().to_string());
+                                let response = ui
+                                    .add_enabled(exists, crate::theme::CornerButton::new(label))
+                                    .on_hover_text(path.display().to_string());
+                                let response = if exists {
+                                    response
+                                } else {
+                                    response.on_disabled_hover_text("File no longer exists")
+                                };
+                                if response.clicked() {
+                                    self.request_open(path);
+                                    ui.close_menu();
+                                }
+                            }
+                            ui.separator();
+                            if ui
+                                .add_enabled(
+                                    !self.recent_files.is_empty(),
+                                    crate::theme::CornerButton::new("Liste leeren"),
+                                )
+                                .clicked()
+                            {
+                                self.clear_recent_files();
                                 ui.close_menu();
                             }
-                        }
-                        ui.separator();
-                        if ui
-                            .add_enabled(
-                                !self.recent_files.is_empty(),
-                                crate::theme::CornerButton::new("Liste leeren"),
-                            )
-                            .clicked()
-                        {
-                            self.clear_recent_files();
-                            ui.close_menu();
-                        }
+                        });
                     });
                     if crate::theme::button(ui, "Import as Layer…").clicked() {
                         self.open_dialog(FileDialog::ImportLayer);
@@ -2285,12 +2288,13 @@ impl super::app::EditorApp {
         }
         ui.horizontal_wrapped(|ui| {
             for dir in dirs {
-                let name = dir
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| dir.to_str().unwrap_or("folder"));
-                let label = format!("📁 {name}");
+                let home = crate::app::home_dir();
+                let display = match dir.strip_prefix(&home) {
+                    Ok(relative) if relative.as_os_str().is_empty() => "~".to_owned(),
+                    Ok(relative) => format!("~/{}", relative.display()),
+                    Err(_) => dir.display().to_string(),
+                };
+                let label = format!("📁 {display}");
                 let response = crate::theme::small_button(ui, label)
                     .on_hover_text(dir.display().to_string());
                 if response.clicked() {

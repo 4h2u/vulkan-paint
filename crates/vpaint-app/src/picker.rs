@@ -903,7 +903,6 @@ impl EditorApp {
         let dir = self.browser_dir.clone();
         let error = self.browser_error.clone();
         let places = picker_places();
-        let recent = self.recent_files.clone();
         let visible = picker_visible(&entries, &self.browser_query, self.browser_show_hidden);
         let wanted = wanted_preview_paths(&dir, &entries, &visible, self.browser_filename.trim());
         self.picker.set_wanted(&wanted);
@@ -915,7 +914,6 @@ impl EditorApp {
         let mut submit = false;
         let mut cancel = false;
         let mut navigate: Option<PathBuf> = None;
-        let mut keep_name: Option<String> = None;
         let mut reload = false;
         let text_id = egui::Id::new("vpaint_picker_filename");
         let filter_id = egui::Id::new("vpaint_picker_filter");
@@ -1058,40 +1056,6 @@ impl EditorApp {
                             {
                                 navigate = Some(place.path.clone());
                             }
-                        }
-                        ui.separator();
-                        ui.label(egui::RichText::new("Recent").strong().color(ui.visuals().selection.stroke.color));
-                        let mut shown = 0;
-                        for path in &recent {
-                            if shown >= 6 {
-                                break;
-                            }
-                            if !path.is_file() {
-                                continue;
-                            }
-                            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                                continue;
-                            };
-                            let Some(parent) = path.parent() else {
-                                continue;
-                            };
-                            if parent.as_os_str().is_empty() {
-                                continue;
-                            }
-                            shown += 1;
-                            let response = crate::theme::selectable(ui, false, truncate_name(name, 18))
-                                .on_hover_text(path.display().to_string());
-                            if response.clicked() {
-                                if parent == dir {
-                                    self.browser_filename = name.to_owned();
-                                } else {
-                                    navigate = Some(parent.to_path_buf());
-                                    keep_name = Some(name.to_owned());
-                                }
-                            }
-                        }
-                        if shown == 0 {
-                            ui.weak("(none)");
                         }
                             });
                     });
@@ -1287,9 +1251,6 @@ impl EditorApp {
         }
         if let Some(path) = navigate {
             self.browser_navigate(path, kind);
-            if let Some(name) = keep_name {
-                self.browser_filename = name;
-            }
         }
         if submit {
             self.browser_submit(kind);
