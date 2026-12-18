@@ -351,17 +351,24 @@ pub(crate) enum DragState {
     },
 }
 
-/// Umschaltbare UI-Panels (F5–F8).
+/// Umschaltbare UI-Panels (F5–F9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PanelKind {
     Tools,
     History,
     Layers,
     Colors,
+    Settings,
 }
 
 impl PanelKind {
-    pub(crate) const ALL: [Self; 4] = [Self::Tools, Self::History, Self::Layers, Self::Colors];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Tools,
+        Self::History,
+        Self::Layers,
+        Self::Colors,
+        Self::Settings,
+    ];
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
@@ -369,6 +376,7 @@ impl PanelKind {
             Self::History => "History",
             Self::Layers => "Layers",
             Self::Colors => "Colors",
+            Self::Settings => "Settings",
         }
     }
 
@@ -378,6 +386,7 @@ impl PanelKind {
             Self::History => egui::Key::F6,
             Self::Layers => egui::Key::F7,
             Self::Colors => egui::Key::F8,
+            Self::Settings => egui::Key::F9,
         }
     }
 }
@@ -1694,6 +1703,8 @@ pub(crate) struct EditorApp {
     pub(crate) show_colors_panel: bool,
     /// Rechte Einstellungsleiste (F9), unabhängig von F7/F8 und vom Alt+X-Dialog.
     pub(crate) show_side_panel: bool,
+    pub(crate) window_design: crate::settings::WindowDesign,
+    pub(crate) panel_geometry: [crate::settings::PanelWindowRect; 5],
     /// Breite der rechten Leiste, solange sie offen ist. Nicht persistiert.
     pub(crate) side_open_width: f32,
     /// Speicherlimit der History in MiB.
@@ -2134,6 +2145,8 @@ impl EditorApp {
             show_layers_panel: settings.show_layers_panel,
             show_colors_panel: settings.show_colors_panel,
             show_side_panel: settings.show_side_panel,
+            window_design: settings.window_design,
+            panel_geometry: settings.panel_geometry,
             side_open_width: 300.0,
             undo_memory_mb: settings.undo_memory_mb,
             checker_texture: checkerboard_texture(ctx),
@@ -2416,6 +2429,8 @@ impl EditorApp {
             show_layers_panel: self.show_layers_panel,
             show_colors_panel: self.show_colors_panel,
             show_side_panel: self.show_side_panel,
+            window_design: self.window_design,
+            panel_geometry: self.panel_geometry,
             undo_memory_mb: self.undo_memory_mb,
             brush_radius: self.brush.radius,
             brush_hardness: self.brush.hardness,
@@ -2499,6 +2514,7 @@ impl EditorApp {
             PanelKind::History => self.show_history_panel,
             PanelKind::Layers => self.show_layers_panel,
             PanelKind::Colors => self.show_colors_panel,
+            PanelKind::Settings => self.show_side_panel,
         }
     }
 
@@ -2508,6 +2524,7 @@ impl EditorApp {
             PanelKind::History => self.show_history_panel = visible,
             PanelKind::Layers => self.show_layers_panel = visible,
             PanelKind::Colors => self.show_colors_panel = visible,
+            PanelKind::Settings => self.show_side_panel = visible,
         }
         self.status = format!(
             "{}: {}",
@@ -2540,6 +2557,31 @@ impl EditorApp {
         );
     }
 
+    pub(crate) fn set_window_design(&mut self, design: crate::settings::WindowDesign) {
+        if self.window_design != design {
+            self.window_design = design;
+            self.settings_dirty = true;
+            self.status = format!("Window design: {}", design.label());
+        }
+    }
+
+    pub(crate) fn panel_rect(&self, panel: PanelKind) -> crate::settings::PanelWindowRect {
+        self.panel_geometry[panel as usize]
+    }
+
+    pub(crate) fn set_panel_rect(
+        &mut self,
+        panel: PanelKind,
+        rect: crate::settings::PanelWindowRect,
+    ) {
+        let index = panel as usize;
+        let rect = rect.sanitized(crate::settings::default_panel_geometry()[index]);
+        if self.panel_geometry[index] != rect {
+            self.panel_geometry[index] = rect;
+            self.settings_dirty = true;
+        }
+    }
+
     /// Window → Show/Hide All Panels: die vier Docks plus die Einstellungsleiste.
     pub(crate) fn set_all_panels_visible(&mut self, visible: bool) {
         for panel in PanelKind::ALL {
@@ -2548,6 +2590,7 @@ impl EditorApp {
                 PanelKind::History => self.show_history_panel = visible,
                 PanelKind::Layers => self.show_layers_panel = visible,
                 PanelKind::Colors => self.show_colors_panel = visible,
+                PanelKind::Settings => self.show_side_panel = visible,
             }
         }
         self.show_side_panel = visible;
@@ -4041,6 +4084,7 @@ impl eframe::App for EditorApp {
         self.side_panel(ctx);
         self.status_bar(ctx);
         self.canvas(ctx);
+        self.floating_panels(ctx);
         self.show_windows(ctx);
         crate::theme::solid_slider_handles(ctx, self.theme, self.accent_color());
         self.finish_live_effect_preview();
@@ -5615,6 +5659,24 @@ mod tests {
         assert_eq!(action("Alt+X"), Some("Settings"));
         assert_ne!(action("F9"), action("Alt+X"));
     }
+
+    #[test]
+    fn floating_design_and_panel_geometry_flow_into_current_settings() {
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        app.set_window_design(crate::settings::WindowDesign::Floating);
+        let rect = crate::settings::PanelWindowRect::new(40.0, 60.0, 280.0, 360.0);
+        app.set_panel_rect(PanelKind::Tools, rect);
+        let settings = app.current_settings();
+        assert_eq!(settings.window_design, crate::settings::WindowDesign::Floating);
+        assert_eq!(settings.panel_geometry[PanelKind::Tools as usize], rect);
+        assert!(app.settings_dirty);
+        assert!(app.window_design.uses_floating_panels());
+
+        app.settings_dirty = false;
+        app.set_panel_rect(PanelKind::Tools, rect);
+        assert!(!app.settings_dirty, "identical geometry is a no-op");
+    }
+
     #[test]
     fn sessions_stash_load_and_keep_separate_history() {
         let mut app = EditorApp::test_new(Document::new(4, 4));

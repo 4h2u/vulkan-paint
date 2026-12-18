@@ -596,16 +596,23 @@ impl super::app::EditorApp {
                             }
                         }
                     }
-                    let mut settings_open = self.show_side_panel;
-                    if ui
-                        .checkbox(&mut settings_open, "Settings Panel    F9")
-                        .on_hover_text(
-                            "Rechte Einstellungsleiste. Alt+X öffnet den Einstellungsdialog. Ctrl+Shift+F9 = immer einblenden",
-                        )
-                        .changed()
-                    {
-                        self.set_side_panel_visible(settings_open);
-                    }
+                    ui.separator();
+                    ui.menu_button(
+                        format!("Window design: {}", self.window_design.label()),
+                        |ui| {
+                            for design in crate::settings::WindowDesign::ALL {
+                                if crate::theme::selectable(
+                                    ui,
+                                    self.window_design == design,
+                                    design.label(),
+                                )
+                                .clicked()
+                                {
+                                    self.set_window_design(design);
+                                }
+                            }
+                        },
+                    );
                     ui.separator();
                     if crate::theme::button(ui, "Show All Panels").clicked() {
                         self.set_all_panels_visible(true);
@@ -704,6 +711,9 @@ impl super::app::EditorApp {
     }
 
     pub(crate) fn toolbar(&mut self, ctx: &egui::Context) {
+        if self.window_design.uses_floating_panels() {
+            return;
+        }
         let open = self.show_tools_panel;
         if !open {
             // Disabled means really gone: no collapsed rail/expand chevron.
@@ -725,65 +735,66 @@ impl super::app::EditorApp {
                 if width < 96.0 {
                     return;
                 }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.add_space(4.0);
-                    ui.label(format!("Zoom: {:.0} %", self.zoom * 100.0));
-                    if crate::theme::button(ui, "Fit").clicked() {
-                        self.fit_pending = true;
+                self.tools_content(ui);
+            });
+    }
+
+    fn tools_content(&mut self, ui: &mut egui::Ui) {
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.add_space(4.0);
+            ui.label(format!("Zoom: {:.0} %", self.zoom * 100.0));
+            if crate::theme::button(ui, "Fit").clicked() {
+                self.fit_pending = true;
+            }
+            ui.horizontal(|ui| {
+                if crate::theme::icon_button(ui, "−").clicked() {
+                    self.zoom_by(0.8);
+                }
+                if crate::theme::icon_button(ui, "+").clicked() {
+                    self.zoom_by(1.25);
+                }
+                if crate::theme::small_button(ui, "1:1").clicked() {
+                    self.set_zoom(1.0);
+                }
+            });
+            crate::theme::jp_heading(ui, "VIEW", "表示");
+            ui.separator();
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    for tool in Tool::ALL {
+                        let group = match tool {
+                            Tool::Brush => Some(("PAINT", "筆")),
+                            Tool::RectSelect => Some(("SELECT", "選択")),
+                            Tool::RectangleShape => Some(("SHAPES", "形")),
+                            Tool::Zoom => Some(("NAVIGATE", "移動")),
+                            Tool::Smudge => Some(("RETOUCH", "修正")),
+                            _ => None,
+                        };
+                        if let Some((en, jp)) = group {
+                            ui.add_space(5.0);
+                            crate::theme::tool_group_heading(ui, en, jp);
+                        }
+                        let hint = match tool.shortcut() {
+                            Some(key) if tool.shortcut_group().is_some() => format!(
+                                "{} (group: press repeatedly, Shift backwards) — {}",
+                                key.to_ascii_uppercase(),
+                                tool.label()
+                            ),
+                            Some(key) => {
+                                format!("{} — {}", key.to_ascii_uppercase(), tool.label())
+                            }
+                            None => format!("{} (drag)", tool.label()),
+                        };
+                        if crate::tool_icon::tool_row(ui, self.tool == tool, tool)
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            self.select_tool(tool);
+                        }
                     }
-                    ui.horizontal(|ui| {
-                        if crate::theme::icon_button(ui, "−").clicked() {
-                            self.zoom_by(0.8);
-                        }
-                        if crate::theme::icon_button(ui, "+").clicked() {
-                            self.zoom_by(1.25);
-                        }
-                        if crate::theme::small_button(ui, "1:1").clicked() {
-                            self.set_zoom(1.0);
-                        }
-                    });
-                    crate::theme::jp_heading(ui, "VIEW", "表示");
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                                for tool in Tool::ALL {
-                                    // Kuratierte Gruppen (japanischer Untertitel als Akzent).
-                                    let group = match tool {
-                                        Tool::Brush => Some(("PAINT", "筆")),
-                                        Tool::RectSelect => Some(("SELECT", "選択")),
-                                        Tool::RectangleShape => Some(("SHAPES", "形")),
-                                        Tool::Zoom => Some(("NAVIGATE", "移動")),
-                                        Tool::Smudge => Some(("RETOUCH", "修正")),
-                                        _ => None,
-                                    };
-                                    if let Some((en, jp)) = group {
-                                        ui.add_space(5.0);
-                                        crate::theme::tool_group_heading(ui, en, jp);
-                                    }
-                                    let hint = match tool.shortcut() {
-                                        Some(key) if tool.shortcut_group().is_some() => format!(
-                                            "{} (group: press repeatedly, Shift backwards) — {}",
-                                            key.to_ascii_uppercase(),
-                                            tool.label()
-                                        ),
-                                        Some(key) => {
-                                            format!("{} — {}", key.to_ascii_uppercase(), tool.label())
-                                        }
-                                        None => format!("{} (drag)", tool.label()),
-                                    };
-                                    if crate::tool_icon::tool_row(ui, self.tool == tool, tool)
-                                        .on_hover_text(hint)
-                                        .clicked()
-                                    {
-                                        self.select_tool(tool);
-                                    }
-                                }
-                            });
-                        });
                 });
             });
+        });
     }
 
     fn toolbar_fold_row(&mut self, ui: &mut egui::Ui, open: bool, width: f32) {
@@ -810,7 +821,13 @@ impl super::app::EditorApp {
     // ------------------------------------------------------- Rechtes Panel
 
     pub(crate) fn side_panel(&mut self, ctx: &egui::Context) {
-        let open = self.show_side_panel;
+        if self.window_design.uses_floating_panels() {
+            return;
+        }
+        let open = self.show_side_panel
+            || self.show_layers_panel
+            || self.show_colors_panel
+            || self.show_history_panel;
         if !open {
             // Disabled means really gone: no collapsed rail/expand chevron.
             // Reopen through Window menu or F9.
@@ -855,32 +872,9 @@ impl super::app::EditorApp {
             if width < 120.0 {
                 return;
             }
-            ui.horizontal(|ui| {
-                ui.label("Theme:");
-                egui::ComboBox::from_id_salt("vpaint_theme_sidebar")
-                    .selected_text(self.theme.label())
-                    .show_ui(ui, |ui| {
-                        for theme in crate::settings::Theme::ALL {
-                            crate::theme::selectable_value(ui, &mut self.theme, theme, theme.label());
-                        }
-                    });
-            });
-            ui.horizontal(|ui| {
-                ui.label("Theme color:");
-                let mut rgb = self.theme_accent;
-                if ui.color_edit_button_srgb(&mut rgb).changed() {
-                    self.theme_accent = rgb;
-                    self.status = "Theme color updated".to_owned();
-                }
-                if crate::theme::button(ui, "Sakura")
-                    .on_hover_text("Reset theme color to Sakura rose")
-                    .clicked()
-                {
-                    self.theme_accent = crate::settings::DEFAULT_THEME_ACCENT;
-                    self.status = "Theme color reset to Sakura".to_owned();
-                }
-            });
-            self.font_selector(ui, "vpaint_font_sidebar");
+            if self.show_side_panel {
+                self.theme_and_font_content(ui);
+            }
             ui.separator();
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if self.show_layers_panel {
@@ -892,7 +886,9 @@ impl super::app::EditorApp {
                 if self.show_colors_panel {
                     self.color_section(ui);
                 }
-                self.tool_settings_section(ui);
+                if self.show_side_panel {
+                    self.tool_settings_section(ui);
+                }
                 if self.show_history_panel {
                     ui.separator();
                     self.history_section(ui);
@@ -903,6 +899,97 @@ impl super::app::EditorApp {
             let measured = shown.response.rect.width();
             if (260.0..=520.0).contains(&measured) {
                 self.side_open_width = measured;
+            }
+        }
+    }
+
+    fn theme_and_font_content(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Theme:");
+            egui::ComboBox::from_id_salt("vpaint_theme_sidebar")
+                .selected_text(self.theme.label())
+                .show_ui(ui, |ui| {
+                    for theme in crate::settings::Theme::ALL {
+                        crate::theme::selectable_value(ui, &mut self.theme, theme, theme.label());
+                    }
+                });
+        });
+        ui.horizontal(|ui| {
+            ui.label("Theme color:");
+            let mut rgb = self.theme_accent;
+            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                self.theme_accent = rgb;
+                self.status = "Theme color updated".to_owned();
+            }
+            if crate::theme::button(ui, "Sakura")
+                .on_hover_text("Reset theme color to Sakura rose")
+                .clicked()
+            {
+                self.theme_accent = crate::settings::DEFAULT_THEME_ACCENT;
+                self.status = "Theme color reset to Sakura".to_owned();
+            }
+        });
+        self.font_selector(ui, "vpaint_font_sidebar");
+    }
+
+    fn settings_content(&mut self, ui: &mut egui::Ui) {
+        self.theme_and_font_content(ui);
+        ui.separator();
+        self.tool_settings_section(ui);
+    }
+
+    fn panel_content(&mut self, panel: crate::app::PanelKind, ui: &mut egui::Ui) {
+        crate::theme::use_toolbar_fill(ui, self.theme);
+        crate::theme::enlarge_panel_text(ui);
+        match panel {
+            crate::app::PanelKind::Tools => self.tools_content(ui),
+            crate::app::PanelKind::History => self.history_section(ui),
+            crate::app::PanelKind::Layers => {
+                self.layers_section(ui);
+                ui.separator();
+                self.layer_properties_section(ui);
+            }
+            crate::app::PanelKind::Colors => self.color_section(ui),
+            crate::app::PanelKind::Settings => self.settings_content(ui),
+        }
+    }
+
+    /// Floating und vorerst Radial teilen dieselben unabhängigen Panel-Fenster.
+    /// Der spätere radiale Window-Selector kann an `uses_floating_panels`
+    /// angedockt werden, ohne die Geometrie-/Sichtbarkeitslogik zu ersetzen.
+    pub(crate) fn floating_panels(&mut self, ctx: &egui::Context) {
+        if !self.window_design.uses_floating_panels() {
+            return;
+        }
+        for panel in crate::app::PanelKind::ALL {
+            if !self.panel_visible(panel) {
+                continue;
+            }
+            let stored = self.panel_rect(panel);
+            let mut open = true;
+            let response = egui::Window::new(panel.label())
+                .id(egui::Id::new(format!("vpaint_panel_{panel:?}")))
+                .collapsible(false)
+                .movable(true)
+                .resizable(true)
+                .current_pos(egui::pos2(stored.x, stored.y))
+                .default_size(egui::vec2(stored.width, stored.height))
+                .open(&mut open)
+                .show(ctx, |ui| self.panel_content(panel, ui));
+            if let Some(response) = response {
+                let rect = response.response.rect;
+                self.set_panel_rect(
+                    panel,
+                    crate::settings::PanelWindowRect::new(
+                        rect.left(),
+                        rect.top(),
+                        rect.width(),
+                        rect.height(),
+                    ),
+                );
+            }
+            if !open && self.panel_visible(panel) {
+                self.toggle_panel(panel);
             }
         }
     }

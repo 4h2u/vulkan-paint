@@ -101,6 +101,67 @@ impl UiFont {
     }
 }
 
+/// Panel-/Fensterarchitektur. Radial verwendet vorerst dieselben unabhängigen
+/// Fenster wie Floating; der radiale Window-Selector wird separat ergänzt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WindowDesign {
+    #[default]
+    Docked,
+    Floating,
+    Radial,
+}
+
+impl WindowDesign {
+    pub(crate) const ALL: [Self; 3] = [Self::Docked, Self::Floating, Self::Radial];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Docked => "Docked",
+            Self::Floating => "Floating",
+            Self::Radial => "Radial",
+        }
+    }
+
+    pub(crate) const fn uses_floating_panels(self) -> bool {
+        matches!(self, Self::Floating | Self::Radial)
+    }
+}
+
+/// Persistente Fensterposition/-größe in logischen Bildschirmpixeln.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PanelWindowRect {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
+impl PanelWindowRect {
+    pub(crate) const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self { x, y, width, height }
+    }
+
+    pub(crate) fn sanitized(self, fallback: Self) -> Self {
+        Self {
+            x: clamp_or(self.x, -10_000.0, 10_000.0, fallback.x),
+            y: clamp_or(self.y, -10_000.0, 10_000.0, fallback.y),
+            width: clamp_or(self.width, 80.0, 2_000.0, fallback.width),
+            height: clamp_or(self.height, 60.0, 1_600.0, fallback.height),
+        }
+    }
+}
+
+pub(crate) fn default_panel_geometry() -> [PanelWindowRect; 5] {
+    [
+        PanelWindowRect::new(16.0, 80.0, 220.0, 520.0),
+        PanelWindowRect::new(260.0, 100.0, 340.0, 420.0),
+        PanelWindowRect::new(620.0, 80.0, 360.0, 540.0),
+        PanelWindowRect::new(940.0, 120.0, 320.0, 420.0),
+        PanelWindowRect::new(300.0, 60.0, 460.0, 680.0),
+    ]
+}
+
 /// Default-Sichtbarkeit der Panels (F5–F8).
 pub(crate) const DEFAULT_SHOW_TOOLS_PANEL: bool = true;
 pub(crate) const DEFAULT_SHOW_HISTORY_PANEL: bool = true;
@@ -165,6 +226,9 @@ pub(crate) struct PersistedSettings {
     pub(crate) show_colors_panel: bool,
     /// Rechte Einstellungsleiste ein- oder ausgeklappt.
     pub(crate) show_side_panel: bool,
+    pub(crate) window_design: WindowDesign,
+    /// Tools, History, Layers, Colors, Settings (in dieser Reihenfolge).
+    pub(crate) panel_geometry: [PanelWindowRect; 5],
     /// Speicherlimit der History in MiB (64..=8192).
     pub(crate) undo_memory_mb: u32,
     /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
@@ -205,6 +269,8 @@ impl Default for PersistedSettings {
             show_layers_panel: DEFAULT_SHOW_LAYERS_PANEL,
             show_colors_panel: DEFAULT_SHOW_COLORS_PANEL,
             show_side_panel: DEFAULT_SHOW_SIDE_PANEL,
+            window_design: WindowDesign::Docked,
+            panel_geometry: default_panel_geometry(),
             undo_memory_mb: DEFAULT_UNDO_MEMORY_MB,
             recent_files: Vec::new(),
             recent_dirs: Vec::new(),
@@ -248,6 +314,10 @@ impl PersistedSettings {
         self.undo_memory_mb = self
             .undo_memory_mb
             .clamp(MIN_UNDO_MEMORY_MB, MAX_UNDO_MEMORY_MB);
+        let geometry_defaults = default_panel_geometry();
+        for (index, geometry) in self.panel_geometry.iter_mut().enumerate() {
+            *geometry = geometry.sanitized(geometry_defaults[index]);
+        }
         let mut cleaned: Vec<PathBuf> = Vec::with_capacity(self.recent_files.len());
         for path in self.recent_files {
             if path.as_os_str().is_empty() {
@@ -492,6 +562,8 @@ mod tests {
         assert!(settings.show_rulers);
         assert_eq!(settings.theme, Theme::Sakura);
         assert_eq!(settings.theme_accent, DEFAULT_THEME_ACCENT);
+        assert_eq!(settings.window_design, WindowDesign::Docked);
+        assert_eq!(settings.panel_geometry, default_panel_geometry());
         assert!(settings.show_tools_panel);
         assert!(settings.show_history_panel);
         assert!(settings.show_layers_panel);
@@ -525,6 +597,8 @@ mod tests {
             show_history_panel: false,
             show_layers_panel: false,
             show_colors_panel: false,
+            window_design: WindowDesign::Floating,
+            panel_geometry: [PanelWindowRect::new(11.0, 22.0, 333.0, 222.0); 5],
             undo_memory_mb: 2048,
             brush_radius: 12.5,
             brush_hardness: 0.25,
@@ -557,6 +631,10 @@ mod tests {
         assert!(!loaded.show_history_panel);
         assert!(!loaded.show_layers_panel);
         assert!(!loaded.show_colors_panel);
+        assert_eq!(loaded.window_design, WindowDesign::Floating);
+        assert!(loaded.panel_geometry.iter().all(|geometry| {
+            *geometry == PanelWindowRect::new(11.0, 22.0, 333.0, 222.0)
+        }));
         assert_eq!(loaded.brush_radius, 12.5);
         assert_eq!(loaded.shape_style, ShapeStyle::Outline);
         assert_eq!(loaded.recent_files.len(), 2);
@@ -602,6 +680,41 @@ mod tests {
         assert_eq!(settings.checker_size, MAX_CHECKER_SIZE);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn window_design_and_panel_geometry_are_safe_and_backward_compatible() {
+        for design in WindowDesign::ALL {
+            let json = serde_json::to_vec(&design).expect("serialize design");
+            let decoded: WindowDesign = serde_json::from_slice(&json).expect("deserialize design");
+            assert_eq!(decoded, design);
+        }
+        assert!(WindowDesign::Radial.uses_floating_panels());
+        assert!(WindowDesign::Floating.uses_floating_panels());
+        assert!(!WindowDesign::Docked.uses_floating_panels());
+
+        let defaults = default_panel_geometry();
+        let settings = PersistedSettings {
+            panel_geometry: [
+                PanelWindowRect::new(f32::NAN, f32::INFINITY, -2.0, 100_000.0),
+                defaults[1],
+                defaults[2],
+                defaults[3],
+                defaults[4],
+            ],
+            ..PersistedSettings::default()
+        }
+        .sanitized();
+        assert_eq!(settings.panel_geometry[0].x, defaults[0].x);
+        assert_eq!(settings.panel_geometry[0].y, defaults[0].y);
+        assert_eq!(settings.panel_geometry[0].width, 80.0);
+        assert_eq!(settings.panel_geometry[0].height, 1_600.0);
+
+        // Alte Settings ohne die neuen Felder laden mit Docked + Defaults.
+        let legacy: PersistedSettings = serde_json::from_slice(br#"{"version":1}"#)
+            .expect("legacy settings");
+        assert_eq!(legacy.window_design, WindowDesign::Docked);
+        assert_eq!(legacy.panel_geometry, defaults);
     }
 
     #[test]
