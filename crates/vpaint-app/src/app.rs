@@ -3827,6 +3827,13 @@ impl EditorApp {
                     _ if self.pending.is_some() => self.pending = None,
                     _ if self.paste_transform.is_some() => self.cancel_paste_transform(),
                     _ if !self.freeform_points.is_empty() => self.discard_freeform_shape(),
+                    _ if self.measurement.is_some() => {
+                        self.measurement = None;
+                        if matches!(self.drag, Some(DragState::Measure { .. })) {
+                            self.drag = None;
+                        }
+                        self.status = "Measurement cleared".to_owned();
+                    }
                     _ if self.doc.selection().is_some() => self.deselect(),
                     _ => {
                         self.stroke = None;

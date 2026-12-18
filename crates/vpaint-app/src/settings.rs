@@ -119,7 +119,7 @@ impl WindowDesign {
         match self {
             Self::Docked => "Docked",
             Self::Floating => "Floating",
-            Self::Radial => "Radial",
+            Self::Radial => "Radial (experimental)",
         }
     }
 

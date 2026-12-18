@@ -2608,6 +2608,13 @@ impl EditorApp {
         if !self.freeform_points.is_empty() && tool != Tool::FreeformShape {
             self.discard_freeform_shape();
         }
+        if tool != Tool::Measure && self.measurement.is_some() {
+            self.measurement = None;
+            if matches!(self.drag, Some(DragState::Measure { .. })) {
+                self.drag = None;
+            }
+            self.status = "Measurement cleared".to_owned();
+        }
         self.tool = tool;
         self.status = format!("Tool: {}", tool.label());
     }
