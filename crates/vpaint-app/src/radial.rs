@@ -95,6 +95,27 @@ pub(crate) fn ring_wheel(wheel: RadialWheel, ring: RadialRing, segments: usize) 
     }
 }
 
+/// Kuerzt einen Text auf eine Breite (gemessen mit der egui-Galley), damit
+/// Labels nicht aus ihrem Kreis/Segment herauslaufen.
+pub(crate) fn fit_label(
+    painter: &egui::Painter,
+    label: &str,
+    max_width: f32,
+    font_size: f32,
+    color: egui::Color32,
+) -> (String, egui::FontId) {
+    let font = egui::FontId::proportional(font_size.max(6.0));
+    let max_width = if max_width.is_finite() { max_width.max(8.0) } else { 1000.0 };
+    let mut text = label.to_owned();
+    while text.chars().count() > 1 {
+        if painter.layout_no_wrap(text.clone(), font.clone(), color).size().x <= max_width {
+            break;
+        }
+        text.pop();
+    }
+    (text, font)
+}
+
 pub(crate) fn radial_ring_hit(
     wheel: RadialWheel,
     point: egui::Pos2,

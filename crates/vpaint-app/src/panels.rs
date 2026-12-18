@@ -1325,6 +1325,10 @@ impl super::app::EditorApp {
         let origin = egui::pos2(stored.x, stored.y);
         let center = origin + egui::vec2(outer + pad, outer + pad);
         let wheel = RadialWheel::with_outer_radius(center, model.items.len(), outer);
+        let has_titles = !model.top_title.is_empty() || !model.bottom_title.is_empty();
+        let title_band = if has_titles { (outer * 0.18).clamp(18.0, 28.0) } else { 0.0 };
+        let content_outer = (outer - title_band).max(outer * 0.55);
+        let content_wheel = RadialWheel::with_outer_radius(center, model.items.len(), content_outer);
         let activation = if self.radial_click_button == crate::settings::RadialClickButton::Right {
             egui::PointerButton::Secondary
         } else {
@@ -1348,6 +1352,7 @@ impl super::app::EditorApp {
                 let surface = crate::theme::surface_fill(self.theme);
                 let text = ui.visuals().text_color();
                 painter.circle_filled(center, outer, base);
+                painter.circle_filled(center, content_outer, surface);
                 let pointer = response.hover_pos().or_else(|| ctx.pointer_hover_pos());
                 let outer_count = model
                     .items
@@ -1356,7 +1361,7 @@ impl super::app::EditorApp {
                     .count();
                 let inner_count = model.items.len().saturating_sub(outer_count);
                 let hovered = pointer.and_then(|point| {
-                    crate::radial::radial_ring_hit(wheel, point, outer_count, inner_count)
+                    crate::radial::radial_ring_hit(content_wheel, point, outer_count, inner_count)
                 });
                 for (index, item) in model.items.iter().enumerate() {
                     let ring_index = model.items[..index]
@@ -1368,7 +1373,7 @@ impl super::app::EditorApp {
                     } else {
                         inner_count
                     };
-                    let item_wheel = crate::radial::ring_wheel(wheel, item.ring, ring_segments);
+                    let item_wheel = crate::radial::ring_wheel(content_wheel, item.ring, ring_segments);
                     let hot = hovered == Some((item.ring, ring_index)) && item.enabled;
                     let progress = ctx.animate_bool_with_time_and_easing(
                         egui::Id::new((
@@ -1397,67 +1402,113 @@ impl super::app::EditorApp {
                         && let Some(layout) = crate::radial::tool_layout(item_wheel, ring_index)
                     {
                         crate::tool_icon::paint(&painter, layout.icon, *tool, text);
-                        painter.text(
-                            layout.label,
-                            egui::Align2::CENTER_CENTER,
-                            item.label.chars().take(12).collect::<String>(),
-                            egui::FontId::proportional((outer * 0.08).clamp(10.0, 14.0)),
+                        let chord = 2.0
+                            * layout.label.distance(center)
+                            * (std::f32::consts::PI / ring_segments.max(1) as f32).sin();
+                        let font_size = (outer * 0.068).clamp(8.0, 10.5);
+                        let (label, font) = crate::radial::fit_label(
+                            &painter,
+                            &item.label,
+                            (chord * 0.78).max(18.0),
+                            font_size,
                             text,
                         );
+                        painter.text(layout.label, egui::Align2::CENTER_CENTER, label, font, text);
                     } else if let Some(label_at) = item_wheel.segment_midpoint(
                         ring_index,
                         item_wheel.inner_radius
                             + (item_wheel.outer_radius - item_wheel.inner_radius) * 0.55,
                     ) {
-                        let label: String = item.label.chars().take(14).collect();
-                        painter.text(
-                            label_at,
-                            egui::Align2::CENTER_CENTER,
-                            label,
-                            egui::FontId::proportional((outer * 0.08).clamp(10.0, 12.0)),
-                            if item.enabled { text } else { text.gamma_multiply(0.45) },
+                        let chord = 2.0
+                            * label_at.distance(center)
+                            * (std::f32::consts::PI / ring_segments.max(1) as f32).sin();
+                        let font_size = (outer * 0.070).clamp(8.0, 10.5);
+                        let label_color = if item.enabled { text } else { text.gamma_multiply(0.45) };
+                        let (label, font) = crate::radial::fit_label(
+                            &painter,
+                            &item.label,
+                            (chord * 0.78).max(18.0),
+                            font_size,
+                            label_color,
                         );
+                        painter.text(label_at, egui::Align2::CENTER_CENTER, label, font, label_color);
                         if let Some(color) = item.color {
+                            let swatch = (font_size * 0.42).clamp(3.0, 5.0);
                             painter.circle_filled(
-                                label_at + egui::vec2(0.0, 17.0),
-                                6.0,
+                                label_at + egui::vec2(0.0, font_size * 1.25),
+                                swatch,
                                 egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a),
                             );
                         }
                     }
                 }
-                painter.circle_filled(center, wheel.inner_radius - 2.0, surface);
+                painter.circle_filled(center, content_wheel.inner_radius - 2.0, surface);
                 let center_label = hovered
                     .and_then(|(ring, ring_index)| {
                         model.items.iter().filter(|item| item.ring == ring).nth(ring_index)
                     })
                     .map(|item| item.label.as_str())
                     .unwrap_or(&model.center_label);
+                let center_font_size = (outer * 0.085).clamp(9.0, 13.0);
+                let (center_text, center_font) = if hovered.is_some() {
+                    crate::radial::fit_label(
+                        &painter,
+                        center_label,
+                        (content_wheel.inner_radius - 4.0) * 2.0,
+                        center_font_size,
+                        text,
+                    )
+                } else {
+                    (center_label.to_owned(), egui::FontId::proportional(center_font_size))
+                };
                 painter.text(
                     center,
                     egui::Align2::CENTER_CENTER,
-                    center_label,
-                    egui::FontId::proportional(13.0),
+                    center_text,
+                    center_font,
                     text,
                 );
-                if !model.top_title.is_empty() {
-                    painter.text(
-                        center + egui::vec2(0.0, -outer - 9.0),
-                        egui::Align2::CENTER_CENTER,
-                        model.top_title,
-                        egui::FontId::proportional(11.0),
-                        text,
-                    );
+                if has_titles {
+                    let band_center = content_outer + title_band * 0.5;
+                    let title_font_size = (outer * 0.085).clamp(8.0, 12.0);
+                    let safe_radius = band_center + title_font_size * 0.55;
+                    let max_title_width = (2.0
+                        * (outer * outer - safe_radius * safe_radius).max(0.0).sqrt()
+                        - 10.0)
+                        .max(18.0);
+                    for (title, sign) in [
+                        (model.top_title, -1.0_f32),
+                        (model.bottom_title, 1.0_f32),
+                    ] {
+                        if title.is_empty() {
+                            continue;
+                        }
+                        let (text, font) = crate::radial::fit_label(
+                            &painter,
+                            title,
+                            max_title_width,
+                            title_font_size,
+                            accent,
+                        );
+                        painter.text(
+                            center + egui::vec2(0.0, sign * band_center),
+                            egui::Align2::CENTER_CENTER,
+                            text,
+                            font,
+                            accent,
+                        );
+                    }
                 }
-                if !model.bottom_title.is_empty() {
-                    painter.text(
-                        center + egui::vec2(0.0, outer + 9.0),
-                        egui::Align2::CENTER_CENTER,
-                        model.bottom_title,
-                        egui::FontId::proportional(10.0),
-                        text,
-                    );
-                }
+                painter.circle_stroke(
+                    center,
+                    (outer - 0.5).max(1.0),
+                    egui::Stroke::new(1.0_f32, accent.gamma_multiply(0.75)),
+                );
+                painter.circle_stroke(
+                    center,
+                    content_outer,
+                    egui::Stroke::new(1.0_f32, surface),
+                );
                 if response.clicked_by(activation)
                     && !response.dragged_by(egui::PointerButton::Primary)
                     && !response.dragged_by(egui::PointerButton::Secondary)
@@ -1478,7 +1529,7 @@ impl super::app::EditorApp {
                         {
                             action = item.action.clone();
                         }
-                    } else if crate::radial::radial_center_hit(wheel, point) {
+                    } else if crate::radial::radial_center_hit(content_wheel, point) {
                         action = model.center_action.clone();
                     }
                 }
