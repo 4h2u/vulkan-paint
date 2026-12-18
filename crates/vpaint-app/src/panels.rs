@@ -1320,7 +1320,7 @@ impl super::app::EditorApp {
         use crate::radial::{RadialAction, RadialWheel};
         let model = self.radial_panel_model(panel);
         let stored = self.panel_rect(panel);
-        let outer = self.radial_outer_radius;
+        let outer = self.radial_radii[panel as usize];
         let pad = 16.0;
         let origin = egui::pos2(stored.x, stored.y);
         let center = origin + egui::vec2(outer + pad, outer + pad);
@@ -1544,13 +1544,29 @@ impl super::app::EditorApp {
                     content_outer,
                     egui::Stroke::new(1.0_f32, surface),
                 );
+                let edge_tolerance = (outer * 0.06).clamp(5.0, 10.0);
+                let near_edge = pointer.is_some_and(|point| {
+                    ((point - center).length() - outer).abs() <= edge_tolerance
+                });
+                if near_edge && response.hovered() {
+                    let dx = pointer.map_or(0.0, |point| point.x - center.x);
+                    let dy = pointer.map_or(0.0, |point| point.y - center.y);
+                    ctx.set_cursor_icon(if dx * dy >= 0.0 {
+                        egui::CursorIcon::ResizeNwSe
+                    } else {
+                        egui::CursorIcon::ResizeNeSw
+                    });
+                }
+                if response.drag_started_by(egui::PointerButton::Primary) && near_edge {
+                    self.radial_resize_panel = Some(panel);
+                }
                 if response.clicked_by(activation)
                     && !response.dragged_by(egui::PointerButton::Primary)
                     && !response.dragged_by(egui::PointerButton::Secondary)
                     && let Some(point) = response.interact_pointer_pos()
                 {
                     if let Some((ring, ring_index)) = crate::radial::radial_ring_hit(
-                        wheel,
+                        content_wheel,
                         point,
                         outer_count,
                         inner_count,
@@ -1569,16 +1585,43 @@ impl super::app::EditorApp {
                     }
                 }
                 if response.dragged_by(egui::PointerButton::Primary) {
-                    let moved = wheel.center + response.drag_delta();
-                    self.set_panel_rect(
-                        panel,
-                        crate::settings::PanelWindowRect::new(
-                            moved.x - outer - pad,
-                            moved.y - outer - pad,
-                            diameter,
-                            diameter,
-                        ),
-                    );
+                    if self.radial_resize_panel == Some(panel) {
+                        if let Some(point) = response.interact_pointer_pos() {
+                            let radius = (point.distance(center) - pad).clamp(
+                                crate::settings::MIN_RADIAL_OUTER_RADIUS,
+                                crate::settings::MAX_RADIAL_OUTER_RADIUS,
+                            );
+                            if (radius - outer).abs() > 0.01 {
+                                self.set_radial_panel_radius(panel, radius);
+                                let origin = center - egui::vec2(radius + pad, radius + pad);
+                                self.set_panel_rect(
+                                    panel,
+                                    crate::settings::PanelWindowRect::new(
+                                        origin.x,
+                                        origin.y,
+                                        (radius + pad) * 2.0,
+                                        (radius + pad) * 2.0,
+                                    ),
+                                );
+                            }
+                        }
+                    } else {
+                        let moved = wheel.center + response.drag_delta();
+                        self.set_panel_rect(
+                            panel,
+                            crate::settings::PanelWindowRect::new(
+                                moved.x - outer - pad,
+                                moved.y - outer - pad,
+                                diameter,
+                                diameter,
+                            ),
+                        );
+                    }
+                }
+                if self.radial_resize_panel == Some(panel)
+                    && !ctx.input(|input| input.pointer.primary_down())
+                {
+                    self.radial_resize_panel = None;
                 }
             });
         let secondary = ctx.input(|input| {

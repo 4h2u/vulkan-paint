@@ -1788,6 +1788,9 @@ pub(crate) struct EditorApp {
     /// Aktuelle Seite jedes Einzelpanel-Rads; nicht persistiert.
     pub(crate) radial_pages: [usize; 5],
     pub(crate) radial_outer_radius: f32,
+    pub(crate) radial_radii: [f32; 5],
+    /// Laufender Resize-Drag eines Radial-Rads (links vom Rand ziehen).
+    pub(crate) radial_resize_panel: Option<PanelKind>,
     pub(crate) radial_click_button: crate::settings::RadialClickButton,
     pub(crate) radial_palette: Option<Vec<Rgba8>>,
     /// Breite der rechten Leiste, solange sie offen ist. Nicht persistiert.
@@ -2234,6 +2237,8 @@ impl EditorApp {
             panel_geometry: settings.panel_geometry,
             radial_pages: [0; 5],
             radial_outer_radius: settings.radial_outer_radius,
+            radial_radii: settings.radial_radii,
+            radial_resize_panel: None,
             radial_click_button: settings.radial_click_button,
             radial_palette: settings
                 .radial_palette
@@ -2524,6 +2529,7 @@ impl EditorApp {
             window_design: self.window_design,
             panel_geometry: self.panel_geometry,
             radial_outer_radius: self.radial_outer_radius,
+            radial_radii: self.radial_radii,
             radial_click_button: self.radial_click_button,
             radial_palette: self.radial_palette.as_ref().map(|colors| {
                 colors.iter().map(|color| [color.r, color.g, color.b]).collect()
@@ -2694,15 +2700,39 @@ impl EditorApp {
         } else {
             crate::settings::DEFAULT_RADIAL_OUTER_RADIUS
         };
-        if self.radial_outer_radius == radius {
+        if self.radial_outer_radius == radius
+            && self.radial_radii.iter().all(|stored| *stored == radius)
+        {
             return;
         }
         self.radial_outer_radius = radius;
+        self.radial_radii = [radius; 5];
         let diameter = (radius + 16.0) * 2.0;
         for geometry in &mut self.panel_geometry {
             geometry.width = diameter;
             geometry.height = diameter;
         }
+        self.settings_dirty = true;
+    }
+
+    /// Setzt die Groesse genau eines radialen Rads (Edge-Drag).
+    pub(crate) fn set_radial_panel_radius(&mut self, panel: PanelKind, radius: f32) {
+        let radius = if radius.is_finite() {
+            radius.clamp(
+                crate::settings::MIN_RADIAL_OUTER_RADIUS,
+                crate::settings::MAX_RADIAL_OUTER_RADIUS,
+            )
+        } else {
+            crate::settings::DEFAULT_RADIAL_OUTER_RADIUS
+        };
+        let index = panel as usize;
+        if (self.radial_radii[index] - radius).abs() < 0.001 {
+            return;
+        }
+        self.radial_radii[index] = radius;
+        let diameter = (radius + 16.0) * 2.0;
+        self.panel_geometry[index].width = diameter;
+        self.panel_geometry[index].height = diameter;
         self.settings_dirty = true;
     }
 

@@ -192,6 +192,10 @@ impl PanelWindowRect {
     }
 }
 
+pub(crate) fn default_radial_radii() -> [f32; 5] {
+    [DEFAULT_RADIAL_OUTER_RADIUS; 5]
+}
+
 pub(crate) fn default_panel_geometry() -> [PanelWindowRect; 5] {
     [
         PanelWindowRect::new(16.0, 80.0, 220.0, 520.0),
@@ -270,6 +274,9 @@ pub(crate) struct PersistedSettings {
     /// Tools, History, Layers, Colors, Settings (in dieser Reihenfolge).
     pub(crate) panel_geometry: [PanelWindowRect; 5],
     pub(crate) radial_outer_radius: f32,
+    /// Pro Panel (Tools/History/Layers/Colors/Settings) gespeicherte
+    /// Radialgroesse, unabhaengig vom globalen Slider.
+    pub(crate) radial_radii: [f32; 5],
     pub(crate) radial_click_button: RadialClickButton,
     /// `None` = eingebaute Palette; `Some` = explizite Benutzer-Palette.
     pub(crate) radial_palette: Option<Vec<[u8; 3]>>,
@@ -316,6 +323,7 @@ impl Default for PersistedSettings {
             window_design: WindowDesign::Docked,
             panel_geometry: default_panel_geometry(),
             radial_outer_radius: DEFAULT_RADIAL_OUTER_RADIUS,
+            radial_radii: default_radial_radii(),
             radial_click_button: RadialClickButton::Left,
             radial_palette: None,
             undo_memory_mb: DEFAULT_UNDO_MEMORY_MB,
@@ -371,6 +379,14 @@ impl PersistedSettings {
             MAX_RADIAL_OUTER_RADIUS,
             DEFAULT_RADIAL_OUTER_RADIUS,
         );
+        for radius in &mut self.radial_radii {
+            *radius = clamp_or(
+                *radius,
+                MIN_RADIAL_OUTER_RADIUS,
+                MAX_RADIAL_OUTER_RADIUS,
+                DEFAULT_RADIAL_OUTER_RADIUS,
+            );
+        }
         self.radial_palette = self.radial_palette.map(sanitize_radial_palette);
         let mut cleaned: Vec<PathBuf> = Vec::with_capacity(self.recent_files.len());
         for path in self.recent_files {
@@ -657,6 +673,7 @@ mod tests {
             window_design: WindowDesign::Floating,
             panel_geometry: [PanelWindowRect::new(11.0, 22.0, 333.0, 222.0); 5],
             radial_outer_radius: 180.0,
+            radial_radii: [90.0, 110.0, 130.0, 150.0, 170.0],
             radial_click_button: RadialClickButton::Right,
             radial_palette: Some(vec![[1, 2, 3], [240, 100, 80]]),
             undo_memory_mb: 2048,
@@ -696,6 +713,7 @@ mod tests {
             *geometry == PanelWindowRect::new(11.0, 22.0, 333.0, 222.0)
         }));
         assert_eq!(loaded.radial_outer_radius, 180.0);
+        assert_eq!(loaded.radial_radii, [90.0, 110.0, 130.0, 150.0, 170.0]);
         assert_eq!(loaded.radial_click_button, RadialClickButton::Right);
         assert_eq!(loaded.radial_palette, Some(vec![[1, 2, 3], [240, 100, 80]]));
         assert_eq!(loaded.brush_radius, 12.5);
@@ -779,6 +797,7 @@ mod tests {
         assert_eq!(legacy.window_design, WindowDesign::Docked);
         assert_eq!(legacy.panel_geometry, defaults);
         assert_eq!(legacy.radial_outer_radius, DEFAULT_RADIAL_OUTER_RADIUS);
+        assert_eq!(legacy.radial_radii, default_radial_radii());
         assert_eq!(legacy.radial_click_button, RadialClickButton::Left);
         assert!(legacy.radial_palette.is_none());
     }
@@ -800,10 +819,21 @@ mod tests {
         assert!(sanitize_radial_palette(Vec::new()).is_empty());
         let settings = PersistedSettings {
             radial_outer_radius: f32::NAN,
+            radial_radii: [f32::NAN, 1.0, 500.0, -5.0, 140.0],
             ..PersistedSettings::default()
         }
         .sanitized();
         assert_eq!(settings.radial_outer_radius, DEFAULT_RADIAL_OUTER_RADIUS);
+        assert_eq!(
+            settings.radial_radii,
+            [
+                DEFAULT_RADIAL_OUTER_RADIUS,
+                MIN_RADIAL_OUTER_RADIUS,
+                MAX_RADIAL_OUTER_RADIUS,
+                MIN_RADIAL_OUTER_RADIUS,
+                140.0,
+            ]
+        );
     }
 
     #[test]
