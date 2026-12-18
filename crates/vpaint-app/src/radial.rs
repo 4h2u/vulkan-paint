@@ -17,11 +17,17 @@ pub(crate) struct RadialWheel {
 }
 
 impl RadialWheel {
+    #[cfg(test)]
     pub(crate) fn for_items(center: egui::Pos2, segments: usize) -> Self {
+        Self::with_outer_radius(center, segments, OUTER_RADIUS)
+    }
+
+    pub(crate) fn with_outer_radius(center: egui::Pos2, segments: usize, outer: f32) -> Self {
+        let outer = if outer.is_finite() { outer.max(1.0) } else { OUTER_RADIUS };
         Self {
             center,
-            inner_radius: INNER_RADIUS,
-            outer_radius: OUTER_RADIUS,
+            inner_radius: outer * (INNER_RADIUS / OUTER_RADIUS),
+            outer_radius: outer,
             segments,
             start_angle: -std::f32::consts::FRAC_PI_2,
         }
@@ -58,6 +64,25 @@ impl RadialWheel {
         let (start, end) = self.segment_angles(index)?;
         Some(self.point_at((start + end) * 0.5, radius))
     }
+}
+
+pub(crate) struct RadialToolLayout {
+    pub(crate) icon: egui::Rect,
+    pub(crate) label: egui::Pos2,
+}
+
+/// Icon und Label liegen auf getrennten Radien desselben Segments; beide folgen
+/// dem Size-Regler, ohne bei acht Segmenten zu kollidieren.
+pub(crate) fn tool_layout(wheel: RadialWheel, index: usize) -> Option<RadialToolLayout> {
+    wheel.segment_angles(index)?;
+    let thickness = wheel.outer_radius - wheel.inner_radius;
+    let icon_center = wheel.segment_midpoint(index, wheel.inner_radius + thickness * 0.30)?;
+    let label = wheel.segment_midpoint(index, wheel.inner_radius + thickness * 0.70)?;
+    let size = (wheel.outer_radius * 0.14).clamp(12.0, 24.0);
+    Some(RadialToolLayout {
+        icon: egui::Rect::from_center_size(icon_center, egui::vec2(size, size)),
+        label,
+    })
 }
 
 /// Segment unter `point`; Mitte, außerhalb und ungültige Werte sind kein Treffer.
@@ -240,5 +265,20 @@ mod tests {
         assert_eq!(blend_fill(base, accent, 1.0), accent);
         assert_eq!(blend_fill(base, accent, f32::NAN), base);
         assert_eq!(blend_fill(base, accent, 0.5), egui::Color32::from_rgb(110, 70, 90));
+    }
+
+    #[test]
+    fn radial_size_scales_inner_radius_and_tool_layout() {
+        let small = RadialWheel::with_outer_radius(egui::pos2(200.0, 200.0), 8, 70.0);
+        let large = RadialWheel::with_outer_radius(egui::pos2(200.0, 200.0), 8, 220.0);
+        assert_eq!(small.inner_radius, 70.0 * (INNER_RADIUS / OUTER_RADIUS));
+        assert_eq!(large.inner_radius, 220.0 * (INNER_RADIUS / OUTER_RADIUS));
+        let small_layout = tool_layout(small, 0).expect("small layout");
+        let large_layout = tool_layout(large, 0).expect("large layout");
+        assert_eq!(small_layout.icon.width(), 12.0);
+        assert_eq!(large_layout.icon.width(), 24.0);
+        assert!(small_layout.icon.center().distance(small_layout.label) > small_layout.icon.width() / 2.0);
+        assert!(large_layout.icon.center().distance(large_layout.label) > large_layout.icon.width() / 2.0);
+        assert_eq!(radial_hit(small, large.segment_midpoint(0, 100.0).unwrap()), None);
     }
 }

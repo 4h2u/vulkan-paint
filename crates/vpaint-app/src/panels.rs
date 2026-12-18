@@ -963,7 +963,87 @@ impl super::app::EditorApp {
     fn settings_content(&mut self, ui: &mut egui::Ui) {
         self.theme_and_font_content(ui);
         ui.separator();
+        self.radial_settings_section(ui, "sidebar");
+        ui.separator();
         self.tool_settings_section(ui);
+    }
+
+    fn radial_settings_section(&mut self, ui: &mut egui::Ui, id_salt: &str) {
+        crate::theme::heading(ui, "Radial panels");
+        if ui.add(
+            egui::Slider::new(
+                &mut self.radial_outer_radius,
+                crate::settings::MIN_RADIAL_OUTER_RADIUS..=crate::settings::MAX_RADIAL_OUTER_RADIUS,
+            )
+            .text("Radial size")
+            .fixed_decimals(0),
+        ).changed() {
+            let radius = self.radial_outer_radius;
+            self.set_radial_outer_radius(radius);
+        }
+        ui.horizontal(|ui| {
+            ui.label("Activate with:");
+            egui::ComboBox::from_id_salt(format!("{id_salt}_radial_click"))
+                .selected_text(self.radial_click_button.label())
+                .show_ui(ui, |ui| {
+                    for button in crate::settings::RadialClickButton::ALL {
+                        if crate::theme::selectable_value(
+                            ui,
+                            &mut self.radial_click_button,
+                            button,
+                            button.label(),
+                        ).changed() {
+                            self.set_radial_click_button(button);
+                        }
+                    }
+                });
+        });
+        ui.label("Left-drag moves a radial panel; the other mouse button never activates it.");
+        ui.label("Custom radial colors (RGB, max. 64 unique swatches):");
+        let mut colors = self.effective_radial_palette();
+        let mut edited = None;
+        let mut removed = None;
+        egui::ScrollArea::vertical()
+            .id_salt(format!("{id_salt}_radial_palette"))
+            .max_height(180.0)
+            .show(ui, |ui| {
+                for (index, color) in colors.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let mut rgb = [color.r, color.g, color.b];
+                        if ui.color_edit_button_srgb(&mut rgb).changed() {
+                            edited = Some((index, rgb));
+                        }
+                        ui.label(crate::color_ui::format_hex(*color));
+                        if crate::theme::small_button(ui, "×").clicked() {
+                            removed = Some(index);
+                        }
+                    });
+                }
+            });
+        if let Some((index, rgb)) = edited {
+            colors[index] = Rgba8::opaque(rgb[0], rgb[1], rgb[2]);
+            self.set_radial_palette(colors);
+        } else if let Some(index) = removed {
+            colors.remove(index);
+            self.set_radial_palette(colors);
+        }
+        ui.horizontal(|ui| {
+            if crate::theme::button(ui, "Add current primary")
+                .on_hover_text("Append the primary color; duplicates are removed")
+                .clicked()
+            {
+                let mut colors = self.effective_radial_palette();
+                colors.push(self.color);
+                self.set_radial_palette(colors);
+            }
+            if crate::theme::button(ui, "Built-in palette").clicked() {
+                self.radial_palette = None;
+                self.radial_pages[crate::app::PanelKind::Colors as usize] = 0;
+            }
+        });
+        if crate::theme::button(ui, "Reset radial settings").clicked() {
+            self.reset_radial_settings();
+        }
     }
 
     fn panel_content(&mut self, panel: crate::app::PanelKind, ui: &mut egui::Ui) {
@@ -1047,8 +1127,9 @@ impl super::app::EditorApp {
                 }
             }
             crate::app::PanelKind::Colors => {
-                let (start, end, page) = crate::radial::page_bounds(crate::color_ui::PALETTE.len(), 10, current_page);
-                let items = crate::color_ui::PALETTE[start..end]
+                let palette = self.effective_radial_palette();
+                let (start, end, page) = crate::radial::page_bounds(palette.len(), 10, current_page);
+                let items = palette[start..end]
                     .iter()
                     .map(|color| RadialItem {
                         label: crate::color_ui::format_hex(*color),
@@ -1058,7 +1139,7 @@ impl super::app::EditorApp {
                         action: RadialAction::Primary(*color),
                     })
                     .collect();
-                let pages = crate::radial::page_count(crate::color_ui::PALETTE.len(), 10);
+                let pages = crate::radial::page_count(palette.len(), 10);
                 RadialPanelModel {
                     items,
                     center_label: format!("Colors\n{}/{}", page + 1, pages),
@@ -1134,6 +1215,13 @@ impl super::app::EditorApp {
                             color: None,
                             action: RadialAction::SettingsDialog,
                         },
+                        RadialItem {
+                            label: "Radial settings…".to_owned(),
+                            selected: false,
+                            enabled: true,
+                            color: None,
+                            action: RadialAction::SettingsDialog,
+                        },
                     ],
                     center_label: "Settings".to_owned(),
                     center_action: RadialAction::NoAction,
@@ -1154,7 +1242,7 @@ impl super::app::EditorApp {
             RadialAction::NextPage => {
                 let total = match panel {
                     crate::app::PanelKind::Tools => Tool::COUNT,
-                    crate::app::PanelKind::Colors => crate::color_ui::PALETTE.len(),
+                    crate::app::PanelKind::Colors => self.effective_radial_palette().len(),
                     crate::app::PanelKind::Layers => self.doc.total_layer_count(),
                     _ => 1,
                 };
@@ -1203,11 +1291,16 @@ impl super::app::EditorApp {
         use crate::radial::{RadialAction, RadialWheel};
         let model = self.radial_panel_model(panel);
         let stored = self.panel_rect(panel);
-        let outer = crate::radial::OUTER_RADIUS;
+        let outer = self.radial_outer_radius;
         let pad = 16.0;
         let origin = egui::pos2(stored.x, stored.y);
         let center = origin + egui::vec2(outer + pad, outer + pad);
-        let wheel = RadialWheel::for_items(center, model.items.len());
+        let wheel = RadialWheel::with_outer_radius(center, model.items.len(), outer);
+        let activation = if self.radial_click_button == crate::settings::RadialClickButton::Right {
+            egui::PointerButton::Secondary
+        } else {
+            egui::PointerButton::Primary
+        };
         let mut action = RadialAction::NoAction;
         egui::Area::new(egui::Id::new(format!("vpaint_radial_panel_{panel:?}")))
             .order(egui::Order::Foreground)
@@ -1231,11 +1324,14 @@ impl super::app::EditorApp {
                 for (index, item) in model.items.iter().enumerate() {
                     let hot = hovered == Some(index) && item.enabled;
                     let progress = ctx.animate_bool_with_time_and_easing(
-                        response.id.with(("radial_segment", index)),
+                        egui::Id::new(("vpaint_radial_segment_fill", panel as usize, item.label.clone())),
                         hot || item.selected,
-                        0.16,
+                        0.24,
                         egui::emath::easing::cubic_out,
                     );
+                    if progress > 0.0 && progress < 1.0 {
+                        ctx.request_repaint();
+                    }
                     let fill = crate::radial::blend_fill(base, accent, progress);
                     let points = crate::radial::sector_points(wheel, index, 18);
                     if points.len() >= 3 {
@@ -1245,8 +1341,21 @@ impl super::app::EditorApp {
                             egui::Stroke::new(1.0_f32, surface),
                         ));
                     }
-                    let radius = wheel.inner_radius + (wheel.outer_radius - wheel.inner_radius) * 0.55;
-                    if let Some(label_at) = wheel.segment_midpoint(index, radius) {
+                    if let RadialAction::Tool(tool) = &item.action
+                        && let Some(layout) = crate::radial::tool_layout(wheel, index)
+                    {
+                        crate::tool_icon::paint(&painter, layout.icon, *tool, text);
+                        painter.text(
+                            layout.label,
+                            egui::Align2::CENTER_CENTER,
+                            item.label.chars().take(12).collect::<String>(),
+                            egui::FontId::proportional((outer * 0.08).clamp(10.0, 14.0)),
+                            text,
+                        );
+                    } else if let Some(label_at) = wheel.segment_midpoint(
+                        index,
+                        wheel.inner_radius + (wheel.outer_radius - wheel.inner_radius) * 0.55,
+                    ) {
                         let label: String = item.label.chars().take(14).collect();
                         painter.text(
                             label_at,
@@ -1276,8 +1385,9 @@ impl super::app::EditorApp {
                     egui::FontId::proportional(13.0),
                     text,
                 );
-                if response.clicked()
-                    && !response.dragged()
+                if response.clicked_by(activation)
+                    && !response.dragged_by(egui::PointerButton::Primary)
+                    && !response.dragged_by(egui::PointerButton::Secondary)
                     && let Some(point) = response.interact_pointer_pos()
                 {
                     if let Some(index) = crate::radial::radial_hit(wheel, point) {
@@ -1288,7 +1398,7 @@ impl super::app::EditorApp {
                         action = model.center_action.clone();
                     }
                 }
-                if response.dragged() {
+                if response.dragged_by(egui::PointerButton::Primary) {
                     let moved = wheel.center + response.drag_delta();
                     self.set_panel_rect(
                         panel,
@@ -1333,7 +1443,12 @@ impl super::app::EditorApp {
                 .current_pos(egui::pos2(stored.x, stored.y))
                 .default_size(egui::vec2(stored.width, stored.height))
                 .open(&mut open)
-                .show(ctx, |ui| self.panel_content(panel, ui));
+                .show(ctx, |ui| {
+                    // Auto-sized egui windows may otherwise report a huge
+                    // available width to decorative heading rules.
+                    ui.set_max_width(stored.width);
+                    self.panel_content(panel, ui);
+                });
             if let Some(response) = response {
                 let rect = response.response.rect;
                 self.set_panel_rect(
@@ -2673,6 +2788,9 @@ impl super::app::EditorApp {
                     }
                 });
                 self.font_selector(ui, "vpaint_font");
+                ui.separator();
+                self.radial_settings_section(ui, "dialog");
+                ui.separator();
                 ui.checkbox(
                     &mut self.checkerboard,
                     "Show transparency as checkerboard",
@@ -4194,5 +4312,33 @@ mod tests {
         assert_eq!(colors.items.len(), 10);
         assert!(matches!(colors.center_action, RadialAction::NextPage));
         assert_eq!(app.radial_pages, [0; 5]);
+    }
+
+    #[test]
+    fn custom_radial_palette_drives_paging_and_empty_is_safe() {
+        let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
+        let colors: Vec<Rgba8> = (0..12).map(|value| Rgba8::opaque(value, 1, 2)).collect();
+        app.set_radial_palette(colors.clone());
+        let first = app.radial_panel_model(crate::app::PanelKind::Colors);
+        assert_eq!(first.items.len(), 10);
+        assert!(first.items.iter().all(|item| item.color.is_some()));
+        app.apply_radial_action(
+            crate::app::PanelKind::Colors,
+            RadialAction::NextPage,
+            false,
+        );
+        let second = app.radial_panel_model(crate::app::PanelKind::Colors);
+        assert_eq!(second.items.len(), 2);
+        assert!(second.center_label.contains("2/2"));
+
+        app.set_radial_palette(Vec::new());
+        let empty = app.radial_panel_model(crate::app::PanelKind::Colors);
+        assert!(empty.items.is_empty());
+        app.apply_radial_action(
+            crate::app::PanelKind::Colors,
+            empty.center_action,
+            false,
+        );
+        assert!(app.radial_panel_model(crate::app::PanelKind::Colors).items.is_empty());
     }
 }

@@ -362,6 +362,12 @@ pub(crate) fn paint_panel_motif(ui: &mut egui::Ui, theme: Theme, settings_panel:
     }
 }
 
+fn bounded_heading_right(rect: egui::Rect, max_width: f32) -> f32 {
+    let available = if rect.width().is_finite() { rect.width().max(0.0) } else { 0.0 };
+    let limit = if max_width.is_finite() { max_width.max(0.0) } else { available };
+    rect.left() + available.min(limit)
+}
+
 /// Editorial-Überschrift: englischer Titel in Bordeau, Kanji-Untertitel in Rosé,
 /// darunter eine feine Rosé-Linie mit kurzem Bordeau-Ansatz (Washi-Komposition).
 pub(crate) fn jp_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
@@ -373,8 +379,9 @@ pub(crate) fn jp_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
     let rect = ui.available_rect_before_wrap();
     let y = rect.top() + 1.0;
     let painter = ui.painter();
-    painter.hline(rect.x_range(), y, egui::Stroke::new(1.0_f32, accent));
-    painter.hline(rect.left()..=(rect.left() + 42.0).min(rect.right()), y, egui::Stroke::new(2.0_f32, accent));
+    let right = bounded_heading_right(rect, ui.max_rect().width());
+    painter.hline(rect.left()..=right, y, egui::Stroke::new(1.0_f32, accent));
+    painter.hline(rect.left()..=(rect.left() + 42.0).min(right), y, egui::Stroke::new(2.0_f32, accent));
     ui.add_space(5.0);
 }
 
@@ -918,6 +925,15 @@ mod tests {
         assert!((fold_width(1.0, 188.0) - 188.0).abs() < 1e-4);
         let mid = fold_width(0.5, 188.0);
         assert!(mid > RAIL_WIDTH && mid < 188.0);
+    }
+
+    #[test]
+    fn heading_rule_never_exceeds_the_floating_panel_width() {
+        let rect = egui::Rect::from_min_size(egui::pos2(20.0, 10.0), egui::vec2(50_000.0, 20.0));
+        assert_eq!(bounded_heading_right(rect, 240.0), 260.0);
+        assert_eq!(bounded_heading_right(rect, 120.0), 140.0);
+        let infinite = egui::Rect::from_min_size(egui::pos2(20.0, 10.0), egui::vec2(f32::INFINITY, 20.0));
+        assert_eq!(bounded_heading_right(infinite, 240.0), 20.0);
     }
 
 }

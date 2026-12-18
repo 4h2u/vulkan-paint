@@ -128,6 +128,46 @@ impl WindowDesign {
     }
 }
 
+pub(crate) const DEFAULT_RADIAL_OUTER_RADIUS: f32 = 140.0;
+pub(crate) const MIN_RADIAL_OUTER_RADIUS: f32 = 70.0;
+pub(crate) const MAX_RADIAL_OUTER_RADIUS: f32 = 220.0;
+pub(crate) const MAX_RADIAL_COLORS: usize = 64;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RadialClickButton {
+    #[default]
+    Left,
+    Right,
+}
+
+impl RadialClickButton {
+    pub(crate) const ALL: [Self; 2] = [Self::Left, Self::Right];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Left => "Left click",
+            Self::Right => "Right click",
+        }
+    }
+}
+
+/// Custom-Palette: RGB-Deduplikation, stabile Reihenfolge, hartes Speicherlimit.
+/// Ein leeres `Some` ist erlaubt und erzeugt sicher ein leeres Colors-Rad.
+pub(crate) fn sanitize_radial_palette(colors: Vec<[u8; 3]>) -> Vec<[u8; 3]> {
+    let mut result = Vec::with_capacity(colors.len().min(MAX_RADIAL_COLORS));
+    for color in colors {
+        if result.contains(&color) {
+            continue;
+        }
+        result.push(color);
+        if result.len() == MAX_RADIAL_COLORS {
+            break;
+        }
+    }
+    result
+}
+
 /// Persistente Fensterposition/-größe in logischen Bildschirmpixeln.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PanelWindowRect {
@@ -229,6 +269,10 @@ pub(crate) struct PersistedSettings {
     pub(crate) window_design: WindowDesign,
     /// Tools, History, Layers, Colors, Settings (in dieser Reihenfolge).
     pub(crate) panel_geometry: [PanelWindowRect; 5],
+    pub(crate) radial_outer_radius: f32,
+    pub(crate) radial_click_button: RadialClickButton,
+    /// `None` = eingebaute Palette; `Some` = explizite Benutzer-Palette.
+    pub(crate) radial_palette: Option<Vec<[u8; 3]>>,
     /// Speicherlimit der History in MiB (64..=8192).
     pub(crate) undo_memory_mb: u32,
     /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
@@ -271,6 +315,9 @@ impl Default for PersistedSettings {
             show_side_panel: DEFAULT_SHOW_SIDE_PANEL,
             window_design: WindowDesign::Docked,
             panel_geometry: default_panel_geometry(),
+            radial_outer_radius: DEFAULT_RADIAL_OUTER_RADIUS,
+            radial_click_button: RadialClickButton::Left,
+            radial_palette: None,
             undo_memory_mb: DEFAULT_UNDO_MEMORY_MB,
             recent_files: Vec::new(),
             recent_dirs: Vec::new(),
@@ -318,6 +365,13 @@ impl PersistedSettings {
         for (index, geometry) in self.panel_geometry.iter_mut().enumerate() {
             *geometry = geometry.sanitized(geometry_defaults[index]);
         }
+        self.radial_outer_radius = clamp_or(
+            self.radial_outer_radius,
+            MIN_RADIAL_OUTER_RADIUS,
+            MAX_RADIAL_OUTER_RADIUS,
+            DEFAULT_RADIAL_OUTER_RADIUS,
+        );
+        self.radial_palette = self.radial_palette.map(sanitize_radial_palette);
         let mut cleaned: Vec<PathBuf> = Vec::with_capacity(self.recent_files.len());
         for path in self.recent_files {
             if path.as_os_str().is_empty() {
@@ -564,6 +618,9 @@ mod tests {
         assert_eq!(settings.theme_accent, DEFAULT_THEME_ACCENT);
         assert_eq!(settings.window_design, WindowDesign::Docked);
         assert_eq!(settings.panel_geometry, default_panel_geometry());
+        assert_eq!(settings.radial_outer_radius, DEFAULT_RADIAL_OUTER_RADIUS);
+        assert_eq!(settings.radial_click_button, RadialClickButton::Left);
+        assert!(settings.radial_palette.is_none());
         assert!(settings.show_tools_panel);
         assert!(settings.show_history_panel);
         assert!(settings.show_layers_panel);
@@ -599,6 +656,9 @@ mod tests {
             show_colors_panel: false,
             window_design: WindowDesign::Floating,
             panel_geometry: [PanelWindowRect::new(11.0, 22.0, 333.0, 222.0); 5],
+            radial_outer_radius: 180.0,
+            radial_click_button: RadialClickButton::Right,
+            radial_palette: Some(vec![[1, 2, 3], [240, 100, 80]]),
             undo_memory_mb: 2048,
             brush_radius: 12.5,
             brush_hardness: 0.25,
@@ -635,6 +695,9 @@ mod tests {
         assert!(loaded.panel_geometry.iter().all(|geometry| {
             *geometry == PanelWindowRect::new(11.0, 22.0, 333.0, 222.0)
         }));
+        assert_eq!(loaded.radial_outer_radius, 180.0);
+        assert_eq!(loaded.radial_click_button, RadialClickButton::Right);
+        assert_eq!(loaded.radial_palette, Some(vec![[1, 2, 3], [240, 100, 80]]));
         assert_eq!(loaded.brush_radius, 12.5);
         assert_eq!(loaded.shape_style, ShapeStyle::Outline);
         assert_eq!(loaded.recent_files.len(), 2);
@@ -715,6 +778,32 @@ mod tests {
             .expect("legacy settings");
         assert_eq!(legacy.window_design, WindowDesign::Docked);
         assert_eq!(legacy.panel_geometry, defaults);
+        assert_eq!(legacy.radial_outer_radius, DEFAULT_RADIAL_OUTER_RADIUS);
+        assert_eq!(legacy.radial_click_button, RadialClickButton::Left);
+        assert!(legacy.radial_palette.is_none());
+    }
+
+    #[test]
+    fn radial_palette_dedupes_caps_and_allows_empty() {
+        let mut colors = Vec::new();
+        colors.push([9, 8, 7]);
+        for value in 0..80_u8 {
+            colors.push([value, 0, 1]);
+        }
+        colors.push([9, 8, 7]);
+        let palette = sanitize_radial_palette(colors);
+        assert_eq!(palette.len(), MAX_RADIAL_COLORS);
+        assert_eq!(palette[0], [9, 8, 7]);
+        for (index, color) in palette.iter().enumerate() {
+            assert!(!palette[..index].contains(color));
+        }
+        assert!(sanitize_radial_palette(Vec::new()).is_empty());
+        let settings = PersistedSettings {
+            radial_outer_radius: f32::NAN,
+            ..PersistedSettings::default()
+        }
+        .sanitized();
+        assert_eq!(settings.radial_outer_radius, DEFAULT_RADIAL_OUTER_RADIUS);
     }
 
     #[test]

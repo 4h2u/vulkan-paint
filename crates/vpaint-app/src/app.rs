@@ -1787,6 +1787,9 @@ pub(crate) struct EditorApp {
     pub(crate) panel_geometry: [crate::settings::PanelWindowRect; 5],
     /// Aktuelle Seite jedes Einzelpanel-Rads; nicht persistiert.
     pub(crate) radial_pages: [usize; 5],
+    pub(crate) radial_outer_radius: f32,
+    pub(crate) radial_click_button: crate::settings::RadialClickButton,
+    pub(crate) radial_palette: Option<Vec<Rgba8>>,
     /// Breite der rechten Leiste, solange sie offen ist. Nicht persistiert.
     pub(crate) side_open_width: f32,
     /// Speicherlimit der History in MiB.
@@ -2230,6 +2233,12 @@ impl EditorApp {
             window_design: settings.window_design,
             panel_geometry: settings.panel_geometry,
             radial_pages: [0; 5],
+            radial_outer_radius: settings.radial_outer_radius,
+            radial_click_button: settings.radial_click_button,
+            radial_palette: settings
+                .radial_palette
+                .as_ref()
+                .map(|colors| colors.iter().map(|rgb| Rgba8::opaque(rgb[0], rgb[1], rgb[2])).collect()),
             side_open_width: 300.0,
             undo_memory_mb: settings.undo_memory_mb,
             checker_texture: checkerboard_texture(ctx),
@@ -2514,6 +2523,11 @@ impl EditorApp {
             show_side_panel: self.show_side_panel,
             window_design: self.window_design,
             panel_geometry: self.panel_geometry,
+            radial_outer_radius: self.radial_outer_radius,
+            radial_click_button: self.radial_click_button,
+            radial_palette: self.radial_palette.as_ref().map(|colors| {
+                colors.iter().map(|color| [color.r, color.g, color.b]).collect()
+            }),
             undo_memory_mb: self.undo_memory_mb,
             brush_radius: self.brush.radius,
             brush_hardness: self.brush.hardness,
@@ -2663,6 +2677,67 @@ impl EditorApp {
             self.panel_geometry[index] = rect;
             self.settings_dirty = true;
         }
+    }
+
+    pub(crate) fn effective_radial_palette(&self) -> Vec<Rgba8> {
+        self.radial_palette
+            .clone()
+            .unwrap_or_else(|| crate::color_ui::PALETTE.to_vec())
+    }
+
+    pub(crate) fn set_radial_outer_radius(&mut self, radius: f32) {
+        let radius = if radius.is_finite() {
+            radius.clamp(
+                crate::settings::MIN_RADIAL_OUTER_RADIUS,
+                crate::settings::MAX_RADIAL_OUTER_RADIUS,
+            )
+        } else {
+            crate::settings::DEFAULT_RADIAL_OUTER_RADIUS
+        };
+        if self.radial_outer_radius == radius {
+            return;
+        }
+        self.radial_outer_radius = radius;
+        let diameter = (radius + 16.0) * 2.0;
+        for geometry in &mut self.panel_geometry {
+            geometry.width = diameter;
+            geometry.height = diameter;
+        }
+        self.settings_dirty = true;
+    }
+
+    pub(crate) fn set_radial_click_button(&mut self, button: crate::settings::RadialClickButton) {
+        if self.radial_click_button != button {
+            self.radial_click_button = button;
+            self.settings_dirty = true;
+        }
+    }
+
+    pub(crate) fn set_radial_palette(&mut self, colors: Vec<Rgba8>) {
+        let rgb = colors
+            .iter()
+            .map(|color| [color.r, color.g, color.b])
+            .collect();
+        let colors = crate::settings::sanitize_radial_palette(rgb)
+            .iter()
+            .map(|rgb| Rgba8::opaque(rgb[0], rgb[1], rgb[2]))
+            .collect();
+        if self.radial_palette.as_ref() != Some(&colors) {
+            self.radial_palette = Some(colors);
+            self.radial_pages[PanelKind::Colors as usize] = 0;
+            self.settings_dirty = true;
+        }
+    }
+
+    pub(crate) fn reset_radial_settings(&mut self) {
+        self.set_radial_outer_radius(crate::settings::DEFAULT_RADIAL_OUTER_RADIUS);
+        self.set_radial_click_button(crate::settings::RadialClickButton::Left);
+        if self.radial_palette.is_some() {
+            self.radial_palette = None;
+            self.radial_pages[PanelKind::Colors as usize] = 0;
+            self.settings_dirty = true;
+        }
+        self.status = "Radial settings reset".to_owned();
     }
 
     /// Window → Show/Hide All Panels: die vier Docks plus die Einstellungsleiste.
@@ -5785,6 +5860,26 @@ mod tests {
         app.settings_dirty = false;
         app.set_panel_rect(PanelKind::Tools, rect);
         assert!(!app.settings_dirty, "identical geometry is a no-op");
+    }
+
+    #[test]
+    fn radial_settings_are_live_coherent_and_resettable() {
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        app.set_radial_outer_radius(200.0);
+        assert_eq!(app.radial_outer_radius, 200.0);
+        assert!(app.panel_geometry.iter().all(|rect| rect.width == 432.0 && rect.height == 432.0));
+        app.set_radial_click_button(crate::settings::RadialClickButton::Right);
+        app.set_radial_palette(vec![Rgba8::RED, Rgba8::RED, Rgba8::BLUE]);
+        assert_eq!(app.effective_radial_palette(), vec![Rgba8::RED, Rgba8::BLUE]);
+        let saved = app.current_settings();
+        assert_eq!(saved.radial_click_button, crate::settings::RadialClickButton::Right);
+        assert_eq!(saved.radial_palette, Some(vec![[255, 0, 0], [0, 0, 255]]));
+
+        app.reset_radial_settings();
+        assert_eq!(app.radial_outer_radius, crate::settings::DEFAULT_RADIAL_OUTER_RADIUS);
+        assert_eq!(app.radial_click_button, crate::settings::RadialClickButton::Left);
+        assert!(app.radial_palette.is_none());
+        assert_eq!(app.effective_radial_palette(), crate::color_ui::PALETTE);
     }
 
     #[test]
