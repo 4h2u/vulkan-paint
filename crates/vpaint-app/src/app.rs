@@ -39,6 +39,86 @@ use crate::{
 pub(crate) const MIN_ZOOM: f32 = 0.05;
 pub(crate) const MAX_ZOOM: f32 = 32.0;
 
+/// Auswählbares Speicherformat im Save-As-/Export-Dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SaveFormat {
+    Png,
+    Jpeg,
+    Webp,
+    Bmp,
+    Gif,
+    Vpaint,
+    Pdn,
+}
+
+impl SaveFormat {
+    pub(crate) const SAVE_ALL: [Self; 7] = [
+        Self::Png,
+        Self::Jpeg,
+        Self::Webp,
+        Self::Bmp,
+        Self::Gif,
+        Self::Vpaint,
+        Self::Pdn,
+    ];
+    pub(crate) const EXPORT: [Self; 5] = [
+        Self::Png,
+        Self::Jpeg,
+        Self::Webp,
+        Self::Bmp,
+        Self::Gif,
+    ];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Jpeg => "JPEG",
+            Self::Webp => "WebP",
+            Self::Bmp => "BMP",
+            Self::Gif => "GIF",
+            Self::Vpaint => "VPaint project",
+            Self::Pdn => "Paint.NET (.pdn)",
+        }
+    }
+
+    pub(crate) const fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::Webp => "webp",
+            Self::Bmp => "bmp",
+            Self::Gif => "gif",
+            Self::Vpaint => "vpaint",
+            Self::Pdn => "pdn",
+        }
+    }
+
+    pub(crate) fn from_filename(name: &str) -> Self {
+        let ext = std::path::Path::new(name)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        match ext.as_str() {
+            "vpaint" => Self::Vpaint,
+            "pdn" => Self::Pdn,
+            "jpg" | "jpeg" => Self::Jpeg,
+            "webp" => Self::Webp,
+            "bmp" => Self::Bmp,
+            "gif" => Self::Gif,
+            "png" => Self::Png,
+            _ => Self::Png,
+        }
+    }
+}
+
+/// Ersetzt die Endung eines Dateinamens (behält den restlichen Namen bei).
+pub(crate) fn save_filename_with_format(name: &str, format: SaveFormat) -> String {
+    let mut path = std::path::PathBuf::from(name);
+    path.set_extension(format.extension());
+    path.to_string_lossy().into_owned()
+}
+
 /// Einfacher Datei-Dialog ohne native Dateiauswahl (kein `rfd`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FileDialog {
@@ -68,7 +148,7 @@ impl FileDialog {
         match self {
             Self::Open => "Path to .png/.jpg/.jpeg/.webp/.bmp/.gif or .vpaint (Enter = open)",
             Self::SaveAs => {
-                ".vpaint saves the project (layers), other extensions export an image (Enter = save)"
+                "Choose a format (default PNG; VPaint saves layers) and a file name (Enter = save)"
             }
             Self::Export => "Target path for an image, default extension .png (Enter = export)",
             Self::ImportLayer => {
@@ -90,7 +170,7 @@ impl FileDialog {
     pub(crate) fn extensions(self) -> &'static [&'static str] {
         match self {
             Self::Open => &["vpaint", "png", "jpg", "jpeg", "webp", "bmp", "gif"],
-            Self::SaveAs => &["vpaint", "png", "jpg", "jpeg", "webp", "bmp", "gif"],
+            Self::SaveAs => &["vpaint", "png", "jpg", "jpeg", "webp", "bmp", "gif", "pdn"],
             Self::Export => &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
             Self::ImportLayer => &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
             Self::ExportPdf => &["pdf"],
@@ -1705,6 +1785,9 @@ pub(crate) struct EditorApp {
     pub(crate) show_side_panel: bool,
     pub(crate) window_design: crate::settings::WindowDesign,
     pub(crate) panel_geometry: [crate::settings::PanelWindowRect; 5],
+    /// Offenes Radial-Menü. Nicht persistiert.
+    pub(crate) radial_menu_open: bool,
+    pub(crate) radial_anchor: Option<egui::Rect>,
     /// Breite der rechten Leiste, solange sie offen ist. Nicht persistiert.
     pub(crate) side_open_width: f32,
     /// Speicherlimit der History in MiB.
@@ -2147,6 +2230,8 @@ impl EditorApp {
             show_side_panel: settings.show_side_panel,
             window_design: settings.window_design,
             panel_geometry: settings.panel_geometry,
+            radial_menu_open: false,
+            radial_anchor: None,
             side_open_width: 300.0,
             undo_memory_mb: settings.undo_memory_mb,
             checker_texture: checkerboard_texture(ctx),
@@ -2560,6 +2645,9 @@ impl EditorApp {
     pub(crate) fn set_window_design(&mut self, design: crate::settings::WindowDesign) {
         if self.window_design != design {
             self.window_design = design;
+            if design != crate::settings::WindowDesign::Radial {
+                self.radial_menu_open = false;
+            }
             self.settings_dirty = true;
             self.status = format!("Window design: {}", design.label());
         }
@@ -4086,6 +4174,7 @@ impl eframe::App for EditorApp {
         self.canvas(ctx);
         self.floating_panels(ctx);
         self.show_windows(ctx);
+        self.show_radial_menu(ctx);
         crate::theme::solid_slider_handles(ctx, self.theme, self.accent_color());
         self.finish_live_effect_preview();
         self.update_title(ctx);
@@ -5241,12 +5330,26 @@ mod tests {
     }
 
     #[test]
+    fn save_format_switches_extensions_and_defaults_to_png() {
+        assert_eq!(SaveFormat::from_filename("bild.png"), SaveFormat::Png);
+        assert_eq!(SaveFormat::from_filename("bild.JPEG"), SaveFormat::Jpeg);
+        assert_eq!(SaveFormat::from_filename("projekt.vpaint"), SaveFormat::Vpaint);
+        assert_eq!(SaveFormat::from_filename("ohne-endung"), SaveFormat::Png);
+        assert_eq!(save_filename_with_format("bild.jpeg", SaveFormat::Png), "bild.png");
+        assert_eq!(save_filename_with_format("projekt", SaveFormat::Vpaint), "projekt.vpaint");
+        assert_eq!(save_filename_with_format("bild.png", SaveFormat::Pdn), "bild.pdn");
+        assert!(SaveFormat::EXPORT.contains(&SaveFormat::Png));
+        assert!(!SaveFormat::EXPORT.contains(&SaveFormat::Vpaint));
+        assert!(SaveFormat::SAVE_ALL.contains(&SaveFormat::Vpaint));
+    }
+
+    #[test]
     fn file_dialog_browser_defaults_and_errors() {
         let mut app = EditorApp::test_new(Document::new(4, 4));
         app.open_dialog(FileDialog::SaveAs);
         assert_eq!(app.dialog, Some(FileDialog::SaveAs));
         assert!(
-            app.browser_filename.ends_with(".vpaint"),
+            app.browser_filename.ends_with(".png"),
             "SaveAs-Default: {}",
             app.browser_filename
         );
@@ -5671,6 +5774,17 @@ mod tests {
         assert_eq!(settings.panel_geometry[PanelKind::Tools as usize], rect);
         assert!(app.settings_dirty);
         assert!(app.window_design.uses_floating_panels());
+
+        app.set_window_design(crate::settings::WindowDesign::Radial);
+        let radial = app.current_settings();
+        assert_eq!(radial.window_design, crate::settings::WindowDesign::Radial);
+        assert!(app.window_design.uses_floating_panels());
+        let json = serde_json::to_vec(&radial).expect("json");
+        let loaded: crate::settings::PersistedSettings = serde_json::from_slice(&json).expect("parse");
+        assert_eq!(loaded.window_design, crate::settings::WindowDesign::Radial);
+        assert_eq!(loaded.panel_geometry[PanelKind::Tools as usize], rect);
+        app.set_window_design(crate::settings::WindowDesign::Docked);
+        assert!(!app.window_design.uses_floating_panels());
 
         app.settings_dirty = false;
         app.set_panel_rect(PanelKind::Tools, rect);

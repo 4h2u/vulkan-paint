@@ -2921,7 +2921,7 @@ impl EditorApp {
         if self.browser_filename.is_empty() {
             self.browser_filename = match kind {
                 FileDialog::Open | FileDialog::ImportLayer => String::new(),
-                FileDialog::SaveAs => format!("{}.vpaint", sanitize_stem(&self.doc.name)),
+                FileDialog::SaveAs => format!("{}.png", sanitize_stem(&self.doc.name)),
                 FileDialog::Export => format!("{}.png", sanitize_stem(&self.doc.name)),
                 FileDialog::ExportPdf => format!("{}.pdf", sanitize_stem(&self.doc.name)),
                 FileDialog::SavePdn => format!("{}.pdn", sanitize_stem(&self.doc.name)),
@@ -2991,9 +2991,18 @@ impl EditorApp {
     }
 
     fn default_save_path(&self) -> String {
+        // Save As starts as PNG by request; project/PDN remain selectable in
+        // the format dropdown of the dialog.
         match &self.path {
-            Some(path) => path.display().to_string(),
-            None => format!("{}.vpaint", sanitize_stem(&self.doc.name)),
+            Some(path) => {
+                let stem = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| sanitize_stem(&self.doc.name));
+                let dir = path.parent().unwrap_or_else(|| Path::new(""));
+                dir.join(format!("{stem}.png")).display().to_string()
+            }
+            None => format!("{}.png", sanitize_stem(&self.doc.name)),
         }
     }
 
@@ -3551,7 +3560,7 @@ impl EditorApp {
             FileDialog::Open => self.request_open(path),
             FileDialog::SaveAs => {
                 if path.extension().is_none() {
-                    path.set_extension("vpaint");
+                    path.set_extension("png");
                 }
                 self.save_to(&path);
             }

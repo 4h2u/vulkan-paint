@@ -576,53 +576,68 @@ impl super::app::EditorApp {
                     }
                 });
 
-                ui.menu_button("Window", |ui| {
-                    for panel in crate::app::PanelKind::ALL {
-                        let mut visible = self.panel_visible(panel);
-                        let shortcut = panel.function_key();
-                        let label = format!("{}    {:?}", panel.label(), shortcut);
-                        if ui
-                            .checkbox(&mut visible, label)
-                            .on_hover_text(format!(
-                                "Ctrl+Shift+{:?} = immer einblenden",
-                                shortcut
-                            ))
-                            .changed()
-                        {
-                            if visible {
-                                self.show_panel(panel);
-                            } else {
-                                self.toggle_panel(panel);
-                            }
-                        }
+                if self.window_design == crate::settings::WindowDesign::Radial {
+                    let response = ui
+                        .add(
+                            egui::Button::new("Window")
+                                .menu_button()
+                                .selected(self.radial_menu_open),
+                        )
+                        .on_hover_text("Radial menu. Alt+X still opens the Settings dialog.");
+                    self.radial_anchor = Some(response.rect);
+                    if response.clicked() {
+                        self.radial_menu_open = !self.radial_menu_open;
                     }
-                    ui.separator();
-                    ui.menu_button(
-                        format!("Window design: {}", self.window_design.label()),
-                        |ui| {
-                            for design in crate::settings::WindowDesign::ALL {
-                                if crate::theme::selectable(
-                                    ui,
-                                    self.window_design == design,
-                                    design.label(),
-                                )
-                                .clicked()
-                                {
-                                    self.set_window_design(design);
+                } else {
+                    self.radial_menu_open = false;
+                    ui.menu_button("Window", |ui| {
+                        for panel in crate::app::PanelKind::ALL {
+                            let mut visible = self.panel_visible(panel);
+                            let shortcut = panel.function_key();
+                            let label = format!("{}    {:?}", panel.label(), shortcut);
+                            if ui
+                                .checkbox(&mut visible, label)
+                                .on_hover_text(format!(
+                                    "Ctrl+Shift+{:?} = immer einblenden",
+                                    shortcut
+                                ))
+                                .changed()
+                            {
+                                if visible {
+                                    self.show_panel(panel);
+                                } else {
+                                    self.toggle_panel(panel);
                                 }
                             }
-                        },
-                    );
-                    ui.separator();
-                    if crate::theme::button(ui, "Show All Panels").clicked() {
-                        self.set_all_panels_visible(true);
-                        ui.close_menu();
-                    }
-                    if crate::theme::button(ui, "Hide All Panels").clicked() {
-                        self.set_all_panels_visible(false);
-                        ui.close_menu();
-                    }
-                });
+                        }
+                        ui.separator();
+                        ui.menu_button(
+                            format!("Window design: {}", self.window_design.label()),
+                            |ui| {
+                                for design in crate::settings::WindowDesign::ALL {
+                                    if crate::theme::selectable(
+                                        ui,
+                                        self.window_design == design,
+                                        design.label(),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.set_window_design(design);
+                                    }
+                                }
+                            },
+                        );
+                        ui.separator();
+                        if crate::theme::button(ui, "Show All Panels").clicked() {
+                            self.set_all_panels_visible(true);
+                            ui.close_menu();
+                        }
+                        if crate::theme::button(ui, "Hide All Panels").clicked() {
+                            self.set_all_panels_visible(false);
+                            ui.close_menu();
+                        }
+                    });
+                }
 
                 ui.menu_button("Help", |ui| {
                     if crate::theme::button(ui, "Keyboard Shortcuts").clicked() {
@@ -903,7 +918,25 @@ impl super::app::EditorApp {
         }
     }
 
+    fn window_design_selector(&mut self, ui: &mut egui::Ui, id: &str) {
+        ui.horizontal(|ui| {
+            ui.label("Window design:");
+            egui::ComboBox::from_id_salt(id)
+                .selected_text(self.window_design.label())
+                .show_ui(ui, |ui| {
+                    for design in crate::settings::WindowDesign::ALL {
+                        if crate::theme::selectable(ui, self.window_design == design, design.label())
+                            .clicked()
+                        {
+                            self.set_window_design(design);
+                        }
+                    }
+                });
+        });
+    }
+
     fn theme_and_font_content(&mut self, ui: &mut egui::Ui) {
+        self.window_design_selector(ui, "vpaint_window_design_sidebar");
         ui.horizontal(|ui| {
             ui.label("Theme:");
             egui::ComboBox::from_id_salt("vpaint_theme_sidebar")
@@ -954,9 +987,174 @@ impl super::app::EditorApp {
         }
     }
 
-    /// Floating und vorerst Radial teilen dieselben unabhängigen Panel-Fenster.
-    /// Der spätere radiale Window-Selector kann an `uses_floating_panels`
-    /// angedockt werden, ohne die Geometrie-/Sichtbarkeitslogik zu ersetzen.
+    pub(crate) fn show_radial_menu(&mut self, ctx: &egui::Context) {
+        if self.window_design != crate::settings::WindowDesign::Radial {
+            self.radial_menu_open = false;
+            return;
+        }
+        if !self.radial_menu_open {
+            return;
+        }
+        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.radial_menu_open = false;
+            return;
+        }
+        let screen = ctx.content_rect();
+        let anchor = self.radial_anchor.unwrap_or_else(|| {
+            egui::Rect::from_center_size(
+                egui::pos2(screen.center().x, screen.top() + 18.0),
+                egui::vec2(72.0, 22.0),
+            )
+        });
+        let wheel = crate::radial::place_wheel(anchor, screen, crate::radial::OUTER_RADIUS);
+        let mut close = false;
+        egui::Area::new(egui::Id::new("vpaint_radial_dismiss"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::Pos2::ZERO)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let response = ui.allocate_rect(screen, egui::Sense::click());
+                if response.clicked() {
+                    close = true;
+                }
+            });
+        let pad = 10.0;
+        let diameter = (wheel.outer_radius + pad) * 2.0;
+        let origin = wheel.center - egui::vec2(wheel.outer_radius + pad, wheel.outer_radius + pad);
+        let mut toggle = None;
+        let mut design_choice = None;
+        let mut show_all = None;
+        egui::Area::new(egui::Id::new("vpaint_radial_menu"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(origin)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let (rect, response) = ui.allocate_exact_size(
+                    egui::vec2(diameter, diameter),
+                    egui::Sense::click(),
+                );
+                let painter = ui.painter_at(rect);
+                let accent = self.accent_color();
+                let text = ui.visuals().text_color();
+                let base = crate::theme::toolbar_fill(self.theme);
+                let surface = crate::theme::surface_fill(self.theme);
+                painter.circle_filled(
+                    wheel.center,
+                    wheel.outer_radius + 6.0,
+                    egui::Color32::BLACK.gamma_multiply(0.28),
+                );
+                painter.circle_filled(wheel.center, wheel.outer_radius, base);
+                painter.circle_stroke(
+                    wheel.center,
+                    wheel.outer_radius,
+                    egui::Stroke::new(1.5_f32, accent.gamma_multiply(0.85)),
+                );
+                let pointer = response.hover_pos().or_else(|| ctx.pointer_hover_pos());
+                let hovered = pointer.and_then(|point| crate::radial::radial_hit(wheel, point));
+                for (index, panel) in crate::app::PanelKind::ALL.into_iter().enumerate() {
+                    let active = self.panel_visible(panel);
+                    let hot = hovered == Some(index);
+                    if active || hot {
+                        let points = crate::radial::sector_points(wheel, index, 18);
+                        if points.len() >= 3 {
+                            let fill = if hot {
+                                accent.gamma_multiply(0.55)
+                            } else {
+                                accent.gamma_multiply(0.28)
+                            };
+                            painter.add(egui::Shape::convex_polygon(
+                                points,
+                                fill,
+                                egui::Stroke::new(if active { 1.5 } else { 0.0 }, accent),
+                            ));
+                        }
+                    }
+                    if let Some((start, _)) = wheel.segment_angles(index) {
+                        painter.line_segment(
+                            [
+                                wheel.point_at(start, wheel.inner_radius),
+                                wheel.point_at(start, wheel.outer_radius),
+                            ],
+                            egui::Stroke::new(1.0_f32, surface),
+                        );
+                    }
+                    let icon_radius = wheel.inner_radius + (wheel.outer_radius - wheel.inner_radius) * 0.38;
+                    let label_radius = wheel.inner_radius + (wheel.outer_radius - wheel.inner_radius) * 0.74;
+                    if let Some(icon_at) = wheel.segment_midpoint(index, icon_radius) {
+                        let icon = egui::Rect::from_center_size(icon_at, egui::vec2(18.0, 18.0));
+                        let color = if hot || active { egui::Color32::WHITE } else { text };
+                        crate::radial::paint_glyph(&painter, icon, panel, color);
+                    }
+                    if let Some(label_at) = wheel.segment_midpoint(index, label_radius) {
+                        painter.text(
+                            label_at,
+                            egui::Align2::CENTER_CENTER,
+                            panel.label(),
+                            egui::FontId::proportional(11.0),
+                            if hot { accent } else { text },
+                        );
+                    }
+                }
+                painter.circle_filled(wheel.center, wheel.inner_radius - 1.0, surface);
+                painter.circle_stroke(
+                    wheel.center,
+                    wheel.inner_radius - 1.0,
+                    egui::Stroke::new(1.5_f32, accent),
+                );
+                let center_label = hovered
+                    .and_then(crate::radial::panel_for_segment)
+                    .map(crate::app::PanelKind::label)
+                    .unwrap_or("Windows");
+                painter.text(
+                    wheel.center,
+                    egui::Align2::CENTER_CENTER,
+                    center_label,
+                    egui::FontId::proportional(14.0),
+                    text,
+                );
+                if response.clicked()
+                    && let Some(point) = response.interact_pointer_pos()
+                {
+                    toggle = crate::radial::radial_hit(wheel, point);
+                }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if crate::theme::small_button(ui, "Show all").clicked() {
+                        show_all = Some(true);
+                    }
+                    if crate::theme::small_button(ui, "Hide all").clicked() {
+                        show_all = Some(false);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Design:");
+                    for design in crate::settings::WindowDesign::ALL {
+                        if crate::theme::selectable(ui, self.window_design == design, design.label())
+                            .clicked()
+                        {
+                            design_choice = Some(design);
+                        }
+                    }
+                });
+            });
+        if let Some(index) = toggle
+            && let Some(panel) = crate::radial::panel_for_segment(index)
+        {
+            self.toggle_panel(panel);
+        }
+        if let Some(visible) = show_all {
+            self.set_all_panels_visible(visible);
+        }
+        if let Some(design) = design_choice {
+            self.set_window_design(design);
+        }
+        if close {
+            self.radial_menu_open = false;
+        }
+    }
+
+    /// Floating und Radial teilen dieselben unabhängigen Panel-Fenster.
+    /// Radial ersetzt nur das Window-Menü durch das Kreis-Menü.
     pub(crate) fn floating_panels(&mut self, ctx: &egui::Context) {
         if !self.window_design.uses_floating_panels() {
             return;
@@ -2286,6 +2484,7 @@ impl super::app::EditorApp {
                     }
                 });
                 ui.separator();
+                self.window_design_selector(ui, "vpaint_window_design_dialog");
                 ui.horizontal(|ui| {
                     ui.label("Theme:");
                     egui::ComboBox::from_id_salt("vpaint_theme")
@@ -2521,6 +2720,39 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(580.0);
                 ui.label(kind.hint());
+                if matches!(kind, FileDialog::SaveAs | FileDialog::Export) {
+                    let formats: &[crate::app::SaveFormat] = if kind == FileDialog::SaveAs {
+                        &crate::app::SaveFormat::SAVE_ALL
+                    } else {
+                        &crate::app::SaveFormat::EXPORT
+                    };
+                    let current = crate::app::SaveFormat::from_filename(&self.browser_filename);
+                    let mut chosen = None;
+                    ui.horizontal(|ui| {
+                        ui.label("Format:");
+                        egui::ComboBox::from_id_salt("vpaint_save_format")
+                            .selected_text(current.label())
+                            .show_ui(ui, |ui| {
+                                for format in formats {
+                                    if crate::theme::selectable(
+                                        ui,
+                                        current == *format,
+                                        format.label(),
+                                    )
+                                    .clicked()
+                                    {
+                                        chosen = Some(*format);
+                                    }
+                                }
+                            });
+                    });
+                    if let Some(format) = chosen {
+                        self.browser_filename = crate::app::save_filename_with_format(
+                            &self.browser_filename,
+                            format,
+                        );
+                    }
+                }
                 ui.horizontal(|ui| {
                     if ui
                         .button("..")
