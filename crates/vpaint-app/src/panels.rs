@@ -698,6 +698,7 @@ impl super::app::EditorApp {
             .frame(crate::theme::surface_frame(&ctx.style(), self.theme))
             .show(ctx, |ui| {
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
                 for (index, name, dirty) in &tabs {
                     let label = if *dirty {
                         format!("{name} •")
@@ -770,18 +771,20 @@ impl super::app::EditorApp {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(4.0);
             ui.label(format!("Zoom: {:.0} %", self.zoom * 100.0));
-            if crate::theme::button(ui, "Fit").clicked() {
-                self.fit_pending = true;
-            }
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
                 if crate::theme::icon_button(ui, "−").clicked() {
                     self.zoom_by(0.8);
                 }
                 if crate::theme::icon_button(ui, "+").clicked() {
                     self.zoom_by(1.25);
                 }
+                ui.separator();
                 if crate::theme::small_button(ui, "1:1").clicked() {
                     self.set_zoom(1.0);
+                }
+                if crate::theme::small_button(ui, "Fit").clicked() {
+                    self.fit_pending = true;
                 }
             });
             crate::theme::jp_heading(ui, "VIEW", "表示");
