@@ -24,6 +24,31 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, selected: bool, tool: Tool) -> egui::R
         egui::FontId::proportional(12.5),
         text_color,
     );
+    // Show the keyboard shortcut next to the tool while hovering. Tooltips
+    // already carry the full explanation (including group cycling).
+    if response.hovered()
+        && let Some(key) = tool.shortcut()
+    {
+        let label = if tool.shortcut_group().is_some() {
+            format!("{} ⇄", key.to_ascii_uppercase())
+        } else {
+            key.to_ascii_uppercase().to_string()
+        };
+        let font = egui::FontId::proportional(11.0);
+        let galley = ui.painter().layout_no_wrap(label.clone(), font.clone(), accent);
+        let badge = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 5.0 - galley.size().x / 2.0, rect.center().y),
+            galley.size() + egui::vec2(8.0, 4.0),
+        );
+        ui.painter().rect_filled(badge, 3.0, accent.gamma_multiply(0.16));
+        ui.painter().text(
+            badge.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            font,
+            accent,
+        );
+    }
     if selected {
         let y = rect.bottom() - 1.0;
         ui.painter().line_segment(
