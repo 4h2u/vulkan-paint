@@ -1348,8 +1348,48 @@ impl super::app::EditorApp {
         }
     }
 
+    /// Externe Auswahl (Hotkey, Toolbar, Ebenenliste) auf das jeweilige Rad
+    /// abbilden: richtige Seite + richtiges Segment nach oben drehen.
+    fn sync_radial_selection(&mut self, panel: crate::app::PanelKind) {
+        use crate::app::PanelKind;
+        match panel {
+            PanelKind::Tools => {
+                if self.radial_synced_tool != self.tool {
+                    self.radial_synced_tool = self.tool;
+                    let index = Tool::ALL
+                        .iter()
+                        .position(|tool| *tool == self.tool)
+                        .unwrap_or(0);
+                    let per_page = 8;
+                    let page = index / per_page;
+                    self.radial_pages[PanelKind::Tools as usize] = page;
+                    let start = page * per_page;
+                    let segments = Tool::COUNT.saturating_sub(start).min(per_page).max(1);
+                    self.rotate_radial_to_slot(PanelKind::Tools, index - start, segments);
+                }
+            }
+            PanelKind::Layers => {
+                let path = self.active_path();
+                if path != self.radial_synced_path {
+                    self.radial_synced_path = path.clone();
+                    let rows = crate::app::layer_tree_rows(&self.doc, &self.collapsed_groups);
+                    if let Some(index) = rows.iter().position(|row| row.path == path) {
+                        let per_page = 8;
+                        let page = index / per_page;
+                        self.radial_pages[PanelKind::Layers as usize] = page;
+                        let start = page * per_page;
+                        let segments = rows.len().saturating_sub(start).min(per_page).max(1);
+                        self.rotate_radial_to_slot(PanelKind::Layers, index - start, segments);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn draw_radial_panel(&mut self, ctx: &egui::Context, panel: crate::app::PanelKind) {
         use crate::radial::{RadialAction, RadialWheel};
+        self.sync_radial_selection(panel);
         let model = self.radial_panel_model(panel);
         let stored = self.panel_rect(panel);
         let outer = self.radial_radii[panel as usize];

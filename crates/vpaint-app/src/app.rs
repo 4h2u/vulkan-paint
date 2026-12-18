@@ -1792,6 +1792,9 @@ pub(crate) struct EditorApp {
     /// Aktuelle und Zielrotation jedes Radial-Rads (nicht persistiert).
     pub(crate) radial_rotation: [f32; 5],
     pub(crate) radial_rotation_target: [f32; 5],
+    /// Zuletzt in die Radiale synchronisierte Auswahl.
+    pub(crate) radial_synced_tool: Tool,
+    pub(crate) radial_synced_path: Vec<usize>,
     /// Laufender Resize-Drag eines Radial-Rads (links vom Rand ziehen).
     pub(crate) radial_resize_panel: Option<PanelKind>,
     pub(crate) radial_resize_start_radius: f32,
@@ -2245,6 +2248,8 @@ impl EditorApp {
             radial_radii: settings.radial_radii,
             radial_rotation: [-std::f32::consts::FRAC_PI_2; 5],
             radial_rotation_target: [-std::f32::consts::FRAC_PI_2; 5],
+            radial_synced_tool: Tool::Brush,
+            radial_synced_path: Vec::new(),
             radial_resize_panel: None,
             radial_resize_start_radius: 0.0,
             radial_resize_start_distance: 0.0,
