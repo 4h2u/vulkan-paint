@@ -34,7 +34,7 @@ fn radial_action_hotkey(action: &crate::radial::RadialAction) -> Option<String> 
         RadialAction::Redo => Some("Ctrl+Y".to_owned()),
         RadialAction::AddLayer => Some("Ctrl+Shift+N".to_owned()),
         RadialAction::DuplicateLayer => Some("Ctrl+Shift+D".to_owned()),
-        RadialAction::DeleteLayer => Some("Ctrl+Shift+Delete".to_owned()),
+        RadialAction::DeleteLayer => Some("Ctrl+Shift+Del".to_owned()),
         RadialAction::SettingsDialog => Some("Alt+X".to_owned()),
         _ => None,
     }
@@ -1622,29 +1622,52 @@ impl super::app::EditorApp {
                 } else {
                     (model.center_label.clone(), selected_hotkey)
                 };
-                let center_text = match hotkey {
-                    Some(hotkey) => format!("{center_label}\n{hotkey}"),
-                    None => center_label,
-                };
                 let center_font_size = (outer * 0.095).clamp(10.0, 14.0);
-                let (center_text, center_font) = if hovered.is_some() {
-                    crate::radial::fit_label(
+                let hotkey_font_size = (center_font_size * 0.68).clamp(8.0, 10.0);
+                let max_center_width = (content_wheel.inner_radius - 4.0) * 2.0;
+                let mut center_lines: Vec<(String, egui::FontId, egui::Color32)> = Vec::new();
+                for line in center_label.split('\n') {
+                    let (label, font) = crate::radial::fit_label(
                         &painter,
-                        &center_text,
-                        (content_wheel.inner_radius - 4.0) * 2.0,
+                        line,
+                        max_center_width,
                         center_font_size,
                         text,
-                    )
-                } else {
-                    (center_text, crate::radial::radial_font(center_font_size))
-                };
-                painter.text(
-                    center,
-                    egui::Align2::CENTER_CENTER,
-                    center_text,
-                    center_font,
-                    text,
-                );
+                    );
+                    center_lines.push((label, font, text));
+                }
+                if let Some(hotkey) = hotkey {
+                    let display = format!("({hotkey})");
+                    let (label, font) = crate::radial::fit_label(
+                        &painter,
+                        &display,
+                        max_center_width,
+                        hotkey_font_size,
+                        accent,
+                    );
+                    center_lines.push((label, font, accent));
+                }
+                let line_heights: Vec<f32> = center_lines
+                    .iter()
+                    .map(|(line, font, color)| {
+                        painter
+                            .layout_no_wrap(line.clone(), font.clone(), *color)
+                            .size()
+                            .y
+                    })
+                    .collect();
+                let total_height: f32 = line_heights.iter().sum();
+                let mut y = center.y - total_height * 0.5;
+                for ((line, font, color), height) in center_lines.iter().zip(line_heights.iter()) {
+                    painter.text(
+                        egui::pos2(center.x, y + height * 0.5),
+                        egui::Align2::CENTER_CENTER,
+                        line.clone(),
+                        font.clone(),
+                        *color,
+                    );
+                    y += *height;
+                }
                 if has_titles {
                     let band_center = content_outer + title_band * 0.5;
                     let title_font_size = (outer * 0.095).clamp(10.0, 13.0);
