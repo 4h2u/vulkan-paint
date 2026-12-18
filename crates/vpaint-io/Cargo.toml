@@ -21,6 +21,7 @@ jflib-img-core = { workspace = true }
 # mode, which conflicts with the std binary that hosts vpaint-io.
 jflib-plat = { version = "=0.2.2", features = ["std"] }
 jflib-gfx = { workspace = true }
+quick-xml = { workspace = true }
 image = { workspace = true, features = ["tga", "tiff", "qoi", "dds"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

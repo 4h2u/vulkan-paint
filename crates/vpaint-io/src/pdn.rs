@@ -73,7 +73,11 @@ pub fn load_pdn(path: &Path) -> anyhow::Result<Document> {
 pub fn save_pdn(doc: &Document, path: &Path) -> anyhow::Result<()> {
     // PDN has no groups: render them to bitmaps (group opacity/blend stays as the
     // rendered layer's metadata) and validate the resulting surface budget.
-    let rendered = doc.render_layers();
+    let rendered = if doc.has_adjustments() {
+        vec![Layer::new(1, "Composite", doc.composite())]
+    } else {
+        doc.render_layers()
+    };
     if rendered.is_empty() {
         return Err(IoError::InvalidDocument {
             reason: "PDN export needs at least one layer",
@@ -325,6 +329,8 @@ fn blend_to_pdn(blend: BlendMode) -> u8 {
         BlendMode::Glow => PDNB_GLOW,
         BlendMode::Negation => PDNB_NEGATION,
         BlendMode::Xor => PDNB_XOR,
+        // PDN has no codes for the additional modes; export falls back safely.
+        _ => PDNB_NORMAL,
     }
 }
 
@@ -655,10 +661,10 @@ mod tests {
     }
 
     #[test]
-    fn all_blend_modes_roundtrip_through_pdn() {
+    fn pdn_blend_modes_roundtrip_and_new_modes_fall_back_to_normal() {
         let dir = TestDir::new("pdn-jflib-blends");
         let path = dir.file("blends.pdn");
-        // One tiny layer per editor blend mode; PDN and the editor share all 14.
+        // PDN stores the original 14; newer editor modes fall back to Normal.
         let mut layers = Vec::new();
         for (index, mode) in BlendMode::ALL.into_iter().enumerate() {
             let mut layer = Layer::new(
@@ -675,7 +681,8 @@ mod tests {
         let loaded = load_pdn(&path).expect("load PDN");
         assert_eq!(loaded.layers().len(), BlendMode::ALL.len());
         for (index, mode) in BlendMode::ALL.into_iter().enumerate() {
-            assert_eq!(loaded.layers()[index].blend_mode, mode, "blend {index}");
+            let expected = if index < 14 { mode } else { BlendMode::Normal };
+            assert_eq!(loaded.layers()[index].blend_mode, expected, "blend {index}");
             assert_eq!(
                 loaded.layers()[index].name,
                 format!("Mode {}", mode.label())

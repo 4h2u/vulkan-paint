@@ -181,6 +181,7 @@ mod tests {
             hardness: 1.0,
             opacity: 1.0,
             spacing: 0.5,
+            ..BrushSettings::default()
         }
     }
 
@@ -200,7 +201,7 @@ mod tests {
         assert!(!Tool::CloneStamp.is_selection());
         assert!(!Tool::CloneStamp.is_shape());
         assert!(Tool::ALL.contains(&Tool::CloneStamp));
-        assert_eq!(Tool::COUNT, 29);
+        assert_eq!(Tool::COUNT, 33);
         assert_eq!(
             serde_json::to_string(&Tool::CloneStamp).unwrap(),
             "\"clone_stamp\""
@@ -354,6 +355,7 @@ mod tests {
             hardness: 0.0,
             opacity: 1.0,
             spacing: 0.5,
+            ..BrushSettings::default()
         };
         clone_stamp(
             &mut destination,
@@ -476,6 +478,7 @@ mod tests {
             hardness: f32::NAN,
             opacity: f32::NAN,
             spacing: f32::NAN,
+            ..BrushSettings::default()
         };
         assert_eq!(
             clone_line(

@@ -22,6 +22,7 @@ pub(crate) struct GpuBridge {
     texture_size: (u32, u32),
     /// CPU-Fallback-Textur (nur genutzt, wenn keine GPU-Engine läuft).
     cpu_texture: Option<egui::TextureHandle>,
+    display_active: bool,
     /// Klartextfehler für die Statusbar, falls GPU nicht nutzbar ist.
     pub(crate) error: Option<String>,
     /// Backend-/Adapterbeschreibung für die Statusbar.
@@ -36,6 +37,7 @@ impl GpuBridge {
             texture: None,
             texture_size: (0, 0),
             cpu_texture: None,
+            display_active: false,
             error: None,
             backend: "CPU-Fallback".to_owned(),
         };
@@ -71,7 +73,7 @@ impl GpuBridge {
                 bridge.state = Some(state);
                 // Erste Komposition + Registrierung, damit der erste Frame
                 // bereits eine Textur hat.
-                let _ = bridge.texture(&cc.egui_ctx, true, doc, None);
+                let _ = bridge.texture(&cc.egui_ctx, true, doc, None, None);
             }
             Err(err) => {
                 bridge.error = Some(format!("GpuEngine::new fehlgeschlagen: {err}"));
@@ -91,7 +93,35 @@ impl GpuBridge {
         dirty: bool,
         doc: &Document,
         partial: Option<vpaint_gpu::PartialUpload>,
+        display: Option<&Surface>,
     ) -> Option<egui::TextureId> {
+        if display.is_some() {
+            self.display_active = true;
+        } else if dirty {
+            self.display_active = false;
+        }
+        if self.display_active {
+            if !dirty && self.cpu_texture.is_some() {
+                return self.cpu_texture.as_ref().map(|handle| handle.id());
+            }
+            if let Some(composite) = display {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [composite.width() as usize, composite.height() as usize],
+                    composite.as_bytes(),
+                );
+                match &mut self.cpu_texture {
+                    Some(handle) => handle.set(image, egui::TextureOptions::NEAREST),
+                    None => {
+                        self.cpu_texture = Some(ctx.load_texture(
+                            "vpaint-softproof-cpu",
+                            image,
+                            egui::TextureOptions::NEAREST,
+                        ));
+                    }
+                }
+            }
+            return self.cpu_texture.as_ref().map(|handle| handle.id());
+        }
         if let Some(state) = self.state.clone()
             && let Some(engine) = self.engine.as_mut()
         {
@@ -196,6 +226,7 @@ impl GpuBridge {
             texture: None,
             texture_size: (0, 0),
             cpu_texture: None,
+            display_active: false,
             error: None,
             backend: "Test (CPU-Stub)".to_owned(),
         }

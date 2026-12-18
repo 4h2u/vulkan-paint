@@ -23,6 +23,7 @@ fontdue = { workspace = true }
 fontdb = { workspace = true }
 log = { workspace = true }
 vpaint-core = { path = "../vpaint-core" }
+vpaint-color = { path = "../vpaint-color" }
 vpaint-gpu = { path = "../vpaint-gpu" }
 vpaint-io = { path = "../vpaint-io" }
 vpaint-plugin = { path = "../vpaint-plugin" }

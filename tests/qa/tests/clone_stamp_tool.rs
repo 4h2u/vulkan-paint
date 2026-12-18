@@ -55,6 +55,7 @@ fn brush_settings(radius: f32, hardness: f32, opacity: f32, spacing: f32) -> Bru
         hardness,
         opacity,
         spacing,
+        ..BrushSettings::default()
     }
 }
 
@@ -786,7 +787,7 @@ fn clone_line_degenerate_and_oob_are_safe() {
 #[test]
 fn clone_stamp_tool_metadata_is_stable() {
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 29);
+    assert_eq!(Tool::COUNT, 33);
     assert!(Tool::ALL.contains(&Tool::CloneStamp));
     assert_eq!(Tool::CloneStamp.label(), "Clone Stamp");
     assert_eq!(Tool::CloneStamp.shortcut(), Some('l'));

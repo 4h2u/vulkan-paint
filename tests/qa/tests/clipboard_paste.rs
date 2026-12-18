@@ -256,7 +256,7 @@ fn paste_actions_center_add_top_layer_one_history_and_errors_are_safe() {
     // gpu_dirty, centered vs top-left and the error-without-image paths.
     let root = workspace_root();
     for filter in [
-        "clipboard_paste_new_layer_is_centered_toplevel_and_one_history_step",
+        "clipboard_paste_new_layer_is_above_active_and_has_two_mementos",
         "clipboard_new_image_opens_tab_and_error_without_image",
         "clipboard",
     ] {
@@ -277,7 +277,7 @@ fn paste_actions_center_add_top_layer_one_history_and_errors_are_safe() {
             "filter {filter}:\n{stdout}"
         );
         assert!(
-            !stdout.contains("0 passed"),
+            !stdout.contains("test result: ok. 0 passed;"),
             "expected tests for filter {filter}:\n{stdout}"
         );
     }
@@ -290,14 +290,15 @@ fn clipboard_shortcuts_and_existing_behavior_are_wired() {
     let actions =
         std::fs::read_to_string(root.join("crates/vpaint-app/src/actions.rs")).expect("actions.rs");
     // Ctrl+Shift+V -> new centered layer, Ctrl+Alt+V -> new image/tab.
-    assert!(app.contains("paste_new_layer: cmd && shift && key(egui::Key::V)"));
-    assert!(app.contains("paste_new_image: cmd && alt && key(egui::Key::V)"));
-    assert!(app.contains("self.paste_layer_from_clipboard_centered()"));
+    let compact: String = app.split_whitespace().collect();
+    assert!(compact.contains("paste_new_layer:ctrl&&shift&&!alt&&paste_released"));
+    assert!(compact.contains("paste_new_image:ctrl&&alt&&!shift&&paste_released"));
+    assert!(app.contains("self.paste_layer_from_clipboard_new_layer()"));
     assert!(app.contains("self.paste_clipboard_as_new_image()"));
     // Existing clipboard functions remain present and wired.
     for function in [
-        "insert_clipboard_image_as_layer",
-        "paste_layer_from_clipboard_centered",
+        "import_clipboard_image_as_layer",
+        "paste_layer_from_clipboard_new_layer",
         "paste_clipboard_as_new_image",
         "paste_layer_from_clipboard",
         "copy_active_layer_to_clipboard",
@@ -310,7 +311,7 @@ fn clipboard_shortcuts_and_existing_behavior_are_wired() {
         );
     }
     // Centered/new-image paths set a status on errors instead of panicking.
-    assert!(actions.contains("Einfügen (zentriert): {message}"));
-    assert!(actions.contains("Einfügen als neues Bild: {message}"));
-    assert!(actions.contains("kein Bild in der Zwischenablage"));
+    assert!(actions.contains("Paste into new layer: {message}"));
+    assert!(actions.contains("Paste as new image: {message}"));
+    assert!(actions.contains("no image in the clipboard"));
 }

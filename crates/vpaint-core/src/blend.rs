@@ -22,10 +22,17 @@ pub enum BlendMode {
     Glow,
     Negation,
     Xor,
+    SoftLight,
+    HardLight,
+    Exclusion,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
 }
 
 impl BlendMode {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 21] = [
         Self::Normal,
         Self::Multiply,
         Self::Screen,
@@ -40,6 +47,13 @@ impl BlendMode {
         Self::Glow,
         Self::Negation,
         Self::Xor,
+        Self::SoftLight,
+        Self::HardLight,
+        Self::Exclusion,
+        Self::Hue,
+        Self::Saturation,
+        Self::Color,
+        Self::Luminosity,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -60,6 +74,13 @@ impl BlendMode {
             Self::Glow => "Glow",
             Self::Negation => "Negation",
             Self::Xor => "Xor",
+            Self::SoftLight => "Soft Light",
+            Self::HardLight => "Hard Light",
+            Self::Exclusion => "Exclusion",
+            Self::Hue => "Hue",
+            Self::Saturation => "Saturation",
+            Self::Color => "Color",
+            Self::Luminosity => "Luminosity",
         }
     }
 
@@ -84,6 +105,13 @@ impl BlendMode {
             11 => Some(Self::Glow),
             12 => Some(Self::Negation),
             13 => Some(Self::Xor),
+            14 => Some(Self::SoftLight),
+            15 => Some(Self::HardLight),
+            16 => Some(Self::Exclusion),
+            17 => Some(Self::Hue),
+            18 => Some(Self::Saturation),
+            19 => Some(Self::Color),
+            20 => Some(Self::Luminosity),
             _ => None,
         }
     }
@@ -166,8 +194,87 @@ pub fn blend_channel(mode: BlendMode, base: f32, src: f32) -> f32 {
         BlendMode::Negation => 1.0 - (1.0 - base - src).abs(),
         // Xor: b + s - 2*b*s.
         BlendMode::Xor => base + src - 2.0 * base * src,
+        BlendMode::SoftLight => {
+            if src <= 0.5 {
+                base - (1.0 - 2.0 * src) * base * (1.0 - base)
+            } else {
+                let d = if base <= 0.25 {
+                    ((16.0 * base - 12.0) * base + 4.0) * base
+                } else {
+                    base.sqrt()
+                };
+                base + (2.0 * src - 1.0) * (d - base)
+            }
+        }
+        BlendMode::HardLight => {
+            if src <= 0.5 {
+                2.0 * base * src
+            } else {
+                1.0 - 2.0 * (1.0 - base) * (1.0 - src)
+            }
+        }
+        BlendMode::Exclusion => base + src - 2.0 * base * src,
+        // HSL modes use all three channels and are handled in blend_over_f32.
+        BlendMode::Hue | BlendMode::Saturation | BlendMode::Color | BlendMode::Luminosity => src,
     };
     unit(out)
+}
+
+fn rgb_to_hsl(rgb: [f32; 3]) -> [f32; 3] {
+    let r = unit(rgb[0]);
+    let g = unit(rgb[1]);
+    let b = unit(rgb[2]);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) * 0.5;
+    let delta = max - min;
+    if delta <= f32::EPSILON {
+        return [0.0, 0.0, l];
+    }
+    let s = delta / (1.0 - (2.0 * l - 1.0).abs()).max(f32::EPSILON);
+    let mut h = if max == r {
+        ((g - b) / delta).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    };
+    h /= 6.0;
+    [h, unit(s), unit(l)]
+}
+
+fn hsl_to_rgb(hsl: [f32; 3]) -> [f32; 3] {
+    let h = if hsl[0].is_finite() {
+        hsl[0].rem_euclid(1.0)
+    } else {
+        0.0
+    };
+    let s = unit(hsl[1]);
+    let l = unit(hsl[2]);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h * 6.0).rem_euclid(2.0) - 1.0).abs());
+    let m = l - c * 0.5;
+    let (r, g, b) = match (h * 6.0).floor() as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    [unit(r + m), unit(g + m), unit(b + m)]
+}
+
+fn blend_hsl(mode: BlendMode, base: [f32; 3], src: [f32; 3]) -> [f32; 3] {
+    let b = rgb_to_hsl(base);
+    let s = rgb_to_hsl(src);
+    match mode {
+        BlendMode::Hue => hsl_to_rgb([s[0], b[1], b[2]]),
+        BlendMode::Saturation => hsl_to_rgb([b[0], s[1], b[2]]),
+        BlendMode::Color => hsl_to_rgb([s[0], s[1], b[2]]),
+        BlendMode::Luminosity => hsl_to_rgb([b[0], b[1], s[2]]),
+        _ => src,
+    }
 }
 
 /// Source-over compositing with an optional blend mode, in f32 straight-alpha
@@ -202,10 +309,18 @@ pub fn blend_over_f32(base: [f32; 4], src: [f32; 4], mode: BlendMode, opacity: f
         return [0.0; 4];
     }
     let mut out = [0.0f32; 4];
+    let hsl = blend_hsl(mode, [base[0], base[1], base[2]], [src[0], src[1], src[2]]);
     for (i, slot) in out.iter_mut().take(3).enumerate() {
         let cb = unit(base[i]);
         let cs = unit(src[i]);
-        let blended = blend_channel(mode, cb, cs);
+        let blended = if matches!(
+            mode,
+            BlendMode::Hue | BlendMode::Saturation | BlendMode::Color | BlendMode::Luminosity
+        ) {
+            hsl[i]
+        } else {
+            blend_channel(mode, cb, cs)
+        };
         let effective = (1.0 - ba) * cs + ba * blended;
         *slot = (sa * effective + (1.0 - sa) * ba * cb) / out_a;
     }
@@ -298,7 +413,11 @@ mod tests {
                 BlendMode::Multiply
                 | BlendMode::Overlay
                 | BlendMode::Darken
-                | BlendMode::ColorBurn => Rgba8::BLACK,
+                | BlendMode::ColorBurn
+                | BlendMode::SoftLight
+                | BlendMode::Hue
+                | BlendMode::Saturation
+                | BlendMode::Color => Rgba8::BLACK,
                 _ => Rgba8::WHITE,
             };
             assert_eq!(out, expected_black, "{mode:?} over black");
@@ -309,7 +428,9 @@ mod tests {
                 BlendMode::Normal
                 | BlendMode::Multiply
                 | BlendMode::Darken
-                | BlendMode::ColorBurn => Rgba8::BLACK,
+                | BlendMode::ColorBurn
+                | BlendMode::HardLight
+                | BlendMode::Luminosity => Rgba8::BLACK,
                 _ => Rgba8::WHITE,
             };
             assert_eq!(out, expected_white, "{mode:?} over white");
@@ -368,7 +489,17 @@ mod tests {
             let expected_a = sa + ba * (1.0 - sa);
             assert_close(out[3], expected_a);
             for i in 0..3 {
-                let blended = blend_channel(mode, base[i], src[i]);
+                let blended = if matches!(
+                    mode,
+                    BlendMode::Hue
+                        | BlendMode::Saturation
+                        | BlendMode::Color
+                        | BlendMode::Luminosity
+                ) {
+                    blend_hsl(mode, [base[0], base[1], base[2]], [src[0], src[1], src[2]])[i]
+                } else {
+                    blend_channel(mode, base[i], src[i])
+                };
                 let effective = (1.0 - ba) * src[i] + ba * blended;
                 let expected = (sa * effective + (1.0 - sa) * ba * base[i]) / expected_a;
                 assert_close(out[i], expected);
@@ -527,8 +658,8 @@ mod tests {
 
     #[test]
     fn new_blend_modes_metadata_ids_and_serde() {
-        assert_eq!(BlendMode::COUNT, 14);
-        assert_eq!(BlendMode::ALL.len(), 14);
+        assert_eq!(BlendMode::COUNT, 21);
+        assert_eq!(BlendMode::ALL.len(), 21);
         let expected = [
             (BlendMode::ColorBurn, 8u32, "Color Burn", "\"color_burn\""),
             (BlendMode::ColorDodge, 9, "Color Dodge", "\"color_dodge\""),
@@ -546,7 +677,8 @@ mod tests {
             assert_eq!(serde_json::from_str::<BlendMode>(json).unwrap(), mode);
             assert_eq!(BlendMode::ALL[id as usize], mode);
         }
-        assert_eq!(BlendMode::from_shader_id(14), None);
+        assert_eq!(BlendMode::from_shader_id(14), Some(BlendMode::SoftLight));
+        assert_eq!(BlendMode::from_shader_id(21), None);
         assert_eq!(BlendMode::from_shader_id(u32::MAX), None);
     }
 
@@ -573,6 +705,48 @@ mod tests {
             let translucent = Rgba8::new(200, 100, 50, 90);
             let result = blend_over(base, translucent, mode, 1.0);
             assert_eq!(result.a, 255);
+        }
+    }
+
+    #[test]
+    fn soft_hard_exclusion_and_hsl_modes_have_reference_results() {
+        let b = 0.25_f32;
+        let s = 0.75_f32;
+        let d = b.sqrt();
+        assert_close(
+            blend_channel(BlendMode::SoftLight, b, s),
+            b + (2.0 * s - 1.0) * (d - b),
+        );
+        assert_close(
+            blend_channel(BlendMode::HardLight, b, s),
+            1.0 - 2.0 * (1.0 - b) * (1.0 - s),
+        );
+        assert_close(
+            blend_channel(BlendMode::Exclusion, b, s),
+            b + s - 2.0 * b * s,
+        );
+        let red = [1.0, 0.0, 0.0];
+        let blue = [0.0, 0.0, 1.0];
+        let hue = blend_hsl(BlendMode::Hue, red, blue);
+        assert!(hue[2] > 0.99);
+        let saturation = blend_hsl(BlendMode::Saturation, red, blue);
+        assert!(saturation[0] > 0.99);
+        let color = blend_hsl(BlendMode::Color, red, blue);
+        assert!(color[2] > 0.99 && color[0].abs() < 1e-5);
+        let luminosity = blend_hsl(BlendMode::Luminosity, red, blue);
+        assert!(luminosity[0] > 0.99);
+        // Transparent base/source behavior remains source-over for HSL modes.
+        for mode in [
+            BlendMode::Hue,
+            BlendMode::Saturation,
+            BlendMode::Color,
+            BlendMode::Luminosity,
+        ] {
+            assert_rgba_near(
+                blend_over(Rgba8::TRANSPARENT, Rgba8::RED, mode, 1.0),
+                Rgba8::RED,
+                1,
+            );
         }
     }
 }

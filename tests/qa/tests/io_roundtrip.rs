@@ -336,7 +336,7 @@ fn project_roundtrip_preserves_every_blend_mode() {
             "blend mode changed: {:?} != {:?}",
             loaded_layer.blend_mode, original.blend_mode
         );
-        assert!((loaded_layer.opacity - original.opacity).abs() < 1e-6);
+        assert!((loaded_layer.opacity - original.opacity.clamp(0.0, 1.0)).abs() < 1e-6);
         assert_eq!(loaded_layer.surface, original.surface);
     }
 }

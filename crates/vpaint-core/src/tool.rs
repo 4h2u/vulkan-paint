@@ -58,10 +58,15 @@ pub enum Tool {
     Dodge,
     /// Darken along the stroke.
     Burn,
+    /// Guides/measurement; does not mutate pixels.
+    Measure,
+    Healing,
+    Path,
+    Liquify,
 }
 
 impl Tool {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 33] = [
         Self::Brush,
         Self::Eraser,
         Self::RectSelect,
@@ -91,6 +96,10 @@ impl Tool {
         Self::SharpenBrush,
         Self::Dodge,
         Self::Burn,
+        Self::Measure,
+        Self::Healing,
+        Self::Path,
+        Self::Liquify,
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -126,6 +135,10 @@ impl Tool {
             Self::SharpenBrush => "Sharpen",
             Self::Dodge => "Dodge",
             Self::Burn => "Burn",
+            Self::Measure => "Measure",
+            Self::Healing => "Healing",
+            Self::Path => "Path / Text on path",
+            Self::Liquify => "Liquify",
         }
     }
 
@@ -229,6 +242,10 @@ impl Tool {
             Self::SharpenBrush => Some('a'),
             Self::Dodge => Some('d'),
             Self::Burn => Some('q'),
+            Self::Measure => None,
+            Self::Healing => None,
+            Self::Path => None,
+            Self::Liquify => None,
         }
     }
 

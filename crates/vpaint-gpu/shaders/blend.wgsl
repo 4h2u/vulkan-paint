@@ -33,7 +33,8 @@ struct LayerParams {
 // Blend modes, matching `vpaint_core::BlendMode::shader_id()`:
 // 0 Normal, 1 Multiply, 2 Screen, 3 Overlay, 4 Darken, 5 Lighten,
 // 6 Difference, 7 Add, 8 ColorBurn, 9 ColorDodge, 10 Reflect, 11 Glow,
-// 12 Negation, 13 Xor.
+// 12 Negation, 13 Xor, 14 SoftLight, 15 HardLight, 16 Exclusion,
+// 17 Hue, 18 Saturation, 19 Color, 20 Luminosity.
 //
 // Mirrors `vpaint_core::blend::blend_channel`: inputs and the result are
 // clamped into [0, 1] (`unit()` in the core reference).
@@ -95,13 +96,96 @@ fn blend_channel(mode: u32, base: f32, src: f32) -> f32 {
     } else if (mode == 13u) {
         // Xor: b + s - 2*b*s.
         out = b + s - 2.0 * b * s;
+    } else if (mode == 14u) {
+        // Soft Light (W3C), including the nonlinear D(b) branch.
+        if (s <= 0.5) {
+            out = b - (1.0 - 2.0 * s) * b * (1.0 - b);
+        } else {
+            var d: f32;
+            if (b <= 0.25) {
+                d = ((16.0 * b - 12.0) * b + 4.0) * b;
+            } else {
+                d = sqrt(b);
+            }
+            out = b + (2.0 * s - 1.0) * (d - b);
+        }
+    } else if (mode == 15u) {
+        if (s <= 0.5) {
+            out = 2.0 * b * s;
+        } else {
+            out = 1.0 - 2.0 * (1.0 - b) * (1.0 - s);
+        }
+    } else if (mode == 16u) {
+        out = b + s - 2.0 * b * s;
     } else {
         out = s;
     }
     return clamp(out, 0.0, 1.0);
 }
 
+fn rgb_to_hsl(rgb: vec3<f32>) -> vec3<f32> {
+    let maximum = max(rgb.r, max(rgb.g, rgb.b));
+    let minimum = min(rgb.r, min(rgb.g, rgb.b));
+    let light = (maximum + minimum) * 0.5;
+    let delta = maximum - minimum;
+    if (delta <= 0.000001) {
+        return vec3<f32>(0.0, 0.0, light);
+    }
+    let saturation = delta / max(1.0 - abs(2.0 * light - 1.0), 0.000001);
+    var hue: f32;
+    if (maximum == rgb.r) {
+        hue = ((rgb.g - rgb.b) / delta) % 6.0;
+        if (hue < 0.0) { hue = hue + 6.0; }
+    } else if (maximum == rgb.g) {
+        hue = (rgb.b - rgb.r) / delta + 2.0;
+    } else {
+        hue = (rgb.r - rgb.g) / delta + 4.0;
+    }
+    return vec3<f32>(hue / 6.0, clamp(saturation, 0.0, 1.0), light);
+}
+
+fn hsl_to_rgb(hsl: vec3<f32>) -> vec3<f32> {
+    let hue = fract(hsl.x);
+    let saturation = clamp(hsl.y, 0.0, 1.0);
+    let light = clamp(hsl.z, 0.0, 1.0);
+    let c = (1.0 - abs(2.0 * light - 1.0)) * saturation;
+    let hp = hue * 6.0;
+    let x = c * (1.0 - abs((hp % 2.0) - 1.0));
+    let m = light - c * 0.5;
+    var rgb: vec3<f32>;
+    if (hp < 1.0) {
+        rgb = vec3<f32>(c, x, 0.0);
+    } else if (hp < 2.0) {
+        rgb = vec3<f32>(x, c, 0.0);
+    } else if (hp < 3.0) {
+        rgb = vec3<f32>(0.0, c, x);
+    } else if (hp < 4.0) {
+        rgb = vec3<f32>(0.0, x, c);
+    } else if (hp < 5.0) {
+        rgb = vec3<f32>(x, 0.0, c);
+    } else {
+        rgb = vec3<f32>(c, 0.0, x);
+    }
+    return clamp(rgb + vec3<f32>(m), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn blend_hsl(mode: u32, base: vec3<f32>, src: vec3<f32>) -> vec3<f32> {
+    let b = rgb_to_hsl(base);
+    let s = rgb_to_hsl(src);
+    if (mode == 17u) {
+        return hsl_to_rgb(vec3<f32>(s.x, b.y, b.z));
+    } else if (mode == 18u) {
+        return hsl_to_rgb(vec3<f32>(b.x, s.y, b.z));
+    } else if (mode == 19u) {
+        return hsl_to_rgb(vec3<f32>(s.x, s.y, b.z));
+    }
+    return hsl_to_rgb(vec3<f32>(b.x, b.y, s.z));
+}
+
 fn blend_rgb(mode: u32, base: vec3<f32>, src: vec3<f32>) -> vec3<f32> {
+    if (mode >= 17u && mode <= 20u) {
+        return blend_hsl(mode, base, src);
+    }
     return vec3<f32>(
         blend_channel(mode, base.x, src.x),
         blend_channel(mode, base.y, src.y),

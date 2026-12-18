@@ -12,6 +12,7 @@ fn hard_brush(radius: f32) -> BrushSettings {
         hardness: 1.0,
         opacity: 1.0,
         spacing: 0.5,
+        ..BrushSettings::default()
     }
 }
 
@@ -188,6 +189,7 @@ fn brush_opacity_sets_partial_alpha() {
         hardness: 1.0,
         opacity: 0.5,
         spacing: 0.5,
+        ..BrushSettings::default()
     };
     stamp(
         &mut surface,
@@ -232,6 +234,7 @@ fn soft_brush_falloff_is_monotonic() {
         hardness: 0.0,
         opacity: 1.0,
         spacing: 0.5,
+        ..BrushSettings::default()
     };
     let mut surface = Surface::transparent(21, 21);
     stamp(

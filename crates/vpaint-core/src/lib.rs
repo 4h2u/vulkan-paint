@@ -13,12 +13,15 @@ pub mod blend;
 pub mod brush;
 pub mod clone_stamp;
 pub mod color;
+pub mod content_fill;
 pub mod document;
 pub mod effects;
 pub mod geom;
 pub mod gradient;
+pub mod healing;
 pub mod history;
 pub mod layer;
+pub mod liquify;
 pub mod recolor;
 pub mod selection;
 pub mod shapes;
@@ -32,6 +35,7 @@ pub use brush::{
 };
 pub use clone_stamp::{clone_line, clone_stamp};
 pub use color::Rgba8;
+pub use content_fill::{ContentFillOptions, content_aware_fill};
 pub use document::{
     CanvasAnchor, DPI_DEFAULT, DPI_MAX, DPI_MIN, Document, DocumentSnapshot, LAYER_OVERHEAD_BYTES,
     MAX_IMAGE_DIMENSION, SELECTION_OVERHEAD_BYTES, SNAPSHOT_CODEC_VERSION, SNAPSHOT_OVERHEAD_BYTES,
@@ -68,54 +72,55 @@ pub use effects::{
     REDUCE_NOISE_DEFAULT_STRENGTH, REDUCE_NOISE_MAX_RADIUS, REDUCE_NOISE_MIN_RADIUS,
     REDUCE_NOISE_STRENGTH_MAX, SCANLINE_DEFAULT_SPACING, SCANLINE_DEFAULT_STRENGTH,
     SCANLINE_MAX_SPACING, SCANLINE_MIN_SPACING, SHARPEN_AMOUNT_MAX, SHARPEN_DEFAULT_AMOUNT,
-    SOFTEN_AMOUNT_MAX, SOLARIZE_DEFAULT_THRESHOLD,
-    SOFTEN_MAX_RADIUS, SURFACE_BLUR_DEFAULT_RADIUS, SURFACE_BLUR_DEFAULT_THRESHOLD,
-    SURFACE_BLUR_MAX_RADIUS, SURFACE_BLUR_MIN_RADIUS, TEMPERATURE_TINT_MAX,
-    THRESHOLD_LEVEL_DEFAULT, TILE_DEFAULT_INTENSITY, TILE_DEFAULT_ROTATION, TILE_DEFAULT_SIZE,
-    TILE_MAX_INTENSITY, TILE_MAX_ROTATION, TILE_MAX_SIZE, TILE_MIN_INTENSITY, TILE_MIN_ROTATION,
-    TILE_MIN_SIZE, TWIST_ANGLE_MAX, TWIST_DEFAULT_ANGLE, VIGNETTE_DEFAULT_AMOUNT,
-    VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX, ZOOM_BLUR_DEFAULT_AMOUNT, apply_effect,
-    apply_effect_pixel, apply_masked, auto_level, auto_level_channel_stats, bevel, black_and_white,
-    bulge, clamp_unit_signed, clouds, clouds_hash, clouds_value, color_balance, curve_channel,
-    curves_lut, dents, desaturate, directional_emboss, drop_shadow, edge_detect, emboss, exposure,
-    fragment_blur, gaussian_blur, gaussian_kernel, gaussian_radius, gaussian_sigma, glow,
-    highlights_shadows, hsl_to_rgb, hue_saturation, ink_sketch, invert_alpha, julia_fractal, lens,
-    levels_channel, levels_lut, luma, mandelbrot, median_blur, motion_blur, noise, noise_hash,
-    noise_unit, oil_paint, outline, pencil_sketch, pixelate, polar_inversion, posterize_channel,
-    posterize_lut, radial_blur, red_eye_removal, reduce_noise, rgb_to_hsl, sanitize_bevel_angle,
-    sanitize_bevel_strength, sanitize_black_and_white_weight, sanitize_bulge_amount,
-    sanitize_clouds_scale, sanitize_dents_depth, sanitize_dents_scale, sanitize_desaturate_amount,
+    SOFTEN_AMOUNT_MAX, SOFTEN_MAX_RADIUS, SOLARIZE_DEFAULT_THRESHOLD, SURFACE_BLUR_DEFAULT_RADIUS,
+    SURFACE_BLUR_DEFAULT_THRESHOLD, SURFACE_BLUR_MAX_RADIUS, SURFACE_BLUR_MIN_RADIUS,
+    TEMPERATURE_TINT_MAX, THRESHOLD_LEVEL_DEFAULT, TILE_DEFAULT_INTENSITY, TILE_DEFAULT_ROTATION,
+    TILE_DEFAULT_SIZE, TILE_MAX_INTENSITY, TILE_MAX_ROTATION, TILE_MAX_SIZE, TILE_MIN_INTENSITY,
+    TILE_MIN_ROTATION, TILE_MIN_SIZE, TWIST_ANGLE_MAX, TWIST_DEFAULT_ANGLE,
+    VIGNETTE_DEFAULT_AMOUNT, VIGNETTE_DEFAULT_RADIUS, ZOOM_BLUR_AMOUNT_MAX,
+    ZOOM_BLUR_DEFAULT_AMOUNT, apply_effect, apply_effect_pixel, apply_masked, auto_level,
+    auto_level_channel_stats, bevel, black_and_white, blend_amount_byte, bulge, clamp_unit_signed,
+    clouds, clouds_hash, clouds_value, color_balance, curve_channel, curves_lut, dents, desaturate,
+    directional_emboss, drop_shadow, edge_detect, emboss, exposure, fragment_blur, gaussian_blur,
+    gaussian_kernel, gaussian_radius, gaussian_sigma, glow, highlights_shadows, hsl_to_rgb,
+    hue_saturation, ink_sketch, invert_alpha, julia_fractal, lens, levels_channel, levels_lut,
+    luma, mandelbrot, median_blur, motion_blur, noise, noise_hash, noise_unit, oil_paint, outline,
+    pencil_sketch, pixelate, polar_inversion, posterize_channel, posterize_lut, radial_blur,
+    red_eye_removal, reduce_noise, rgb_to_hsl, sanitize_bayer_levels, sanitize_bevel_angle,
+    sanitize_bevel_strength, sanitize_black_and_white_weight, sanitize_block_amount,
+    sanitize_block_cell, sanitize_bulge_amount, sanitize_chromatic_offset, sanitize_clouds_scale,
+    sanitize_colorize_amount, sanitize_colorize_hue, sanitize_colorize_saturation,
+    sanitize_dents_depth, sanitize_dents_scale, sanitize_desaturate_amount,
     sanitize_directional_emboss_angle, sanitize_directional_emboss_strength,
     sanitize_drop_shadow_offset, sanitize_drop_shadow_opacity, sanitize_edge_strength,
     sanitize_emboss_amount, sanitize_exposure_amount, sanitize_fractal_zoom,
     sanitize_fragment_blur_count, sanitize_fragment_blur_distance, sanitize_fragment_blur_rotation,
-    sanitize_gaussian_radius, sanitize_glow_intensity, sanitize_hue, sanitize_ink_sketch_strength,
-    sanitize_julia_angle, sanitize_julia_iterations, sanitize_laplacian_sharpen_amount,
+    sanitize_frosted_radius, sanitize_gaussian_radius, sanitize_glow_intensity,
+    sanitize_halftone_cell, sanitize_hue, sanitize_ink_sketch_strength, sanitize_julia_angle,
+    sanitize_julia_iterations, sanitize_kaleido_tile, sanitize_laplacian_sharpen_amount,
     sanitize_lens_amount, sanitize_levels, sanitize_mandelbrot_center_x,
-    sanitize_mandelbrot_center_y, sanitize_median_blur_radius, sanitize_motion_blur_angle,
-    sanitize_motion_blur_distance, sanitize_noise_amount, sanitize_oil_brush_size,
-    sanitize_outline_width, sanitize_pencil_sketch_strength, sanitize_pixelate_size,
-    sanitize_polar_inversion_amount, sanitize_posterize_levels, sanitize_radial_blur_angle,
-    sanitize_red_eye_amount, sanitize_reduce_noise_radius, sanitize_reduce_noise_strength,
-    sanitize_chromatic_offset, sanitize_colorize_amount, sanitize_colorize_hue,
-    sanitize_colorize_saturation, sanitize_frosted_radius, sanitize_halftone_cell,
-    sanitize_kaleido_tile, sanitize_scanline_spacing, sanitize_slice_amount,
-    sanitize_slice_band, sanitize_wave_amplitude, sanitize_wave_wavelength,
-    sanitize_mirror_axis, sanitize_offset, sanitize_shear, sanitize_ripple_wavelength,
-    sanitize_ripple_amplitude, sanitize_bayer_levels, sanitize_block_cell,
-    sanitize_block_amount, blend_amount_byte,
-    sanitize_scanline_strength, sanitize_sharpen_amount, sanitize_solarize_threshold,
-    sanitize_soften_amount, sanitize_surface_blur_radius, sanitize_vibrance_amount,
+    sanitize_mandelbrot_center_y, sanitize_median_blur_radius, sanitize_mirror_axis,
+    sanitize_motion_blur_angle, sanitize_motion_blur_distance, sanitize_noise_amount,
+    sanitize_offset, sanitize_oil_brush_size, sanitize_outline_width,
+    sanitize_pencil_sketch_strength, sanitize_pixelate_size, sanitize_polar_inversion_amount,
+    sanitize_posterize_levels, sanitize_radial_blur_angle, sanitize_red_eye_amount,
+    sanitize_reduce_noise_radius, sanitize_reduce_noise_strength, sanitize_ripple_amplitude,
+    sanitize_ripple_wavelength, sanitize_scanline_spacing, sanitize_scanline_strength,
+    sanitize_sharpen_amount, sanitize_shear, sanitize_slice_amount, sanitize_slice_band,
+    sanitize_soften_amount, sanitize_solarize_threshold, sanitize_surface_blur_radius,
     sanitize_temperature_tint, sanitize_threshold_level, sanitize_tile_intensity,
-    sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle, sanitize_vignette_amount,
-    sanitize_vignette_radius, sanitize_zoom_blur_amount, sharpen, sharpen_laplacian, soften,
+    sanitize_tile_rotation, sanitize_tile_size, sanitize_twist_angle, sanitize_vibrance_amount,
+    sanitize_vignette_amount, sanitize_vignette_radius, sanitize_wave_amplitude,
+    sanitize_wave_wavelength, sanitize_zoom_blur_amount, sharpen, sharpen_laplacian, soften,
     surface_blur, temperature_tint, threshold_luma, tile, twist, vignette, vignette_factor,
     zoom_blur,
 };
 pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
+pub use healing::{healing_line, healing_stamp};
 pub use history::{DEFAULT_HISTORY_LABEL, History};
-pub use layer::{Layer, LayerId, LayerMeta};
+pub use layer::{Layer, LayerId, LayerMask, LayerMeta};
+pub use liquify::{LiquifyMode, LiquifyOptions, liquify_dab};
 pub use recolor::{recolor_line, recolor_matches, recolor_stamp};
 pub use selection::{
     MagicWandOptions, SELECTION_TRANSFORM_DEFAULT_SCALE, SELECTION_TRANSFORM_MAX_SCALE,
@@ -851,7 +856,7 @@ mod api_contract {
         let _: fn(&DocumentSnapshot) -> u64 = crate::snapshot_bytes;
         let _: fn(&DocumentSnapshot) -> Vec<u8> = crate::encode_snapshot;
         let _: fn(&[u8]) -> Option<DocumentSnapshot> = crate::decode_snapshot;
-        assert_eq!(crate::SNAPSHOT_CODEC_VERSION, 1);
+        assert_eq!(crate::SNAPSHOT_CODEC_VERSION, 3);
         assert_eq!(crate::SNAPSHOT_OVERHEAD_BYTES, 128);
         assert_eq!(crate::LAYER_OVERHEAD_BYTES, 128);
         assert_eq!(crate::SELECTION_OVERHEAD_BYTES, 64);
@@ -1087,7 +1092,7 @@ mod api_contract {
         ];
 
         // Enum contract
-        assert_eq!(BlendMode::ALL.len(), 14);
+        assert_eq!(BlendMode::ALL.len(), 21);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
         assert_eq!(EffectSpec::COUNT, 73);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
@@ -1184,7 +1189,7 @@ mod api_contract {
         assert!(Tool::ALL.contains(&Tool::EllipseShape));
         assert!(Tool::ALL.contains(&Tool::LineShape));
         assert!(Tool::ALL.contains(&Tool::Text));
-        assert_eq!(Tool::COUNT, 29);
+        assert_eq!(Tool::COUNT, 33);
         assert!(Tool::ALL.contains(&Tool::RoundedRect));
         assert!(Tool::ALL.contains(&Tool::Crop));
         assert!(Tool::ALL.contains(&Tool::Smudge));
@@ -1259,6 +1264,7 @@ mod api_contract {
             hardness: 1.0,
             opacity: 1.0,
             spacing: 0.5,
+            ..BrushSettings::default()
         };
         doc.paint_stroke(
             Rgba8::BLACK,

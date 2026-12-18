@@ -35,12 +35,15 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, selected: bool, tool: Tool) -> egui::R
             key.to_ascii_uppercase().to_string()
         };
         let font = egui::FontId::proportional(11.0);
-        let galley = ui.painter().layout_no_wrap(label.clone(), font.clone(), accent);
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label.clone(), font.clone(), accent);
         let badge = egui::Rect::from_center_size(
             egui::pos2(rect.right() - 5.0 - galley.size().x / 2.0, rect.center().y),
             galley.size() + egui::vec2(8.0, 4.0),
         );
-        ui.painter().rect_filled(badge, 3.0, accent.gamma_multiply(0.16));
+        ui.painter()
+            .rect_filled(badge, 3.0, accent.gamma_multiply(0.16));
         ui.painter().text(
             badge.center(),
             egui::Align2::CENTER_CENTER,
@@ -70,11 +73,23 @@ fn ink(color: egui::Color32) -> egui::Stroke {
     egui::Stroke::new(1.35_f32, color)
 }
 
-fn line(painter: &egui::Painter, rect: egui::Rect, a: (f32, f32), b: (f32, f32), color: egui::Color32) {
+fn line(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    a: (f32, f32),
+    b: (f32, f32),
+    color: egui::Color32,
+) {
     painter.line_segment([at(rect, a.0, a.1), at(rect, b.0, b.1)], ink(color));
 }
 
-fn circle(painter: &egui::Painter, rect: egui::Rect, c: (f32, f32), radius: f32, color: egui::Color32) {
+fn circle(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    c: (f32, f32),
+    radius: f32,
+    color: egui::Color32,
+) {
     painter.circle_stroke(at(rect, c.0, c.1), radius, ink(color));
 }
 
@@ -214,6 +229,28 @@ pub(crate) fn paint(painter: &egui::Painter, rect: egui::Rect, tool: Tool, color
             circle(painter, rect, (8.0, 9.0), 3.4, color);
             line(painter, rect, (8.0, 2.0), (8.0, 5.0), color);
             line(painter, rect, (6.0, 3.5), (10.0, 3.5), color);
+        }
+        Tool::Measure => {
+            line(painter, rect, (2.0, 12.0), (14.0, 4.0), color);
+            line(painter, rect, (3.0, 8.0), (7.0, 12.0), color);
+            line(painter, rect, (9.0, 4.0), (13.0, 8.0), color);
+        }
+        Tool::Healing => {
+            circle(painter, rect, (8.0, 8.0), 5.0, color);
+            line(painter, rect, (8.0, 5.0), (8.0, 11.0), color);
+            line(painter, rect, (5.0, 8.0), (11.0, 8.0), color);
+        }
+        Tool::Path => {
+            line(painter, rect, (3.0, 12.0), (8.0, 3.0), color);
+            line(painter, rect, (8.0, 3.0), (13.0, 12.0), color);
+            circle(painter, rect, (3.0, 12.0), 1.5, color);
+            circle(painter, rect, (8.0, 3.0), 1.5, color);
+            circle(painter, rect, (13.0, 12.0), 1.5, color);
+        }
+        Tool::Liquify => {
+            circle(painter, rect, (8.0, 8.0), 5.0, color);
+            line(painter, rect, (4.0, 8.0), (12.0, 8.0), color);
+            line(painter, rect, (8.0, 4.0), (8.0, 12.0), color);
         }
     }
 }

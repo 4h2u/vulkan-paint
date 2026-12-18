@@ -152,6 +152,120 @@ impl RadialClickButton {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MeasureUnit {
+    #[default]
+    Pixels,
+    Centimeters,
+}
+
+impl MeasureUnit {
+    pub(crate) const ALL: [Self; 2] = [Self::Pixels, Self::Centimeters];
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Pixels => "Pixels",
+            Self::Centimeters => "Centimeters",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RenderingIntent {
+    #[default]
+    Perceptual,
+    RelativeColorimetric,
+    Saturation,
+    AbsoluteColorimetric,
+}
+
+impl RenderingIntent {
+    pub(crate) const ALL: [Self; 4] = [
+        Self::Perceptual,
+        Self::RelativeColorimetric,
+        Self::Saturation,
+        Self::AbsoluteColorimetric,
+    ];
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Perceptual => "Perceptual",
+            Self::RelativeColorimetric => "Relative colorimetric",
+            Self::Saturation => "Saturation",
+            Self::AbsoluteColorimetric => "Absolute colorimetric",
+        }
+    }
+}
+
+pub(crate) const DEFAULT_GUIDE_COLOR: [u8; 3] = [0xe7, 0xa3, 0xb4];
+pub(crate) const DEFAULT_ANGLE_SNAP: f32 = 15.0;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct BrushPreset {
+    pub(crate) name: String,
+    pub(crate) radius: f32,
+    pub(crate) hardness: f32,
+    pub(crate) opacity: f32,
+    pub(crate) spacing: f32,
+    pub(crate) flow: f32,
+    pub(crate) airbrush: bool,
+    pub(crate) dynamics_size: bool,
+    pub(crate) dynamics_opacity: bool,
+}
+
+impl BrushPreset {
+    pub(crate) fn sanitized(mut self) -> Self {
+        self.name = self.name.trim().chars().take(32).collect();
+        if self.name.is_empty() {
+            self.name = "Custom".to_owned();
+        }
+        self.radius = clamp_or(self.radius, 0.1, 4096.0, 8.0);
+        self.hardness = clamp_or(self.hardness, 0.0, 1.0, 0.8);
+        self.opacity = clamp_or(self.opacity, 0.01, 1.0, 0.9);
+        self.spacing = clamp_or(self.spacing, 0.01, 10.0, 0.25);
+        self.flow = clamp_or(self.flow, 0.01, 1.0, 1.0);
+        self
+    }
+}
+
+pub(crate) fn default_brush_presets() -> Vec<BrushPreset> {
+    vec![
+        BrushPreset {
+            name: "Default".to_owned(),
+            radius: 8.0,
+            hardness: 0.8,
+            opacity: 0.9,
+            spacing: 0.25,
+            flow: 1.0,
+            airbrush: false,
+            dynamics_size: false,
+            dynamics_opacity: false,
+        },
+        BrushPreset {
+            name: "Soft".to_owned(),
+            radius: 24.0,
+            hardness: 0.0,
+            opacity: 0.5,
+            spacing: 0.2,
+            flow: 0.8,
+            airbrush: false,
+            dynamics_size: false,
+            dynamics_opacity: true,
+        },
+        BrushPreset {
+            name: "Airbrush".to_owned(),
+            radius: 32.0,
+            hardness: 0.0,
+            opacity: 0.25,
+            spacing: 0.05,
+            flow: 0.25,
+            airbrush: true,
+            dynamics_size: false,
+            dynamics_opacity: true,
+        },
+    ]
+}
+
 /// Custom-Palette: RGB-Deduplikation, stabile Reihenfolge, hartes Speicherlimit.
 /// Ein leeres `Some` ist erlaubt und erzeugt sicher ein leeres Colors-Rad.
 pub(crate) fn sanitize_radial_palette(colors: Vec<[u8; 3]>) -> Vec<[u8; 3]> {
@@ -179,7 +293,12 @@ pub(crate) struct PanelWindowRect {
 
 impl PanelWindowRect {
     pub(crate) const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
-        Self { x, y, width, height }
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 
     pub(crate) fn sanitized(self, fallback: Self) -> Self {
@@ -280,6 +399,24 @@ pub(crate) struct PersistedSettings {
     pub(crate) radial_click_button: RadialClickButton,
     /// `None` = eingebaute Palette; `Some` = explizite Benutzer-Palette.
     pub(crate) radial_palette: Option<Vec<[u8; 3]>>,
+    pub(crate) show_guides: bool,
+    pub(crate) snap_to_guides: bool,
+    pub(crate) guide_color: [u8; 3],
+    pub(crate) measure_unit: MeasureUnit,
+    pub(crate) angle_snap: f32,
+    pub(crate) brush_spacing: f32,
+    pub(crate) brush_flow: f32,
+    pub(crate) brush_airbrush: bool,
+    pub(crate) brush_dynamics_size: bool,
+    pub(crate) brush_dynamics_opacity: bool,
+    pub(crate) brush_presets: Vec<BrushPreset>,
+    pub(crate) display_profile: Option<PathBuf>,
+    pub(crate) softproof_profile: Option<PathBuf>,
+    pub(crate) softproof: bool,
+    pub(crate) export_icc: bool,
+    pub(crate) rendering_intent: RenderingIntent,
+    pub(crate) gmic_path: String,
+    pub(crate) gmic_command: String,
     /// Speicherlimit der History in MiB (64..=8192).
     pub(crate) undo_memory_mb: u32,
     /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
@@ -326,6 +463,24 @@ impl Default for PersistedSettings {
             radial_radii: default_radial_radii(),
             radial_click_button: RadialClickButton::Left,
             radial_palette: None,
+            show_guides: true,
+            snap_to_guides: true,
+            guide_color: DEFAULT_GUIDE_COLOR,
+            measure_unit: MeasureUnit::Pixels,
+            angle_snap: DEFAULT_ANGLE_SNAP,
+            brush_spacing: 0.25,
+            brush_flow: 1.0,
+            brush_airbrush: false,
+            brush_dynamics_size: false,
+            brush_dynamics_opacity: false,
+            brush_presets: default_brush_presets(),
+            display_profile: None,
+            softproof_profile: None,
+            softproof: false,
+            export_icc: true,
+            rendering_intent: RenderingIntent::Perceptual,
+            gmic_path: "gmic".to_owned(),
+            gmic_command: String::new(),
             undo_memory_mb: DEFAULT_UNDO_MEMORY_MB,
             recent_files: Vec::new(),
             recent_dirs: Vec::new(),
@@ -388,6 +543,14 @@ impl PersistedSettings {
             );
         }
         self.radial_palette = self.radial_palette.map(sanitize_radial_palette);
+        self.angle_snap = clamp_or(self.angle_snap, 0.0, 90.0, DEFAULT_ANGLE_SNAP);
+        self.brush_spacing = clamp_or(self.brush_spacing, 0.01, 10.0, 0.25);
+        self.brush_flow = clamp_or(self.brush_flow, 0.01, 1.0, 1.0);
+        self.brush_presets = self
+            .brush_presets
+            .into_iter()
+            .map(BrushPreset::sanitized)
+            .collect();
         let mut cleaned: Vec<PathBuf> = Vec::with_capacity(self.recent_files.len());
         for path in self.recent_files {
             if path.as_os_str().is_empty() {
@@ -574,10 +737,7 @@ pub(crate) fn save_in(settings: &PersistedSettings, portable_root: Option<&Path>
         return;
     };
     if let Err(err) = save_to(&path, settings) {
-        log::warn!(
-            "Settings could not be saved ({}): {err}",
-            path.display()
-        );
+        log::warn!("Settings could not be saved ({}): {err}", path.display());
     }
 }
 
@@ -646,6 +806,8 @@ mod tests {
         assert!(settings.last_path.is_none());
         assert!(settings.brush_radius > 0.0);
         assert!((0.0..=1.0).contains(&settings.brush_hardness));
+        assert_eq!(settings.brush_presets, default_brush_presets());
+        assert!(!settings.brush_airbrush);
     }
 
     #[test]
@@ -680,10 +842,18 @@ mod tests {
             brush_radius: 12.5,
             brush_hardness: 0.25,
             brush_opacity: 0.5,
+            brush_spacing: 0.1,
+            brush_flow: 0.4,
+            brush_airbrush: true,
+            brush_dynamics_size: true,
+            brush_dynamics_opacity: true,
             shape_style: ShapeStyle::Outline,
             shape_stroke_width: 7.0,
             recent_files: vec![PathBuf::from("/tmp/a.png"), PathBuf::from("/tmp/b.vpaint")],
-            recent_dirs: vec![PathBuf::from("/tmp/projekt-a"), PathBuf::from("/tmp/projekt-b")],
+            recent_dirs: vec![
+                PathBuf::from("/tmp/projekt-a"),
+                PathBuf::from("/tmp/projekt-b"),
+            ],
             last_path: Some(PathBuf::from("/tmp/b.vpaint")),
             ..PersistedSettings::default()
         };
@@ -701,7 +871,10 @@ mod tests {
         assert!(!loaded.show_rulers);
         assert_eq!(loaded.theme, Theme::Light);
         assert_eq!(loaded.theme_accent, [12, 34, 56]);
-        assert_eq!(loaded.custom_fonts, vec![PathBuf::from("/tmp/TestFont.ttf")]);
+        assert_eq!(
+            loaded.custom_fonts,
+            vec![PathBuf::from("/tmp/TestFont.ttf")]
+        );
         assert_eq!(loaded.custom_font, Some(PathBuf::from("/tmp/TestFont.ttf")));
         assert_eq!(loaded.undo_memory_mb, 2048);
         assert!(!loaded.show_tools_panel);
@@ -709,19 +882,29 @@ mod tests {
         assert!(!loaded.show_layers_panel);
         assert!(!loaded.show_colors_panel);
         assert_eq!(loaded.window_design, WindowDesign::Floating);
-        assert!(loaded.panel_geometry.iter().all(|geometry| {
-            *geometry == PanelWindowRect::new(11.0, 22.0, 333.0, 222.0)
-        }));
+        assert!(
+            loaded
+                .panel_geometry
+                .iter()
+                .all(|geometry| { *geometry == PanelWindowRect::new(11.0, 22.0, 333.0, 222.0) })
+        );
         assert_eq!(loaded.radial_outer_radius, 180.0);
         assert_eq!(loaded.radial_radii, [90.0, 110.0, 130.0, 150.0, 170.0]);
         assert_eq!(loaded.radial_click_button, RadialClickButton::Right);
         assert_eq!(loaded.radial_palette, Some(vec![[1, 2, 3], [240, 100, 80]]));
         assert_eq!(loaded.brush_radius, 12.5);
+        assert_eq!(loaded.brush_spacing, 0.1);
+        assert_eq!(loaded.brush_flow, 0.4);
+        assert!(loaded.brush_airbrush);
+        assert!(loaded.brush_dynamics_size && loaded.brush_dynamics_opacity);
         assert_eq!(loaded.shape_style, ShapeStyle::Outline);
         assert_eq!(loaded.recent_files.len(), 2);
         assert_eq!(
             loaded.recent_dirs,
-            vec![PathBuf::from("/tmp/projekt-a"), PathBuf::from("/tmp/projekt-b")]
+            vec![
+                PathBuf::from("/tmp/projekt-a"),
+                PathBuf::from("/tmp/projekt-b")
+            ]
         );
         assert_eq!(
             loaded.last_path.as_deref(),
@@ -792,8 +975,8 @@ mod tests {
         assert_eq!(settings.panel_geometry[0].height, 1_600.0);
 
         // Alte Settings ohne die neuen Felder laden mit Docked + Defaults.
-        let legacy: PersistedSettings = serde_json::from_slice(br#"{"version":1}"#)
-            .expect("legacy settings");
+        let legacy: PersistedSettings =
+            serde_json::from_slice(br#"{"version":1}"#).expect("legacy settings");
         assert_eq!(legacy.window_design, WindowDesign::Docked);
         assert_eq!(legacy.panel_geometry, defaults);
         assert_eq!(legacy.radial_outer_radius, DEFAULT_RADIAL_OUTER_RADIUS);
@@ -880,7 +1063,10 @@ mod tests {
         assert_eq!(recent.len(), MAX_RECENT_DIRS);
         assert_eq!(recent[0], normalize_dir(&dirs[7]));
         assert_eq!(
-            recent.iter().filter(|path| **path == normalize_dir(&dirs[7])).count(),
+            recent
+                .iter()
+                .filter(|path| **path == normalize_dir(&dirs[7]))
+                .count(),
             1
         );
         let cleaned = PersistedSettings {

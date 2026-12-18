@@ -1,6 +1,59 @@
 use serde::{Deserialize, Serialize};
 
+use crate::effects::EffectSpec;
 use crate::{blend::BlendMode, surface::Surface};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayerMask {
+    pub surface: Surface,
+    pub density: f32,
+    pub feather: f32,
+    pub invert: bool,
+    pub enabled: bool,
+}
+
+impl LayerMask {
+    pub fn from_selection(selection: &crate::selection::Selection) -> Self {
+        let mut surface = Surface::transparent(selection.width(), selection.height());
+        for (pixel, coverage) in surface.pixels_mut().iter_mut().zip(selection.mask()) {
+            *pixel = crate::color::Rgba8::new(255, 255, 255, *coverage);
+        }
+        Self {
+            surface,
+            density: 1.0,
+            feather: 0.0,
+            invert: false,
+            enabled: true,
+        }
+    }
+
+    pub fn apply(&self, source: &Surface) -> Surface {
+        let mut result = source.clone();
+        if !self.enabled {
+            return result;
+        }
+        let mask = if self.feather > 0.0 {
+            crate::effects::gaussian_blur(&self.surface, self.feather)
+        } else {
+            self.surface.clone()
+        };
+        let density = if self.density.is_finite() {
+            self.density.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        for (pixel, mask) in result.pixels_mut().iter_mut().zip(mask.pixels()) {
+            let coverage = f32::from(mask.a) / 255.0;
+            let coverage = if self.invert {
+                1.0 - coverage
+            } else {
+                coverage
+            };
+            pixel.a = (f32::from(pixel.a) * coverage * density).round() as u8;
+        }
+        result
+    }
+}
 
 pub type LayerId = u64;
 
@@ -19,6 +72,9 @@ pub struct Layer {
     pub opacity: f32,
     pub blend_mode: BlendMode,
     pub surface: Surface,
+    pub mask: Option<LayerMask>,
+    pub adjustment: Option<EffectSpec>,
+    pub adjustment_enabled: bool,
     /// Bitmap children of a group; empty for a bitmap layer.
     pub children: Vec<Layer>,
     /// `true` for groups, including empty ones. Kept private so a group can only
@@ -36,6 +92,9 @@ impl Layer {
             opacity: 1.0,
             blend_mode: BlendMode::Normal,
             surface,
+            mask: None,
+            adjustment: None,
+            adjustment_enabled: true,
             children: Vec::new(),
             group: false,
         }
@@ -62,6 +121,9 @@ impl Layer {
             opacity: 1.0,
             blend_mode: BlendMode::Normal,
             surface: Surface::transparent(width, height),
+            mask: None,
+            adjustment: None,
+            adjustment_enabled: true,
             children: flatten_children(children),
             group: true,
         }
@@ -109,6 +171,12 @@ impl Layer {
     pub fn contributes(&self) -> bool {
         self.visible && self.opacity > 0.0
     }
+
+    pub fn masked_surface(&self) -> Surface {
+        self.mask
+            .as_ref()
+            .map_or_else(|| self.surface.clone(), |mask| mask.apply(&self.surface))
+    }
 }
 
 /// Flatten nested groups one level down (group children become bitmap entries).
@@ -144,6 +212,7 @@ pub struct LayerMeta {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Rgba8;
 
     #[test]
     fn new_layer_defaults() {
@@ -236,5 +305,23 @@ mod tests {
         .unwrap();
         assert!(!v1.is_group);
         assert!(v1.children.is_empty());
+    }
+
+    #[test]
+    fn layer_mask_applies_coverage_density_invert_and_enable() {
+        let source = Surface::new(2, 1, Rgba8::new(10, 20, 30, 255));
+        let mut selection = crate::selection::Selection::empty(2, 1);
+        selection.set_coverage(crate::geom::Point::new(0, 0), 255);
+        let mut mask = LayerMask::from_selection(&selection);
+        let masked = mask.apply(&source);
+        assert_eq!(masked.pixels()[0].a, 255);
+        assert_eq!(masked.pixels()[1].a, 0);
+        mask.density = 0.5;
+        assert_eq!(mask.apply(&source).pixels()[0].a, 128);
+        mask.invert = true;
+        assert_eq!(mask.apply(&source).pixels()[0].a, 0);
+        assert!(mask.apply(&source).pixels()[1].a > 0);
+        mask.enabled = false;
+        assert_eq!(mask.apply(&source), source);
     }
 }

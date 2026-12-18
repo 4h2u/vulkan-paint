@@ -7,6 +7,7 @@
 use vpaint_core::{
     BlendMode, Rgba8,
     blend::blend_over,
+    brush::BrushSettings,
     geom::{Point, Rect},
     selection::Selection,
     surface::Surface,
@@ -233,7 +234,12 @@ fn add_pan(pan: &mut Option<(f32, f32)>, x: f32, y: f32) {
     *pan = Some((px + x, py + y));
 }
 
-fn zoom_from_vertical(point_y: f32, notch_y: f32, pixel_line_y: f32, pinch: Option<f32>) -> Option<f32> {
+fn zoom_from_vertical(
+    point_y: f32,
+    notch_y: f32,
+    pixel_line_y: f32,
+    pinch: Option<f32>,
+) -> Option<f32> {
     let mut factor = pinch.unwrap_or(1.0);
     if point_y != 0.0 || pixel_line_y != 0.0 {
         factor *= (POINT_ZOOM_SPEED * (point_y + pixel_line_y * LINE_PAN_SPEED)).exp();
@@ -465,10 +471,175 @@ pub(crate) fn translated_selection(selection: &Selection, dx: i32, dy: i32) -> S
     Selection::from_mask(width, height, mask).unwrap_or_else(|| Selection::empty(width, height))
 }
 
+/// Distanz in der gewählten Einheit und Winkel im Uhrzeigersinn von +X.
+pub(crate) fn measure_line(
+    start: Point,
+    end: Point,
+    dpi_x: f32,
+    unit: crate::settings::MeasureUnit,
+) -> (f32, f32) {
+    let dx = (end.x - start.x) as f32;
+    let dy = (end.y - start.y) as f32;
+    let pixels = dx.hypot(dy);
+    let distance = match unit {
+        crate::settings::MeasureUnit::Pixels => pixels,
+        crate::settings::MeasureUnit::Centimeters => pixels / dpi_x.max(1.0) * 2.54,
+    };
+    (distance, dy.atan2(dx).to_degrees())
+}
+
+pub(crate) fn snap_measurement_angle(start: Point, end: Point, degrees: f32) -> Point {
+    if degrees <= 0.0 || !degrees.is_finite() {
+        return end;
+    }
+    let dx = (end.x - start.x) as f32;
+    let dy = (end.y - start.y) as f32;
+    let distance = dx.hypot(dy);
+    let angle = dy.atan2(dx);
+    let step = degrees.to_radians();
+    let snapped = (angle / step).round() * step;
+    Point::new(
+        (start.x as f32 + snapped.cos() * distance).round() as i32,
+        (start.y as f32 + snapped.sin() * distance).round() as i32,
+    )
+}
+
+pub(crate) fn snap_point_to_guides(point: Point, guides: &[crate::app::Guide], zoom: f32) -> Point {
+    if !zoom.is_finite() || zoom <= 0.0 {
+        return point;
+    }
+    let threshold = (6.0 / zoom).max(0.5);
+    let mut result = point;
+    let mut best = threshold;
+    for guide in guides {
+        let distance = if guide.vertical {
+            (point.x as f32 - guide.position).abs()
+        } else {
+            (point.y as f32 - guide.position).abs()
+        };
+        if distance <= best {
+            best = distance;
+            if guide.vertical {
+                result.x = guide.position.round() as i32;
+            } else {
+                result.y = guide.position.round() as i32;
+            }
+        }
+    }
+    result
+}
+
+pub(crate) fn dynamic_brush_settings(
+    settings: &BrushSettings,
+    from: Point,
+    to: Point,
+) -> BrushSettings {
+    let mut result = settings.sanitized();
+    if result.airbrush {
+        result.spacing = result.spacing.min(0.05);
+    }
+    let distance = ((to.x - from.x) as f32).hypot((to.y - from.y) as f32);
+    let speed = (distance / result.radius.max(1.0)).clamp(0.0, 1.0);
+    if result.dynamics_size {
+        result.radius *= 1.0 - 0.5 * speed;
+    }
+    if result.dynamics_opacity {
+        result.opacity *= 1.0 - 0.75 * speed;
+    }
+    result
+}
+
+pub(crate) fn split_external_command(input: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    let mut escape = false;
+    for ch in input.chars() {
+        if escape {
+            current.push(ch);
+            escape = false;
+        } else if ch == '\\' {
+            escape = true;
+        } else if let Some(delimiter) = quote {
+            if ch == delimiter {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+        } else if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+        } else if ch.is_whitespace() {
+            if !current.is_empty() {
+                result.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if escape {
+        current.push('\\');
+    }
+    if !current.is_empty() {
+        result.push(current);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use vpaint_core::geom::Rect;
+
+    #[test]
+    fn guides_measure_distance_angle_units_and_snap() {
+        let (distance, angle) = crate::ops::measure_line(
+            Point::ZERO,
+            Point::new(3, 4),
+            127.0,
+            crate::settings::MeasureUnit::Pixels,
+        );
+        assert_eq!(distance, 5.0);
+        assert!((angle - 53.13).abs() < 0.01);
+        let (centimeters, _) = crate::ops::measure_line(
+            Point::ZERO,
+            Point::new(127, 0),
+            127.0,
+            crate::settings::MeasureUnit::Centimeters,
+        );
+        assert!((centimeters - 2.54).abs() < 1e-5);
+        let snapped = snap_measurement_angle(Point::ZERO, Point::new(10, 1), 45.0);
+        assert_eq!(snapped, Point::new(10, 0));
+        let guides = [crate::app::Guide {
+            vertical: true,
+            position: 10.0,
+        }];
+        assert_eq!(
+            snap_point_to_guides(Point::new(8, 3), &guides, 1.0),
+            Point::new(10, 3)
+        );
+        assert_eq!(
+            snap_point_to_guides(Point::new(2, 3), &guides, 1.0),
+            Point::new(2, 3)
+        );
+    }
+
+    #[test]
+    fn brush_airbrush_and_velocity_dynamics_change_real_settings() {
+        let mut brush = BrushSettings::default();
+        brush.airbrush = true;
+        brush.dynamics_size = true;
+        brush.dynamics_opacity = true;
+        let slow = dynamic_brush_settings(&brush, Point::ZERO, Point::ZERO);
+        let fast = dynamic_brush_settings(&brush, Point::ZERO, Point::new(100, 0));
+        assert!(slow.spacing <= 0.05);
+        assert!(fast.radius < slow.radius);
+        assert!(fast.opacity < slow.opacity);
+        assert_eq!(split_external_command("blur 2"), vec!["blur", "2"]);
+        assert_eq!(
+            split_external_command("cmd \"two words\""),
+            vec!["cmd", "two words"]
+        );
+    }
 
     #[test]
     fn translate_moves_pixels_without_changing_them() {
@@ -601,7 +772,13 @@ mod tests {
     #[test]
     fn lone_mouse_notch_pans_after_the_hold() {
         let first = step_scroll(1.0, None, 1.0, (0.0, 0.0), (0.0, -1.0));
-        let later = step_scroll(1.0 + TRACKPAD_HOLD_SECS, first.hold, 1.0, (0.0, 0.0), (0.0, 0.0));
+        let later = step_scroll(
+            1.0 + TRACKPAD_HOLD_SECS,
+            first.hold,
+            1.0,
+            (0.0, 0.0),
+            (0.0, 0.0),
+        );
         assert!(later.zoom.is_none());
         assert_eq!(later.pan, Some((0.0, -40.0)));
         assert!(later.hold.is_none());

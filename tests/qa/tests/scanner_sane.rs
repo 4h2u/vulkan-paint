@@ -243,13 +243,9 @@ fn menu_dialog_new_tab_wiring_and_app_scanner_tests() {
     assert!(actions.contains("show_scanner_dialog = true"));
     assert!(actions.contains("scan_dpi"));
     // Successful scan opens a new tab with a status mentioning the DPI.
-    assert!(
-        actions.contains(
-            "open_document_in_tab(document, None, format!(\"Scan übernommen ({dpi} dpi)\")"
-        )
-    );
+    assert!(actions.contains("Scan imported ({dpi} dpi)"));
     // Missing tool sets a status + error instead of panicking.
-    assert!(actions.contains("Scanner: scanimage nicht gefunden."));
+    assert!(actions.contains("Scanner: scanimage not found."));
     assert!(actions.contains("sane-utils"));
     // App unit tests for arguments/clamping, PNG validation and missing tool.
     for filter in [

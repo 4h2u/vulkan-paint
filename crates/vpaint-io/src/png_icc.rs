@@ -12,7 +12,7 @@
 //! files from exhausting memory.
 
 use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use flate2::read::ZlibDecoder;
@@ -28,6 +28,39 @@ pub(crate) const MAX_ICC_PROFILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_KEYWORD_BYTES: usize = 79;
 /// Smallest plausible ICC profile: the fixed 128-byte ICC header.
 const MIN_PROFILE_BYTES: usize = 128;
+
+/// Embed an ICC profile as a valid PNG `iCCP` chunk immediately after IHDR.
+pub(crate) fn embed_icc_profile(png: &[u8], profile: &[u8]) -> Option<Vec<u8>> {
+    if png.get(..8) != Some(&PNG_SIGNATURE)
+        || profile.len() < MIN_PROFILE_BYTES
+        || profile.len() as u64 > MAX_ICC_PROFILE_BYTES
+    {
+        return None;
+    }
+    let ihdr_len = u32::from_be_bytes(png.get(8..12)?.try_into().ok()?) as usize;
+    let insert = 8usize.checked_add(ihdr_len + 12)?;
+    if insert > png.len() {
+        return None;
+    }
+    let mut zlib = Vec::new();
+    let mut encoder = flate2::write::ZlibEncoder::new(&mut zlib, flate2::Compression::default());
+    encoder.write_all(profile).ok()?;
+    encoder.finish().ok()?;
+    let mut payload = b"vpaint ICC\0\0".to_vec();
+    payload.extend_from_slice(&zlib);
+    let length = u32::try_from(payload.len()).ok()?;
+    let mut crc = flate2::Crc::new();
+    crc.update(b"iCCP");
+    crc.update(&payload);
+    let mut out = Vec::with_capacity(png.len() + payload.len() + 12);
+    out.extend_from_slice(&png[..insert]);
+    out.extend_from_slice(&length.to_be_bytes());
+    out.extend_from_slice(b"iCCP");
+    out.extend_from_slice(&payload);
+    out.extend_from_slice(&crc.sum().to_be_bytes());
+    out.extend_from_slice(&png[insert..]);
+    Some(out)
+}
 
 /// Read the ICC profile from a PNG file's `iCCP` chunk.
 ///
@@ -225,5 +258,15 @@ mod tests {
         let png = png_with_chunk_after_ihdr(&surface, b"tEXt", b"comment\0hello");
         let image = image::load_from_memory(&png).expect("image crate decodes the PNG");
         assert_eq!((image.width(), image.height()), (2, 2));
+    }
+
+    #[test]
+    fn embedded_icc_roundtrips_and_stays_decodable() {
+        let png = png_bytes(&sample_surface());
+        let embedded = embed_icc_profile(&png, LINEAR_RGB_ICC).expect("embed");
+        let dir = TestDir::new("icc-write");
+        let path = write_bytes(&dir, "embedded.png", &embedded);
+        assert_eq!(read_icc_profile(&path).expect("profile"), LINEAR_RGB_ICC);
+        assert!(image::load_from_memory(&embedded).is_ok());
     }
 }

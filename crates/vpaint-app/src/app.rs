@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use vpaint_core::{
-    CanvasAnchor, Document, DocumentSnapshot, EffectSpec, GradientKind, History, Layer, LayerId,
-    Point, Rect, Rgba8, Selection, SelectionCombineMode, ShapeStyle, Surface, Tool,
+    CanvasAnchor, ContentFillOptions, Document, DocumentSnapshot, EffectSpec, GradientKind,
+    History, Layer, LayerId, LiquifyMode, LiquifyOptions, Point, Rect, Rgba8, Selection,
+    SelectionCombineMode, ShapeStyle, Surface, Tool,
     blend::BlendMode,
     brush::{BrushKind, BrushSettings},
     surface::ResampleFilter,
@@ -16,20 +17,19 @@ use vpaint_core::{
 use crate::{
     actions,
     effects::{
-        BevelParams, BlackAndWhiteParams, BlurParams, BrightnessContrastParams, BulgeParams,
-        CloudsParams, ColorBalanceParams, CurvesParams, DentsParams, DesaturateParams,
-        DropShadowParams, EdgeDetectParams, EmbossParams, ExposureParams, FragmentBlurParams,
-        GlowParams, HighlightsShadowsParams, HueSaturationParams, InkSketchParams,
-        JuliaFractalParams, LensParams, LevelsParams, MandelbrotParams, MedianBlurParams,
-        MotionBlurParams, NoiseParams, OilPaintParams, OutlineParams, PencilSketchParams,
+        BayerParams, BevelParams, BlackAndWhiteParams, BleachParams, BlockShiftParams, BlurParams,
+        BrightnessContrastParams, BulgeParams, ChromaticParams, CloudsParams, ColorBalanceParams,
+        ColorizeParams, CurvesParams, CyanotypeParams, DentsParams, DesaturateParams,
+        DropShadowParams, DuotoneParams, EdgeDetectParams, EmbossParams, ExposureParams,
+        FragmentBlurParams, FrostedParams, GlowParams, HalftoneParams, HighlightsShadowsParams,
+        HueSaturationParams, InkSketchParams, JuliaFractalParams, KaleidoscopeParams, LensParams,
+        LevelsParams, MandelbrotParams, MedianBlurParams, MirrorParams, MotionBlurParams,
+        NightParams, NoiseParams, OffsetParams, OilPaintParams, OutlineParams, PencilSketchParams,
         PixelateParams, PolarInversionParams, PosterizeParams, RadialBlurParams, RedEyeParams,
-        ChromaticParams, ColorizeParams, DuotoneParams, FrostedParams, HalftoneParams,
-        KaleidoscopeParams, ReduceNoiseParams, ScanlinesParams, SliceParams, ThermalParams,
-        WaveParams, MirrorParams, OffsetParams, ShearParams, RippleParams, BayerParams,
-        BlockShiftParams, SplitToneParams, BleachParams, CyanotypeParams, NightParams,
-        SharpenParams, SoftenParams, SolarizeParams, SurfaceBlurParams, TemperatureTintParams,
-        VibranceParams,
-        ThresholdParams, TileParams, TwistParams, VignetteParams, ZoomBlurParams,
+        ReduceNoiseParams, RippleParams, ScanlinesParams, SharpenParams, ShearParams, SliceParams,
+        SoftenParams, SolarizeParams, SplitToneParams, SurfaceBlurParams, TemperatureTintParams,
+        ThermalParams, ThresholdParams, TileParams, TwistParams, VibranceParams, VignetteParams,
+        WaveParams, ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -61,13 +61,7 @@ impl SaveFormat {
         Self::Vpaint,
         Self::Pdn,
     ];
-    pub(crate) const EXPORT: [Self; 5] = [
-        Self::Png,
-        Self::Jpeg,
-        Self::Webp,
-        Self::Bmp,
-        Self::Gif,
-    ];
+    pub(crate) const EXPORT: [Self; 5] = [Self::Png, Self::Jpeg, Self::Webp, Self::Bmp, Self::Gif];
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
@@ -160,19 +154,19 @@ impl FileDialog {
             Self::SavePdn => {
                 "Target path for a Paint.NET container, default extension .pdn (Enter = save)"
             }
-            Self::ImportFont => {
-                "Path to a .ttf/.otf font file to add to the font selector"
-            }
+            Self::ImportFont => "Path to a .ttf/.otf font file to add to the font selector",
         }
     }
 
     /// Dateiendungen, die der Datei-Browser für diesen Dialog anzeigt.
     pub(crate) fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::Open => &["vpaint", "png", "jpg", "jpeg", "webp", "bmp", "gif"],
+            Self::Open => &[
+                "vpaint", "pdn", "ora", "psd", "png", "jpg", "jpeg", "webp", "bmp", "gif",
+            ],
             Self::SaveAs => &["vpaint", "png", "jpg", "jpeg", "webp", "bmp", "gif", "pdn"],
             Self::Export => &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
-            Self::ImportLayer => &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
+            Self::ImportLayer => &["ora", "psd", "png", "jpg", "jpeg", "webp", "bmp", "gif"],
             Self::ExportPdf => &["pdf"],
             Self::SavePdn => &["pdn"],
             Self::ImportFont => &["ttf", "otf"],
@@ -233,9 +227,20 @@ pub(crate) struct PasteTransform {
     pub(crate) y: f32,
     pub(crate) angle: f32,
     pub(crate) scale: f32,
+    pub(crate) shear_x: f32,
+    pub(crate) shear_y: f32,
+    pub(crate) perspective: f32,
+    pub(crate) nearest: bool,
+    pub(crate) snap_transform: bool,
     pub(crate) previous_tool: Tool,
     pub(crate) previous_dirty: bool,
     pub(crate) history_undo_len: usize,
+}
+
+#[derive(Clone)]
+pub(crate) struct AnimationFrame {
+    pub(crate) document: Document,
+    pub(crate) delay_ms: u32,
 }
 
 impl PasteTransform {
@@ -274,6 +279,11 @@ impl PasteTransform {
             y: at.y as f32,
             angle: 0.0,
             scale: 1.0,
+            shear_x: 0.0,
+            shear_y: 0.0,
+            perspective: 0.0,
+            nearest: false,
+            snap_transform: true,
             previous_tool,
             previous_dirty,
             history_undo_len,
@@ -291,9 +301,11 @@ impl PasteTransform {
         let (cx, cy) = self.center();
         let (sin, cos) = self.angle.to_radians().sin_cos();
         let map = |u: f32, v: f32| {
+            let w = (1.0 + self.perspective * u / (self.content.width() as f32 / 2.0).max(1.0))
+                .max(0.1);
             (
-                cx + (cos * u - sin * v) * self.scale,
-                cy + (sin * u + cos * v) * self.scale,
+                cx + (cos * u + (self.shear_x - sin) * v) * self.scale / w,
+                cy + ((sin + self.shear_y * cos) * u + cos * v) * self.scale / w,
             )
         };
         let hw = self.content.width() as f32 / 2.0;
@@ -352,9 +364,17 @@ pub(crate) struct RecolorLive {
 
 #[derive(Clone, Copy)]
 pub(crate) enum PasteTransformDrag {
-    Move { last: egui::Pos2 },
-    Scale { start_distance: f32, start_scale: f32 },
-    Rotate { start_pointer_angle: f32, start_angle: f32 },
+    Move {
+        last: egui::Pos2,
+    },
+    Scale {
+        start_distance: f32,
+        start_scale: f32,
+    },
+    Rotate {
+        start_pointer_angle: f32,
+        start_angle: f32,
+    },
 }
 
 /// Laufender Pinselstrich.
@@ -364,6 +384,8 @@ pub(crate) struct Stroke {
     pub(crate) color: Rgba8,
     pub(crate) smudge: Option<vpaint_core::brush::SmudgeCarry>,
     pub(crate) filter: Option<vpaint_core::brush::FilterBrush>,
+    pub(crate) healing: bool,
+    pub(crate) liquify: bool,
 }
 
 /// Laufender Recolor-Strich (Ziel-Farbe ist gesampelt).
@@ -429,6 +451,18 @@ pub(crate) enum DragState {
         before: DocumentSnapshot,
         moved: bool,
     },
+    Guide {
+        vertical: bool,
+    },
+    Measure {
+        start: Point,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Guide {
+    pub(crate) vertical: bool,
+    pub(crate) position: f32,
 }
 
 /// Umschaltbare UI-Panels (F5–F9).
@@ -1721,6 +1755,8 @@ pub(crate) struct EditorApp {
 
     pub(crate) tool: Tool,
     pub(crate) brush: BrushSettings,
+    pub(crate) brush_presets: Vec<crate::settings::BrushPreset>,
+    pub(crate) brush_preset_name: String,
     pub(crate) color: Rgba8,
     pub(crate) color2: Rgba8,
     /// Ziel des Farb-Pickers (Primär/Sekundär).
@@ -1801,6 +1837,27 @@ pub(crate) struct EditorApp {
     pub(crate) radial_resize_start_distance: f32,
     pub(crate) radial_click_button: crate::settings::RadialClickButton,
     pub(crate) radial_palette: Option<Vec<Rgba8>>,
+    pub(crate) display_profile: Option<PathBuf>,
+    pub(crate) softproof_profile: Option<PathBuf>,
+    pub(crate) display_profile_input: String,
+    pub(crate) softproof_profile_input: String,
+    pub(crate) softproof: bool,
+    pub(crate) export_icc: bool,
+    pub(crate) rendering_intent: crate::settings::RenderingIntent,
+    pub(crate) guides: Vec<Guide>,
+    pub(crate) measurement: Option<(Point, Point)>,
+    pub(crate) show_guides: bool,
+    pub(crate) snap_to_guides: bool,
+    pub(crate) guide_color: [u8; 3],
+    pub(crate) measure_unit: crate::settings::MeasureUnit,
+    pub(crate) angle_snap: f32,
+    pub(crate) healing_strength: f32,
+    pub(crate) liquify_options: LiquifyOptions,
+    pub(crate) liquify_mode: LiquifyMode,
+    pub(crate) content_fill_options: ContentFillOptions,
+    pub(crate) edit_layer_mask: bool,
+    pub(crate) adjustment_choice: usize,
+    pub(crate) adjustment_edit: bool,
     /// Breite der rechten Leiste, solange sie offen ist. Nicht persistiert.
     pub(crate) side_open_width: f32,
     /// Speicherlimit der History in MiB.
@@ -1858,6 +1915,11 @@ pub(crate) struct EditorApp {
     /// Freiform-Polygon: gesammelte Klickpunkte + Cursor für die Vorschau.
     pub(crate) freeform_points: Vec<Point>,
     pub(crate) freeform_cursor: Option<Point>,
+    pub(crate) path_points: Vec<Point>,
+    pub(crate) path_stroke_width: f32,
+    pub(crate) path_text: String,
+    pub(crate) path_text_size: f32,
+    pub(crate) path_offset: f32,
     /// Letzte Werkzeug-Taste für den Paint.NET-Gruppen-Cycle (<1 s).
     pub(crate) last_tool_shortcut: Option<(char, std::time::Instant)>,
     /// Zuletzt angewendeter Effekt für „Letzten Effekt wiederholen“ (Ctrl+F).
@@ -1906,6 +1968,27 @@ pub(crate) struct EditorApp {
     pub(crate) new_dpi_x: f32,
     pub(crate) new_dpi_y: f32,
     pub(crate) show_new_dialog: bool,
+    pub(crate) show_batch_dialog: bool,
+    pub(crate) show_timeline: bool,
+    pub(crate) animation_frames: Vec<AnimationFrame>,
+    pub(crate) animation_index: usize,
+    pub(crate) animation_fps: u32,
+    pub(crate) animation_looped: bool,
+    pub(crate) onion_skin: bool,
+    pub(crate) onion_opacity: f32,
+    pub(crate) animation_playing: bool,
+    pub(crate) animation_last_tick: Instant,
+    pub(crate) animation_export_path: String,
+    pub(crate) batch_input: String,
+    pub(crate) batch_output: String,
+    pub(crate) batch_format: String,
+    pub(crate) batch_suffix: String,
+    pub(crate) batch_resize_width: u32,
+    pub(crate) batch_effect: usize,
+    pub(crate) batch_amount: f32,
+    pub(crate) show_gmic_dialog: bool,
+    pub(crate) gmic_path: String,
+    pub(crate) gmic_command: String,
     pub(crate) pending: Option<PendingAction>,
     pub(crate) show_about: bool,
     pub(crate) show_shortcuts: bool,
@@ -2150,7 +2233,7 @@ impl EditorApp {
         }
 
         let mut gpu = GpuBridge::new(cc, &doc);
-        let texture_id = gpu.texture(&cc.egui_ctx, false, &doc, None);
+        let texture_id = gpu.texture(&cc.egui_ctx, false, &doc, None, None);
 
         let mut app = Self::from_loaded(
             doc,
@@ -2192,6 +2275,10 @@ impl EditorApp {
         let recent_effects = crate::effect_menu::ids_from_settings(&settings.recent_effects);
         let mut history = History::new(settings.undo_limit.max(1));
         history.set_memory_limit(undo_memory_limit_bytes(settings.undo_memory_mb));
+        let animation_frames = vec![AnimationFrame {
+            document: doc.clone(),
+            delay_ms: 100,
+        }];
         let mut app = Self {
             doc,
             history,
@@ -2202,8 +2289,15 @@ impl EditorApp {
                 radius: settings.brush_radius,
                 hardness: settings.brush_hardness,
                 opacity: settings.brush_opacity,
+                spacing: settings.brush_spacing,
+                flow: settings.brush_flow,
+                airbrush: settings.brush_airbrush,
+                dynamics_size: settings.brush_dynamics_size,
+                dynamics_opacity: settings.brush_dynamics_opacity,
                 ..BrushSettings::default()
             },
+            brush_presets: settings.brush_presets.clone(),
+            brush_preset_name: "Custom".to_owned(),
             color: settings.color(),
             color2: settings.secondary_color(),
             color_target: crate::color_ui::ColorTarget::Primary,
@@ -2254,10 +2348,41 @@ impl EditorApp {
             radial_resize_start_radius: 0.0,
             radial_resize_start_distance: 0.0,
             radial_click_button: settings.radial_click_button,
-            radial_palette: settings
-                .radial_palette
+            radial_palette: settings.radial_palette.as_ref().map(|colors| {
+                colors
+                    .iter()
+                    .map(|rgb| Rgba8::opaque(rgb[0], rgb[1], rgb[2]))
+                    .collect()
+            }),
+            display_profile_input: settings
+                .display_profile
                 .as_ref()
-                .map(|colors| colors.iter().map(|rgb| Rgba8::opaque(rgb[0], rgb[1], rgb[2])).collect()),
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+            softproof_profile_input: settings
+                .softproof_profile
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+            display_profile: settings.display_profile.clone(),
+            softproof_profile: settings.softproof_profile.clone(),
+            softproof: settings.softproof,
+            export_icc: settings.export_icc,
+            rendering_intent: settings.rendering_intent,
+            guides: Vec::new(),
+            measurement: None,
+            show_guides: settings.show_guides,
+            snap_to_guides: settings.snap_to_guides,
+            guide_color: settings.guide_color,
+            measure_unit: settings.measure_unit,
+            angle_snap: settings.angle_snap,
+            edit_layer_mask: false,
+            adjustment_choice: 0,
+            adjustment_edit: false,
+            healing_strength: 0.8,
+            liquify_options: LiquifyOptions::default(),
+            liquify_mode: LiquifyMode::Push,
+            content_fill_options: ContentFillOptions::default(),
             side_open_width: 300.0,
             undo_memory_mb: settings.undo_memory_mb,
             checker_texture: checkerboard_texture(ctx),
@@ -2272,7 +2397,7 @@ impl EditorApp {
             pdf_path: None,
             recent_files: settings.recent_files.clone(),
             recent_dirs: settings.recent_dirs.clone(),
-            saved_settings: settings,
+            saved_settings: settings.clone(),
             settings_dirty: false,
             last_settings_save: Instant::now(),
             zoom: 1.0,
@@ -2296,6 +2421,11 @@ impl EditorApp {
             pencil_last: None,
             freeform_points: Vec::new(),
             freeform_cursor: None,
+            path_points: Vec::new(),
+            path_stroke_width: 2.0,
+            path_text: String::new(),
+            path_text_size: 24.0,
+            path_offset: 0.0,
             last_tool_shortcut: None,
             last_effect: None,
             recent_effects,
@@ -2329,6 +2459,27 @@ impl EditorApp {
             new_dpi_x: 96.0,
             new_dpi_y: 96.0,
             show_new_dialog: false,
+            show_batch_dialog: false,
+            show_timeline: false,
+            animation_frames,
+            animation_index: 0,
+            animation_fps: 10,
+            animation_looped: true,
+            onion_skin: false,
+            onion_opacity: 0.35,
+            animation_playing: false,
+            animation_last_tick: Instant::now(),
+            animation_export_path: "animation.gif".to_owned(),
+            batch_input: String::new(),
+            batch_output: String::new(),
+            batch_format: "png".to_owned(),
+            batch_suffix: "_vpaint".to_owned(),
+            batch_resize_width: 0,
+            batch_effect: 0,
+            batch_amount: 0.2,
+            show_gmic_dialog: false,
+            gmic_path: settings.gmic_path.clone(),
+            gmic_command: settings.gmic_command.clone(),
             pending: None,
             show_about: false,
             show_shortcuts: false,
@@ -2546,12 +2697,33 @@ impl EditorApp {
             radial_radii: self.radial_radii,
             radial_click_button: self.radial_click_button,
             radial_palette: self.radial_palette.as_ref().map(|colors| {
-                colors.iter().map(|color| [color.r, color.g, color.b]).collect()
+                colors
+                    .iter()
+                    .map(|color| [color.r, color.g, color.b])
+                    .collect()
             }),
+            display_profile: self.display_profile.clone(),
+            softproof_profile: self.softproof_profile.clone(),
+            softproof: self.softproof,
+            export_icc: self.export_icc,
+            rendering_intent: self.rendering_intent,
+            gmic_path: self.gmic_path.clone(),
+            gmic_command: self.gmic_command.clone(),
+            show_guides: self.show_guides,
+            snap_to_guides: self.snap_to_guides,
+            guide_color: self.guide_color,
+            measure_unit: self.measure_unit,
+            angle_snap: self.angle_snap,
             undo_memory_mb: self.undo_memory_mb,
             brush_radius: self.brush.radius,
             brush_hardness: self.brush.hardness,
             brush_opacity: self.brush.opacity,
+            brush_spacing: self.brush.spacing,
+            brush_flow: self.brush.flow,
+            brush_airbrush: self.brush.airbrush,
+            brush_dynamics_size: self.brush.dynamics_size,
+            brush_dynamics_opacity: self.brush.dynamics_opacity,
+            brush_presets: self.brush_presets.clone(),
             shape_style: self.shape_style,
             shape_stroke_width: self.shape_stroke_width,
             recent_files: self.recent_files.clone(),
@@ -2564,6 +2736,121 @@ impl EditorApp {
             last_path: self.path.clone(),
         }
         .sanitized()
+    }
+
+    pub(crate) fn apply_brush_preset(&mut self, index: usize) {
+        let Some(preset) = self
+            .brush_presets
+            .get(index)
+            .cloned()
+            .map(crate::settings::BrushPreset::sanitized)
+        else {
+            return;
+        };
+        self.brush = BrushSettings {
+            radius: preset.radius,
+            hardness: preset.hardness,
+            opacity: preset.opacity,
+            spacing: preset.spacing,
+            flow: preset.flow,
+            airbrush: preset.airbrush,
+            dynamics_size: preset.dynamics_size,
+            dynamics_opacity: preset.dynamics_opacity,
+        };
+        self.brush_preset_name = preset.name;
+        self.settings_dirty = true;
+    }
+
+    pub(crate) fn save_brush_preset(&mut self) {
+        let preset = crate::settings::BrushPreset {
+            name: self.brush_preset_name.clone(),
+            radius: self.brush.radius,
+            hardness: self.brush.hardness,
+            opacity: self.brush.opacity,
+            spacing: self.brush.spacing,
+            flow: self.brush.flow,
+            airbrush: self.brush.airbrush,
+            dynamics_size: self.brush.dynamics_size,
+            dynamics_opacity: self.brush.dynamics_opacity,
+        }
+        .sanitized();
+        if let Some(existing) = self
+            .brush_presets
+            .iter_mut()
+            .find(|existing| existing.name == preset.name)
+        {
+            *existing = preset;
+        } else {
+            self.brush_presets.push(preset);
+        }
+        self.settings_dirty = true;
+        self.status = "Brush preset saved".to_owned();
+    }
+
+    fn animation_display(&self) -> Surface {
+        let mut surface = self.doc.composite();
+        if self.animation_index > 0 {
+            let previous = self.animation_frames[self.animation_index - 1]
+                .document
+                .composite();
+            for (pixel, previous) in surface.pixels_mut().iter_mut().zip(previous.pixels()) {
+                *pixel = vpaint_core::blend_over(
+                    *pixel,
+                    *previous,
+                    BlendMode::Normal,
+                    self.onion_opacity,
+                );
+            }
+        }
+        surface
+    }
+
+    fn softproof_composite(&self) -> Result<Surface, String> {
+        let target_path = self
+            .softproof_profile
+            .as_ref()
+            .ok_or_else(|| "Softproof: choose a target ICC profile".to_owned())?;
+        let target =
+            std::fs::read(target_path).map_err(|error| format!("Softproof target: {error}"))?;
+        let display = match &self.display_profile {
+            Some(path) => {
+                std::fs::read(path).map_err(|error| format!("Display profile: {error}"))?
+            }
+            None => vpaint_color::srgb_profile_bytes()
+                .ok_or_else(|| "lcms2 is unavailable".to_owned())?,
+        };
+        let source = vpaint_color::srgb_profile_bytes()
+            .ok_or_else(|| "lcms2 could not create sRGB".to_owned())?;
+        let intent = match self.rendering_intent {
+            crate::settings::RenderingIntent::Perceptual => {
+                vpaint_color::RenderingIntent::Perceptual
+            }
+            crate::settings::RenderingIntent::RelativeColorimetric => {
+                vpaint_color::RenderingIntent::RelativeColorimetric
+            }
+            crate::settings::RenderingIntent::Saturation => {
+                vpaint_color::RenderingIntent::Saturation
+            }
+            crate::settings::RenderingIntent::AbsoluteColorimetric => {
+                vpaint_color::RenderingIntent::AbsoluteColorimetric
+            }
+        };
+        let surface = self.doc.composite();
+        let mut rgba = surface.as_bytes().to_vec();
+        vpaint_color::convert_between_profiles(&source, &target, intent, &mut rgba)
+            .map_err(|error| error.to_string())?;
+        vpaint_color::convert_between_profiles(&target, &display, intent, &mut rgba)
+            .map_err(|error| error.to_string())?;
+        Surface::from_pixels(
+            surface.width(),
+            surface.height(),
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| Rgba8::new(p[0], p[1], p[2], p[3]))
+                .collect(),
+        )
+        .ok_or_else(|| "Softproof produced invalid pixels".to_owned())
     }
 
     /// Merkt eine geöffnete/gespeicherte Datei in der MRU-Liste.
@@ -2822,6 +3109,29 @@ impl EditorApp {
     }
 
     /// Zoomt auf die aktive Auswahl (Ctrl+Shift+B).
+    pub(crate) fn add_guide(&mut self, vertical: bool, position: f32) {
+        let limit = if vertical {
+            self.doc.width()
+        } else {
+            self.doc.height()
+        } as f32;
+        let position = if position.is_finite() {
+            position.clamp(0.0, limit)
+        } else {
+            0.0
+        };
+        self.guides.push(Guide { vertical, position });
+        self.settings_dirty = true;
+        self.status = format!("Guide added at {position:.1} px");
+    }
+
+    pub(crate) fn clear_guides(&mut self) {
+        self.guides.clear();
+        self.measurement = None;
+        self.settings_dirty = true;
+        self.status = "Guides cleared".to_owned();
+    }
+
     pub(crate) fn zoom_to_selection(&mut self) -> bool {
         let Some(bounds) = self
             .doc
@@ -3495,6 +3805,12 @@ impl EditorApp {
             && ctx.input(|i| i.key_pressed(egui::Key::Enter))
         {
             self.close_freeform_shape();
+        }
+        if self.tool == Tool::Path
+            && !self.path_points.is_empty()
+            && ctx.input(|i| i.key_pressed(egui::Key::Enter))
+        {
+            self.commit_path();
         }
         if shortcut.close_tab {
             self.close_session(self.active_session);
@@ -4170,7 +4486,9 @@ fn clipboard_shortcut_flags(
     events: &[egui::Event],
     modifiers: egui::Modifiers,
 ) -> ClipboardShortcutFlags {
-    let copy_event = events.iter().any(|event| matches!(event, egui::Event::Copy));
+    let copy_event = events
+        .iter()
+        .any(|event| matches!(event, egui::Event::Copy));
     let cut_event = events.iter().any(|event| matches!(event, egui::Event::Cut));
     let paste_released = events.iter().any(|event| {
         matches!(
@@ -4276,6 +4594,7 @@ struct Shortcuts {
 
 impl eframe::App for EditorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tick_animation();
         self.apply_theme(ctx);
         self.drain_instance_messages();
         self.handle_shortcuts(ctx);
@@ -4288,7 +4607,27 @@ impl eframe::App for EditorApp {
         let partial = self
             .take_partial_upload()
             .map(|(layer_id, rect)| vpaint_gpu::PartialUpload { layer_id, rect });
-        self.texture_id = self.gpu.texture(ctx, dirty, &self.doc, partial);
+        let display = if dirty && (self.softproof || self.doc.has_adjustments() || self.onion_skin)
+        {
+            if self.onion_skin && !self.softproof {
+                Some(self.animation_display())
+            } else if self.doc.has_adjustments() && !self.softproof {
+                Some(self.doc.composite())
+            } else {
+                match self.softproof_composite() {
+                    Ok(surface) => Some(surface),
+                    Err(message) => {
+                        self.error = Some(message);
+                        None
+                    }
+                }
+            }
+        } else {
+            None
+        };
+        self.texture_id = self
+            .gpu
+            .texture(ctx, dirty, &self.doc, partial, display.as_ref());
         if dirty {
             self.refresh_layer_thumbnails(ctx);
         }
@@ -4297,8 +4636,10 @@ impl eframe::App for EditorApp {
         self.tab_bar(ctx);
         self.toolbar(ctx);
         self.side_panel(ctx);
+        self.timeline(ctx);
         self.status_bar(ctx);
         self.canvas(ctx);
+        self.side_ruler_extension(ctx);
         self.floating_panels(ctx);
         self.show_windows(ctx);
         crate::theme::solid_slider_handles(ctx, self.theme, self.accent_color());
@@ -4332,10 +4673,7 @@ mod tests {
             shift: true,
             ..ctrl
         };
-        let ctrl_alt = egui::Modifiers {
-            alt: true,
-            ..ctrl
-        };
+        let ctrl_alt = egui::Modifiers { alt: true, ..ctrl };
         let paste_release = egui::Event::Key {
             key: egui::Key::V,
             physical_key: None,
@@ -4373,7 +4711,11 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
         app.doc
-            .set_selection(Some(vpaint_core::Selection::rectangle(4, 4, Rect::new(1, 1, 2, 2))));
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                4,
+                4,
+                Rect::new(1, 1, 2, 2),
+            )));
         // Ein Toolbar-/Button-Fokus ist kein TextEdit und darf nicht blockieren.
         let toolbar_focus = egui::Id::new("test_rectangle_select_button");
         ctx.memory_mut(|memory| memory.request_focus(toolbar_focus));
@@ -4385,7 +4727,8 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                observed = ctx.input(|input| clipboard_shortcut_flags(&input.events, input.modifiers));
+                observed =
+                    ctx.input(|input| clipboard_shortcut_flags(&input.events, input.modifiers));
                 app.handle_shortcuts(ctx);
             },
         );
@@ -4426,7 +4769,10 @@ mod tests {
             "V release did not reach paste: {}",
             app.status
         );
-        assert!(app.history.undo_len() <= 1, "press + text + release double-pasted");
+        assert!(
+            app.history.undo_len() <= 1,
+            "press + text + release double-pasted"
+        );
     }
 
     #[test]
@@ -5426,10 +5772,7 @@ mod tests {
 
     #[test]
     fn recent_folders_track_vkpaint_dialogs_and_settings() {
-        let root = std::env::temp_dir().join(format!(
-            "vpaint-recent-dirs-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("vpaint-recent-dirs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let first = root.join("first");
         let second = root.join("second");
@@ -5459,11 +5802,23 @@ mod tests {
     fn save_format_switches_extensions_and_defaults_to_png() {
         assert_eq!(SaveFormat::from_filename("bild.png"), SaveFormat::Png);
         assert_eq!(SaveFormat::from_filename("bild.JPEG"), SaveFormat::Jpeg);
-        assert_eq!(SaveFormat::from_filename("projekt.vpaint"), SaveFormat::Vpaint);
+        assert_eq!(
+            SaveFormat::from_filename("projekt.vpaint"),
+            SaveFormat::Vpaint
+        );
         assert_eq!(SaveFormat::from_filename("ohne-endung"), SaveFormat::Png);
-        assert_eq!(save_filename_with_format("bild.jpeg", SaveFormat::Png), "bild.png");
-        assert_eq!(save_filename_with_format("projekt", SaveFormat::Vpaint), "projekt.vpaint");
-        assert_eq!(save_filename_with_format("bild.png", SaveFormat::Pdn), "bild.pdn");
+        assert_eq!(
+            save_filename_with_format("bild.jpeg", SaveFormat::Png),
+            "bild.png"
+        );
+        assert_eq!(
+            save_filename_with_format("projekt", SaveFormat::Vpaint),
+            "projekt.vpaint"
+        );
+        assert_eq!(
+            save_filename_with_format("bild.png", SaveFormat::Pdn),
+            "bild.pdn"
+        );
         assert!(SaveFormat::EXPORT.contains(&SaveFormat::Png));
         assert!(!SaveFormat::EXPORT.contains(&SaveFormat::Vpaint));
         assert!(SaveFormat::SAVE_ALL.contains(&SaveFormat::Vpaint));
@@ -5645,15 +6000,8 @@ mod tests {
             base,
             "live preview must change the canvas"
         );
-        assert_eq!(
-            app.history.undo_len(),
-            history_before,
-            "no history entry"
-        );
-        assert!(
-            !app.dirty,
-            "preview must not count as save-diverged"
-        );
+        assert_eq!(app.history.undo_len(), history_before, "no history entry");
+        assert!(!app.dirty, "preview must not count as save-diverged");
         assert!(app.gpu_dirty, "canvas must be recomposed");
 
         // Gleiche Spec: kein weiteres Update.
@@ -5718,11 +6066,7 @@ mod tests {
         combos.sort_unstable();
         let unique = combos.len();
         combos.dedup();
-        assert_eq!(
-            combos.len(),
-            unique,
-            "shortcut combinations must be unique"
-        );
+        assert_eq!(combos.len(), unique, "shortcut combinations must be unique");
 
         let action = |combo: &str| {
             PAINTNET_MENU_SHORTCUTS
@@ -5896,19 +6240,26 @@ mod tests {
         let rect = crate::settings::PanelWindowRect::new(40.0, 60.0, 280.0, 360.0);
         app.set_panel_rect(PanelKind::Tools, rect);
         let settings = app.current_settings();
-        assert_eq!(settings.window_design, crate::settings::WindowDesign::Floating);
+        assert_eq!(
+            settings.window_design,
+            crate::settings::WindowDesign::Floating
+        );
         assert_eq!(settings.panel_geometry[PanelKind::Tools as usize], rect);
         assert!(app.settings_dirty);
         assert!(app.window_design.uses_floating_panels());
 
         app.set_window_design(crate::settings::WindowDesign::Radial);
         assert!(app.status.contains("Window design: Radial"));
-        assert_eq!(app.radial_pages, [0; 5], "choosing Radial must not auto-open anything");
+        assert_eq!(
+            app.radial_pages, [0; 5],
+            "choosing Radial must not auto-open anything"
+        );
         let radial = app.current_settings();
         assert_eq!(radial.window_design, crate::settings::WindowDesign::Radial);
         assert!(app.window_design.uses_floating_panels());
         let json = serde_json::to_vec(&radial).expect("json");
-        let loaded: crate::settings::PersistedSettings = serde_json::from_slice(&json).expect("parse");
+        let loaded: crate::settings::PersistedSettings =
+            serde_json::from_slice(&json).expect("parse");
         assert_eq!(loaded.window_design, crate::settings::WindowDesign::Radial);
         assert_eq!(loaded.panel_geometry[PanelKind::Tools as usize], rect);
         app.set_window_design(crate::settings::WindowDesign::Docked);
@@ -5924,19 +6275,60 @@ mod tests {
         let mut app = EditorApp::test_new(Document::new(4, 4));
         app.set_radial_outer_radius(200.0);
         assert_eq!(app.radial_outer_radius, 200.0);
-        assert!(app.panel_geometry.iter().all(|rect| rect.width == 432.0 && rect.height == 432.0));
+        assert!(
+            app.panel_geometry
+                .iter()
+                .all(|rect| rect.width == 432.0 && rect.height == 432.0)
+        );
         app.set_radial_click_button(crate::settings::RadialClickButton::Right);
         app.set_radial_palette(vec![Rgba8::RED, Rgba8::RED, Rgba8::BLUE]);
-        assert_eq!(app.effective_radial_palette(), vec![Rgba8::RED, Rgba8::BLUE]);
+        assert_eq!(
+            app.effective_radial_palette(),
+            vec![Rgba8::RED, Rgba8::BLUE]
+        );
         let saved = app.current_settings();
-        assert_eq!(saved.radial_click_button, crate::settings::RadialClickButton::Right);
+        assert_eq!(
+            saved.radial_click_button,
+            crate::settings::RadialClickButton::Right
+        );
         assert_eq!(saved.radial_palette, Some(vec![[255, 0, 0], [0, 0, 255]]));
 
         app.reset_radial_settings();
-        assert_eq!(app.radial_outer_radius, crate::settings::DEFAULT_RADIAL_OUTER_RADIUS);
-        assert_eq!(app.radial_click_button, crate::settings::RadialClickButton::Left);
+        assert_eq!(
+            app.radial_outer_radius,
+            crate::settings::DEFAULT_RADIAL_OUTER_RADIUS
+        );
+        assert_eq!(
+            app.radial_click_button,
+            crate::settings::RadialClickButton::Left
+        );
         assert!(app.radial_palette.is_none());
         assert_eq!(app.effective_radial_palette(), crate::color_ui::PALETTE);
+    }
+
+    #[test]
+    fn brush_presets_apply_and_custom_presets_are_saved() {
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        app.apply_brush_preset(2);
+        assert!(app.brush.airbrush);
+        assert_eq!(app.brush_preset_name, "Airbrush");
+        app.brush.radius = 17.0;
+        app.brush_preset_name = "Mine".to_owned();
+        app.save_brush_preset();
+        assert!(
+            app.current_settings()
+                .brush_presets
+                .iter()
+                .any(|preset| preset.name == "Mine" && preset.radius == 17.0)
+        );
+        app.save_brush_preset();
+        assert_eq!(
+            app.brush_presets
+                .iter()
+                .filter(|preset| preset.name == "Mine")
+                .count(),
+            1
+        );
     }
 
     #[test]
@@ -6107,7 +6499,7 @@ mod tests {
         assert!(!Tool::CurveShape.is_paint());
         assert_eq!(Tool::CurveShape.shortcut(), Some('o'));
         assert_eq!(Tool::CurveShape.label(), "Curve");
-        assert_eq!(Tool::COUNT, 29);
+        assert_eq!(Tool::COUNT, 33);
         assert_eq!(Tool::from_shortcut('c'), Some(Tool::Crop));
         assert_eq!(Tool::from_shortcut('n'), Some(Tool::Smudge));
         assert_eq!(tool_key_char(egui::Key::C), Some('c'));
@@ -6124,7 +6516,10 @@ mod tests {
         assert!((cx - 5.0).abs() < 1e-5 && cy.abs() < 1e-5);
         let (cx, cy) = curve_control_point(Point::new(0, 0), Point::new(10, 0), 1.0);
         assert!((cx - 5.0).abs() < 1e-5);
-        assert!(cy > 0.0, "positive curvature toward the positive normal side");
+        assert!(
+            cy > 0.0,
+            "positive curvature toward the positive normal side"
+        );
         let (cx0, cy0) = curve_control_point(Point::new(7, 7), Point::new(7, 7), 1.5);
         assert_eq!((cx0, cy0), (7.0, 7.0));
 
@@ -6221,10 +6616,7 @@ mod tests {
         assert!(good_path.is_file(), "tab with path must be saved");
         assert!(!app.sessions[0].dirty);
         assert_eq!(app.sessions[0].name, "gut");
-        assert!(
-            app.sessions[1].dirty,
-            "unnamed tab stays unsaved"
-        );
+        assert!(app.sessions[1].dirty, "unnamed tab stays unsaved");
         assert!(app.sessions[2].dirty, "failed tab stays dirty");
         assert!(app.status.contains("1 saved"), "{}", app.status);
         assert!(app.status.contains("1 unnamed"));
@@ -6236,11 +6628,7 @@ mod tests {
                 .unwrap_or_default()
                 .contains("kaputt.vpaint")
         );
-        assert_eq!(
-            app.history.undo_len(),
-            history_before,
-            "no history change"
-        );
+        assert_eq!(app.history.undo_len(), history_before, "no history change");
         assert_eq!(app.active_session, 2);
 
         // Alles sauber: 0/0/0.

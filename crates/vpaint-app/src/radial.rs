@@ -23,7 +23,11 @@ impl RadialWheel {
     }
 
     pub(crate) fn with_outer_radius(center: egui::Pos2, segments: usize, outer: f32) -> Self {
-        let outer = if outer.is_finite() { outer.max(1.0) } else { OUTER_RADIUS };
+        let outer = if outer.is_finite() {
+            outer.max(1.0)
+        } else {
+            OUTER_RADIUS
+        };
         Self {
             center,
             inner_radius: outer * (INNER_RADIUS / OUTER_RADIUS),
@@ -100,7 +104,9 @@ pub(crate) fn ring_wheel(wheel: RadialWheel, ring: RadialRing, segments: usize) 
 pub(crate) fn radial_font(size: f32) -> egui::FontId {
     egui::FontId::new(
         size.round().max(9.0),
-        egui::FontFamily::Name("vpaint-radial".into()),
+        // Proportional is always bound by egui, including before custom UI font
+        // installation. A custom named family could otherwise panic at launch.
+        egui::FontFamily::Proportional,
     )
 }
 
@@ -183,10 +189,19 @@ pub(crate) fn fit_label(
     color: egui::Color32,
 ) -> (String, egui::FontId) {
     let font = radial_font(font_size);
-    let max_width = if max_width.is_finite() { max_width.max(8.0) } else { 1000.0 };
+    let max_width = if max_width.is_finite() {
+        max_width.max(8.0)
+    } else {
+        1000.0
+    };
     let mut text = label.to_owned();
     while text.chars().count() > 1 {
-        if painter.layout_no_wrap(text.clone(), font.clone(), color).size().x <= max_width {
+        if painter
+            .layout_no_wrap(text.clone(), font.clone(), color)
+            .size()
+            .x
+            <= max_width
+        {
             break;
         }
         text.pop();
@@ -325,7 +340,11 @@ pub(crate) fn sector_fraction_points(
 /// Normaler Theme-Fill → Akzent-Fill; Textfarbe wird separat nicht verändert.
 #[cfg(test)]
 pub(crate) fn blend_fill(base: egui::Color32, accent: egui::Color32, amount: f32) -> egui::Color32 {
-    let amount = if amount.is_finite() { amount.clamp(0.0, 1.0) } else { 0.0 };
+    let amount = if amount.is_finite() {
+        amount.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let channel = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * amount).round() as u8;
     egui::Color32::from_rgba_unmultiplied(
         channel(base.r(), accent.r()),
@@ -421,8 +440,14 @@ mod tests {
         let wheel = wheel();
         assert_eq!(radial_hit(wheel, wheel.center), None);
         assert!(radial_center_hit(wheel, wheel.center));
-        assert_eq!(radial_hit(wheel, wheel.point_at(0.0, wheel.inner_radius - 1.0)), None);
-        assert_eq!(radial_hit(wheel, wheel.point_at(0.0, wheel.outer_radius + 2.0)), None);
+        assert_eq!(
+            radial_hit(wheel, wheel.point_at(0.0, wheel.inner_radius - 1.0)),
+            None
+        );
+        assert_eq!(
+            radial_hit(wheel, wheel.point_at(0.0, wheel.outer_radius + 2.0)),
+            None
+        );
         assert_eq!(radial_hit(wheel, egui::pos2(f32::NAN, 200.0)), None);
         assert!(!radial_center_hit(wheel, egui::pos2(f32::INFINITY, 0.0)));
         let mut empty = wheel;
@@ -472,7 +497,10 @@ mod tests {
         assert_eq!(blend_fill(base, accent, 0.0), base);
         assert_eq!(blend_fill(base, accent, 1.0), accent);
         assert_eq!(blend_fill(base, accent, f32::NAN), base);
-        assert_eq!(blend_fill(base, accent, 0.5), egui::Color32::from_rgb(110, 70, 90));
+        assert_eq!(
+            blend_fill(base, accent, 0.5),
+            egui::Color32::from_rgb(110, 70, 90)
+        );
     }
 
     #[test]
@@ -485,9 +513,18 @@ mod tests {
         let large_layout = tool_layout(large, 0).expect("large layout");
         assert_eq!(small_layout.icon.width(), 12.0);
         assert_eq!(large_layout.icon.width(), 24.0);
-        assert!(small_layout.icon.center().distance(small_layout.label) > small_layout.icon.width() / 2.0);
-        assert!(large_layout.icon.center().distance(large_layout.label) > large_layout.icon.width() / 2.0);
-        assert_eq!(radial_hit(small, large.segment_midpoint(0, 100.0).unwrap()), None);
+        assert!(
+            small_layout.icon.center().distance(small_layout.label)
+                > small_layout.icon.width() / 2.0
+        );
+        assert!(
+            large_layout.icon.center().distance(large_layout.label)
+                > large_layout.icon.width() / 2.0
+        );
+        assert_eq!(
+            radial_hit(small, large.segment_midpoint(0, 100.0).unwrap()),
+            None
+        );
     }
 
     #[test]
@@ -504,7 +541,10 @@ mod tests {
             let inner = ring_wheel(wheel, RadialRing::Inner, 8);
             let outer = ring_wheel(wheel, RadialRing::Outer, 10);
             let gap = inner.outer_radius + (outer.inner_radius - inner.outer_radius) / 2.0;
-            assert_eq!(radial_ring_hit(wheel, wheel.point_at(0.0, gap), 10, 8), None);
+            assert_eq!(
+                radial_ring_hit(wheel, wheel.point_at(0.0, gap), 10, 8),
+                None
+            );
         }
     }
 }

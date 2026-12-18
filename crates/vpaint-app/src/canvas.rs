@@ -28,7 +28,13 @@ impl EditorApp {
             });
     }
 
-    fn draw_canvas(&mut self, ctx: &egui::Context, _ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect) {
+    fn draw_canvas(
+        &mut self,
+        ctx: &egui::Context,
+        _ui: &egui::Ui,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+    ) {
         let doc_size = egui::vec2(
             self.doc.width().max(1) as f32,
             self.doc.height().max(1) as f32,
@@ -37,7 +43,14 @@ impl EditorApp {
 
         // Washi-Arbeitsfläche, Seigaiha + Kirschzweig hinter dem Bild,
         // Doppelrahmen mit Eck-Marken um das Dokument (nur Sakura dekoriert).
-        crate::theme::paint_canvas_backdrop(ctx, painter, rect, image_rect, self.theme, self.accent_color());
+        crate::theme::paint_canvas_backdrop(
+            ctx,
+            painter,
+            rect,
+            image_rect,
+            self.theme,
+            self.accent_color(),
+        );
 
         if image_rect.intersects(rect) {
             // Transparenz-Hintergrund: optional Schachbrett (Repeat-Textur),
@@ -130,7 +143,8 @@ impl EditorApp {
         if let Some(DragState::Select { start, current }) = &self.drag {
             let preview = self.screen_rect(Rect::from_points(*start, *current));
             let accent = self.accent_color();
-            let tint = egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 48);
+            let tint =
+                egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 48);
             painter.rect_filled(preview, 0.0, tint);
             painter.rect_stroke(
                 preview,
@@ -242,10 +256,8 @@ impl EditorApp {
         }
 
         if let Some(DragState::Crop { start, current }) = &self.drag {
-            let preview = egui::Rect::from_two_pos(
-                self.doc_to_screen(*start),
-                self.doc_to_screen(*current),
-            );
+            let preview =
+                egui::Rect::from_two_pos(self.doc_to_screen(*start), self.doc_to_screen(*current));
             painter.rect_stroke(
                 preview,
                 0.0,
@@ -341,8 +353,78 @@ impl EditorApp {
             );
         }
 
+        self.draw_guides_measure(painter, image_rect);
+        self.draw_path(painter);
         self.draw_paste_transform(painter);
         self.draw_rulers(painter, rect, image_rect);
+    }
+
+    fn draw_guides_measure(&self, painter: &egui::Painter, image_rect: egui::Rect) {
+        if self.show_guides {
+            let color = egui::Color32::from_rgb(
+                self.guide_color[0],
+                self.guide_color[1],
+                self.guide_color[2],
+            );
+            for guide in &self.guides {
+                if guide.vertical {
+                    let x = self.doc_pos_to_screen(guide.position, 0.0).x;
+                    painter.line_segment(
+                        [
+                            egui::pos2(x, image_rect.top()),
+                            egui::pos2(x, image_rect.bottom()),
+                        ],
+                        egui::Stroke::new(1.0_f32, color),
+                    );
+                } else {
+                    let y = self.doc_pos_to_screen(0.0, guide.position).y;
+                    painter.line_segment(
+                        [
+                            egui::pos2(image_rect.left(), y),
+                            egui::pos2(image_rect.right(), y),
+                        ],
+                        egui::Stroke::new(1.0_f32, color),
+                    );
+                }
+            }
+        }
+        if let Some((start, end)) = self.measurement {
+            let a = self.doc_to_screen(start);
+            let b = self.doc_to_screen(end);
+            let accent = self.accent_color();
+            painter.line_segment([a, b], egui::Stroke::new(1.5_f32, accent));
+            let (distance, angle) =
+                crate::ops::measure_line(start, end, self.doc.dpi().0, self.measure_unit);
+            painter.text(
+                b + egui::vec2(10.0, -10.0),
+                egui::Align2::LEFT_BOTTOM,
+                format!("{distance:.2} {} · {angle:.1}°", self.measure_unit.label()),
+                egui::FontId::proportional(12.0),
+                match self.theme {
+                    crate::settings::Theme::Dark => egui::Color32::WHITE,
+                    _ => egui::Color32::BLACK,
+                },
+            );
+        }
+    }
+
+    fn draw_path(&self, painter: &egui::Painter) {
+        if self.path_points.is_empty() {
+            return;
+        }
+        let points: Vec<egui::Pos2> = self
+            .path_points
+            .iter()
+            .map(|point| self.doc_to_screen(*point))
+            .collect();
+        let accent = self.accent_color();
+        for segment in points.windows(2) {
+            painter.line_segment([segment[0], segment[1]], egui::Stroke::new(1.5_f32, accent));
+        }
+        for point in points {
+            painter.circle_filled(point, 4.0, egui::Color32::WHITE);
+            painter.circle_stroke(point, 4.0, egui::Stroke::new(1.5_f32, accent));
+        }
     }
 
     /// Sichtbarer Paste/Move-Modus: Rahmen, acht Skalierungsgriffe und
@@ -395,6 +477,75 @@ impl EditorApp {
     }
 
     /// Zeichnet die 18-px-Lineale oben/links samt Ticks, Labels und Mausmarker.
+    /// Verlängert das obere Lineal über die rechte Settings-Leiste, damit
+    /// die Leiste unter dem Lineal beginnt und es nicht abschneidet.
+    pub(crate) fn side_ruler_extension(&self, ctx: &egui::Context) {
+        if !self.show_rulers {
+            return;
+        }
+        let canvas = self.canvas_rect;
+        let right = ctx.screen_rect().right();
+        let thickness = crate::app::RULER_THICKNESS;
+        if !canvas.right().is_finite() || canvas.right() >= right - 1.0 || canvas.top() < 0.0 {
+            return;
+        }
+        let band = egui::Rect::from_min_max(
+            egui::pos2(canvas.right(), canvas.top()),
+            egui::pos2(right, canvas.top() + thickness),
+        );
+        let image_left = canvas.left() + self.offset.x;
+        egui::Area::new(egui::Id::new("vpaint_side_ruler_extension"))
+            .order(egui::Order::Middle)
+            .interactable(false)
+            .fixed_pos(band.min)
+            .show(ctx, |ui| {
+                let painter = ui.painter_at(band);
+                let colors = crate::theme::ruler_colors(self.theme, self.accent_color());
+                painter.rect_filled(band, 0.0, colors.background);
+                painter.line_segment(
+                    [
+                        egui::pos2(band.left(), band.bottom()),
+                        egui::pos2(band.right(), band.bottom()),
+                    ],
+                    egui::Stroke::new(1.0_f32, colors.border),
+                );
+                let font = egui::FontId::monospace(9.0);
+                let step = crate::app::ruler_step_doc(self.zoom, 50.0);
+                let start_doc = ((band.left() - image_left) / self.zoom).floor() as i32;
+                let end_doc = ((band.right() - image_left) / self.zoom).ceil() as i32;
+                let top_painter = painter.with_clip_rect(band);
+                for doc_x in crate::app::ruler_ticks(start_doc, end_doc, step) {
+                    let x = image_left + doc_x as f32 * self.zoom;
+                    if x < band.left() || x > band.right() {
+                        continue;
+                    }
+                    top_painter.line_segment(
+                        [
+                            egui::pos2(x, band.bottom() - 6.0),
+                            egui::pos2(x, band.bottom()),
+                        ],
+                        egui::Stroke::new(1.0_f32, colors.tick),
+                    );
+                    top_painter.text(
+                        egui::pos2(x + 2.0, band.top() + 1.0),
+                        egui::Align2::LEFT_TOP,
+                        crate::app::ruler_label(doc_x),
+                        font.clone(),
+                        colors.label,
+                    );
+                }
+                if let Some(cursor) = self.cursor_doc {
+                    let x = image_left + cursor.x as f32 * self.zoom;
+                    if x >= band.left() && x <= band.right() {
+                        painter.line_segment(
+                            [egui::pos2(x, band.top()), egui::pos2(x, band.bottom())],
+                            egui::Stroke::new(1.0_f32, colors.marker),
+                        );
+                    }
+                }
+            });
+    }
+
     fn draw_rulers(&self, painter: &egui::Painter, rect: egui::Rect, image_rect: egui::Rect) {
         if !self.show_rulers {
             return;
@@ -606,8 +757,17 @@ impl EditorApp {
                         }
                     }
                     Tool::MoveSelection => egui::CursorIcon::Move,
-                    Tool::RoundedRect | Tool::Crop | Tool::Smudge | Tool::BlurBrush
-                    | Tool::SharpenBrush | Tool::Dodge | Tool::Burn => egui::CursorIcon::Crosshair,
+                    Tool::RoundedRect
+                    | Tool::Crop
+                    | Tool::Smudge
+                    | Tool::BlurBrush
+                    | Tool::SharpenBrush
+                    | Tool::Dodge
+                    | Tool::Burn
+                    | Tool::Measure
+                    | Tool::Healing
+                    | Tool::Path
+                    | Tool::Liquify => egui::CursorIcon::Crosshair,
                 }
             };
             ctx.set_cursor_icon(icon);
@@ -618,10 +778,37 @@ impl EditorApp {
             return;
         };
         let doc_point = self.screen_to_doc(pointer);
+        let doc_point = if self.snap_to_guides {
+            crate::ops::snap_point_to_guides(doc_point, &self.guides, self.zoom)
+        } else {
+            doc_point
+        };
         let selection_mode = self.current_selection_mode(ctx);
 
         let primary = egui::PointerButton::Primary;
         let secondary = egui::PointerButton::Secondary;
+
+        let ruler = crate::app::RULER_THICKNESS;
+        if matches!(self.drag, Some(DragState::Guide { .. })) && response.dragged_by(primary) {
+            let vertical = matches!(self.drag, Some(DragState::Guide { vertical: true }));
+            if let Some(guide) = self.guides.last_mut() {
+                guide.position = if vertical { doc_point.x } else { doc_point.y } as f32;
+            }
+            self.settings_dirty = true;
+            return;
+        }
+        if self.show_rulers
+            && response.drag_started_by(primary)
+            && (pointer.x < rect.left() + ruler || pointer.y < rect.top() + ruler)
+        {
+            let vertical = pointer.x < rect.left() + ruler;
+            self.add_guide(
+                vertical,
+                if vertical { doc_point.x } else { doc_point.y } as f32,
+            );
+            self.drag = Some(DragState::Guide { vertical });
+            return;
+        }
 
         // Pinsel/Radierer: Links = Primärfarbe, Rechts (nur Pinsel) = Zweitfarbe.
         let brush_kind = match self.tool {
@@ -883,6 +1070,55 @@ impl EditorApp {
                     self.end_stroke();
                 }
             }
+            Tool::Measure => {
+                if response.drag_started_by(primary) {
+                    self.measurement = Some((doc_point, doc_point));
+                    self.drag = Some(DragState::Measure { start: doc_point });
+                } else if response.dragged_by(primary)
+                    && let Some(DragState::Measure { start, .. }) = self.drag.as_ref()
+                {
+                    let current =
+                        crate::ops::snap_measurement_angle(*start, doc_point, self.angle_snap);
+                    self.measurement = Some((*start, current));
+                    self.drag = Some(DragState::Measure { start: *start });
+                }
+            }
+            Tool::Healing => {
+                if response.clicked_by(primary) && ctx.input(|input| input.modifiers.alt) {
+                    self.clone_source_anchor = Some(doc_point);
+                    self.status = "Healing source set".to_owned();
+                } else if response.drag_started_by(primary) {
+                    self.begin_healing(doc_point);
+                } else if response.dragged_by(primary) {
+                    self.continue_paint(doc_point);
+                }
+                if response.drag_stopped_by(primary) {
+                    self.end_stroke();
+                }
+            }
+            Tool::Path => {
+                if response.double_clicked_by(primary) {
+                    self.commit_path();
+                } else if response.clicked_by(primary) {
+                    if self
+                        .path_points
+                        .last()
+                        .is_none_or(|point| *point != doc_point)
+                    {
+                        self.path_points.push(doc_point);
+                    }
+                }
+            }
+            Tool::Liquify => {
+                if response.drag_started_by(primary) {
+                    self.begin_liquify(doc_point);
+                } else if response.dragged_by(primary) {
+                    self.continue_paint(doc_point);
+                }
+                if response.drag_stopped_by(primary) {
+                    self.end_stroke();
+                }
+            }
             Tool::Crop => {
                 if response.drag_started_by(primary) {
                     self.drag = Some(DragState::Crop {
@@ -971,7 +1207,10 @@ impl EditorApp {
             if pointer.distance(rotate) <= 12.0 {
                 return Some(Hit::Rotate);
             }
-            if handles.iter().any(|handle| pointer.distance(*handle) <= 12.0) {
+            if handles
+                .iter()
+                .any(|handle| pointer.distance(*handle) <= 12.0)
+            {
                 return Some(Hit::Scale);
             }
             let mut sign = 0.0_f32;
@@ -1012,11 +1251,17 @@ impl EditorApp {
             self.paste_drag = match hit(pointer) {
                 Some(Hit::Rotate) => Some(crate::app::PasteTransformDrag::Rotate {
                     start_pointer_angle: (pointer.y - center.y).atan2(pointer.x - center.x),
-                    start_angle: self.paste_transform.as_ref().map_or(0.0, |state| state.angle),
+                    start_angle: self
+                        .paste_transform
+                        .as_ref()
+                        .map_or(0.0, |state| state.angle),
                 }),
                 Some(Hit::Scale) => Some(crate::app::PasteTransformDrag::Scale {
                     start_distance: pointer.distance(center).max(1.0),
-                    start_scale: self.paste_transform.as_ref().map_or(1.0, |state| state.scale),
+                    start_scale: self
+                        .paste_transform
+                        .as_ref()
+                        .map_or(1.0, |state| state.scale),
                 }),
                 Some(Hit::Move) => Some(crate::app::PasteTransformDrag::Move {
                     last: current.unwrap_or(pointer),
@@ -1041,7 +1286,10 @@ impl EditorApp {
                 }) => {
                     let factor = pointer.distance(center) / start_distance.max(1.0);
                     let target = start_scale * factor;
-                    let current = self.paste_transform.as_ref().map_or(1.0, |state| state.scale);
+                    let current = self
+                        .paste_transform
+                        .as_ref()
+                        .map_or(1.0, |state| state.scale);
                     self.scale_paste_by(target / current);
                 }
                 Some(crate::app::PasteTransformDrag::Rotate {
@@ -1050,14 +1298,20 @@ impl EditorApp {
                 }) => {
                     let angle = (pointer.y - center.y).atan2(pointer.x - center.x);
                     let target = start_angle + (angle - start_pointer_angle).to_degrees();
-                    let current = self.paste_transform.as_ref().map_or(0.0, |state| state.angle);
+                    let current = self
+                        .paste_transform
+                        .as_ref()
+                        .map_or(0.0, |state| state.angle);
                     self.rotate_paste_by(target - current);
                 }
                 None => {}
             }
         }
         if response.drag_stopped_by(primary) {
-            let moving = matches!(self.paste_drag, Some(crate::app::PasteTransformDrag::Move { .. }));
+            let moving = matches!(
+                self.paste_drag,
+                Some(crate::app::PasteTransformDrag::Move { .. })
+            );
             self.paste_drag = None;
             if moving {
                 if let Some(state) = self.paste_transform.as_mut() {
@@ -1094,6 +1348,11 @@ impl EditorApp {
             self.commit_gradient();
         } else if matches!(self.drag, Some(DragState::MoveSelection { .. })) {
             self.end_move_selection();
+        } else if matches!(
+            self.drag,
+            Some(DragState::Guide { .. }) | Some(DragState::Measure { .. })
+        ) {
+            self.drag = None;
         }
         if self.clone_stroke.is_some() {
             self.end_clone_stroke();

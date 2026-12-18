@@ -4,7 +4,7 @@ use crate::{
     blend::{BlendMode, blend_over},
     color::Rgba8,
     geom::{Point, Rect, Size},
-    layer::{Layer, LayerId, LayerMeta},
+    layer::{Layer, LayerId, LayerMask, LayerMeta},
     selection::Selection,
     surface::{ResampleFilter, Surface},
 };
@@ -295,7 +295,12 @@ pub fn transform_surface_free(
     let mut min_y = f32::INFINITY;
     let mut max_x = f32::NEG_INFINITY;
     let mut max_y = f32::NEG_INFINITY;
-    for (u, v) in [(-w / 2.0, -h / 2.0), (w / 2.0, -h / 2.0), (-w / 2.0, h / 2.0), (w / 2.0, h / 2.0)] {
+    for (u, v) in [
+        (-w / 2.0, -h / 2.0),
+        (w / 2.0, -h / 2.0),
+        (-w / 2.0, h / 2.0),
+        (w / 2.0, h / 2.0),
+    ] {
         let x = (cos * u - sin * v) * scale;
         let y = (sin * u + cos * v) * scale;
         min_x = min_x.min(x);
@@ -311,6 +316,101 @@ pub fn transform_surface_free(
     let offset_x = w / 2.0 - out_width as f32 / 2.0;
     let offset_y = h / 2.0 - out_height as f32 / 2.0;
     Some((transformed, offset_x, offset_y))
+}
+
+/// Free affine/perspective transform around the source centre. Shear values
+/// are dimensionless; perspective is clamped away from the singular point.
+pub fn transform_surface_freeform(
+    source: &Surface,
+    degrees: f32,
+    scale: f32,
+    shear_x: f32,
+    shear_y: f32,
+    perspective: f32,
+    nearest: bool,
+) -> Option<(Surface, f32, f32)> {
+    if shear_x == 0.0 && shear_y == 0.0 && perspective == 0.0 {
+        return transform_surface_free(source, degrees, scale);
+    }
+    if source.is_empty() || !degrees.is_finite() || !scale.is_finite() {
+        return None;
+    }
+    let scale = scale.clamp(0.01, 16.0);
+    let shear_x = shear_x.clamp(-8.0, 8.0);
+    let shear_y = shear_y.clamp(-8.0, 8.0);
+    let perspective = if perspective.is_finite() {
+        perspective.clamp(-0.9, 0.9)
+    } else {
+        0.0
+    };
+    let (sin, cos) = snapped_sin_cos(degrees);
+    let width = source.width() as f32;
+    let height = source.height() as f32;
+    let forward = |u: f32, v: f32| {
+        let w = (1.0 + perspective * u / (width / 2.0).max(1.0)).max(0.1);
+        (
+            (cos * u - sin * v + shear_x * v) * scale / w,
+            (sin * u + cos * v + shear_y * u) * scale / w,
+        )
+    };
+    let corners = [
+        (-width / 2.0, -height / 2.0),
+        (width / 2.0, -height / 2.0),
+        (width / 2.0, height / 2.0),
+        (-width / 2.0, height / 2.0),
+    ];
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for (u, v) in corners {
+        let (x, y) = forward(u, v);
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let out_width = ((max_x - min_x).ceil() as u32).clamp(1, MAX_IMAGE_DIMENSION);
+    let out_height = ((max_y - min_y).ceil() as u32).clamp(1, MAX_IMAGE_DIMENSION);
+    let target_cx = out_width as f32 / 2.0;
+    let target_cy = out_height as f32 / 2.0;
+    let a = cos * scale;
+    let b = (shear_x - sin) * scale;
+    let c = (sin + shear_y * cos) * scale;
+    let d = cos * scale;
+    let det = a * d - b * c;
+    if det.abs() < 1e-6 {
+        return None;
+    }
+    let mut out = Surface::transparent(out_width, out_height);
+    for y in 0..out_height {
+        for x in 0..out_width {
+            let tx = x as f32 + 0.5 - target_cx;
+            let ty = y as f32 + 0.5 - target_cy;
+            let mut u = (d * tx - b * ty) / det;
+            let mut v = (-c * tx + a * ty) / det;
+            for _ in 0..3 {
+                let w = (1.0 + perspective * u / (width / 2.0).max(1.0)).max(0.1);
+                u = (d * tx * w - b * ty * w) / det;
+                v = (-c * tx * w + a * ty * w) / det;
+            }
+            let sx = u + width / 2.0 - 0.5;
+            let sy = v + height / 2.0 - 0.5;
+            let pixel = if nearest {
+                source
+                    .get(Point::new(sx.round() as i32, sy.round() as i32))
+                    .unwrap_or(Rgba8::TRANSPARENT)
+            } else {
+                sample_bilinear_transparent(source, sx, sy)
+            };
+            out.pixels_mut()[y as usize * out_width as usize + x as usize] = pixel;
+        }
+    }
+    Some((
+        out,
+        width / 2.0 - out_width as f32 / 2.0,
+        height / 2.0 - out_height as f32 / 2.0,
+    ))
 }
 
 /// Place `surface` centred inside a `width` x `height` canvas, cropping or
@@ -330,6 +430,16 @@ fn center_into(surface: Surface, width: u32, height: u32) -> Surface {
 fn composite_layers(layers: &[Layer], width: u32, height: u32) -> Surface {
     let mut out = Surface::transparent(width, height);
     for layer in layers {
+        if layer.visible
+            && layer.adjustment_enabled
+            && let Some(spec) = layer.adjustment
+        {
+            let adjusted = crate::effects::apply_effect(&out, &spec);
+            for (pixel, adjusted) in out.pixels_mut().iter_mut().zip(adjusted.pixels()) {
+                *pixel = blend_over(*pixel, *adjusted, BlendMode::Normal, layer.opacity);
+            }
+            continue;
+        }
         if !layer.visible || layer.opacity <= 0.0 {
             continue;
         }
@@ -337,7 +447,8 @@ fn composite_layers(layers: &[Layer], width: u32, height: u32) -> Surface {
             let group_surface = composite_layers(&layer.children, width, height);
             composite_over(&mut out, &group_surface, layer.blend_mode, layer.opacity);
         } else {
-            composite_over(&mut out, &layer.surface, layer.blend_mode, layer.opacity);
+            let masked = layer.masked_surface();
+            composite_over(&mut out, &masked, layer.blend_mode, layer.opacity);
         }
     }
     out
@@ -507,7 +618,7 @@ fn layer_bytes(layer: &Layer) -> u64 {
 /// Magic header of the binary snapshot codec.
 const SNAPSHOT_CODEC_MAGIC: [u8; 4] = *b"VPSS";
 /// Version of the binary snapshot codec.
-pub const SNAPSHOT_CODEC_VERSION: u8 = 1;
+pub const SNAPSHOT_CODEC_VERSION: u8 = 3;
 /// Upper bound for a snapshot name (document or layer) in the codec.
 const SNAPSHOT_MAX_NAME_BYTES: usize = 1 << 20;
 /// Upper bound for the number of layers / children in one snapshot.
@@ -586,6 +697,28 @@ fn encode_layer(out: &mut Vec<u8>, layer: &Layer) {
     push_u32(out, layer.surface.width());
     push_u32(out, layer.surface.height());
     out.extend_from_slice(layer.surface.as_bytes());
+    out.push(u8::from(layer.mask.is_some()));
+    if let Some(mask) = &layer.mask {
+        push_u32(out, mask.surface.width());
+        push_u32(out, mask.surface.height());
+        out.extend_from_slice(mask.surface.as_bytes());
+        out.extend_from_slice(&mask.density.to_bits().to_le_bytes());
+        out.extend_from_slice(&mask.feather.to_bits().to_le_bytes());
+        let mut flags = 0u8;
+        if mask.invert {
+            flags |= 1;
+        }
+        if mask.enabled {
+            flags |= 2;
+        }
+        out.push(flags);
+    }
+    out.push(u8::from(layer.adjustment.is_some()));
+    if let Some(spec) = layer.adjustment {
+        let encoded = serde_json::to_string(&spec).expect("effect serialization");
+        encode_string(out, &encoded);
+    }
+    out.push(u8::from(layer.adjustment_enabled));
     push_u32(out, layer.children.len() as u32);
     for child in &layer.children {
         encode_layer(out, child);
@@ -606,7 +739,8 @@ pub fn decode_snapshot(bytes: &[u8]) -> Option<DocumentSnapshot> {
     if reader.take(4)? != SNAPSHOT_CODEC_MAGIC {
         return None;
     }
-    if reader.take_u8()? != SNAPSHOT_CODEC_VERSION {
+    let version = reader.take_u8()?;
+    if !(1..=SNAPSHOT_CODEC_VERSION).contains(&version) {
         return None;
     }
     let width = reader.take_u32()?;
@@ -636,7 +770,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Option<DocumentSnapshot> {
     }
     let mut layers = Vec::with_capacity(layer_count);
     for _ in 0..layer_count {
-        layers.push(decode_layer(&mut reader, 0)?);
+        layers.push(decode_layer(&mut reader, 0, version)?);
     }
     let selection = match reader.take_u8()? {
         0 => None,
@@ -675,7 +809,7 @@ fn valid_snapshot_dimension(value: u32) -> bool {
     u64::from(value) <= u64::from(MAX_IMAGE_DIMENSION)
 }
 
-fn decode_layer(reader: &mut SnapshotReader<'_>, depth: u32) -> Option<Layer> {
+fn decode_layer(reader: &mut SnapshotReader<'_>, depth: u32, version: u8) -> Option<Layer> {
     if depth > SNAPSHOT_MAX_DEPTH {
         return None;
     }
@@ -710,6 +844,44 @@ fn decode_layer(reader: &mut SnapshotReader<'_>, depth: u32) -> Option<Layer> {
         .map(|chunk| Rgba8::new(chunk[0], chunk[1], chunk[2], chunk[3]))
         .collect::<Vec<_>>();
     let surface = Surface::from_pixels(surface_width, surface_height, pixels)?;
+    let mask = if version >= 2 && reader.take_u8()? != 0 {
+        let width = reader.take_u32()?;
+        let height = reader.take_u32()?;
+        let bytes = reader.take((u64::from(width) * u64::from(height) * 4) as usize)?;
+        let pixels = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| Rgba8::new(p[0], p[1], p[2], p[3]))
+            .collect();
+        let surface = Surface::from_pixels(width, height, pixels)?;
+        let density = reader.take_f32()?;
+        let feather = reader.take_f32()?;
+        let flags = reader.take_u8()?;
+        if !density.is_finite() || !feather.is_finite() || flags & !0b11 != 0 {
+            return None;
+        }
+        Some(LayerMask {
+            surface,
+            density,
+            feather,
+            invert: flags & 1 != 0,
+            enabled: flags & 2 != 0,
+        })
+    } else {
+        None
+    };
+    let (adjustment, adjustment_enabled) = if version >= 3 {
+        let adjustment = if reader.take_u8()? != 0 {
+            let encoded = reader.take_string()?;
+            Some(serde_json::from_str(&encoded).ok()?)
+        } else {
+            None
+        };
+        (adjustment, reader.take_u8()? != 0)
+    } else {
+        (None, true)
+    };
     let child_count = reader.take_u32()? as usize;
     if !is_group && child_count != 0 {
         return None;
@@ -719,7 +891,7 @@ fn decode_layer(reader: &mut SnapshotReader<'_>, depth: u32) -> Option<Layer> {
     }
     let mut children = Vec::with_capacity(child_count);
     for _ in 0..child_count {
-        children.push(decode_layer(reader, depth + 1)?);
+        children.push(decode_layer(reader, depth + 1, version)?);
     }
     if children.iter().any(Layer::is_group) {
         // The document model supports exactly one group level.
@@ -735,6 +907,9 @@ fn decode_layer(reader: &mut SnapshotReader<'_>, depth: u32) -> Option<Layer> {
     layer.visible = visible;
     layer.opacity = opacity;
     layer.blend_mode = blend_mode;
+    layer.mask = mask;
+    layer.adjustment = adjustment;
+    layer.adjustment_enabled = adjustment_enabled;
     Some(layer)
 }
 
@@ -1237,6 +1412,15 @@ impl Document {
         composite_layers(&self.layers, self.width, self.height)
     }
 
+    pub fn has_adjustments(&self) -> bool {
+        fn contains(layers: &[Layer]) -> bool {
+            layers
+                .iter()
+                .any(|layer| layer.adjustment.is_some() || contains(&layer.children))
+        }
+        contains(&self.layers)
+    }
+
     /// Flat render list for GPU/UI: every top-level entry in order, with groups
     /// replaced by a synthetic bitmap layer whose surface is the composited
     /// children; the group's own `visible`/`opacity`/`blend_mode` metadata is
@@ -1252,7 +1436,9 @@ impl Document {
                 synthetic.blend_mode = layer.blend_mode;
                 out.push(synthetic);
             } else {
-                out.push(layer.clone());
+                let mut masked = layer.clone();
+                masked.surface = layer.masked_surface();
+                out.push(masked);
             }
         }
         out
@@ -1950,6 +2136,7 @@ mod tests {
             hardness: 1.0,
             opacity: 1.0,
             spacing: 0.5,
+            ..BrushSettings::default()
         };
         let dirty = doc
             .paint_stroke(
@@ -4317,5 +4504,43 @@ mod tests {
         let last = flipped.len() - 1;
         flipped[last] ^= 0xFF;
         let _ = decode_snapshot(&flipped);
+    }
+}
+
+#[cfg(test)]
+mod advanced_feature_tests {
+    use super::*;
+
+    #[test]
+    fn freeform_shear_and_perspective_transform_real_pixels() {
+        let mut source = Surface::transparent(5, 3);
+        source.set(Point::new(1, 1), Rgba8::RED);
+        let (sheared, _, _) =
+            transform_surface_freeform(&source, 0.0, 1.0, 1.0, 0.0, 0.0, false).expect("shear");
+        assert!(sheared.width() > source.width());
+        assert!(sheared.pixels().iter().any(|pixel| pixel.a > 0));
+        let (perspective, _, _) =
+            transform_surface_freeform(&source, 0.0, 1.0, 0.0, 0.0, 0.4, true)
+                .expect("perspective");
+        assert!(perspective.pixels().iter().any(|pixel| pixel.a > 0));
+    }
+
+    #[test]
+    fn snapshot_roundtrip_preserves_mask_and_adjustment() {
+        let mut doc = Document::new(2, 1);
+        let selection = Selection::full(2, 1);
+        let mut mask = LayerMask::from_selection(&selection);
+        mask.density = 0.4;
+        mask.feather = 1.5;
+        doc.active_layer_mut().mask = Some(mask);
+        doc.active_layer_mut().adjustment = Some(crate::EffectSpec::Exposure { amount: 0.5 });
+        let decoded = decode_snapshot(&encode_snapshot(&doc.snapshot())).expect("snapshot");
+        let mask = decoded.layers[0].mask.as_ref().expect("mask");
+        assert_eq!(mask.density, 0.4);
+        assert_eq!(mask.feather, 1.5);
+        assert_eq!(
+            decoded.layers[0].adjustment,
+            Some(crate::EffectSpec::Exposure { amount: 0.5 })
+        );
     }
 }

@@ -33,7 +33,7 @@ fn coverage_pixels(selection: &Selection) -> Vec<(i32, i32, u8)> {
 #[test]
 fn paintnet_tool_catalogue_and_unique_shortcuts() {
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 29);
+    assert_eq!(Tool::COUNT, 33);
     assert_eq!(
         &Tool::ALL[18..22],
         [Tool::Zoom, Tool::Pan, Tool::MoveSelection, Tool::CurveShape].as_slice()

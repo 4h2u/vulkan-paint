@@ -4,13 +4,16 @@
 //! `history.record_labeled(before, label)`" an einer Stelle durchgesetzt ist.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use vpaint_core::{
-    CanvasAnchor, Document, GradientOptions, History, Point, Rgba8, SelectionCombineMode,
-    ShapeOptions, Surface, Tool,
+    CanvasAnchor, Document, EffectSpec, GradientOptions, History, Point, Rgba8,
+    SelectionCombineMode, ShapeOptions, Surface, Tool,
     blend::BlendMode,
-    brush::{BrushKind, FilterBrush, SmudgeCarry, paint_filter_line, paint_line_dirty, paint_smudge_line},
+    brush::{
+        BrushKind, FilterBrush, SmudgeCarry, paint_filter_line, paint_line_dirty, paint_smudge_line,
+    },
     clone_line, clone_stamp,
     geom::Rect,
     paint_curve_shape, paint_ellipse, paint_gradient, paint_line_shape, paint_pencil_line,
@@ -57,6 +60,14 @@ pub(crate) fn write_document_to(doc: &Document, path: &Path) -> anyhow::Result<(
     } else {
         vpaint_io::save_image(doc, path)
     }
+}
+
+fn write_document_to_with_icc(doc: &Document, path: &Path, enabled: bool) -> anyhow::Result<()> {
+    if enabled && !is_project_path(path) && !is_pdn_path(path) {
+        let profile = vpaint_color::srgb_profile_bytes();
+        return vpaint_io::save_image_with_icc(doc, path, profile.as_deref());
+    }
+    write_document_to(doc, path)
 }
 
 /// `true` für Paint.NET-Container (`.pdn`, case-insensitiv).
@@ -239,6 +250,62 @@ impl EditorApp {
         }
     }
 
+    pub(crate) fn open_gmic_dialog(&mut self) {
+        self.show_gmic_dialog = true;
+    }
+
+    /// Optional external G'MIC process; no GPL code is linked into vkpaint.
+    pub(crate) fn run_gmic(&mut self) {
+        if self.active_bitmap_layer_mut("G'MIC").is_none() {
+            return;
+        }
+        let program = self.gmic_path.trim().to_owned();
+        let arguments = crate::ops::split_external_command(&self.gmic_command);
+        if program.is_empty() || arguments.is_empty() {
+            self.error = Some("G'MIC: set the executable path and a filter command.".to_owned());
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "vpaint-gmic-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            self.error = Some(format!("G'MIC temp folder: {error}"));
+            return;
+        }
+        let input = dir.join("input.png");
+        let output = dir.join("output.png");
+        let source = Document::from_surface(self.doc.active_layer().surface.clone(), "G'MIC input");
+        let result = (|| -> anyhow::Result<()> {
+            vpaint_io::save_image(&source, &input)?;
+            let status = std::process::Command::new(&program)
+                .arg(&input)
+                .args(&arguments)
+                .arg("-o")
+                .arg(&output)
+                .status()?;
+            if !status.success() {
+                return Err(anyhow::anyhow!("G'MIC exited with {status}"));
+            }
+            Ok(())
+        })();
+        match result.and_then(|()| vpaint_io::load_image(&output)) {
+            Ok(document) => {
+                self.record_before_labeled("G'MIC");
+                self.doc.active_layer_mut().surface = document.active_layer().surface.clone();
+                self.status = "G'MIC filter applied".to_owned();
+                self.error = None;
+            }
+            Err(error) => self.error = Some(format!("G'MIC: {error:#}")),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        self.show_gmic_dialog = false;
+    }
+
     /// Wendet einen Plugin-Effekt mit `params` auf die aktive Bitmap-Ebene an.
     pub(crate) fn apply_plugin_effect(&mut self, index: usize, params: &[f32]) {
         if self.active_bitmap_layer_mut("Plugin").is_none() {
@@ -267,7 +334,10 @@ impl EditorApp {
         let Some(masked) =
             crate::effects::compose_masked_effect(&base, &effected, self.doc.selection())
         else {
-            self.status = format!("Plugin \"{}\": output does not match the layer.", effect.name);
+            self.status = format!(
+                "Plugin \"{}\": output does not match the layer.",
+                effect.name
+            );
             return;
         };
         if masked == base {
@@ -299,10 +369,8 @@ impl EditorApp {
                 self.dirty = true;
                 self.gpu_dirty = true;
                 self.fit_pending = old_size != (self.doc.width(), self.doc.height());
-                self.status = label.map_or_else(
-                    || "Undo".to_owned(),
-                    |label| format!("Undo: {label}"),
-                );
+                self.status =
+                    label.map_or_else(|| "Undo".to_owned(), |label| format!("Undo: {label}"));
                 self.error = None;
             }
             None => self.status = "Nothing to undo.".to_owned(),
@@ -403,6 +471,8 @@ impl EditorApp {
             color,
             smudge: None,
             filter: None,
+            healing: false,
+            liquify: false,
         });
         self.paint_segment(p, p);
         self.status = match kind {
@@ -421,10 +491,55 @@ impl EditorApp {
         let kind = stroke.kind;
         let color = stroke.color;
         let filter = stroke.filter;
+        let healing = stroke.healing;
+        let liquify = stroke.liquify;
         let smudging = stroke.smudge.is_some();
-        let settings = self.brush.clone();
+        let settings = crate::ops::dynamic_brush_settings(&self.brush, from, to);
         let selection = self.doc.selection().cloned();
-        let dirty_rect = if smudging {
+        let dirty_rect = if liquify {
+            vpaint_core::liquify_dab(
+                &mut self.doc.active_layer_mut().surface,
+                to,
+                Point::new(to.x - from.x, to.y - from.y),
+                self.liquify_mode,
+                self.liquify_options,
+            )
+        } else if self.edit_layer_mask && self.doc.active_layer().mask.is_some() {
+            let mask_color = if kind == BrushKind::Erase {
+                Rgba8::BLACK
+            } else {
+                Rgba8::WHITE
+            };
+            let layer = self.doc.active_layer_mut();
+            let Some(mask) = layer.mask.as_mut() else {
+                return;
+            };
+            paint_line_dirty(
+                &mut mask.surface,
+                selection.as_ref(),
+                mask_color,
+                &settings,
+                kind,
+                from,
+                to,
+            )
+        } else if healing {
+            let Some(clone) = self.clone_stroke.as_ref() else {
+                return;
+            };
+            let source = clone.source.clone();
+            let offset = clone.offset;
+            let source_origin = Point::new(to.x + offset.x, to.y + offset.y);
+            vpaint_core::healing_line(
+                &mut self.doc.active_layer_mut().surface,
+                &source,
+                source_origin,
+                from,
+                to,
+                &settings,
+                self.healing_strength,
+            )
+        } else if smudging {
             let mut carry = self
                 .stroke
                 .as_mut()
@@ -488,6 +603,8 @@ impl EditorApp {
             color: self.color,
             smudge: Some(SmudgeCarry::default()),
             filter: None,
+            healing: false,
+            liquify: false,
         });
         self.paint_segment(p, p);
         self.status = "Wischen".to_owned();
@@ -510,13 +627,59 @@ impl EditorApp {
             color: self.color,
             smudge: None,
             filter: Some(filter),
+            healing: false,
+            liquify: false,
         });
         self.paint_segment(p, p);
         self.status = label.to_owned();
     }
 
+    pub(crate) fn begin_healing(&mut self, p: Point) {
+        if self.active_bitmap_layer_mut("Healing").is_none() {
+            return;
+        }
+        let source_point = self.clone_source_anchor.unwrap_or(p);
+        self.clone_source_anchor = Some(source_point);
+        self.record_before_labeled("Healing");
+        self.stroke = Some(crate::app::Stroke {
+            last: p,
+            kind: BrushKind::Paint,
+            color: self.color,
+            smudge: None,
+            filter: None,
+            healing: true,
+            liquify: false,
+        });
+        self.clone_stroke = Some(crate::app::CloneStroke {
+            source: self.doc.active_layer().surface.clone(),
+            offset: Point::new(source_point.x - p.x, source_point.y - p.y),
+            last: p,
+            before: None,
+        });
+        self.paint_segment(p, p);
+        self.status = "Healing stroke".to_owned();
+    }
+
+    pub(crate) fn begin_liquify(&mut self, p: Point) {
+        if self.active_bitmap_layer_mut("Liquify").is_none() {
+            return;
+        }
+        self.record_before_labeled("Liquify");
+        self.stroke = Some(crate::app::Stroke {
+            last: p,
+            kind: BrushKind::Paint,
+            color: self.color,
+            smudge: None,
+            filter: None,
+            healing: false,
+            liquify: true,
+        });
+        self.status = "Liquify stroke".to_owned();
+    }
+
     pub(crate) fn end_stroke(&mut self) {
         if self.stroke.take().is_some() {
+            self.clone_stroke = None;
             self.status = "Stroke finished".to_owned();
         }
     }
@@ -646,9 +809,11 @@ impl EditorApp {
 
     /// Vorschau ohne History, stets vom Ausgangszustand des Dialogs.
     pub(crate) fn preview_feather_selection(&mut self) {
-        let Some(preview) = self.selection_preview.as_ref().filter(|preview| {
-            preview.kind == crate::app::SelectionPreviewKind::Feather
-        }) else {
+        let Some(preview) = self
+            .selection_preview
+            .as_ref()
+            .filter(|preview| preview.kind == crate::app::SelectionPreviewKind::Feather)
+        else {
             return;
         };
         let before = preview.before.clone();
@@ -660,7 +825,8 @@ impl EditorApp {
         self.doc.restore(before.clone());
         if radius > 0.0 {
             let feathered = selection_ui::feathered_selection(&original, radius);
-            self.doc.set_selection((!feathered.is_empty()).then_some(feathered));
+            self.doc
+                .set_selection((!feathered.is_empty()).then_some(feathered));
         }
         self.dirty = previous_dirty || self.doc.selection() != before.selection.as_ref();
         self.gpu_dirty = true;
@@ -689,7 +855,8 @@ impl EditorApp {
                 return;
             };
             if self.doc.selection() != preview.before.selection.as_ref() {
-                self.history.record_labeled(preview.before, "Blur selection");
+                self.history
+                    .record_labeled(preview.before, "Blur selection");
                 self.dirty = true;
             } else {
                 self.dirty = preview.previous_dirty;
@@ -906,9 +1073,11 @@ impl EditorApp {
     }
 
     pub(crate) fn preview_selection_transform(&mut self) {
-        let Some(preview) = self.selection_preview.as_ref().filter(|preview| {
-            preview.kind == crate::app::SelectionPreviewKind::Transform
-        }) else {
+        let Some(preview) = self
+            .selection_preview
+            .as_ref()
+            .filter(|preview| preview.kind == crate::app::SelectionPreviewKind::Transform)
+        else {
             return;
         };
         let before = preview.before.clone();
@@ -944,7 +1113,8 @@ impl EditorApp {
                 return;
             };
             if self.doc.selection() != preview.before.selection.as_ref() {
-                self.history.record_labeled(preview.before, "Transform selection");
+                self.history
+                    .record_labeled(preview.before, "Transform selection");
                 self.dirty = true;
             } else {
                 self.dirty = preview.previous_dirty;
@@ -1028,6 +1198,77 @@ impl EditorApp {
     }
 
     /// Fügt dem Freiform-Polygon einen Klickpunkt hinzu (ohne Doppelte).
+    pub(crate) fn commit_path(&mut self) {
+        if self.path_points.is_empty() || self.active_bitmap_layer_mut("Path").is_none() {
+            return;
+        }
+        let points = self.path_points.clone();
+        let selection = self.doc.selection().cloned();
+        let color = self.color;
+        self.record_before_labeled("Path");
+        for segment in points.windows(2) {
+            paint_line_shape(
+                &mut self.doc.active_layer_mut().surface,
+                selection.as_ref(),
+                segment[0],
+                segment[1],
+                color,
+                self.path_stroke_width,
+            );
+        }
+        if !self.path_text.is_empty() {
+            let mut lengths = Vec::with_capacity(points.len());
+            let mut total = 0.0;
+            lengths.push(0.0);
+            for segment in points.windows(2) {
+                total += ((segment[1].x - segment[0].x) as f32)
+                    .hypot((segment[1].y - segment[0].y) as f32);
+                lengths.push(total);
+            }
+            let count = self.path_text.chars().count().max(1);
+            for (index, ch) in self.path_text.chars().enumerate() {
+                let distance = if count == 1 {
+                    0.0
+                } else {
+                    total * index as f32 / (count - 1) as f32
+                };
+                let mut position = points[0];
+                for segment in points.windows(2) {
+                    let a = lengths[points
+                        .iter()
+                        .position(|point| *point == segment[0])
+                        .unwrap_or(0)];
+                    let b = a
+                        + ((segment[1].x - segment[0].x) as f32)
+                            .hypot((segment[1].y - segment[0].y) as f32);
+                    if distance <= b || segment[1] == points[points.len() - 1] {
+                        let t = ((distance - a) / (b - a).max(1e-6)).clamp(0.0, 1.0);
+                        position = Point::new(
+                            (segment[0].x as f32 + (segment[1].x - segment[0].x) as f32 * t).round()
+                                as i32,
+                            (segment[0].y as f32 + (segment[1].y - segment[0].y) as f32 * t
+                                - self.path_offset)
+                                .round() as i32,
+                        );
+                        break;
+                    }
+                }
+                crate::text::render_text(
+                    &mut self.doc.active_layer_mut().surface,
+                    selection.as_ref(),
+                    &ch.to_string(),
+                    position,
+                    self.path_text_size,
+                    color,
+                    crate::text::TextStyle::default(),
+                    crate::text::TextAlign::Left,
+                );
+            }
+        }
+        self.path_points.clear();
+        self.status = "Path committed".to_owned();
+    }
+
     pub(crate) fn add_freeform_point(&mut self, point: Point) {
         if self.active_bitmap_layer_mut("Freiform").is_none() {
             return;
@@ -1109,10 +1350,8 @@ impl EditorApp {
             return;
         }
         if !crate::text::font_loaded() {
-            self.error = Some(
-                "Text: embedded font (DejaVuSans.ttf) could not be loaded."
-                    .to_owned(),
-            );
+            self.error =
+                Some("Text: embedded font (DejaVuSans.ttf) could not be loaded.".to_owned());
             return;
         }
         let selection = self.doc.selection().cloned();
@@ -1152,8 +1391,7 @@ impl EditorApp {
                 }
             );
         } else {
-            self.status =
-                "Text: no visible pixels (position outside the canvas?).".to_owned();
+            self.status = "Text: no visible pixels (position outside the canvas?).".to_owned();
         }
     }
 
@@ -1224,8 +1462,7 @@ impl EditorApp {
             return;
         }
         if !crate::app::clone_source_ready(self.clone_source_anchor) {
-            self.status =
-                "Clone stamp: no source — Alt+click sets the anchor first.".to_owned();
+            self.status = "Clone stamp: no source — Alt+click sets the anchor first.".to_owned();
             return;
         }
         let Some(anchor) = self.clone_source_anchor else {
@@ -1359,8 +1596,7 @@ impl EditorApp {
                     target
                 }
                 None => {
-                    self.status =
-                        "Replace color: point is outside the active layer.".to_owned();
+                    self.status = "Replace color: point is outside the active layer.".to_owned();
                     return;
                 }
             },
@@ -1518,9 +1754,7 @@ impl EditorApp {
             self.gpu_dirty = true;
         }
         self.clear_partial_upload();
-        self.status = format!(
-            "Replace color: tolerance {tolerance}, live updated (one undo step)"
-        );
+        self.status = format!("Replace color: tolerance {tolerance}, live updated (one undo step)");
     }
 
     pub(crate) fn deselect(&mut self) {
@@ -1667,12 +1901,63 @@ impl EditorApp {
         }
     }
 
+    pub(crate) fn add_adjustment_layer(&mut self, choice: usize) {
+        let spec = match choice {
+            0 => EffectSpec::BrightnessContrast {
+                brightness: 0.0,
+                contrast: 0.0,
+            },
+            1 => EffectSpec::Levels {
+                black: 0.0,
+                white: 1.0,
+                gamma: 1.0,
+            },
+            2 => EffectSpec::Threshold { level: 0.5 },
+            3 => EffectSpec::HueSaturation {
+                hue: 0.0,
+                saturation: 0.0,
+                lightness: 0.0,
+            },
+            4 => EffectSpec::Exposure { amount: 0.0 },
+            _ => EffectSpec::Curves {
+                points: vpaint_core::CURVES_IDENTITY,
+            },
+        };
+        self.record_before_labeled("Layer: add adjustment");
+        let index = self.doc.add_layer(spec.label());
+        self.doc.layers_mut()[index].adjustment = Some(spec);
+        self.doc.layers_mut()[index].adjustment_enabled = true;
+        self.status = format!("Adjustment layer: {}", spec.label());
+    }
+
     pub(crate) fn add_layer(&mut self) {
         self.record_before_labeled("Layer: new");
         self.clear_collapsed_groups();
         let index = self.doc.add_layer("Layer");
         self.doc.set_active_index(index);
         self.status = format!("Layer {} added", index + 1);
+    }
+
+    pub(crate) fn mask_from_selection(&mut self) {
+        let Some(selection) = self.doc.selection().cloned() else {
+            self.status = "Mask: no selection.".to_owned();
+            return;
+        };
+        if self.active_bitmap_layer_mut("Mask").is_none() {
+            return;
+        }
+        self.record_before_labeled("Layer: mask from selection");
+        self.doc.active_layer_mut().mask = Some(vpaint_core::LayerMask::from_selection(&selection));
+        self.status = "Layer mask created from selection".to_owned();
+    }
+
+    pub(crate) fn delete_layer_mask(&mut self) {
+        if self.doc.active_layer().mask.is_some() {
+            self.record_before_labeled("Layer: delete mask");
+            self.doc.active_layer_mut().mask = None;
+            self.edit_layer_mask = false;
+            self.status = "Layer mask deleted".to_owned();
+        }
     }
 
     pub(crate) fn add_group(&mut self) {
@@ -1685,8 +1970,7 @@ impl EditorApp {
     pub(crate) fn add_layer_to_group(&mut self) {
         let path = self.active_path();
         if !crate::app::can_add_child_to_path(self.doc.layers(), &path) {
-            self.status =
-                "Add child: please select a (top-level) group first.".to_owned();
+            self.status = "Add child: please select a (top-level) group first.".to_owned();
             return;
         }
         let top = path[0];
@@ -1701,8 +1985,7 @@ impl EditorApp {
         let path = self.active_path();
         if !crate::app::can_group_path(self.doc.layers(), &path) {
             self.status =
-                "Group: only a top-level bitmap layer can be wrapped into a group."
-                    .to_owned();
+                "Group: only a top-level bitmap layer can be wrapped into a group.".to_owned();
             return;
         }
         let top = path[0];
@@ -1814,8 +2097,7 @@ impl EditorApp {
         let path = self.active_path();
         if !crate::app::can_transform_layer(self.doc.layers(), &path) {
             self.status =
-                "Rotate/scale layer: active selection is a group — bitmap layers only."
-                    .to_owned();
+                "Rotate/scale layer: active selection is a group — bitmap layers only.".to_owned();
             return;
         }
         let angle = crate::app::sanitize_rotation_degrees(angle);
@@ -1828,12 +2110,10 @@ impl EditorApp {
         // (Identity -> false, z. B. Winkel 0 und Skalierung 1).
         let before = self.doc.snapshot();
         if self.doc.transform_active_layer(angle, scale) {
-            self.history
-                .record_labeled(before, "Layer: rotate/scale");
+            self.history.record_labeled(before, "Layer: rotate/scale");
             self.dirty = true;
             self.gpu_dirty = true;
-            self.status =
-                format!("Layer transformed (angle {angle:.1}°, scale {scale:.2})");
+            self.status = format!("Layer transformed (angle {angle:.1}°, scale {scale:.2})");
         } else {
             self.status = "Cannot transform layer.".to_owned();
         }
@@ -1842,8 +2122,7 @@ impl EditorApp {
     pub(crate) fn delete_active_layer(&mut self) {
         let path = self.active_path();
         if !crate::app::can_delete_path(self.doc.layers(), &path) {
-            self.status =
-                "Cannot delete: last top-level layer or invalid selection.".to_owned();
+            self.status = "Cannot delete: last top-level layer or invalid selection.".to_owned();
             return;
         }
         self.record_before_labeled("Layer: delete");
@@ -2010,10 +2289,7 @@ impl EditorApp {
         self.record_before_labeled("Layer: merge down");
         self.clear_collapsed_groups();
         if self.doc.merge_down(index) {
-            self.status = format!(
-                "Layer {} merged with the one below",
-                index + 1
-            );
+            self.status = format!("Layer {} merged with the one below", index + 1);
         } else {
             self.status = "Merge: rejected by the core (visibility changed?).".to_owned();
         }
@@ -2039,11 +2315,7 @@ impl EditorApp {
             self.gpu_dirty = true;
             self.clear_partial_upload();
             self.fit_pending = old_size != (self.doc.width(), self.doc.height());
-            self.status = format!(
-                "Cropped to {}×{}",
-                self.doc.width(),
-                self.doc.height()
-            );
+            self.status = format!("Cropped to {}×{}", self.doc.width(), self.doc.height());
         } else {
             self.status = "Cannot crop.".to_owned();
         }
@@ -2134,10 +2406,7 @@ impl EditorApp {
         let (current_x, current_y) = self.doc.dpi();
         let dpi_same = (current_x - dpi_x).abs() < 1e-6 && (current_y - dpi_y).abs() < 1e-6;
         if size_same && dpi_same {
-            self.status = format!(
-                "Scale image: size {}×{} and DPI unchanged.",
-                width, height
-            );
+            self.status = format!("Scale image: size {}×{} and DPI unchanged.", width, height);
             return;
         }
         let before = self.doc.snapshot();
@@ -2248,6 +2517,26 @@ impl EditorApp {
     // -------------------------------------------------- Auswahl füllen
 
     /// Füllt die aktive Auswahl mit der Primärfarbe (Backspace).
+    pub(crate) fn apply_content_aware_fill(&mut self) {
+        let Some(selection) = self.doc.selection().cloned() else {
+            self.status = "Content-aware fill: no selection.".to_owned();
+            return;
+        };
+        if self.active_bitmap_layer_mut("Content-aware fill").is_none() {
+            return;
+        }
+        let mut surface = self.doc.active_layer().surface.clone();
+        if vpaint_core::content_aware_fill(&mut surface, &selection, self.content_fill_options)
+            .is_some()
+        {
+            self.record_before_labeled("Content-aware fill");
+            self.doc.active_layer_mut().surface = surface;
+            self.status = "Content-aware fill applied".to_owned();
+        } else {
+            self.status = "Content-aware fill: no usable surrounding pixels.".to_owned();
+        }
+    }
+
     pub(crate) fn fill_selection_with_primary(&mut self) {
         if self.active_bitmap_layer_mut("Fill selection").is_none() {
             return;
@@ -2442,8 +2731,7 @@ impl EditorApp {
     pub(crate) fn begin_move(&mut self, p: Point) {
         if self.doc.active_layer().is_group() {
             self.status =
-                "Move: active selection is a group — bitmap action not possible."
-                    .to_owned();
+                "Move: active selection is a group — bitmap action not possible.".to_owned();
             return;
         }
         let path = self.active_path();
@@ -2571,11 +2859,8 @@ impl EditorApp {
             self.status = "Paste selection: no selection copied.".to_owned();
             return;
         };
-        let copied = crate::clipboard::selection_in_document(
-            copied,
-            self.doc.width(),
-            self.doc.height(),
-        );
+        let copied =
+            crate::clipboard::selection_in_document(copied, self.doc.width(), self.doc.height());
         let current = self
             .doc
             .selection()
@@ -2696,10 +2981,7 @@ impl EditorApp {
             }
             Err(err) => {
                 self.status = "Open failed.".to_owned();
-                self.error = Some(format!(
-                    "Open failed ({}): {err:#}",
-                    path.display()
-                ));
+                self.error = Some(format!("Open failed ({}): {err:#}", path.display()));
             }
         }
     }
@@ -2726,10 +3008,7 @@ impl EditorApp {
             }
             Err(err) => {
                 self.status = "Open failed.".to_owned();
-                self.error = Some(format!(
-                    "Open failed ({}): {err:#}",
-                    path.display()
-                ));
+                self.error = Some(format!("Open failed ({}): {err:#}", path.display()));
             }
         }
     }
@@ -2760,7 +3039,7 @@ impl EditorApp {
                 skipped += 1;
                 continue;
             };
-            match write_document_to(&self.sessions[index].doc, &path) {
+            match write_document_to_with_icc(&self.sessions[index].doc, &path, self.export_icc) {
                 Ok(()) => {
                     let session = &mut self.sessions[index];
                     session.dirty = false;
@@ -2783,9 +3062,8 @@ impl EditorApp {
         for path in &recently_saved {
             self.remember_recent(path);
         }
-        self.status = format!(
-            "Save all: {saved} saved, {skipped} unnamed skipped, {failed} errors"
-        );
+        self.status =
+            format!("Save all: {saved} saved, {skipped} unnamed skipped, {failed} errors");
         self.error = if errors.is_empty() {
             None
         } else {
@@ -2794,7 +3072,7 @@ impl EditorApp {
     }
 
     pub(crate) fn save_to(&mut self, path: &Path) {
-        let result = write_document_to(&self.doc, path);
+        let result = write_document_to_with_icc(&self.doc, path, self.export_icc);
         match result {
             Ok(()) => {
                 self.path = Some(path.to_path_buf());
@@ -2808,10 +3086,7 @@ impl EditorApp {
                 self.remember_recent(path);
             }
             Err(err) => {
-                self.error = Some(format!(
-                    "Save failed ({}): {err:#}",
-                    path.display()
-                ));
+                self.error = Some(format!("Save failed ({}): {err:#}", path.display()));
             }
         }
     }
@@ -2823,10 +3098,7 @@ impl EditorApp {
                 self.status = format!("Exported: {}", path.display());
             }
             Err(err) => {
-                self.error = Some(format!(
-                    "Export failed ({}): {err:#}",
-                    path.display()
-                ));
+                self.error = Some(format!("Export failed ({}): {err:#}", path.display()));
             }
         }
     }
@@ -3050,10 +3322,7 @@ impl EditorApp {
             }
             Err(err) => {
                 self.status = "PDF export failed.".to_owned();
-                self.error = Some(format!(
-                    "PDF export failed ({}): {err:#}",
-                    path.display()
-                ));
+                self.error = Some(format!("PDF export failed ({}): {err:#}", path.display()));
             }
         }
     }
@@ -3063,8 +3332,8 @@ impl EditorApp {
     /// Bildschirmfoto über ein externes Werkzeug aufnehmen und als Tab öffnen.
     /// Liest ein Bild aus der System-Zwischenablage (Fehler als Klartext).
     fn read_clipboard_image(&mut self) -> Result<crate::clipboard::ClipboardImage, String> {
-        let mut clipboard = arboard::Clipboard::new()
-            .map_err(|err| format!("Clipboard not available: {err}"))?;
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|err| format!("Clipboard not available: {err}"))?;
         match clipboard.get_image() {
             Ok(image) => crate::clipboard::ClipboardImage::from_arboard(&image)
                 .ok_or_else(|| "invalid image data in the clipboard".to_owned()),
@@ -3078,7 +3347,10 @@ impl EditorApp {
                     ));
                 };
                 crate::clipboard::ClipboardImage::from_path(&path).ok_or_else(|| {
-                    format!("local image from clipboard not readable: {}", path.display())
+                    format!(
+                        "local image from clipboard not readable: {}",
+                        path.display()
+                    )
                 })
             }
         }
@@ -3094,7 +3366,12 @@ impl EditorApp {
         let y = top.floor().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
         let right = right.ceil().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
         let bottom = bottom.ceil().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
-        Rect::new(x, y, right.saturating_sub(x).max(0) as u32, bottom.saturating_sub(y).max(0) as u32)
+        Rect::new(
+            x,
+            y,
+            right.saturating_sub(x).max(0) as u32,
+            bottom.saturating_sub(y).max(0) as u32,
+        )
     }
 
     /// Gemeinsamer Paint.NET-Paste-Pfad. Das Bild wird sofort sichtbar und
@@ -3114,15 +3391,19 @@ impl EditorApp {
         }
         let width = self.doc.width();
         let height = self.doc.height();
-        let source = copied
-            .as_ref()
-            .map_or_else(|| Rect::new(0, 0, content.width(), content.height()), |copy| copy.source_bounds());
+        let source = copied.as_ref().map_or_else(
+            || Rect::new(0, 0, content.width(), content.height()),
+            |copy| copy.source_bounds(),
+        );
         let offset = crate::clipboard::paste_offset(
             source,
             Rect::new(0, 0, width, height),
             self.visible_document_bounds(),
         );
-        let at = Point::new(source.x.saturating_add(offset.x), source.y.saturating_add(offset.y));
+        let at = Point::new(
+            source.x.saturating_add(offset.x),
+            source.y.saturating_add(offset.y),
+        );
         let pending = crate::app::PendingPaste {
             image: image.clone(),
             copied,
@@ -3133,7 +3414,10 @@ impl EditorApp {
             self.pending_paste = Some(pending);
             self.status = format!(
                 "Paste is {}×{}; document is {}×{} — choose Expand Canvas or Keep Canvas",
-                content.width(), content.height(), width, height
+                content.width(),
+                content.height(),
+                width,
+                height
             );
             return;
         }
@@ -3173,7 +3457,8 @@ impl EditorApp {
         }
         let width = self.doc.width();
         let height = self.doc.height();
-        let selection = crate::clipboard::pasted_selection(copied.as_ref(), &image, at, width, height);
+        let selection =
+            crate::clipboard::pasted_selection(copied.as_ref(), &image, at, width, height);
         let layer_path = self.active_path();
         let layer_base = self.doc.active_layer().surface.clone();
         self.record_before_labeled("Paste");
@@ -3200,7 +3485,11 @@ impl EditorApp {
         self.error = None;
         self.status = format!(
             "Pasted into {} ({}×{}) at ({}, {}) — Paste/Move: drag = move, corners/edges = scale, top handle = rotate; Esc = cancel",
-            if into_new_layer { "new layer" } else { "active layer" },
+            if into_new_layer {
+                "new layer"
+            } else {
+                "active layer"
+            },
             content.width(),
             content.height(),
             at.x,
@@ -3218,8 +3507,40 @@ impl EditorApp {
             (state.content.clone(), state.mask.clone())
         } else {
             match (
-                vpaint_core::document::transform_surface_free(&state.content, state.angle, state.scale),
-                vpaint_core::document::transform_surface_free(&state.mask, state.angle, state.scale),
+                if state.shear_x != 0.0 || state.shear_y != 0.0 || state.perspective != 0.0 {
+                    vpaint_core::document::transform_surface_freeform(
+                        &state.content,
+                        state.angle,
+                        state.scale,
+                        state.shear_x,
+                        state.shear_y,
+                        state.perspective,
+                        state.nearest,
+                    )
+                } else {
+                    vpaint_core::document::transform_surface_free(
+                        &state.content,
+                        state.angle,
+                        state.scale,
+                    )
+                },
+                if state.shear_x != 0.0 || state.shear_y != 0.0 || state.perspective != 0.0 {
+                    vpaint_core::document::transform_surface_freeform(
+                        &state.mask,
+                        state.angle,
+                        state.scale,
+                        state.shear_x,
+                        state.shear_y,
+                        state.perspective,
+                        state.nearest,
+                    )
+                } else {
+                    vpaint_core::document::transform_surface_free(
+                        &state.mask,
+                        state.angle,
+                        state.scale,
+                    )
+                },
             ) {
                 (Some((content, _, _)), Some((mask, _, _))) => (content, mask),
                 _ => (state.content.clone(), state.mask.clone()),
@@ -3289,6 +3610,62 @@ impl EditorApp {
         }
         if let Some(state) = self.paste_transform.as_mut() {
             state.angle = (state.angle + degrees).rem_euclid(360.0);
+        }
+        self.apply_paste_transform();
+    }
+
+    pub(crate) fn start_free_transform(&mut self) {
+        if self.active_bitmap_layer_mut("Free transform").is_none() {
+            return;
+        }
+        let previous_tool = self.tool;
+        let previous_dirty = self.dirty;
+        let history_undo_len = self.history.undo_len();
+        let content = self.doc.active_layer().surface.clone();
+        let layer_path = self.active_path();
+        let layer_base = Surface::transparent(self.doc.width(), self.doc.height());
+        let selection = Selection::full(self.doc.width(), self.doc.height());
+        self.record_before_labeled("Free transform");
+        self.doc.set_selection(Some(selection.clone()));
+        self.paste_transform = Some(crate::app::PasteTransform::new(
+            content,
+            &selection,
+            layer_base,
+            layer_path,
+            Point::ZERO,
+            previous_tool,
+            previous_dirty,
+            history_undo_len,
+        ));
+        self.paste_drag = None;
+        self.paste_move_pending = true;
+        self.tool = Tool::Move;
+        self.status = "Free transform: handles move/scale/rotate; shear/perspective controls below"
+            .to_owned();
+    }
+
+    pub(crate) fn set_freeform_options(
+        &mut self,
+        shear_x: f32,
+        shear_y: f32,
+        perspective: f32,
+        nearest: bool,
+        snap: bool,
+    ) {
+        if let Some(state) = self.paste_transform.as_mut() {
+            state.shear_x = shear_x.clamp(-8.0, 8.0);
+            state.shear_y = shear_y.clamp(-8.0, 8.0);
+            state.perspective = if perspective.is_finite() {
+                perspective.clamp(-0.9, 0.9)
+            } else {
+                0.0
+            };
+            state.nearest = nearest;
+            state.snap_transform = snap;
+            if snap {
+                state.x = state.x.round();
+                state.y = state.y.round();
+            }
         }
         self.apply_paste_transform();
     }
@@ -3442,11 +3819,7 @@ impl EditorApp {
     pub(crate) fn acquire_clipboard_image(&mut self) {
         match crate::acquire::capture_clipboard_image() {
             Ok(doc) => {
-                self.open_document_in_tab(
-                    doc,
-                    None,
-                    "Clipboard image imported".to_owned(),
-                );
+                self.open_document_in_tab(doc, None, "Clipboard image imported".to_owned());
             }
             Err(message) => {
                 self.status = "Clipboard image not imported.".to_owned();
@@ -3611,14 +3984,16 @@ impl EditorApp {
         let normalized = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         self.custom_fonts.retain(|existing| existing != &normalized);
         self.custom_fonts.insert(0, normalized.clone());
-        self.custom_fonts.truncate(crate::settings::MAX_CUSTOM_FONTS);
+        self.custom_fonts
+            .truncate(crate::settings::MAX_CUSTOM_FONTS);
         self.custom_font = Some(normalized.clone());
         self.error = None;
         self.status = format!(
             "Custom font added: {}",
-            normalized
-                .file_name()
-                .map_or_else(|| normalized.display().to_string(), |name| name.to_string_lossy().into_owned())
+            normalized.file_name().map_or_else(
+                || normalized.display().to_string(),
+                |name| name.to_string_lossy().into_owned()
+            )
         );
     }
 
@@ -3632,6 +4007,220 @@ impl EditorApp {
     }
 
     // ------------------------------------------------------ Neue Dokumente
+
+    pub(crate) fn open_batch_dialog(&mut self) {
+        if self.batch_output.is_empty() && !self.batch_input.is_empty() {
+            self.batch_output = format!("{}/vpaint-output", self.batch_input);
+        }
+        self.show_batch_dialog = true;
+    }
+
+    /// Synchronous, deterministic folder batch: load → one selected effect →
+    /// optional proportional resize → export. Every file error is collected.
+    pub(crate) fn run_batch(&mut self) {
+        let input = PathBuf::from(self.batch_input.trim());
+        let output = PathBuf::from(self.batch_output.trim());
+        if input.as_os_str().is_empty() || output.as_os_str().is_empty() {
+            self.error = Some("Batch: choose input and output folders.".to_owned());
+            return;
+        }
+        if let Err(error) = std::fs::create_dir_all(&output) {
+            self.error = Some(format!("Batch: output folder: {error}"));
+            return;
+        }
+        let spec = match self.batch_effect {
+            0 => EffectSpec::BrightnessContrast {
+                brightness: self.batch_amount,
+                contrast: self.batch_amount,
+            },
+            1 => EffectSpec::Exposure {
+                amount: self.batch_amount,
+            },
+            2 => EffectSpec::GaussianBlur {
+                radius: self.batch_amount,
+            },
+            _ => EffectSpec::HueSaturation {
+                hue: self.batch_amount,
+                saturation: self.batch_amount,
+                lightness: 0.0,
+            },
+        }
+        .sanitized();
+        let format = match self.batch_format.as_str() {
+            "jpg" | "jpeg" => "jpg",
+            "webp" => "webp",
+            _ => "png",
+        };
+        let mut files: Vec<PathBuf> = match std::fs::read_dir(&input) {
+            Ok(entries) => entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| {
+                            matches!(
+                                ext.to_ascii_lowercase().as_str(),
+                                "png"
+                                    | "jpg"
+                                    | "jpeg"
+                                    | "webp"
+                                    | "bmp"
+                                    | "tga"
+                                    | "tif"
+                                    | "tiff"
+                                    | "qoi"
+                                    | "dds"
+                                    | "ora"
+                            )
+                        })
+                })
+                .collect(),
+            Err(error) => {
+                self.error = Some(format!("Batch: input folder: {error}"));
+                return;
+            }
+        };
+        files.sort();
+        let mut succeeded = 0;
+        let mut errors = Vec::new();
+        for (index, path) in files.iter().enumerate() {
+            self.status = format!("Batch {}/{}: {}", index + 1, files.len(), path.display());
+            let result = (|| -> anyhow::Result<()> {
+                let mut doc = load_document(path)?;
+                let surface = vpaint_core::apply_effect(&doc.active_layer().surface, &spec);
+                doc.active_layer_mut().surface = surface;
+                if self.batch_resize_width > 0 {
+                    let width = self.batch_resize_width.min(vpaint_io::MAX_IMAGE_DIMENSION);
+                    let height = ((doc.height() as u64 * width as u64) / doc.width().max(1) as u64)
+                        .max(1) as u32;
+                    doc.resize_image(width, height, ResampleFilter::Bilinear);
+                }
+                let stem = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("image");
+                let target = output.join(format!("{stem}{}.{format}", self.batch_suffix));
+                write_document_to_with_icc(&doc, &target, self.export_icc)
+            })();
+            match result {
+                Ok(()) => succeeded += 1,
+                Err(error) => errors.push(format!("{}: {error:#}", path.display())),
+            }
+        }
+        self.status = format!("Batch finished: {succeeded}/{} images", files.len());
+        self.error = if errors.is_empty() {
+            None
+        } else {
+            Some(errors.join("\n"))
+        };
+        self.show_batch_dialog = false;
+    }
+
+    fn sync_animation_frame(&mut self) {
+        if let Some(frame) = self.animation_frames.get_mut(self.animation_index) {
+            frame.document = self.doc.clone();
+        }
+    }
+
+    pub(crate) fn switch_animation_frame(&mut self, index: usize) {
+        if index >= self.animation_frames.len() || index == self.animation_index {
+            return;
+        }
+        self.sync_animation_frame();
+        self.animation_index = index;
+        self.doc = self.animation_frames[index].document.clone();
+        self.history = History::new(self.undo_limit.max(1));
+        self.history
+            .set_memory_limit(crate::app::undo_memory_limit_bytes(self.undo_memory_mb));
+        self.gpu_dirty = true;
+        self.status = format!("Frame {}/{}", index + 1, self.animation_frames.len());
+    }
+
+    pub(crate) fn add_animation_frame(&mut self) {
+        self.sync_animation_frame();
+        let document = Document::new(self.doc.width(), self.doc.height());
+        self.animation_frames.insert(
+            self.animation_index + 1,
+            crate::app::AnimationFrame {
+                document,
+                delay_ms: (1000 / self.animation_fps.max(1)) as u32,
+            },
+        );
+        let next = self.animation_index + 1;
+        self.switch_animation_frame(next);
+    }
+
+    pub(crate) fn duplicate_animation_frame(&mut self) {
+        self.sync_animation_frame();
+        let frame = self.animation_frames[self.animation_index].clone();
+        self.animation_frames
+            .insert(self.animation_index + 1, frame);
+        let next = self.animation_index + 1;
+        self.switch_animation_frame(next);
+    }
+
+    pub(crate) fn delete_animation_frame(&mut self) {
+        if self.animation_frames.len() <= 1 {
+            return;
+        }
+        self.animation_frames.remove(self.animation_index);
+        self.animation_index = self.animation_index.min(self.animation_frames.len() - 1);
+        self.doc = self.animation_frames[self.animation_index].document.clone();
+        self.history = History::new(self.undo_limit.max(1));
+        self.gpu_dirty = true;
+    }
+
+    pub(crate) fn tick_animation(&mut self) {
+        if !self.animation_playing || self.animation_frames.len() < 2 {
+            return;
+        }
+        let delay = self.animation_frames[self.animation_index].delay_ms.max(10) as u64;
+        if self.animation_last_tick.elapsed() >= Duration::from_millis(delay) {
+            let next = if self.animation_index + 1 < self.animation_frames.len() {
+                self.animation_index + 1
+            } else if self.animation_looped {
+                0
+            } else {
+                self.animation_playing = false;
+                return;
+            };
+            self.animation_last_tick = Instant::now();
+            self.switch_animation_frame(next);
+        }
+    }
+
+    pub(crate) fn export_animation(&mut self) {
+        self.sync_animation_frame();
+        let path = PathBuf::from(self.animation_export_path.trim());
+        if path.as_os_str().is_empty() {
+            self.error = Some("Animation: choose an output path.".to_owned());
+            return;
+        }
+        let frames: Vec<Surface> = self
+            .animation_frames
+            .iter()
+            .map(|frame| frame.document.composite())
+            .collect();
+        let delays: Vec<u32> = self
+            .animation_frames
+            .iter()
+            .map(|frame| frame.delay_ms)
+            .collect();
+        let result = if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("webp"))
+        {
+            vpaint_io::save_webp_animation(&frames, &delays, &path, self.animation_looped)
+        } else {
+            vpaint_io::save_gif_animation(&frames, &delays, &path, self.animation_looped)
+        };
+        match result {
+            Ok(()) => self.status = format!("Animation exported: {}", path.display()),
+            Err(error) => self.error = Some(format!("Animation export: {error:#}")),
+        }
+    }
 
     pub(crate) fn new_document_with_dpi(
         &mut self,
@@ -3744,7 +4333,10 @@ mod tests {
         let font = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/Lato-Light.ttf");
         app.add_custom_font(&font);
         assert!(app.error.is_none(), "{:?}", app.error);
-        assert_eq!(app.custom_font.as_deref(), Some(font.canonicalize().unwrap().as_path()));
+        assert_eq!(
+            app.custom_font.as_deref(),
+            Some(font.canonicalize().unwrap().as_path())
+        );
         assert_eq!(app.custom_fonts.len(), 1);
         // Adding the same file again must not duplicate the entry.
         app.add_custom_font(&font);
@@ -3876,7 +4468,8 @@ mod tests {
         doc.add_layer("Bottom");
         doc.add_layer("Top");
         doc.set_active_index(0);
-        let index = insert_imported_layer(&mut doc, Surface::transparent(4, 4), "Middle".to_owned());
+        let index =
+            insert_imported_layer(&mut doc, Surface::transparent(4, 4), "Middle".to_owned());
         assert_eq!(index, 1);
         let names: Vec<&str> = doc.layers().iter().map(|l| l.name.as_str()).collect();
         assert_eq!(
@@ -4132,6 +4725,39 @@ mod tests {
     }
 
     #[test]
+    fn batch_folder_applies_effect_resize_and_writes_outputs() {
+        let dir = std::env::temp_dir().join(format!("vpaint-batch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("batch dir");
+        vpaint_io::save_image(&Document::new(4, 2), &dir.join("input.png")).expect("input");
+        let output = dir.join("out");
+        let mut app = crate::app::EditorApp::test_new(Document::new(2, 2));
+        app.batch_input = dir.display().to_string();
+        app.batch_output = output.display().to_string();
+        app.batch_effect = 1;
+        app.batch_amount = 1.0;
+        app.batch_resize_width = 2;
+        app.export_icc = false;
+        app.run_batch();
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let target = output.join("input_vpaint.png");
+        assert!(target.is_file());
+        let doc = vpaint_io::load_image(&target).expect("output");
+        assert_eq!((doc.width(), doc.height()), (2, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gmic_missing_configuration_is_an_error_without_history() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(2, 2));
+        app.gmic_path = "/definitely/missing/gmic".to_owned();
+        app.gmic_command = "blur 2".to_owned();
+        app.run_gmic();
+        assert!(app.error.is_some());
+        assert_eq!(app.history.undo_len(), 0);
+    }
+
+    #[test]
     fn resize_with_dpi_is_one_history_step_and_restores_both() {
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
         app.resize_image_to_with_dpi(4, 4, ResampleFilter::Bilinear, 300.0, 150.0);
@@ -4197,11 +4823,7 @@ mod tests {
             before,
             "area stays unchanged"
         );
-        assert!(
-            app.status.contains("no change"),
-            "Status: {}",
-            app.status
-        );
+        assert!(app.status.contains("no change"), "Status: {}", app.status);
     }
 
     #[test]
@@ -4340,7 +4962,9 @@ mod tests {
         ];
         let mut doc = Document::new(3, 1);
         for (index, color) in original.into_iter().enumerate() {
-            doc.active_layer_mut().surface.set(Point::new(index as i32, 0), color);
+            doc.active_layer_mut()
+                .surface
+                .set(Point::new(index as i32, 0), color);
         }
         let mut app = crate::app::EditorApp::test_new(doc);
         app.recolor_tolerance = 0;
@@ -4349,23 +4973,48 @@ mod tests {
         app.begin_recolor_stroke(Point::new(0, 0));
         app.continue_recolor_stroke(Point::new(1, 0));
         app.end_recolor_stroke();
-        assert_ne!(app.doc.active_layer().surface.get(Point::new(0, 0)), Some(original[0]));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(1, 0)), Some(original[1]));
+        assert_ne!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(original[0])
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(1, 0)),
+            Some(original[1])
+        );
         assert_eq!(app.history.undo_len(), 1);
 
         app.recolor_tolerance = 10;
         app.refresh_recolor_preview();
-        assert_ne!(app.doc.active_layer().surface.get(Point::new(1, 0)), Some(original[1]));
+        assert_ne!(
+            app.doc.active_layer().surface.get(Point::new(1, 0)),
+            Some(original[1])
+        );
         assert_eq!(app.history.undo_len(), 1, "tolerance must not add history");
 
         app.recolor_target = Some(original[2]);
         app.refresh_recolor_preview();
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(0, 0)), Some(original[0]));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(1, 0)), Some(original[1]));
-        assert_eq!(app.history.undo_len(), 1, "target edit recomputes from the base");
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(original[0])
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(1, 0)),
+            Some(original[1])
+        );
+        assert_eq!(
+            app.history.undo_len(),
+            1,
+            "target edit recomputes from the base"
+        );
         app.undo();
         for (index, color) in original.into_iter().enumerate() {
-            assert_eq!(app.doc.active_layer().surface.get(Point::new(index as i32, 0)), Some(color));
+            assert_eq!(
+                app.doc
+                    .active_layer()
+                    .surface
+                    .get(Point::new(index as i32, 0)),
+                Some(color)
+            );
         }
     }
     #[test]
@@ -4599,10 +5248,7 @@ mod tests {
         assert!(steps >= 1);
 
         app.repeat_last_effect();
-        assert!(
-            app.history.undo_len() > steps,
-            "repeat must create a step"
-        );
+        assert!(app.history.undo_len() > steps, "repeat must create a step");
         assert!(app.status.contains("Effect"));
     }
     #[test]
@@ -4784,7 +5430,11 @@ mod tests {
 
         app.selection_transform_state.angle_degrees = 45.0;
         app.preview_selection_transform();
-        assert_eq!(app.history.undo_len(), 0, "second slider still has no history");
+        assert_eq!(
+            app.history.undo_len(),
+            0,
+            "second slider still has no history"
+        );
         app.apply_selection_transform();
         assert_eq!(app.history.undo_len(), 1);
         assert!(app.selection_preview.is_none());
@@ -4866,11 +5516,18 @@ mod tests {
         let second = app.doc.selection().expect("live tolerance selection");
         assert!(second.coverage(Point::new(2, 1)) > 0);
         assert_eq!(second.coverage(Point::new(3, 1)), 0);
-        assert_eq!(app.history.undo_len(), 1, "slider must not add history steps");
+        assert_eq!(
+            app.history.undo_len(),
+            1,
+            "slider must not add history steps"
+        );
 
         app.magic_wand_tolerance = 40;
         app.refresh_magic_wand_preview();
-        let third = app.doc.selection().expect("larger live tolerance selection");
+        let third = app
+            .doc
+            .selection()
+            .expect("larger live tolerance selection");
         assert!(third.coverage(Point::new(3, 1)) > 0);
         assert_eq!(app.history.undo_len(), 1);
 
@@ -4896,21 +5553,30 @@ mod tests {
         app.magic_wand_contiguous = true;
         app.apply_magic_wand(Point::new(2, 1), SelectionCombineMode::Add);
         let combined = app.doc.selection().expect("combined selection");
-        assert!(combined.coverage(Point::new(0, 0)) > 0, "base selection kept");
+        assert!(
+            combined.coverage(Point::new(0, 0)) > 0,
+            "base selection kept"
+        );
         assert!(combined.coverage(Point::new(2, 1)) > 0);
         assert_eq!(combined.coverage(Point::new(3, 1)), 0);
 
         app.magic_wand_tolerance = 20;
         app.refresh_magic_wand_preview();
         let updated = app.doc.selection().expect("live combined selection");
-        assert!(updated.coverage(Point::new(0, 0)) > 0, "base survives live update");
+        assert!(
+            updated.coverage(Point::new(0, 0)) > 0,
+            "base survives live update"
+        );
         assert!(updated.coverage(Point::new(3, 1)) > 0);
     }
 
     #[test]
     fn ctrl_v_restores_internal_origin_mask_and_pre_paste_history() {
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 6));
-        app.doc.active_layer_mut().surface.fill(Rgba8::opaque(10, 20, 30));
+        app.doc
+            .active_layer_mut()
+            .surface
+            .fill(Rgba8::opaque(10, 20, 30));
         let old_selection = Selection::rectangle(8, 6, Rect::new(0, 0, 1, 1));
         app.doc.set_selection(Some(old_selection.clone()));
         let image = colored_clipboard_image(3, 3);
@@ -4923,10 +5589,22 @@ mod tests {
         assert_eq!(app.doc.layers().len(), 1, "Ctrl+V must not add a layer");
         assert_eq!(app.tool, Tool::Move);
         assert!(app.paste_move_pending);
-        assert!(app.paste_transform.is_some(), "paste exposes visible transform handles");
-        assert_eq!(app.paste_transform.as_ref().map(|state| state.corners().len()), Some(4));
+        assert!(
+            app.paste_transform.is_some(),
+            "paste exposes visible transform handles"
+        );
+        assert_eq!(
+            app.paste_transform
+                .as_ref()
+                .map(|state| state.corners().len()),
+            Some(4)
+        );
         assert_eq!(app.history.undo_len(), 1);
-        assert_eq!(app.doc.selection(), Some(&mask), "soft mask and origin survive");
+        assert_eq!(
+            app.doc.selection(),
+            Some(&mask),
+            "soft mask and origin survive"
+        );
         assert_eq!(
             app.doc.active_layer().surface.get(Point::new(2, 2)),
             Some(Rgba8::new(0, 1, 9, 255))
@@ -4950,35 +5628,67 @@ mod tests {
         let mask = Selection::rectangle(12, 12, Rect::new(2, 2, 2, 2));
         let copied = crate::clipboard::ClipboardCopy::new(image.clone(), Some(mask)).expect("copy");
         let mut app = crate::app::EditorApp::test_new(Document::new(12, 12));
-        app.doc.active_layer_mut().surface.fill(Rgba8::opaque(10, 20, 30));
+        app.doc
+            .active_layer_mut()
+            .surface
+            .fill(Rgba8::opaque(10, 20, 30));
         app.paste_clipboard_image(&image, Some(copied), false);
         assert_eq!(app.tool, Tool::Move);
         assert!(app.paste_transform.is_some());
 
         app.move_paste_by(3.0, 1.0);
-        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(5, 3, 2, 2)));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(5, 3)), Some(Rgba8::new(0, 0, 9, 255)));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(2, 2)), Some(Rgba8::opaque(10, 20, 30)));
+        assert_eq!(
+            app.doc.selection().and_then(Selection::bounds),
+            Some(Rect::new(5, 3, 2, 2))
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(5, 3)),
+            Some(Rgba8::new(0, 0, 9, 255))
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(2, 2)),
+            Some(Rgba8::opaque(10, 20, 30))
+        );
         assert_eq!(app.history.undo_len(), 1);
 
         app.scale_paste_by(2.0);
-        let scaled = app.doc.selection().and_then(Selection::bounds).expect("scaled selection");
+        let scaled = app
+            .doc
+            .selection()
+            .and_then(Selection::bounds)
+            .expect("scaled selection");
         assert_eq!((scaled.width, scaled.height), (4, 4));
-        assert_eq!(app.paste_transform.as_ref().map(|state| state.scale), Some(2.0));
+        assert_eq!(
+            app.paste_transform.as_ref().map(|state| state.scale),
+            Some(2.0)
+        );
         let before_rotate = app.doc.active_layer().surface.clone();
         app.rotate_paste_by(90.0);
-        assert_eq!(app.paste_transform.as_ref().map(|state| state.angle), Some(90.0));
+        assert_eq!(
+            app.paste_transform.as_ref().map(|state| state.angle),
+            Some(90.0)
+        );
         assert_ne!(app.doc.active_layer().surface, before_rotate);
         assert!(app.doc.selection().is_some());
-        assert_eq!(app.history.undo_len(), 1, "all gestures share the Paste memento");
+        assert_eq!(
+            app.history.undo_len(),
+            1,
+            "all gestures share the Paste memento"
+        );
 
         app.select_tool(Tool::Brush);
         assert!(app.paste_transform.is_none());
         assert!(!app.paste_move_pending);
-        assert!(app.doc.selection().is_some(), "commit keeps the pasted pixels selected");
+        assert!(
+            app.doc.selection().is_some(),
+            "commit keeps the pasted pixels selected"
+        );
         assert_eq!(app.history.undo_len(), 1);
         app.undo();
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(5, 3)), Some(Rgba8::opaque(10, 20, 30)));
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(5, 3)),
+            Some(Rgba8::opaque(10, 20, 30))
+        );
 
         let old_selection = Selection::rectangle(12, 12, Rect::new(0, 0, 1, 1));
         let mut app = crate::app::EditorApp::test_new(Document::new(12, 12));
@@ -4994,14 +5704,21 @@ mod tests {
         assert_eq!(app.doc.selection(), Some(&old_selection));
         assert_eq!(app.history.undo_len(), 0);
         assert!(!app.dirty, "cancel restores the clean document flag");
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(4, 2)), Some(Rgba8::WHITE));
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(4, 2)),
+            Some(Rgba8::WHITE)
+        );
 
         let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
         app.paste_clipboard_image(&image, None, true);
         assert_eq!(app.doc.layers().len(), 2);
         assert_eq!(app.history.undo_len(), 2);
         app.cancel_paste_transform();
-        assert_eq!(app.doc.layers().len(), 1, "cancel also removes the new layer");
+        assert_eq!(
+            app.doc.layers().len(),
+            1,
+            "cancel also removes the new layer"
+        );
         assert_eq!(app.history.undo_len(), 0);
     }
 
@@ -5010,42 +5727,100 @@ mod tests {
         let image = crate::clipboard::ClipboardImage::new(
             2,
             2,
-            vec![
-                0, 0, 255, 255, 0, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0,
-            ],
+            vec![0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         )
         .expect("one opaque pixel, three transparent pixels");
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
         let base = Rgba8::opaque(80, 40, 20);
         app.doc.active_layer_mut().surface.fill(base);
         app.paste_clipboard_image(&image, None, false);
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(0, 0)), Some(Rgba8::BLUE));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(1, 1)), Some(base));
-        assert!(app.doc.active_layer().surface.pixels().iter().all(|pixel| pixel.a == 255));
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(Rgba8::BLUE)
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(1, 1)),
+            Some(base)
+        );
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .all(|pixel| pixel.a == 255)
+        );
 
         // Platz für Scale um den Mittelpunkt; sonst würde die Selection am
         // oberen/linken Rand korrekt geclippt statt 4×4 groß.
         app.move_paste_by(2.0, 2.0);
-        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(2, 2, 2, 2)));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(0, 0)), Some(base));
+        assert_eq!(
+            app.doc.selection().and_then(Selection::bounds),
+            Some(Rect::new(2, 2, 2, 2))
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(base)
+        );
         app.rotate_paste_by(90.0);
-        assert!(app.doc.active_layer().surface.pixels().iter().all(|pixel| pixel.a == 255));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(7, 7)), Some(base));
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .all(|pixel| pixel.a == 255)
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(7, 7)),
+            Some(base)
+        );
         assert!(app.doc.selection().is_some());
 
         app.scale_paste_by(2.0);
-        let selection = app.doc.selection().and_then(Selection::bounds).expect("scaled selection");
+        let selection = app
+            .doc
+            .selection()
+            .and_then(Selection::bounds)
+            .expect("scaled selection");
         assert_eq!((selection.width, selection.height), (4, 4));
-        assert_eq!(app.paste_transform.as_ref().map(|state| state.scale), Some(2.0));
-        assert!(app.doc.active_layer().surface.pixels().iter().all(|pixel| pixel.a == 255));
+        assert_eq!(
+            app.paste_transform.as_ref().map(|state| state.scale),
+            Some(2.0)
+        );
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .all(|pixel| pixel.a == 255)
+        );
         app.scale_paste_by(0.5);
-        let selection = app.doc.selection().and_then(Selection::bounds).expect("restored selection");
+        let selection = app
+            .doc
+            .selection()
+            .and_then(Selection::bounds)
+            .expect("restored selection");
         assert_eq!((selection.width, selection.height), (2, 2));
-        assert_eq!(app.paste_transform.as_ref().map(|state| state.scale), Some(1.0));
-        assert_eq!(app.history.undo_len(), 1, "scale and rotation share Paste history");
+        assert_eq!(
+            app.paste_transform.as_ref().map(|state| state.scale),
+            Some(1.0)
+        );
+        assert_eq!(
+            app.history.undo_len(),
+            1,
+            "scale and rotation share Paste history"
+        );
         app.undo();
-        assert!(app.doc.active_layer().surface.pixels().iter().all(|pixel| *pixel == base));
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .all(|pixel| *pixel == base)
+        );
     }
 
     #[test]
@@ -5055,7 +5830,10 @@ mod tests {
             let (mut max_x, mut max_y) = (i32::MIN, i32::MIN);
             for y in 0..surface.height() as i32 {
                 for x in 0..surface.width() as i32 {
-                    if surface.get(Point::new(x, y)).is_some_and(|pixel| pixel.a != 0) {
+                    if surface
+                        .get(Point::new(x, y))
+                        .is_some_and(|pixel| pixel.a != 0)
+                    {
                         min_x = min_x.min(x);
                         min_y = min_y.min(y);
                         max_x = max_x.max(x);
@@ -5064,19 +5842,40 @@ mod tests {
                 }
             }
             assert!(min_x != i32::MAX, "expected opaque pasted content");
-            Rect::new(min_x, min_y, (max_x - min_x + 1) as u32, (max_y - min_y + 1) as u32)
+            Rect::new(
+                min_x,
+                min_y,
+                (max_x - min_x + 1) as u32,
+                (max_y - min_y + 1) as u32,
+            )
         }
 
         fn assert_aligned(app: &crate::app::EditorApp) {
             let content = content_bounds(&app.doc.active_layer().surface);
-            let selection = app.doc.selection().and_then(Selection::bounds).expect("selection");
+            let selection = app
+                .doc
+                .selection()
+                .and_then(Selection::bounds)
+                .expect("selection");
             assert_eq!(content, selection, "content and selection bounds differ");
             let state = app.paste_transform.as_ref().expect("visible transform");
             let corners = state.corners();
-            let min_x = corners.iter().map(|corner| corner.0).fold(f32::INFINITY, f32::min);
-            let max_x = corners.iter().map(|corner| corner.0).fold(f32::NEG_INFINITY, f32::max);
-            let min_y = corners.iter().map(|corner| corner.1).fold(f32::INFINITY, f32::min);
-            let max_y = corners.iter().map(|corner| corner.1).fold(f32::NEG_INFINITY, f32::max);
+            let min_x = corners
+                .iter()
+                .map(|corner| corner.0)
+                .fold(f32::INFINITY, f32::min);
+            let max_x = corners
+                .iter()
+                .map(|corner| corner.0)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let min_y = corners
+                .iter()
+                .map(|corner| corner.1)
+                .fold(f32::INFINITY, f32::min);
+            let max_y = corners
+                .iter()
+                .map(|corner| corner.1)
+                .fold(f32::NEG_INFINITY, f32::max);
             assert_eq!(min_x.round() as i32, selection.x);
             assert_eq!(min_y.round() as i32, selection.y);
             assert_eq!((max_x - min_x).round() as u32, selection.width);
@@ -5102,40 +5901,72 @@ mod tests {
 
         app.scale_paste_by(2.0);
         assert_aligned(&app);
-        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(2, 2, 4, 8)));
-        assert_eq!(app.paste_transform.as_ref().map(|state| (state.x, state.y)), Some((2.0, 2.0)));
+        assert_eq!(
+            app.doc.selection().and_then(Selection::bounds),
+            Some(Rect::new(2, 2, 4, 8))
+        );
+        assert_eq!(
+            app.paste_transform.as_ref().map(|state| (state.x, state.y)),
+            Some((2.0, 2.0))
+        );
 
         app.scale_paste_by(0.25);
         assert_aligned(&app);
-        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(4, 5, 1, 2)));
-        assert_eq!(app.paste_transform.as_ref().map(|state| (state.x, state.y)), Some((3.5, 5.0)));
+        assert_eq!(
+            app.doc.selection().and_then(Selection::bounds),
+            Some(Rect::new(4, 5, 1, 2))
+        );
+        assert_eq!(
+            app.paste_transform.as_ref().map(|state| (state.x, state.y)),
+            Some((3.5, 5.0))
+        );
 
         app.set_paste_scale(1.0);
         app.rotate_paste_by(90.0);
         assert_aligned(&app);
-        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(2, 5, 4, 2)));
-        assert_eq!(app.history.undo_len(), 1, "all transforms retain one Paste history step");
+        assert_eq!(
+            app.doc.selection().and_then(Selection::bounds),
+            Some(Rect::new(2, 5, 4, 2))
+        );
+        assert_eq!(
+            app.history.undo_len(),
+            1,
+            "all transforms retain one Paste history step"
+        );
     }
 
     #[test]
     fn external_paste_uses_zero_origin_not_the_active_selection() {
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 6));
-        app.doc.set_selection(Some(Selection::rectangle(8, 6, Rect::new(5, 4, 2, 2))));
+        app.doc
+            .set_selection(Some(Selection::rectangle(8, 6, Rect::new(5, 4, 2, 2))));
         let image = colored_clipboard_image(2, 2);
         app.paste_clipboard_image(&image, None, false);
         assert!(app.pending_paste.is_none(), "a fitting image never prompts");
-        assert!(app.paste_transform.is_some(), "external rectangle also gets handles");
+        assert!(
+            app.paste_transform.is_some(),
+            "external rectangle also gets handles"
+        );
         let selection = app.doc.selection().expect("pasted pixels selected");
         assert_eq!(selection.bounds(), Some(Rect::new(0, 0, 2, 2)));
-        assert_eq!(selection.mask(), Selection::rectangle(8, 6, Rect::new(0, 0, 2, 2)).mask());
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(0, 0)), Some(Rgba8::new(0, 0, 9, 255)));
+        assert_eq!(
+            selection.mask(),
+            Selection::rectangle(8, 6, Rect::new(0, 0, 2, 2)).mask()
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(Rgba8::new(0, 0, 9, 255))
+        );
     }
 
     #[test]
     fn oversized_external_paste_cancel_keep_and_expand_have_exact_history() {
         let image = colored_clipboard_image(6, 2);
         let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
-        app.doc.active_layer_mut().surface.fill(Rgba8::opaque(10, 20, 30));
+        app.doc
+            .active_layer_mut()
+            .surface
+            .fill(Rgba8::opaque(10, 20, 30));
         app.paste_clipboard_image(&image, None, false);
         assert!(app.pending_paste.is_some());
         assert_eq!(app.history.undo_len(), 0);
@@ -5144,32 +5975,66 @@ mod tests {
         app.resolve_paste_canvas(crate::app::PasteCanvasChoice::Cancel);
         assert!(app.pending_paste.is_none());
         assert_eq!(app.history.undo_len(), 0);
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(0, 0)), Some(Rgba8::opaque(10, 20, 30)));
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(Rgba8::opaque(10, 20, 30))
+        );
 
         app.paste_clipboard_image(&image, None, false);
         app.resolve_paste_canvas(crate::app::PasteCanvasChoice::Keep);
         assert_eq!((app.doc.width(), app.doc.height()), (4, 4));
-        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(0, 0, 4, 2)));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(3, 1)), Some(Rgba8::new(3, 1, 9, 255)));
+        assert_eq!(
+            app.doc.selection().and_then(Selection::bounds),
+            Some(Rect::new(0, 0, 4, 2))
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(3, 1)),
+            Some(Rgba8::new(3, 1, 9, 255))
+        );
         assert_eq!(app.history.undo_len(), 1, "Keep has only the Paste memento");
         app.undo();
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(0, 0)), Some(Rgba8::opaque(10, 20, 30)));
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(Rgba8::opaque(10, 20, 30))
+        );
 
         let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
-        app.doc.active_layer_mut().surface.fill(Rgba8::opaque(10, 20, 30));
+        app.doc
+            .active_layer_mut()
+            .surface
+            .fill(Rgba8::opaque(10, 20, 30));
         app.paste_clipboard_image(&image, None, false);
         app.resolve_paste_canvas(crate::app::PasteCanvasChoice::Expand);
         assert_eq!((app.doc.width(), app.doc.height()), (6, 4));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(5, 1)), Some(Rgba8::new(5, 1, 9, 255)));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(3, 3)), Some(Rgba8::opaque(10, 20, 30)));
-        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(0, 0, 6, 2)));
-        assert_eq!(app.history.undo_len(), 2, "Canvas expansion precedes Paste in history");
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(5, 1)),
+            Some(Rgba8::new(5, 1, 9, 255))
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(3, 3)),
+            Some(Rgba8::opaque(10, 20, 30))
+        );
+        assert_eq!(
+            app.doc.selection().and_then(Selection::bounds),
+            Some(Rect::new(0, 0, 6, 2))
+        );
+        assert_eq!(
+            app.history.undo_len(),
+            2,
+            "Canvas expansion precedes Paste in history"
+        );
         app.undo();
         assert_eq!((app.doc.width(), app.doc.height()), (6, 4));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(5, 1)), Some(Rgba8::TRANSPARENT));
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(5, 1)),
+            Some(Rgba8::TRANSPARENT)
+        );
         app.undo();
         assert_eq!((app.doc.width(), app.doc.height()), (4, 4));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(3, 3)), Some(Rgba8::opaque(10, 20, 30)));
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(3, 3)),
+            Some(Rgba8::opaque(10, 20, 30))
+        );
     }
 
     #[test]
@@ -5184,7 +6049,10 @@ mod tests {
                 .expect("copy");
             let mut app = crate::app::EditorApp::test_new(Document::new(3, 3));
             app.paste_clipboard_image(&image, Some(copied), false);
-            assert_eq!(app.pending_paste.as_ref().map(|pending| pending.at), Some(Point::new(2, 1)));
+            assert_eq!(
+                app.pending_paste.as_ref().map(|pending| pending.at),
+                Some(Point::new(2, 1))
+            );
             app.resolve_paste_canvas(choice);
             assert_eq!((app.doc.width(), app.doc.height()), (width, height));
             let expected = crate::clipboard::selection_in_document(&mask, width, height);
@@ -5204,7 +6072,10 @@ mod tests {
 
         for mode in SelectionCombineMode::ALL {
             let mut app = crate::app::EditorApp::test_new(Document::new(6, 6));
-            app.doc.active_layer_mut().surface.fill(Rgba8::opaque(7, 8, 9));
+            app.doc
+                .active_layer_mut()
+                .surface
+                .fill(Rgba8::opaque(7, 8, 9));
             let before = app.doc.active_layer().surface.clone();
             app.doc.set_selection(Some(copied.clone()));
             app.copy_selection_to_clipboard();
@@ -5213,8 +6084,16 @@ mod tests {
             app.paste_selection_from_clipboard(mode);
             let expected = current.combined(&copied, mode).expect("same dimensions");
             assert_eq!(app.doc.selection(), Some(&expected), "mode {mode:?}");
-            assert_eq!(app.doc.active_layer().surface, before, "mode {mode:?} changed pixels");
-            assert_eq!(app.history.undo_len(), 1, "mode {mode:?} must have one history step");
+            assert_eq!(
+                app.doc.active_layer().surface,
+                before,
+                "mode {mode:?} changed pixels"
+            );
+            assert_eq!(
+                app.history.undo_len(),
+                1,
+                "mode {mode:?} must have one history step"
+            );
             app.undo();
             assert_eq!(app.doc.selection(), Some(&current));
         }
@@ -5249,7 +6128,11 @@ mod tests {
             app.history = app.fresh_history();
             app.doc.set_selection(None);
             app.paste_selection_from_clipboard(mode);
-            assert_eq!(app.history.undo_len(), usize::from(should_change), "mode {mode:?}");
+            assert_eq!(
+                app.history.undo_len(),
+                usize::from(should_change),
+                "mode {mode:?}"
+            );
             if should_change {
                 assert_eq!(app.doc.selection(), Some(&selection));
             } else {
@@ -5264,20 +6147,47 @@ mod tests {
         let mask = Selection::rectangle(8, 6, Rect::new(1, 1, 2, 2));
         let copied = crate::clipboard::ClipboardCopy::new(image.clone(), Some(mask)).expect("copy");
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 6));
-        app.doc.active_layer_mut().surface.fill(Rgba8::opaque(10, 20, 30));
+        app.doc
+            .active_layer_mut()
+            .surface
+            .fill(Rgba8::opaque(10, 20, 30));
         app.paste_clipboard_image(&image, Some(copied.clone()), false);
         app.begin_move(Point::new(1, 1));
         app.update_move(Point::new(3, 2));
         app.end_move();
-        assert_eq!(app.history.undo_len(), 1, "paste + move is one Paint.NET transaction");
-        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(3, 2, 2, 2)));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(3, 2)), Some(Rgba8::new(0, 0, 9, 255)));
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(1, 1)).map(|pixel| pixel.a), Some(0));
+        assert_eq!(
+            app.history.undo_len(),
+            1,
+            "paste + move is one Paint.NET transaction"
+        );
+        assert_eq!(
+            app.doc.selection().and_then(Selection::bounds),
+            Some(Rect::new(3, 2, 2, 2))
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(3, 2)),
+            Some(Rgba8::new(0, 0, 9, 255))
+        );
+        assert_eq!(
+            app.doc
+                .active_layer()
+                .surface
+                .get(Point::new(1, 1))
+                .map(|pixel| pixel.a),
+            Some(0)
+        );
         app.deselect();
         assert!(app.doc.selection().is_none());
-        assert_eq!(app.history.undo_len(), 1, "drop selection remains in paste transaction");
+        assert_eq!(
+            app.history.undo_len(),
+            1,
+            "drop selection remains in paste transaction"
+        );
         app.undo();
-        assert_eq!(app.doc.active_layer().surface.get(Point::new(1, 1)), Some(Rgba8::opaque(10, 20, 30)));
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(1, 1)),
+            Some(Rgba8::opaque(10, 20, 30))
+        );
     }
 
     #[test]
@@ -5289,19 +6199,43 @@ mod tests {
         app.paste_clipboard_image(&image, None, true);
 
         assert_eq!(app.doc.layers().len(), 3);
-        assert!(app.paste_transform.is_some(), "new-layer paste uses the same visible mode");
+        assert!(
+            app.paste_transform.is_some(),
+            "new-layer paste uses the same visible mode"
+        );
         assert_eq!(app.doc.layers()[1].name, "Layer 3");
         assert_eq!(app.doc.active_path(), &[1]);
-        assert_eq!(app.doc.layers()[1].surface.get(Point::new(0, 0)), Some(Rgba8::new(0, 0, 9, 255)));
-        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(0, 0, 4, 2)));
-        assert_eq!(app.history.undo_len(), 2, "AddNewBlankLayerFunction and Paste are separate");
+        assert_eq!(
+            app.doc.layers()[1].surface.get(Point::new(0, 0)),
+            Some(Rgba8::new(0, 0, 9, 255))
+        );
+        assert_eq!(
+            app.doc.selection().and_then(Selection::bounds),
+            Some(Rect::new(0, 0, 4, 2))
+        );
+        assert_eq!(
+            app.history.undo_len(),
+            2,
+            "AddNewBlankLayerFunction and Paste are separate"
+        );
         assert!(app.gpu_dirty && app.dirty);
 
         app.undo();
-        assert_eq!(app.doc.layers().len(), 3, "first undo removes pixels, leaves the blank layer");
-        assert_eq!(app.doc.layers()[1].surface.get(Point::new(0, 0)), Some(Rgba8::TRANSPARENT));
+        assert_eq!(
+            app.doc.layers().len(),
+            3,
+            "first undo removes pixels, leaves the blank layer"
+        );
+        assert_eq!(
+            app.doc.layers()[1].surface.get(Point::new(0, 0)),
+            Some(Rgba8::TRANSPARENT)
+        );
         app.undo();
-        assert_eq!(app.doc.layers().len(), 2, "second undo removes the new layer");
+        assert_eq!(
+            app.doc.layers().len(),
+            2,
+            "second undo removes the new layer"
+        );
     }
 
     #[test]
@@ -5322,12 +6256,135 @@ mod tests {
         // Ohne Clipboard-Bild: Status statt Panik (headless).
         let mut app = crate::app::EditorApp::test_new(Document::new(2, 2));
         app.paste_clipboard_as_new_image();
-        assert!(
-            app.status.contains("Paste as new image"),
-            "{}",
-            app.status
-        );
+        assert!(app.status.contains("Paste as new image"), "{}", app.status);
         app.paste_layer_from_clipboard_new_layer();
         assert!(app.status.contains("Paste into new layer"));
+    }
+
+    #[test]
+    fn layer_mask_edit_and_freeform_transform_are_undoable() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
+        app.doc.active_layer_mut().surface = Surface::new(4, 4, Rgba8::RED);
+        app.doc.select_rect(Rect::new(0, 0, 2, 4));
+        app.mask_from_selection();
+        assert_eq!(
+            app.doc
+                .active_layer()
+                .mask
+                .as_ref()
+                .expect("mask")
+                .surface
+                .pixels()[0]
+                .a,
+            255
+        );
+        app.edit_layer_mask = true;
+        app.brush.radius = 1.0;
+        app.brush.hardness = 1.0;
+        app.brush.opacity = 1.0;
+        app.begin_paint(Point::ZERO, BrushKind::Erase, Rgba8::BLACK);
+        app.end_stroke();
+        assert_eq!(
+            app.doc
+                .active_layer()
+                .mask
+                .as_ref()
+                .expect("mask")
+                .surface
+                .pixels()[0]
+                .a,
+            0
+        );
+        app.undo();
+        assert_eq!(
+            app.doc
+                .active_layer()
+                .mask
+                .as_ref()
+                .expect("mask")
+                .surface
+                .pixels()[0]
+                .a,
+            255
+        );
+
+        app.doc.active_layer_mut().surface = Surface::transparent(4, 4);
+        app.doc
+            .active_layer_mut()
+            .surface
+            .set(Point::new(1, 1), Rgba8::RED);
+        let original = app.doc.active_layer().surface.clone();
+        app.start_free_transform();
+        app.set_freeform_options(1.0, 0.25, 0.2, false, true);
+        app.scale_paste_by(1.5);
+        app.commit_paste_transform();
+        assert_ne!(app.doc.active_layer().surface, original);
+        app.undo();
+        assert_eq!(app.doc.active_layer().surface, original);
+    }
+
+    #[test]
+    fn path_adjustment_healing_and_animation_have_real_effects() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        app.doc.active_layer_mut().surface = Surface::transparent(8, 8);
+        app.color = Rgba8::RED;
+        app.path_points = vec![Point::new(0, 0), Point::new(7, 7)];
+        app.commit_path();
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .any(|pixel| pixel.a > 0)
+        );
+        assert_eq!(app.history.undo_len(), 1);
+        app.undo();
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .all(|pixel| pixel.a == 0)
+        );
+
+        app.doc.active_layer_mut().surface = Surface::new(8, 8, Rgba8::new(64, 64, 64, 255));
+        let original = app.doc.active_layer().surface.clone();
+        app.add_adjustment_layer(4);
+        app.doc.active_layer_mut().adjustment = Some(EffectSpec::Exposure { amount: 1.0 });
+        assert_eq!(app.doc.composite().pixels()[0].r, 128);
+        assert_eq!(app.doc.layers()[0].surface, original);
+        app.doc.active_layer_mut().adjustment_enabled = false;
+        assert_eq!(app.doc.composite().pixels()[0].r, 64);
+
+        app.doc.active_layer_mut().adjustment = None;
+        app.doc.set_active_index(0);
+        app.doc.active_layer_mut().surface = Surface::new(8, 8, Rgba8::GREEN);
+        app.doc
+            .active_layer_mut()
+            .surface
+            .set(Point::new(3, 3), Rgba8::RED);
+        app.clone_source_anchor = Some(Point::new(3, 3));
+        app.brush.radius = 1.0;
+        app.brush.hardness = 1.0;
+        app.brush.opacity = 1.0;
+        app.begin_healing(Point::ZERO);
+        app.end_stroke();
+        assert!(app.doc.active_layer().surface.pixels()[0].r > 0);
+
+        app.add_animation_frame();
+        assert_eq!(app.animation_frames.len(), 2);
+        app.duplicate_animation_frame();
+        assert_eq!(app.animation_frames.len(), 3);
+        app.delete_animation_frame();
+        assert_eq!(app.animation_frames.len(), 2);
+        let path =
+            std::env::temp_dir().join(format!("vpaint-app-animation-{}.gif", std::process::id()));
+        app.animation_export_path = path.display().to_string();
+        app.export_animation();
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(std::fs::read(&path).expect("GIF").starts_with(b"GIF89a"));
+        let _ = std::fs::remove_file(path);
     }
 }

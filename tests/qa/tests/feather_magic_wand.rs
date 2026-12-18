@@ -495,6 +495,7 @@ fn magic_wand_on_a_layer_selects_by_colour_for_brush_masking() {
             hardness: 1.0,
             opacity: 1.0,
             spacing: 0.5,
+            ..vpaint_core::BrushSettings::default()
         },
         BrushKind::Paint,
         Point::new(0, 2),

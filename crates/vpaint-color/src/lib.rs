@@ -260,6 +260,102 @@ pub fn convert_to_srgb(profile: &[u8], rgba: &mut [u8]) -> Result<(), ColorError
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RenderingIntent {
+    #[default]
+    Perceptual,
+    RelativeColorimetric,
+    Saturation,
+    AbsoluteColorimetric,
+}
+
+impl RenderingIntent {
+    pub const ALL: [Self; 4] = [
+        Self::Perceptual,
+        Self::RelativeColorimetric,
+        Self::Saturation,
+        Self::AbsoluteColorimetric,
+    ];
+    pub const fn code(self) -> u32 {
+        match self {
+            Self::Perceptual => 0,
+            Self::RelativeColorimetric => 1,
+            Self::Saturation => 2,
+            Self::AbsoluteColorimetric => 3,
+        }
+    }
+}
+
+/// Convert straight-alpha RGBA8 between two ICC profiles using lcms2.
+pub fn convert_between_profiles(
+    input: &[u8],
+    output: &[u8],
+    intent: RenderingIntent,
+    rgba: &mut [u8],
+) -> Result<(), ColorError> {
+    if !rgba.len().is_multiple_of(4) {
+        return Err(ColorError::Size { len: rgba.len() });
+    }
+    if rgba.is_empty() {
+        return Ok(());
+    }
+    if input.is_empty() || output.is_empty() {
+        return Err(ColorError::Profile {
+            detail: "empty ICC profile".to_owned(),
+        });
+    }
+    let input_size = u32::try_from(input.len()).map_err(|_| ColorError::Profile {
+        detail: "input ICC too large".to_owned(),
+    })?;
+    let output_size = u32::try_from(output.len()).map_err(|_| ColorError::Profile {
+        detail: "output ICC too large".to_owned(),
+    })?;
+    let pixel_count =
+        u32::try_from(rgba.len() / 4).map_err(|_| ColorError::Size { len: rgba.len() })?;
+    let lcms = lcms()?;
+    unsafe {
+        let input_profile = (lcms.open_profile_from_mem)(input.as_ptr().cast(), input_size);
+        let output_profile = (lcms.open_profile_from_mem)(output.as_ptr().cast(), output_size);
+        if input_profile.is_null() || output_profile.is_null() {
+            if !input_profile.is_null() {
+                (lcms.close_profile)(input_profile);
+            }
+            if !output_profile.is_null() {
+                (lcms.close_profile)(output_profile);
+            }
+            return Err(ColorError::Profile {
+                detail: "lcms2 rejected profile bytes".to_owned(),
+            });
+        }
+        let transform = (lcms.create_transform)(
+            input_profile,
+            TYPE_RGBA_8,
+            output_profile,
+            TYPE_RGBA_8,
+            intent.code(),
+            0,
+        );
+        if transform.is_null() {
+            (lcms.close_profile)(input_profile);
+            (lcms.close_profile)(output_profile);
+            return Err(ColorError::Transform {
+                detail: "lcms2 could not create transform".to_owned(),
+            });
+        }
+        let source = rgba.to_vec();
+        (lcms.do_transform)(
+            transform,
+            source.as_ptr().cast(),
+            rgba.as_mut_ptr().cast(),
+            pixel_count,
+        );
+        (lcms.delete_transform)(transform);
+        (lcms.close_profile)(input_profile);
+        (lcms.close_profile)(output_profile);
+    }
+    Ok(())
+}
+
 /// Serialize lcms2's built-in sRGB profile to ICC bytes.
 ///
 /// Returns `None` if liblcms2 is missing or cannot serialize the profile. Useful
@@ -372,6 +468,25 @@ mod tests {
         match convert_to_srgb(b"whatever", &mut rgba) {
             Err(ColorError::Size { len: 7 }) => {}
             other => panic!("expected Size error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn profile_to_profile_supports_every_rendering_intent() {
+        let Some(profile) = srgb_profile() else {
+            return;
+        };
+        for intent in RenderingIntent::ALL {
+            let original = vec![10u8, 20, 30, 40, 255, 0, 128, 255];
+            let mut converted = original.clone();
+            convert_between_profiles(&profile, &profile, intent, &mut converted)
+                .expect("sRGB to sRGB");
+            for (before, after) in original.chunks_exact(4).zip(converted.chunks_exact(4)) {
+                assert_eq!(before[3], after[3]);
+                for channel in 0..3 {
+                    assert!(before[channel].abs_diff(after[channel]) <= 1);
+                }
+            }
         }
     }
 

@@ -180,6 +180,7 @@ mod tests {
             hardness: 1.0,
             opacity: 1.0,
             spacing: 0.5,
+            ..BrushSettings::default()
         }
     }
 
@@ -236,7 +237,7 @@ mod tests {
         assert!(Tool::Recolor.is_paint());
         assert!(!Tool::Recolor.is_selection());
         assert!(!Tool::Recolor.is_shape());
-        assert_eq!(Tool::COUNT, 29);
+        assert_eq!(Tool::COUNT, 33);
         assert!(Tool::ALL.contains(&Tool::Recolor));
         assert_eq!(
             serde_json::to_string(&Tool::Recolor).unwrap(),
@@ -301,6 +302,7 @@ mod tests {
             hardness: 0.0,
             opacity: 1.0,
             spacing: 0.5,
+            ..BrushSettings::default()
         };
         recolor_stamp(
             &mut soft,
@@ -510,6 +512,7 @@ mod tests {
             hardness: f32::NAN,
             opacity: f32::NAN,
             spacing: f32::NAN,
+            ..BrushSettings::default()
         };
         assert_eq!(
             recolor_stamp(&mut surface, None, target, color, 0, &nan, Point::new(2, 2)),

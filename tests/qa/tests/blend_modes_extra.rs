@@ -1,5 +1,4 @@
-//! Cross-crate QA for the six additional blend modes (Color Burn, Color Dodge,
-//! Reflect, Glow, Negation, Xor) — `BlendMode::ALL`/`COUNT` are now 14.
+//! Cross-crate QA for the blend catalogue — `BlendMode::ALL`/`COUNT` are now 21.
 //!
 //! CPU formulas/boundaries are checked independently, serde/schema names are
 //! pinned for the project format, alpha/opacity semantics are verified for all
@@ -22,7 +21,7 @@ use vpaint_core::{
 };
 use vpaint_io::{load_project, save_project};
 
-const EXPECTED_LABELS: [&str; 14] = [
+const EXPECTED_LABELS: [&str; 21] = [
     "Normal",
     "Multiply",
     "Screen",
@@ -37,9 +36,16 @@ const EXPECTED_LABELS: [&str; 14] = [
     "Glow",
     "Negation",
     "Xor",
+    "Soft Light",
+    "Hard Light",
+    "Exclusion",
+    "Hue",
+    "Saturation",
+    "Color",
+    "Luminosity",
 ];
 
-const EXPECTED_SERDE: [&str; 14] = [
+const EXPECTED_SERDE: [&str; 21] = [
     "normal",
     "multiply",
     "screen",
@@ -54,6 +60,13 @@ const EXPECTED_SERDE: [&str; 14] = [
     "glow",
     "negation",
     "xor",
+    "soft_light",
+    "hard_light",
+    "exclusion",
+    "hue",
+    "saturation",
+    "color",
+    "luminosity",
 ];
 
 /// Independent reference of the documented `blend_channel` formulas.
@@ -105,6 +118,27 @@ fn reference_channel(mode: BlendMode, base: f32, src: f32) -> f32 {
         }
         BlendMode::Negation => 1.0 - (1.0 - b - s).abs(),
         BlendMode::Xor => b + s - 2.0 * b * s,
+        BlendMode::SoftLight => {
+            if s <= 0.5 {
+                b - (1.0 - 2.0 * s) * b * (1.0 - b)
+            } else {
+                let d = if b <= 0.25 {
+                    ((16.0 * b - 12.0) * b + 4.0) * b
+                } else {
+                    b.sqrt()
+                };
+                b + (2.0 * s - 1.0) * (d - b)
+            }
+        }
+        BlendMode::HardLight => {
+            if s <= 0.5 {
+                2.0 * b * s
+            } else {
+                1.0 - 2.0 * (1.0 - b) * (1.0 - s)
+            }
+        }
+        BlendMode::Exclusion => b + s - 2.0 * b * s,
+        BlendMode::Hue | BlendMode::Saturation | BlendMode::Color | BlendMode::Luminosity => s,
     };
     out.clamp(0.0, 1.0)
 }
@@ -133,8 +167,8 @@ fn pattern(width: u32, height: u32, seed: u8) -> Surface {
 
 #[test]
 fn blend_mode_catalogue_has_fourteen_stable_modes() {
-    assert_eq!(BlendMode::COUNT, 14);
-    assert_eq!(BlendMode::ALL.len(), 14);
+    assert_eq!(BlendMode::COUNT, 21);
+    assert_eq!(BlendMode::ALL.len(), 21);
     assert_eq!(BlendMode::default(), BlendMode::Normal);
     for (index, mode) in BlendMode::ALL.into_iter().enumerate() {
         assert_eq!(mode.label(), EXPECTED_LABELS[index], "label {index}");
@@ -142,12 +176,12 @@ fn blend_mode_catalogue_has_fourteen_stable_modes() {
         assert_eq!(mode.shader_id(), index as u32, "shader id {index}");
         assert_eq!(BlendMode::from_shader_id(index as u32), Some(mode));
     }
-    assert_eq!(BlendMode::from_shader_id(14), None);
+    assert_eq!(BlendMode::from_shader_id(21), None);
     assert_eq!(BlendMode::from_shader_id(u32::MAX), None);
     // Every label is unique (the UI ComboBox lists all modes by label).
     let labels: std::collections::HashSet<&str> =
         BlendMode::ALL.iter().map(|mode| mode.label()).collect();
-    assert_eq!(labels.len(), 14);
+    assert_eq!(labels.len(), 21);
 }
 
 #[test]
@@ -340,7 +374,7 @@ fn project_roundtrip_preserves_all_modes_with_schema_names() {
     let value: serde_json::Value =
         serde_json::from_slice(&fs::read(&path).expect("read project")).expect("json");
     let stored = value["layers"].as_array().expect("layers");
-    assert_eq!(stored.len(), 14);
+    assert_eq!(stored.len(), 21);
     for (index, entry) in stored.iter().enumerate() {
         assert_eq!(
             entry["blend_mode"], EXPECTED_SERDE[index],
@@ -350,10 +384,10 @@ fn project_roundtrip_preserves_all_modes_with_schema_names() {
 
     // Loading restores the exact mode (and opacity within f32 tolerance).
     let loaded = load_project(&path).expect("load project");
-    assert_eq!(loaded.layers().len(), 14);
+    assert_eq!(loaded.layers().len(), 21);
     for (loaded_layer, original) in loaded.layers().iter().zip(doc.layers()) {
         assert_eq!(loaded_layer.blend_mode, original.blend_mode);
-        assert!((loaded_layer.opacity - original.opacity).abs() < 1e-6);
+        assert!((loaded_layer.opacity - original.opacity.clamp(0.0, 1.0)).abs() < 1e-6);
         assert_eq!(loaded_layer.surface, original.surface);
     }
 
@@ -381,10 +415,10 @@ fn ui_combo_box_source_lists_all_fourteen_modes() {
     // The layer panel builds its ComboBox from `BlendMode::ALL` (`panels.rs`),
     // so the 14 modes with their unique labels appear by construction. This
     // guard fails if the catalogue shrinks or a label becomes ambiguous.
-    assert_eq!(BlendMode::ALL.map(BlendMode::label).len(), 14);
+    assert_eq!(BlendMode::ALL.map(BlendMode::label).len(), 21);
     let mut labels = BlendMode::ALL.map(BlendMode::label).to_vec();
     labels.sort_unstable();
     labels.dedup();
-    assert_eq!(labels.len(), 14);
+    assert_eq!(labels.len(), 21);
     assert!(labels.windows(2).all(|pair| pair[0] < pair[1]));
 }

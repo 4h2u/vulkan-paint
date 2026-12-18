@@ -68,7 +68,7 @@ fn record_stores_default_and_custom_labels() {
     let mut history = History::new(16);
     history.record(doc.snapshot());
     assert_eq!(history.undo_label(), Some(DEFAULT_HISTORY_LABEL));
-    assert_eq!(DEFAULT_HISTORY_LABEL, "Änderung");
+    assert_eq!(DEFAULT_HISTORY_LABEL, "Change");
 
     doc.active_layer_mut().surface.fill(Rgba8::BLACK);
     history.record_labeled(doc.snapshot(), "Pinselstrich");

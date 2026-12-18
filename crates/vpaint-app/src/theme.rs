@@ -151,7 +151,9 @@ pub(crate) fn install_ui_font(
 ) {
     let id = egui::Id::new("vpaint_ui_font_installed");
     let key = (ui_font, custom_font.map(std::path::Path::to_path_buf));
-    if ctx.data(|data| data.get_temp::<(UiFont, Option<std::path::PathBuf>)>(id)) == Some(key.clone()) {
+    if ctx.data(|data| data.get_temp::<(UiFont, Option<std::path::PathBuf>)>(id))
+        == Some(key.clone())
+    {
         return;
     }
     let mut fonts = egui::FontDefinitions::default();
@@ -174,9 +176,10 @@ pub(crate) fn install_ui_font(
         UiFont::ShipporiMincho => "shippori-mincho",
     };
     if let Some(bytes) = custom_font.and_then(|path| std::fs::read(path).ok()) {
-        fonts
-            .font_data
-            .insert("custom-ui-font".to_owned(), egui::FontData::from_owned(bytes).into());
+        fonts.font_data.insert(
+            "custom-ui-font".to_owned(),
+            egui::FontData::from_owned(bytes).into(),
+        );
         selected = "custom-ui-font";
     }
     let defaults = fonts
@@ -199,16 +202,6 @@ pub(crate) fn install_ui_font(
     fonts
         .families
         .insert(egui::FontFamily::Proportional, family);
-    // Radial menus need a robust, readable font regardless of the user's
-    // chosen (possibly very thin) UI font.
-    fonts.families.insert(
-        egui::FontFamily::Name("vpaint-radial".into()),
-        vec![
-            "lato-regular".to_owned(),
-            "dejavu-sans".to_owned(),
-            "shippori-mincho".to_owned(),
-        ],
-    );
     ctx.set_fonts(fonts);
     ctx.data_mut(|data| data.insert_temp(id, key));
 }
@@ -231,7 +224,11 @@ fn motif_texture_opts(
     Some(texture)
 }
 
-fn motif_texture(ctx: &egui::Context, name: &'static str, bytes: &[u8]) -> Option<egui::TextureHandle> {
+fn motif_texture(
+    ctx: &egui::Context,
+    name: &'static str,
+    bytes: &[u8],
+) -> Option<egui::TextureHandle> {
     motif_texture_opts(ctx, name, bytes, egui::TextureOptions::LINEAR)
 }
 
@@ -275,13 +272,7 @@ pub(crate) fn paint_seigaiha(
     );
 }
 
-fn motif_image(
-    ui: &egui::Ui,
-    name: &'static str,
-    bytes: &[u8],
-    rect: egui::Rect,
-    opacity: u8,
-) {
+fn motif_image(ui: &egui::Ui, name: &'static str, bytes: &[u8], rect: egui::Rect, opacity: u8) {
     let Some(texture) = motif_texture(ui.ctx(), name, bytes) else {
         return;
     };
@@ -306,11 +297,7 @@ fn vertical_kanji(ui: &egui::Ui, text: &str, right_edge: bool, color: egui::Colo
     let y = rect.top() + 132.0;
     let angle = std::f32::consts::FRAC_PI_2;
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
-    let mut shape = egui::epaint::TextShape::new(
-        egui::pos2(x, y),
-        galley,
-        color,
-    );
+    let mut shape = egui::epaint::TextShape::new(egui::pos2(x, y), galley, color);
     shape.angle = angle;
     ui.painter().add(egui::Shape::Text(shape));
 }
@@ -349,7 +336,10 @@ pub(crate) fn paint_panel_motif(ui: &mut egui::Ui, theme: Theme, settings_panel:
         let ill_rect = egui::Rect::from_min_size(
             egui::pos2(
                 rect.right() - ill_width,
-                (rect.center().y - ill_size.y / 2.0).clamp(rect.top() + 170.0, (rect.bottom() - ill_size.y - 150.0).max(rect.top() + 170.0)),
+                (rect.center().y - ill_size.y / 2.0).clamp(
+                    rect.top() + 170.0,
+                    (rect.bottom() - ill_size.y - 150.0).max(rect.top() + 170.0),
+                ),
             ),
             ill_size,
         );
@@ -359,7 +349,12 @@ pub(crate) fn paint_panel_motif(ui: &mut egui::Ui, theme: Theme, settings_panel:
         let cat_size = egui::vec2(cat_width, cat_width * 423.0 / 360.0);
         let cat_rect = egui::Rect::from_min_size(rect.right_bottom() - cat_size, cat_size);
         motif_image(ui, "sakura-cat", SAKURA_CAT, cat_rect, 108);
-        vertical_kanji(ui, "設定", false, egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 96));
+        vertical_kanji(
+            ui,
+            "設定",
+            false,
+            egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 96),
+        );
     } else {
         let branch_width = (rect.width() * 1.45).clamp(100.0, 290.0);
         let branch_size = egui::vec2(branch_width, branch_width * 2.0 / 3.0);
@@ -368,13 +363,26 @@ pub(crate) fn paint_panel_motif(ui: &mut egui::Ui, theme: Theme, settings_panel:
             branch_size,
         );
         motif_image(ui, "sakura-branch", SAKURA_BRANCH, branch_rect, 96);
-        vertical_kanji(ui, "道具", true, egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 96));
+        vertical_kanji(
+            ui,
+            "道具",
+            true,
+            egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 96),
+        );
     }
 }
 
 fn bounded_heading_right(rect: egui::Rect, max_width: f32) -> f32 {
-    let available = if rect.width().is_finite() { rect.width().max(0.0) } else { 0.0 };
-    let limit = if max_width.is_finite() { max_width.max(0.0) } else { available };
+    let available = if rect.width().is_finite() {
+        rect.width().max(0.0)
+    } else {
+        0.0
+    };
+    let limit = if max_width.is_finite() {
+        max_width.max(0.0)
+    } else {
+        available
+    };
     rect.left() + available.min(limit)
 }
 
@@ -395,7 +403,11 @@ pub(crate) fn jp_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
         .unwrap_or(ui.max_rect().width());
     let right = bounded_heading_right(rect, max_width);
     painter.hline(rect.left()..=right, y, egui::Stroke::new(1.0_f32, accent));
-    painter.hline(rect.left()..=(rect.left() + 42.0).min(right), y, egui::Stroke::new(2.0_f32, accent));
+    painter.hline(
+        rect.left()..=(rect.left() + 42.0).min(right),
+        y,
+        egui::Stroke::new(2.0_f32, accent),
+    );
     ui.add_space(5.0);
 }
 
@@ -443,7 +455,11 @@ pub(crate) fn chrome_rule(ui: &egui::Ui, theme: Theme, bottom: bool) {
         return;
     }
     let rect = ui.max_rect();
-    let y = if bottom { rect.bottom() - 0.5 } else { rect.top() + 0.5 };
+    let y = if bottom {
+        rect.bottom() - 0.5
+    } else {
+        rect.top() + 0.5
+    };
     ui.painter()
         .hline(rect.x_range(), y, egui::Stroke::new(1.0_f32, ui_accent(ui)));
 }
@@ -528,16 +544,42 @@ pub(crate) fn paint_canvas_backdrop(
     if image_rect.intersects(rect) {
         let outer = image_rect.expand(7.0).intersect(rect);
         let inner = image_rect.expand(3.5).intersect(rect);
-        painter.rect_stroke(outer, 0.0, egui::Stroke::new(2.0_f32, accent), egui::StrokeKind::Inside);
-        painter.rect_stroke(inner, 0.0, egui::Stroke::new(1.0_f32, accent.gamma_multiply(0.75)), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            outer,
+            0.0,
+            egui::Stroke::new(2.0_f32, accent),
+            egui::StrokeKind::Inside,
+        );
+        painter.rect_stroke(
+            inner,
+            0.0,
+            egui::Stroke::new(1.0_f32, accent.gamma_multiply(0.75)),
+            egui::StrokeKind::Inside,
+        );
         // Eck-Marken (Kakejiku-Ecken): kurze Akzent-Winkel außerhalb des Rahmens.
         let tick = 10.0;
         let stroke = egui::Stroke::new(2.5_f32, accent);
         for (c, dx, dy) in [
-            (outer.left_top(), egui::vec2(tick, 0.0), egui::vec2(0.0, tick)),
-            (outer.right_top(), egui::vec2(-tick, 0.0), egui::vec2(0.0, tick)),
-            (outer.left_bottom(), egui::vec2(tick, 0.0), egui::vec2(0.0, -tick)),
-            (outer.right_bottom(), egui::vec2(-tick, 0.0), egui::vec2(0.0, -tick)),
+            (
+                outer.left_top(),
+                egui::vec2(tick, 0.0),
+                egui::vec2(0.0, tick),
+            ),
+            (
+                outer.right_top(),
+                egui::vec2(-tick, 0.0),
+                egui::vec2(0.0, tick),
+            ),
+            (
+                outer.left_bottom(),
+                egui::vec2(tick, 0.0),
+                egui::vec2(0.0, -tick),
+            ),
+            (
+                outer.right_bottom(),
+                egui::vec2(-tick, 0.0),
+                egui::vec2(0.0, -tick),
+            ),
         ] {
             painter.line_segment([c + dx, c + dy], stroke);
         }
@@ -545,7 +587,11 @@ pub(crate) fn paint_canvas_backdrop(
 }
 
 pub(crate) fn heading(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.label(egui::RichText::new(text.into()).heading().color(ui_accent(ui)));
+    ui.label(
+        egui::RichText::new(text.into())
+            .heading()
+            .color(ui_accent(ui)),
+    );
 }
 
 /// Seitenleisten: Body und Buttons auf der Größe der Ebenen-Namen, Small nicht mehr 9 px.
@@ -556,27 +602,20 @@ pub(crate) fn enlarge_panel_text(ui: &mut egui::Ui) {
 /// Ebenen-Leiste: Buttons und Namen eine Stufe größer als der Rest.
 pub(crate) fn enlarge_layers_text(ui: &mut egui::Ui) {
     let style = ui.style_mut();
-    style.text_styles.insert(
-        egui::TextStyle::Small,
-        egui::FontId::proportional(16.0),
-    );
-    style.text_styles.insert(
-        egui::TextStyle::Body,
-        egui::FontId::proportional(18.0),
-    );
-    style.text_styles.insert(
-        egui::TextStyle::Button,
-        egui::FontId::proportional(18.0),
-    );
+    style
+        .text_styles
+        .insert(egui::TextStyle::Small, egui::FontId::proportional(16.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(18.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Button, egui::FontId::proportional(18.0));
 }
 
 /// Reglerknopf ist bei egui Füllung = Schiene, Rand = Textfarbe. Danach nur
 /// Kreise mit genau dieser Kombination auf die einfarbige Akzentfarbe setzen.
-pub(crate) fn solid_slider_handles(
-    ctx: &egui::Context,
-    theme: Theme,
-    accent: egui::Color32,
-) {
+pub(crate) fn solid_slider_handles(ctx: &egui::Context, theme: Theme, accent: egui::Color32) {
     let rail = track_fill(theme);
     let layers: Vec<egui::LayerId> = ctx.memory(|memory| memory.layer_ids().collect());
     ctx.graphics_mut(|graphics| {
@@ -648,27 +687,6 @@ pub(crate) fn fold_width(amount: f32, open_width: f32) -> f32 {
     egui::lerp(RAIL_WIDTH..=open_width, amount.clamp(0.0, 1.0))
 }
 
-/// Chevron 28 px. `points_right` ist die Pfeilrichtung, nicht der Panel-Zustand.
-pub(crate) fn fold_button(ui: &mut egui::Ui, points_right: bool) -> egui::Response {
-    let size = 28.0_f32;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let color = if response.hovered() || response.highlighted() {
-            ui_accent(ui)
-        } else {
-            ui.visuals().text_color()
-        };
-        let center = rect.center();
-        let dir = if points_right { 1.0 } else { -1.0 };
-        let tip = center + egui::vec2(6.0 * dir, 0.0);
-        let back = center + egui::vec2(-5.0 * dir, 0.0);
-        let stroke = egui::Stroke::new(2.0_f32, color);
-        ui.painter().line_segment([tip, back + egui::vec2(0.0, -7.0)], stroke);
-        ui.painter().line_segment([tip, back + egui::vec2(0.0, 7.0)], stroke);
-    }
-    response
-}
-
 pub(crate) fn selectable(
     ui: &mut egui::Ui,
     selected: bool,
@@ -725,7 +743,12 @@ fn is_sakura_ui(ui: &egui::Ui) -> bool {
 }
 
 /// (Ruhe-Fill, Hover-Fill, Text) für moderne Chips.
-fn chip_colors(ui: &egui::Ui, selected: bool, hovered: bool, pressed: bool) -> (egui::Color32, egui::Color32, egui::Color32) {
+fn chip_colors(
+    ui: &egui::Ui,
+    selected: bool,
+    hovered: bool,
+    pressed: bool,
+) -> (egui::Color32, egui::Color32, egui::Color32) {
     let dark = ui.visuals().dark_mode;
     let accent = ui_accent(ui);
     let sakura = is_sakura_ui(ui);
@@ -746,7 +769,11 @@ fn chip_colors(ui: &egui::Ui, selected: bool, hovered: bool, pressed: bool) -> (
     };
     let hover = ui.visuals().widgets.hovered.bg_fill;
     let pressed_fill = accent;
-    let normal_text = if selected { accent } else { ui.visuals().text_color() };
+    let normal_text = if selected {
+        accent
+    } else {
+        ui.visuals().text_color()
+    };
     if pressed {
         (pressed_fill, hover, normal_text)
     } else if hovered {
@@ -833,7 +860,13 @@ impl egui::Widget for CornerButton {
                         egui::pos2(rect.min.x + rect.width() * progress, rect.max.y),
                     );
                     let clip = painter.with_clip_rect(filled);
-                    clip.rect(rect, radius, accent, egui::Stroke::NONE, egui::StrokeKind::Inside);
+                    clip.rect(
+                        rect,
+                        radius,
+                        accent,
+                        egui::Stroke::NONE,
+                        egui::StrokeKind::Inside,
+                    );
                 }
             }
             let color = if ui.is_enabled() {
@@ -869,7 +902,9 @@ impl egui::Widget for UnderlineSelect {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let padding = egui::vec2(10.0, 4.0);
         let wrap = (ui.available_width() - padding.x * 2.0).max(0.0);
-        let galley = self.text.into_galley(ui, None, wrap, egui::TextStyle::Button);
+        let galley = self
+            .text
+            .into_galley(ui, None, wrap, egui::TextStyle::Button);
         let mut size = galley.size() + padding * 2.0;
         size.y = size.y.max(26.0);
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -902,6 +937,21 @@ impl egui::Widget for UnderlineSelect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radial_text_uses_a_bound_builtin_family() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            install_ui_font(&ctx, UiFont::LatoThin, None);
+            let _ = ctx.fonts(|fonts| {
+                fonts.layout_no_wrap(
+                    "B".to_owned(),
+                    crate::radial::radial_font(10.0),
+                    egui::Color32::WHITE,
+                )
+            });
+        });
+    }
 
     #[test]
     fn apply_keeps_mode_and_drops_selection_fill() {
@@ -946,8 +996,8 @@ mod tests {
         let rect = egui::Rect::from_min_size(egui::pos2(20.0, 10.0), egui::vec2(50_000.0, 20.0));
         assert_eq!(bounded_heading_right(rect, 240.0), 260.0);
         assert_eq!(bounded_heading_right(rect, 120.0), 140.0);
-        let infinite = egui::Rect::from_min_size(egui::pos2(20.0, 10.0), egui::vec2(f32::INFINITY, 20.0));
+        let infinite =
+            egui::Rect::from_min_size(egui::pos2(20.0, 10.0), egui::vec2(f32::INFINITY, 20.0));
         assert_eq!(bounded_heading_right(infinite, 240.0), 20.0);
     }
-
 }

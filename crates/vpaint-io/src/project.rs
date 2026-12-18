@@ -56,7 +56,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use image::{ImageFormat, ImageReader, Limits};
 use serde::{Deserialize, Serialize};
-use vpaint_core::{BlendMode, DPI_DEFAULT, Document, Layer, Surface};
+use vpaint_core::{BlendMode, DPI_DEFAULT, Document, EffectSpec, Layer, LayerMask, Surface};
 
 use crate::atomic::write_atomic;
 use crate::error::IoError;
@@ -107,6 +107,25 @@ struct LayerIn {
     visible: bool,
     opacity: f32,
     blend_mode: BlendMode,
+    png_base64: String,
+    #[serde(default)]
+    mask: Option<LayerMaskIn>,
+    #[serde(default)]
+    adjustment: Option<EffectSpec>,
+    #[serde(default = "default_adjustment_enabled")]
+    adjustment_enabled: bool,
+}
+
+fn default_adjustment_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+struct LayerMaskIn {
+    density: f32,
+    feather: f32,
+    invert: bool,
+    enabled: bool,
     png_base64: String,
 }
 
@@ -186,6 +205,20 @@ struct LayerOut {
     visible: bool,
     opacity: f32,
     blend_mode: BlendMode,
+    png_base64: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mask: Option<LayerMaskOut>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adjustment: Option<EffectSpec>,
+    adjustment_enabled: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct LayerMaskOut {
+    density: f32,
+    feather: f32,
+    invert: bool,
+    enabled: bool,
     png_base64: String,
 }
 
@@ -431,6 +464,9 @@ fn decode_bitmap_layer(
         opacity,
         blend_mode,
         png_base64,
+        mask,
+        adjustment,
+        adjustment_enabled,
     } = layer;
     let opacity = checked_opacity(opacity, path)?;
     let png = decode_base64(path, &png_base64)?;
@@ -440,6 +476,21 @@ fn decode_bitmap_layer(
     layer.visible = visible;
     layer.opacity = opacity;
     layer.blend_mode = blend_mode;
+    layer.mask = match mask {
+        Some(mask) => {
+            let png = decode_base64(path, &mask.png_base64)?;
+            Some(LayerMask {
+                surface: decode_layer_png(path, &png, width, height)?,
+                density: mask.density.clamp(0.0, 1.0),
+                feather: mask.feather.clamp(0.0, 64.0),
+                invert: mask.invert,
+                enabled: mask.enabled,
+            })
+        }
+        None => None,
+    };
+    layer.adjustment = adjustment;
+    layer.adjustment_enabled = adjustment_enabled;
     Ok(layer)
 }
 
@@ -605,6 +656,25 @@ fn encode_layer(layer: &Layer, layer_path: &str, target: &Path) -> anyhow::Resul
         opacity: layer.opacity.clamp(0.0, 1.0),
         blend_mode: layer.blend_mode,
         png_base64: STANDARD.encode(&png),
+        mask: layer
+            .mask
+            .as_ref()
+            .map(|mask| -> anyhow::Result<LayerMaskOut> {
+                let png = encode_png(&mask.surface).map_err(|source| IoError::EncodeImage {
+                    path: target.to_path_buf(),
+                    source,
+                })?;
+                Ok(LayerMaskOut {
+                    density: mask.density.clamp(0.0, 1.0),
+                    feather: mask.feather.clamp(0.0, 64.0),
+                    invert: mask.invert,
+                    enabled: mask.enabled,
+                    png_base64: STANDARD.encode(&png),
+                })
+            })
+            .transpose()?,
+        adjustment: layer.adjustment,
+        adjustment_enabled: layer.adjustment_enabled,
     })
 }
 
@@ -1388,7 +1458,7 @@ mod tests {
                 "version": 1, "width": 2, "height": 2, "name": "x",
                 "layers": [{
                     "id": 1, "name": "L", "visible": true, "opacity": 1.0,
-                    "blend_mode": "soft_light", "png_base64": layer_png_base64()
+                    "blend_mode": "not_a_blend_mode", "png_base64": layer_png_base64()
                 }]
             }),
         );
@@ -1504,5 +1574,27 @@ mod tests {
         let entries = fs::read_dir(dir.path()).expect("read dir").count();
         assert_eq!(entries, 1, "temp file was left behind");
         load_project(&path).expect("load after overwrite");
+    }
+
+    #[test]
+    fn project_roundtrip_preserves_layer_mask_pixels_and_options() {
+        let dir = TestDir::new("layer-mask");
+        let mut doc = Document::new(2, 1);
+        let mut selection = vpaint_core::Selection::empty(2, 1);
+        selection.set_coverage(Point::new(0, 0), 255);
+        let mut mask = LayerMask::from_selection(&selection);
+        mask.density = 0.5;
+        mask.feather = 1.0;
+        mask.invert = true;
+        doc.active_layer_mut().mask = Some(mask);
+        let path = dir.file("mask.vpaint");
+        save_project(&doc, &path).expect("save mask");
+        let loaded = load_project(&path).expect("load mask");
+        let mask = loaded.active_layer().mask.as_ref().expect("mask");
+        assert_eq!(mask.density, 0.5);
+        assert_eq!(mask.feather, 1.0);
+        assert!(mask.invert && mask.enabled);
+        assert_eq!(mask.surface.pixels()[0].a, 255);
+        assert_eq!(mask.surface.pixels()[1].a, 0);
     }
 }

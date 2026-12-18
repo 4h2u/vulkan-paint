@@ -367,7 +367,7 @@ fn curve_selection_clipping_none_cases_and_extremes() {
 #[test]
 fn curve_tool_metadata_matches_the_catalogue() {
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 29);
+    assert_eq!(Tool::COUNT, 33);
     assert_eq!(Tool::ALL[21], Tool::CurveShape);
     assert_eq!(Tool::CurveShape.label(), "Curve");
     assert_eq!(Tool::CurveShape.shortcut(), Some('o'));

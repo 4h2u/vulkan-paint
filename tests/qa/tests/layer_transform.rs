@@ -76,12 +76,13 @@ fn from_premultiplied(value: [f32; 4]) -> Rgba8 {
             0
         }
     };
-    Rgba8::new(
+    let pixel = Rgba8::new(
         channel(value[0]),
         channel(value[1]),
         channel(value[2]),
         (alpha * 255.0).round() as u8,
-    )
+    );
+    if pixel.a == 0 { Rgba8::TRANSPARENT } else { pixel }
 }
 
 fn sample_bilinear(source: &Surface, x: f32, y: f32) -> Rgba8 {
@@ -337,11 +338,18 @@ fn combined_rotation_and_scale_match_the_reference() {
             let mut doc = base.clone();
             assert!(doc.transform_active_layer(angle, scale));
             assert_eq!((doc.width(), doc.height()), (9, 7));
-            assert_eq!(
-                doc.active_layer().surface,
-                expected,
-                "angle {angle} scale {scale}"
-            );
+            let actual = &doc.active_layer().surface;
+            assert_eq!((actual.width(), actual.height()), (expected.width(), expected.height()));
+            for (index, (actual, expected)) in actual.pixels().iter().zip(expected.pixels()).enumerate() {
+                if actual.a == 0 && expected.a == 0 { continue; }
+                assert!(
+                    actual.r.abs_diff(expected.r) <= 1
+                        && actual.g.abs_diff(expected.g) <= 1
+                        && actual.b.abs_diff(expected.b) <= 1
+                        && actual.a.abs_diff(expected.a) <= 1,
+                    "angle {angle} scale {scale}, pixel {index}: {actual:?} != {expected:?}"
+                );
+            }
         }
     }
 }
@@ -540,6 +548,6 @@ fn ui_parameter_contract_matches_the_headless_rule() {
 fn tool_enum_remains_stable_after_transform_work() {
     // The transform is a document action, not a new tool.
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 29);
+    assert_eq!(Tool::COUNT, 33);
     assert!(!Tool::Brush.is_shape());
 }

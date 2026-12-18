@@ -28,6 +28,10 @@ pub struct BrushSettings {
     /// Stamp distance as a fraction of the radius (`0.25` = four stamps per
     /// radius). Values below `1.0` produce overlapping, gap-free strokes.
     pub spacing: f32,
+    pub flow: f32,
+    pub airbrush: bool,
+    pub dynamics_size: bool,
+    pub dynamics_opacity: bool,
 }
 
 impl Default for BrushSettings {
@@ -37,6 +41,10 @@ impl Default for BrushSettings {
             hardness: 0.8,
             opacity: 0.9,
             spacing: 0.25,
+            flow: 1.0,
+            airbrush: false,
+            dynamics_size: false,
+            dynamics_opacity: false,
         }
     }
 }
@@ -52,6 +60,10 @@ impl BrushSettings {
             hardness: finite_or(self.hardness, 1.0).clamp(0.0, 1.0),
             opacity: finite_or(self.opacity, 0.0).clamp(0.0, 1.0),
             spacing: finite_or(self.spacing, 0.25).clamp(MIN_SPACING, MAX_SPACING),
+            flow: finite_or(self.flow, 1.0).clamp(0.01, 1.0),
+            airbrush: self.airbrush,
+            dynamics_size: self.dynamics_size,
+            dynamics_opacity: self.dynamics_opacity,
         }
     }
 }
@@ -76,7 +88,7 @@ impl DabGeometry {
             radius,
             inner,
             edge_span: (radius - inner).max(0.001),
-            opacity: settings.opacity,
+            opacity: settings.opacity * settings.flow,
         }
     }
 
@@ -507,7 +519,9 @@ impl Patch {
             return None;
         }
         let index = i64::from(ly) * i64::from(self.width) + i64::from(lx);
-        usize::try_from(index).ok().and_then(|index| self.pixels.get(index).copied())
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| self.pixels.get(index).copied())
     }
 }
 
@@ -547,7 +561,11 @@ fn blur_at(patch: &Patch, point: Point) -> Option<Rgba8> {
 
 fn sharpen_at(patch: &Patch, point: Point) -> Option<Rgba8> {
     let center = patch.get(point)?;
-    let neighbor = |dx, dy| patch.get(Point::new(point.x + dx, point.y + dy)).unwrap_or(center);
+    let neighbor = |dx, dy| {
+        patch
+            .get(Point::new(point.x + dx, point.y + dy))
+            .unwrap_or(center)
+    };
     let sample = |index: usize| {
         let value = i32::from(channel(center, index)) * 5
             - i32::from(channel(neighbor(0, -1), index))
@@ -604,7 +622,11 @@ fn walk_stamps(from: Point, to: Point, settings: &BrushSettings, mut visit: impl
     }
 }
 
-fn stamp_patch(surface: &Surface, settings: &BrushSettings, center: Point) -> Option<(DabGeometry, Rect, Patch)> {
+fn stamp_patch(
+    surface: &Surface,
+    settings: &BrushSettings,
+    center: Point,
+) -> Option<(DabGeometry, Rect, Patch)> {
     let geometry = DabGeometry::new(settings);
     let bounds = geometry.bounds(center);
     if bounds.is_empty() {
@@ -749,6 +771,7 @@ mod tests {
             hardness: 1.0,
             opacity: 1.0,
             spacing: 0.5,
+            ..BrushSettings::default()
         }
     }
 
@@ -854,6 +877,7 @@ mod tests {
             hardness: 0.0,
             opacity: 1.0,
             spacing: 0.5,
+            ..BrushSettings::default()
         };
         stamp(
             &mut soft_s,
@@ -876,6 +900,7 @@ mod tests {
             hardness: 1.0,
             opacity: 0.5,
             spacing: 0.5,
+            ..BrushSettings::default()
         };
         stamp(
             &mut s,
@@ -933,6 +958,7 @@ mod tests {
             hardness: 1.0,
             opacity: 0.5,
             spacing: 0.5,
+            ..BrushSettings::default()
         };
         stamp(
             &mut s,
@@ -1020,6 +1046,7 @@ mod tests {
             hardness: f32::NAN,
             opacity: f32::NAN,
             spacing: f32::NAN,
+            ..BrushSettings::default()
         };
         // NaN opacity sanitises to 0 -> no-op, no panic.
         stamp(
@@ -1037,6 +1064,7 @@ mod tests {
             hardness: 1.0,
             opacity: 1.0,
             spacing: 1.0,
+            ..BrushSettings::default()
         };
         stamp(
             &mut s,
@@ -1054,6 +1082,7 @@ mod tests {
             hardness: 1.0,
             opacity: 1.0,
             spacing: 0.01,
+            ..BrushSettings::default()
         };
         paint_line(
             &mut s,
@@ -1074,6 +1103,7 @@ mod tests {
             hardness: 1.0,
             opacity: 1.0,
             spacing: 1.0,
+            ..BrushSettings::default()
         };
         let dirty = stamp_dirty(
             &mut s,
@@ -1362,8 +1392,14 @@ mod tests {
             Point::new(4, 4),
             Point::new(6, 4),
         );
-        assert_eq!(flat.get(Point::new(4, 4)), Some(Rgba8::new(40, 40, 40, 255)));
-        assert_eq!(flat.get(Point::new(15, 15)), Some(Rgba8::new(40, 40, 40, 255)));
+        assert_eq!(
+            flat.get(Point::new(4, 4)),
+            Some(Rgba8::new(40, 40, 40, 255))
+        );
+        assert_eq!(
+            flat.get(Point::new(15, 15)),
+            Some(Rgba8::new(40, 40, 40, 255))
+        );
 
         let mut sharp = Surface::new(16, 16, Rgba8::new(40, 40, 40, 255));
         paint_filter_line(
@@ -1374,7 +1410,10 @@ mod tests {
             Point::new(4, 4),
             Point::new(4, 4),
         );
-        assert_eq!(sharp.get(Point::new(4, 4)), Some(Rgba8::new(40, 40, 40, 255)));
+        assert_eq!(
+            sharp.get(Point::new(4, 4)),
+            Some(Rgba8::new(40, 40, 40, 255))
+        );
 
         let mut dark = Surface::new(16, 16, Rgba8::new(0, 0, 0, 255));
         paint_filter_line(

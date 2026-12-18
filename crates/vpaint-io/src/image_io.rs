@@ -117,6 +117,12 @@ enum OutputFormat {
 /// `.jxl` files are converted with the external `djxl` tool (see the `jxl` module)
 /// and `.pdn` files go through [`crate::load_pdn`].
 pub fn load_image(path: &Path) -> anyhow::Result<Document> {
+    if crate::ora::is_ora_path(path) {
+        return crate::ora::load_ora(path);
+    }
+    if crate::psd::is_psd_path(path) {
+        return crate::psd::load_psd(path);
+    }
     if jxl::is_jxl_path(path) {
         return jxl::load_jxl(path);
     }
@@ -203,6 +209,39 @@ pub fn save_image(doc: &Document, path: &Path) -> anyhow::Result<()> {
     let bytes = encode_surface(&composite, format).map_err(|source| IoError::EncodeImage {
         path: path.to_path_buf(),
         source,
+    })?;
+    write_atomic(path, &bytes).map_err(|source| IoError::WriteFile {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    Ok(())
+}
+
+/// Save with an optional PNG ICC profile. Other formats retain their existing
+/// behavior; the caller can surface the PNG-only limitation in its UI.
+pub fn save_image_with_icc(
+    doc: &Document,
+    path: &Path,
+    profile: Option<&[u8]>,
+) -> anyhow::Result<()> {
+    let is_png = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
+    let Some(profile) = profile.filter(|_| is_png) else {
+        return save_image(doc, path);
+    };
+    validate_dimensions(doc.width(), doc.height())?;
+    let bytes = encode_surface(&doc.composite(), OutputFormat::Png).map_err(|source| {
+        IoError::EncodeImage {
+            path: path.to_path_buf(),
+            source,
+        }
+    })?;
+    let bytes = crate::png_icc::embed_icc_profile(&bytes, profile).ok_or_else(|| {
+        IoError::InvalidDocument {
+            reason: "could not embed ICC profile in PNG",
+        }
     })?;
     write_atomic(path, &bytes).map_err(|source| IoError::WriteFile {
         path: path.to_path_buf(),

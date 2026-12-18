@@ -19,6 +19,7 @@ fn hard(radius: f32) -> BrushSettings {
         hardness: 1.0,
         opacity: 1.0,
         spacing: 0.5,
+        ..BrushSettings::default()
     }
 }
 
@@ -28,6 +29,7 @@ fn soft(radius: f32, hardness: f32, opacity: f32) -> BrushSettings {
         hardness,
         opacity,
         spacing: 0.5,
+        ..BrushSettings::default()
     }
 }
 
@@ -55,7 +57,7 @@ fn changed_pixels(surface: &Surface, before: &Surface) -> Vec<Point> {
 
 #[test]
 fn recolor_tool_metadata_contract() {
-    assert_eq!(Tool::COUNT, 29);
+    assert_eq!(Tool::COUNT, 33);
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
     assert!(Tool::ALL.contains(&Tool::Recolor));
     assert_eq!(Tool::Recolor.label(), "Recolor");
@@ -94,7 +96,7 @@ fn recolor_tool_metadata_contract() {
     assert_eq!(labels.len(), Tool::COUNT);
     assert_eq!(Tool::default(), Tool::Brush);
     // Unrelated catalogues are unaffected by the tool addition.
-    assert_eq!(BlendMode::COUNT, 14);
+    assert_eq!(BlendMode::COUNT, 21);
     assert_eq!(EffectSpec::COUNT, 73);
 }
 

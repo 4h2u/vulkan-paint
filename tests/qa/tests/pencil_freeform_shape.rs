@@ -222,7 +222,7 @@ fn pencil_selection_coverage_clipping_and_none_cases() {
 #[test]
 fn pencil_and_freeform_tool_metadata_is_stable() {
     assert_eq!(Tool::ALL.len(), Tool::COUNT);
-    assert_eq!(Tool::COUNT, 29);
+    assert_eq!(Tool::COUNT, 33);
     // Additive: the two new tools are at the end of ALL and keep old indices.
     assert_eq!(Tool::ALL[16], Tool::Pencil);
     assert_eq!(Tool::ALL[17], Tool::FreeformShape);
@@ -482,5 +482,5 @@ fn polygon_offscreen_and_metadata_dispatch() {
     assert_eq!(Tool::ALL[20], Tool::MoveSelection);
     assert!(Tool::FreeformShape.is_shape());
     assert_eq!(Tool::from_shortcut('K'), Some(Tool::Eyedropper));
-    assert_eq!(BlendMode::COUNT, 14);
+    assert_eq!(BlendMode::COUNT, 21);
 }

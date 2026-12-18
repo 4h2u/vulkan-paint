@@ -132,7 +132,7 @@ fn complex_document() -> Document {
 
 #[test]
 fn codec_roundtrip_preserves_groups_selection_dpi_pixels_and_paths() {
-    assert_eq!(SNAPSHOT_CODEC_VERSION, 1);
+    assert_eq!(SNAPSHOT_CODEC_VERSION, 3);
     let doc = complex_document();
     let snapshot = doc.snapshot();
     let encoded = encode_snapshot(&snapshot);
@@ -140,12 +140,12 @@ fn codec_roundtrip_preserves_groups_selection_dpi_pixels_and_paths() {
     assert_snapshots_equal(&decoded, &snapshot, "complex document");
     // Re-encoding the decoded snapshot is deterministic and identical.
     assert_eq!(encode_snapshot(&decoded), encoded);
-    // A plain 1x1 document has the documented encoded size (105 bytes).
+    // A plain 1x1 document has the documented encoded size (108 bytes).
     let one = Document::new(1, 1).snapshot();
-    assert_eq!(encode_snapshot(&one).len(), 105);
-    // The 32x32 flat background encodes to 4197 bytes.
+    assert_eq!(encode_snapshot(&one).len(), 108);
+    // The 32x32 flat background encodes to 4200 bytes.
     let large = Document::new(32, 32).snapshot();
-    assert_eq!(encode_snapshot(&large).len(), 4197);
+    assert_eq!(encode_snapshot(&large).len(), 4200);
     // Roundtrip of the large snapshot restores the pixels.
     assert_snapshots_equal(
         &decode_snapshot(&encode_snapshot(&large)).expect("decode large"),
@@ -256,7 +256,7 @@ fn compression_reduces_memory_and_undo_redo_stay_transparent() {
 
 #[test]
 fn compressed_count_semantics_without_limit_after_raising_and_tiny_limits() {
-    let doc = Document::new(1, 1); // plain estimate 286 B, compressed 83 B
+    let doc = Document::new(1, 1); // plain estimate 286 B, compressed 84 B
     // No limit -> no compression.
     let mut history = History::new(10);
     for _ in 0..3 {
@@ -264,22 +264,22 @@ fn compressed_count_semantics_without_limit_after_raising_and_tiny_limits() {
     }
     assert_eq!(history.compressed_count(), 0);
     assert_eq!(history.memory_usage(), 3 * 286);
-    // A tiny limit compresses the (single surviving) entry: 1x1 compressed 83 B.
+    // A tiny limit compresses the (single surviving) entry: 1x1 compressed 84 B.
     history.set_memory_limit(1);
     assert_eq!(history.undo_len(), 1);
     assert_eq!(history.compressed_count(), 1);
-    assert_eq!(history.memory_usage(), 83);
+    assert_eq!(history.memory_usage(), 84);
     // Raising the limit / setting 0 does not decompress existing entries.
     history.set_memory_limit(10_000);
     assert_eq!(history.compressed_count(), 1);
-    assert_eq!(history.memory_usage(), 83);
+    assert_eq!(history.memory_usage(), 84);
     history.set_memory_limit(0);
     assert_eq!(history.compressed_count(), 1);
-    assert_eq!(history.memory_usage(), 83);
+    assert_eq!(history.memory_usage(), 84);
     // New plain records add their estimate on top.
     history.record(doc.snapshot());
     assert_eq!(history.compressed_count(), 1);
-    assert_eq!(history.memory_usage(), 83 + 286);
+    assert_eq!(history.memory_usage(), 84 + 286);
     assert_eq!(history.memory_limit(), 0);
 }
 
@@ -299,9 +299,9 @@ fn compressed_ui_text_and_invariants() {
         history.compressed_count() <= history.undo_len() + history.redo_len(),
         "compressed entries cannot exceed stored entries"
     );
-    // The memory display uses the compressed usage (83 B -> "0.0 MiB").
+    // The memory display uses the compressed usage (84 B -> "0.0 MiB").
     let used = history.memory_usage();
-    assert_eq!(used, 83);
+    assert_eq!(used, 84);
     assert_eq!(
         format!("{:.1} MiB", used as f64 / (1024.0 * 1024.0)),
         "0.0 MiB"
