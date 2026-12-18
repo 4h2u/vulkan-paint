@@ -705,6 +705,11 @@ impl super::app::EditorApp {
 
     pub(crate) fn toolbar(&mut self, ctx: &egui::Context) {
         let open = self.show_tools_panel;
+        if !open {
+            // Disabled means really gone: no collapsed rail/expand chevron.
+            // Reopen through Window menu or F5.
+            return;
+        }
         let amount = crate::theme::fold_amount(ctx, "vpaint_tools_fold", open);
         let width = crate::theme::fold_width(amount, 200.0);
         let frame = crate::theme::toolbar_frame(&ctx.style(), self.theme)
@@ -806,6 +811,11 @@ impl super::app::EditorApp {
 
     pub(crate) fn side_panel(&mut self, ctx: &egui::Context) {
         let open = self.show_side_panel;
+        if !open {
+            // Disabled means really gone: no collapsed rail/expand chevron.
+            // Reopen through Window menu or F9.
+            return;
+        }
         let amount = crate::theme::fold_amount(ctx, "vpaint_side_fold", open);
         let fully_open = open && amount > 0.999;
         let width = crate::theme::fold_width(amount, self.side_open_width);
