@@ -813,6 +813,9 @@ fn all_fifty_one_effect_specs_gpu_match_cpu_on_padding_sizes() {
     for (width, height) in [(1u32, 1u32), (3, 2), (13, 7), (70, 5)] {
         let surface = effect_surface_of(width, height);
         for spec in EffectSpec::ALL {
+            if spec.runs_on_cpu_only() {
+                continue;
+            }
             // Levels/Posterize/Curves run through the exact CPU LUT, Threshold
             // only switches 0/255, Noise uses the identical integer hash and
             // Glow the exact f32 blur + CPU rounding -> bit-exact. Pixelate/

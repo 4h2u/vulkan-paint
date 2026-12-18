@@ -17,16 +17,18 @@ pub(crate) enum EffectCategory {
     Blur,
     Photo,
     Stylize,
+    LineArt,
     Distort,
     Render,
 }
 
 impl EffectCategory {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Color,
         Self::Blur,
         Self::Photo,
         Self::Stylize,
+        Self::LineArt,
         Self::Distort,
         Self::Render,
     ];
@@ -37,6 +39,7 @@ impl EffectCategory {
             Self::Blur => "Blur",
             Self::Photo => "Photo",
             Self::Stylize => "Stylize",
+            Self::LineArt => "Line Art",
             Self::Distort => "Distort",
             Self::Render => "Render",
         }
@@ -117,10 +120,14 @@ pub(crate) enum EffectMenuId {
     BleachBypass,
     Cyanotype,
     NightVision,
+    XdogInk,
+    SobelLines,
+    Hatching,
+    Contour,
 }
 
 impl EffectMenuId {
-    pub(crate) const ALL: [Self; 71] = [
+    pub(crate) const ALL: [Self; 75] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast,
@@ -192,6 +199,10 @@ impl EffectMenuId {
         Self::BleachBypass,
         Self::Cyanotype,
         Self::NightVision,
+        Self::XdogInk,
+        Self::SobelLines,
+        Self::Hatching,
+        Self::Contour,
     ];
 
     pub(crate) const fn category(self) -> EffectCategory {
@@ -236,8 +247,6 @@ impl EffectMenuId {
             | Self::BleachBypass => EffectCategory::Photo,
             Self::Glow
             | Self::OilPaint
-            | Self::PencilSketch
-            | Self::InkSketch
             | Self::Vignette
             | Self::DropShadow
             | Self::Outline
@@ -252,6 +261,12 @@ impl EffectMenuId {
             | Self::Slice
             | Self::Bayer
             | Self::BlockShift => EffectCategory::Stylize,
+            Self::PencilSketch
+            | Self::InkSketch
+            | Self::XdogInk
+            | Self::SobelLines
+            | Self::Hatching
+            | Self::Contour => EffectCategory::LineArt,
             Self::Bulge
             | Self::Twist
             | Self::Tile
@@ -341,6 +356,10 @@ impl EffectMenuId {
             Self::BleachBypass => "Bleichen…",
             Self::Cyanotype => "Cyanotype…",
             Self::NightVision => "Nachtsicht…",
+            Self::XdogInk => "XDoG Ink…",
+            Self::SobelLines => "Sobel Lines…",
+            Self::Hatching => "Hatching…",
+            Self::Contour => "Contour…",
         }
     }
 
@@ -417,6 +436,10 @@ impl EffectMenuId {
             Self::BleachBypass => "bleach_bypass",
             Self::Cyanotype => "cyanotype",
             Self::NightVision => "night_vision",
+            Self::XdogInk => "xdog_ink",
+            Self::SobelLines => "sobel_lines",
+            Self::Hatching => "hatching",
+            Self::Contour => "contour",
         }
     }
 
@@ -502,6 +525,10 @@ impl EffectMenuId {
             EffectSpec::BleachBypass { .. } => Self::BleachBypass,
             EffectSpec::Cyanotype { .. } => Self::Cyanotype,
             EffectSpec::NightVision { .. } => Self::NightVision,
+            EffectSpec::XdogInk { .. } => Self::XdogInk,
+            EffectSpec::SobelLines { .. } => Self::SobelLines,
+            EffectSpec::Hatching { .. } => Self::Hatching,
+            EffectSpec::Contour { .. } => Self::Contour,
         })
     }
 
@@ -587,6 +614,10 @@ impl EditorApp {
             EffectMenuId::OilPaint => self.open_oil_paint_dialog(),
             EffectMenuId::PencilSketch => self.open_pencil_sketch_dialog(),
             EffectMenuId::InkSketch => self.open_ink_sketch_dialog(),
+            EffectMenuId::XdogInk => self.open_xdog_dialog(),
+            EffectMenuId::SobelLines => self.open_sobel_line_dialog(),
+            EffectMenuId::Hatching => self.open_hatching_dialog(),
+            EffectMenuId::Contour => self.open_contour_dialog(),
             EffectMenuId::Vignette => self.open_vignette_dialog(),
             EffectMenuId::DropShadow => self.open_drop_shadow_dialog(),
             EffectMenuId::Outline => self.open_outline_dialog(),
