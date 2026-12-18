@@ -215,6 +215,22 @@ fn rotate_surface_bilinear(
     out
 }
 
+/// Numerische Nullen bei Vierteldrehungen verhindern ein künstlich um ein Pixel
+/// aufgerundetes Bounding-Rect (`cos(90°)` ist in f32 nicht exakt null).
+fn snapped_sin_cos(degrees: f32) -> (f32, f32) {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let snap = |value: f32| {
+        if value.abs() < 1e-6 {
+            0.0
+        } else if (value.abs() - 1.0).abs() < 1e-6 {
+            value.signum()
+        } else {
+            value
+        }
+    };
+    (snap(sin), snap(cos))
+}
+
 /// Combined rotate (clockwise, degrees) + uniform scale around the centre,
 /// sampled with an inverse mapping into `out_width` x `out_height`.
 fn transform_surface_bilinear(
@@ -228,7 +244,7 @@ fn transform_surface_bilinear(
     if source.is_empty() || out_width == 0 || out_height == 0 {
         return out;
     }
-    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (sin, cos) = snapped_sin_cos(degrees);
     let source_center_x = source.width() as f32 / 2.0;
     let source_center_y = source.height() as f32 / 2.0;
     let target_center_x = out_width as f32 / 2.0;
@@ -272,7 +288,7 @@ pub fn transform_surface_free(
     }
     let w = source.width() as f32;
     let h = source.height() as f32;
-    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (sin, cos) = snapped_sin_cos(degrees);
     // Forward map of the centre-relative corners: scale after clockwise
     // rotation, matching the inverse mapping in `transform_surface_bilinear`.
     let mut min_x = f32::INFINITY;

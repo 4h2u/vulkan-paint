@@ -2955,18 +2955,26 @@ impl EditorApp {
         let Some(state) = self.paste_transform.as_ref() else {
             return;
         };
-        let (content, mask, dx, dy) = if state.angle == 0.0 && state.scale == 1.0 {
-            (state.content.clone(), state.mask.clone(), 0.0, 0.0)
+        let (content, mask) = if state.angle == 0.0 && state.scale == 1.0 {
+            (state.content.clone(), state.mask.clone())
         } else {
             match (
                 vpaint_core::document::transform_surface_free(&state.content, state.angle, state.scale),
                 vpaint_core::document::transform_surface_free(&state.mask, state.angle, state.scale),
             ) {
-                (Some((content, dx, dy)), Some((mask, _, _))) => (content, mask, dx, dy),
-                _ => (state.content.clone(), state.mask.clone(), 0.0, 0.0),
+                (Some((content, _, _)), Some((mask, _, _))) => (content, mask),
+                _ => (state.content.clone(), state.mask.clone()),
             }
         };
-        let at = Point::new((state.x + dx).round() as i32, (state.y + dy).round() as i32);
+        // `state.x/y` sind bereits die Top-Left der skalierten, unrotierten
+        // Frame-Konvention. Die Offsets aus `transform_surface_free` beziehen
+        // sich dagegen auf die unskalierte Source und dürfen nicht noch einmal
+        // addiert werden. Content und Maske teilen das sichtbare Frame-Zentrum.
+        let (cx, cy) = state.center();
+        let at = Point::new(
+            (cx - content.width() as f32 / 2.0).round() as i32,
+            (cy - content.height() as f32 / 2.0).round() as i32,
+        );
         let mut surface = state.layer_base.clone();
         surface.blit(&content, at, BlendMode::Normal, 1.0);
         let mut selection = Selection::empty(self.doc.width(), self.doc.height());
@@ -4515,6 +4523,75 @@ mod tests {
         assert_eq!(app.history.undo_len(), 1, "scale and rotation share Paste history");
         app.undo();
         assert!(app.doc.active_layer().surface.pixels().iter().all(|pixel| *pixel == base));
+    }
+
+    #[test]
+    fn paste_transform_frame_content_and_selection_never_drift_apart() {
+        fn content_bounds(surface: &Surface) -> Rect {
+            let (mut min_x, mut min_y) = (i32::MAX, i32::MAX);
+            let (mut max_x, mut max_y) = (i32::MIN, i32::MIN);
+            for y in 0..surface.height() as i32 {
+                for x in 0..surface.width() as i32 {
+                    if surface.get(Point::new(x, y)).is_some_and(|pixel| pixel.a != 0) {
+                        min_x = min_x.min(x);
+                        min_y = min_y.min(y);
+                        max_x = max_x.max(x);
+                        max_y = max_y.max(y);
+                    }
+                }
+            }
+            assert!(min_x != i32::MAX, "expected opaque pasted content");
+            Rect::new(min_x, min_y, (max_x - min_x + 1) as u32, (max_y - min_y + 1) as u32)
+        }
+
+        fn assert_aligned(app: &crate::app::EditorApp) {
+            let content = content_bounds(&app.doc.active_layer().surface);
+            let selection = app.doc.selection().and_then(Selection::bounds).expect("selection");
+            assert_eq!(content, selection, "content and selection bounds differ");
+            let state = app.paste_transform.as_ref().expect("visible transform");
+            let corners = state.corners();
+            let min_x = corners.iter().map(|corner| corner.0).fold(f32::INFINITY, f32::min);
+            let max_x = corners.iter().map(|corner| corner.0).fold(f32::NEG_INFINITY, f32::max);
+            let min_y = corners.iter().map(|corner| corner.1).fold(f32::INFINITY, f32::min);
+            let max_y = corners.iter().map(|corner| corner.1).fold(f32::NEG_INFINITY, f32::max);
+            assert_eq!(min_x.round() as i32, selection.x);
+            assert_eq!(min_y.round() as i32, selection.y);
+            assert_eq!((max_x - min_x).round() as u32, selection.width);
+            assert_eq!((max_y - min_y).round() as u32, selection.height);
+            let frame_center = ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0);
+            let content_center = (
+                content.x as f32 + content.width as f32 / 2.0,
+                content.y as f32 + content.height as f32 / 2.0,
+            );
+            // Integer-Raster: ungerade Zielgrößen können um höchstens ein
+            // halbes Pixel vom geometrischen Frame-Zentrum gerundet sein.
+            assert!((frame_center.0 - content_center.0).abs() <= 0.5);
+            assert!((frame_center.1 - content_center.1).abs() <= 0.5);
+        }
+
+        let image = colored_clipboard_image(2, 4);
+        let mask = Selection::rectangle(16, 16, Rect::new(3, 4, 2, 4));
+        let copied = crate::clipboard::ClipboardCopy::new(image.clone(), Some(mask)).expect("copy");
+        let mut app = crate::app::EditorApp::test_new(Document::new(16, 16));
+        app.doc.active_layer_mut().surface.fill(Rgba8::TRANSPARENT);
+        app.paste_clipboard_image(&image, Some(copied), false);
+        assert_aligned(&app);
+
+        app.scale_paste_by(2.0);
+        assert_aligned(&app);
+        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(2, 2, 4, 8)));
+        assert_eq!(app.paste_transform.as_ref().map(|state| (state.x, state.y)), Some((2.0, 2.0)));
+
+        app.scale_paste_by(0.25);
+        assert_aligned(&app);
+        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(4, 5, 1, 2)));
+        assert_eq!(app.paste_transform.as_ref().map(|state| (state.x, state.y)), Some((3.5, 5.0)));
+
+        app.set_paste_scale(1.0);
+        app.rotate_paste_by(90.0);
+        assert_aligned(&app);
+        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(2, 5, 4, 2)));
+        assert_eq!(app.history.undo_len(), 1, "all transforms retain one Paste history step");
     }
 
     #[test]
