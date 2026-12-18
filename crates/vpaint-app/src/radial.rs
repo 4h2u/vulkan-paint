@@ -95,6 +95,15 @@ pub(crate) fn ring_wheel(wheel: RadialWheel, ring: RadialRing, segments: usize) 
     }
 }
 
+/// Schrift fuer radiale Labels: immer regulaeres Lato/DejaVu, ganzzahlige
+/// Groesse, damit Text auch bei duennen UI-Fonts klar lesbar bleibt.
+pub(crate) fn radial_font(size: f32) -> egui::FontId {
+    egui::FontId::new(
+        size.round().max(9.0),
+        egui::FontFamily::Name("vpaint-radial".into()),
+    )
+}
+
 /// Schreibt Text als Bogen entlang des Kreises. `bottom` dreht die
 /// Laufrichtung um, damit Titel unten ebenfalls von links nach rechts lesbar
 /// sind; jedes Zeichen wird tangential rotiert.
@@ -111,7 +120,7 @@ pub(crate) fn paint_arc_text(
     if text.is_empty() || !radius.is_finite() || radius <= 1.0 {
         return;
     }
-    let font = egui::FontId::proportional(font_size.round().max(8.0));
+    let font = radial_font(font_size);
     let total_width: f32 = text
         .chars()
         .map(|ch| {
@@ -173,7 +182,7 @@ pub(crate) fn fit_label(
     font_size: f32,
     color: egui::Color32,
 ) -> (String, egui::FontId) {
-    let font = egui::FontId::proportional(font_size.max(6.0));
+    let font = radial_font(font_size);
     let max_width = if max_width.is_finite() { max_width.max(8.0) } else { 1000.0 };
     let mut text = label.to_owned();
     while text.chars().count() > 1 {

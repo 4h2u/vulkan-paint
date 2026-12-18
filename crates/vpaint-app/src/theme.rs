@@ -199,6 +199,16 @@ pub(crate) fn install_ui_font(
     fonts
         .families
         .insert(egui::FontFamily::Proportional, family);
+    // Radial menus need a robust, readable font regardless of the user's
+    // chosen (possibly very thin) UI font.
+    fonts.families.insert(
+        egui::FontFamily::Name("vpaint-radial".into()),
+        vec![
+            "lato-regular".to_owned(),
+            "dejavu-sans".to_owned(),
+            "shippori-mincho".to_owned(),
+        ],
+    );
     ctx.set_fonts(fonts);
     ctx.data_mut(|data| data.insert_temp(id, key));
 }

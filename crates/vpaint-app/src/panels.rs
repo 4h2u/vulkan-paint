@@ -1518,7 +1518,7 @@ impl super::app::EditorApp {
                         let bottom = center_angle.sin() > 0.0;
                         let direction = if bottom { -1.0 } else { 1.0 };
                         let text_width = painter
-                            .layout_no_wrap(label.clone(), egui::FontId::proportional(font_size), text)
+                            .layout_no_wrap(label.clone(), crate::radial::radial_font(font_size), text)
                             .size()
                             .x;
                         let before_angle = center_angle
@@ -1570,7 +1570,7 @@ impl super::app::EditorApp {
                         let text_width = painter
                             .layout_no_wrap(
                                 label.clone(),
-                                egui::FontId::proportional(font_size),
+                                crate::radial::radial_font(font_size),
                                 label_color,
                             )
                             .size()
@@ -1636,7 +1636,7 @@ impl super::app::EditorApp {
                         text,
                     )
                 } else {
-                    (center_text, egui::FontId::proportional(center_font_size))
+                    (center_text, crate::radial::radial_font(center_font_size))
                 };
                 painter.text(
                     center,
