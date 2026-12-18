@@ -58,6 +58,7 @@ fi
 for required in \
     "$REPO_ROOT/assets/vpaint.svg" \
     "$REPO_ROOT/packaging/vpaint.desktop" \
+    "$REPO_ROOT/packaging/vpaint-context.desktop" \
     "$REPO_ROOT/packaging/vpaint-mime.xml" \
     "$REPO_ROOT/packaging/vpaint.thumbnailer"
 do
@@ -73,6 +74,7 @@ install -d -m 0755 "$PREFIX/share/applications"
 install -d -m 0755 "$PREFIX/share/icons/hicolor/scalable/apps"
 install -d -m 0755 "$PREFIX/share/mime/packages"
 install -d -m 0755 "$PREFIX/share/thumbnailers"
+install -d -m 0755 "$PREFIX/share/kio/servicemenus"
 
 echo "[install] Binary -> $PREFIX/lib/$APP_ID/$BIN_NAME"
 install -m 0755 "$BIN_SRC" "$PREFIX/lib/$APP_ID/$BIN_NAME"
@@ -85,6 +87,10 @@ install -m 0644 "$REPO_ROOT/assets/vpaint.svg" \
 echo "[install] Desktop-Datei -> $PREFIX/share/applications/vpaint.desktop"
 install -m 0644 "$REPO_ROOT/packaging/vpaint.desktop" \
     "$PREFIX/share/applications/vpaint.desktop"
+
+echo "[install] KDE-Kontextmenü -> $PREFIX/share/kio/servicemenus/vpaint-context.desktop"
+install -m 0644 "$REPO_ROOT/packaging/vpaint-context.desktop" \
+    "$PREFIX/share/kio/servicemenus/vpaint-context.desktop"
 
 echo "[install] MIME-Datenbank -> $PREFIX/share/mime/packages/vpaint.xml"
 install -m 0644 "$REPO_ROOT/packaging/vpaint-mime.xml" \
@@ -107,6 +113,12 @@ if command -v gdk-pixbuf-thumbnailer >/dev/null 2>&1; then
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$PREFIX/share/icons/hicolor" >/dev/null 2>&1 || true
+fi
+# KDE-Service-Menüs erst nach Installation/Cache-Neuaufbau sichtbar.
+if command -v kbuildsycoca6 >/dev/null 2>&1; then
+    kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+elif command -v kbuildsycoca5 >/dev/null 2>&1; then
+    kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
 fi
 if command -v xdg-mime >/dev/null 2>&1; then
     xdg-mime default vpaint.desktop application/x-vpaint >/dev/null 2>&1 || true

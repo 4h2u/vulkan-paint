@@ -39,6 +39,7 @@ remove_file "$PREFIX/lib/$APP_ID/$BIN_NAME"
 rmdir "$PREFIX/lib/$APP_ID" 2>/dev/null || true
 remove_file "$PREFIX/share/icons/hicolor/scalable/apps/vpaint.svg"
 remove_file "$PREFIX/share/applications/vpaint.desktop"
+remove_file "$PREFIX/share/kio/servicemenus/vpaint-context.desktop"
 remove_file "$PREFIX/share/mime/packages/vpaint.xml"
 remove_file "$PREFIX/share/thumbnailers/vpaint.thumbnailer"
 
@@ -46,6 +47,8 @@ remove_file "$PREFIX/share/thumbnailers/vpaint.thumbnailer"
 rmdir "$PREFIX/share/icons/hicolor/scalable/apps" 2>/dev/null || true
 rmdir "$PREFIX/share/icons/hicolor/scalable" 2>/dev/null || true
 rmdir "$PREFIX/share/applications" 2>/dev/null || true
+rmdir "$PREFIX/share/kio/servicemenus" 2>/dev/null || true
+rmdir "$PREFIX/share/kio" 2>/dev/null || true
 rmdir "$PREFIX/share/thumbnailers" 2>/dev/null || true
 
 # Caches/Registrierungen: best effort, nie fatal.
@@ -57,6 +60,11 @@ if command -v update-mime-database >/dev/null 2>&1; then
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$PREFIX/share/icons/hicolor" >/dev/null 2>&1 || true
+fi
+if command -v kbuildsycoca6 >/dev/null 2>&1; then
+    kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+elif command -v kbuildsycoca5 >/dev/null 2>&1; then
+    kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
 fi
 
 echo

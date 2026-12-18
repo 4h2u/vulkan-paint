@@ -118,6 +118,28 @@ fn desktop_entry_declares_the_expected_integration() {
 }
 
 #[test]
+fn kde_service_menu_opens_images_and_projects_with_vpaint() {
+    let path = repo_file("packaging/vpaint-context.desktop");
+    assert!(path.is_file());
+    let contents = read_repo_file("packaging/vpaint-context.desktop");
+    let keys = desktop_keys(&contents);
+    assert_eq!(keys.get("Type"), Some(&"Service"));
+    assert_eq!(keys.get("X-KDE-ServiceTypes"), Some(&"KonqPopupMenu/Plugin"));
+    assert_eq!(keys.get("X-KDE-Priority"), Some(&"TopLevel"));
+    assert_eq!(keys.get("Actions"), Some(&"EditWithVpaint;"));
+    assert_eq!(keys.get("Exec"), Some(&"vpaint %U"));
+    assert_eq!(keys.get("Icon"), Some(&"vpaint"));
+    let mime = keys.get("MimeType").expect("MimeType");
+    for expected in ["application/x-vpaint", "image/png", "image/jpeg", "image/webp"] {
+        assert!(mime.contains(expected), "context menu missing {expected}");
+    }
+    assert!(contents.contains("[Desktop Action EditWithVpaint]"));
+    assert!(contents.contains("Name[de]=Mit Vulkan Paint bearbeiten"));
+    // KDE service menus intentionally use keys outside the Application subset
+    // accepted by desktop-file-validate; the install cycle below tests them.
+}
+
+#[test]
 fn mime_and_svg_files_are_well_formed_xml() {
     let mime = repo_file("packaging/vpaint-mime.xml");
     let svg = repo_file("assets/vpaint.svg");
@@ -280,6 +302,11 @@ fn install_and_uninstall_in_a_temporary_prefix_preserves_foreign_files() {
         fs::read(prefix.join("share/mime/packages/vpaint.xml")).expect("mime"),
         fs::read(repo_file("packaging/vpaint-mime.xml")).expect("source mime")
     );
+    assert_eq!(
+        fs::read(prefix.join("share/kio/servicemenus/vpaint-context.desktop"))
+            .expect("KDE context menu"),
+        fs::read(repo_file("packaging/vpaint-context.desktop")).expect("source context menu")
+    );
 
     // Foreign files survived the installation.
     assert!(applications.join("foreign.desktop").is_file());
@@ -304,6 +331,7 @@ fn install_and_uninstall_in_a_temporary_prefix_preserves_foreign_files() {
             .exists()
     );
     assert!(!prefix.join("share/mime/packages/vpaint.xml").exists());
+    assert!(!prefix.join("share/kio/servicemenus/vpaint-context.desktop").exists());
     assert!(
         applications.join("foreign.desktop").is_file(),
         "foreign desktop removed"
