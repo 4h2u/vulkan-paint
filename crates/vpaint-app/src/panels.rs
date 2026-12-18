@@ -698,7 +698,7 @@ impl super::app::EditorApp {
             .frame(crate::theme::surface_frame(&ctx.style(), self.theme))
             .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = 2.0;
                 for (index, name, dirty) in &tabs {
                     let label = if *dirty {
                         format!("{name} •")
@@ -716,7 +716,6 @@ impl super::app::EditorApp {
                     {
                         close_tab = Some(*index);
                     }
-                    ui.separator();
                 }
                 if crate::theme::icon_button(ui, "+")
                     .on_hover_text("New tab (Ctrl+N)")
