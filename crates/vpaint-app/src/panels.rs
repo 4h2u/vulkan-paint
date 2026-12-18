@@ -1433,21 +1433,45 @@ impl super::app::EditorApp {
             if !self.panel_visible(panel) {
                 continue;
             }
-            let stored = self.panel_rect(panel);
+            let mut stored = self.panel_rect(panel);
+            // Recover geometry poisoned by the old width-feedback loop:
+            // widths at the sanitizer ceiling are not a meaningful user size.
+            if stored.width >= 1_999.0 {
+                stored.width = crate::settings::default_panel_geometry()[panel as usize].width;
+            }
             let mut open = true;
+            // `stored` is the outer window rect. egui's `.default_size`
+            // expects the inner content size; subtracting the window margin
+            // avoids width feedback on restart. Do NOT call
+            // `ui.set_max_width(stored.width)` here: that forces content to
+            // the outer width, making the outer rect grow by the frame margin
+            // every frame.
+            let frame_margin = ctx.style().spacing.window_margin.sum();
+            let default_inner = egui::vec2(
+                (stored.width - frame_margin.x).max(120.0),
+                (stored.height - frame_margin.y).max(80.0),
+            );
+            let heading_width_id = egui::Id::new("vpaint_floating_heading_width");
             let response = egui::Window::new(panel.label())
                 .id(egui::Id::new(format!("vpaint_panel_{panel:?}")))
                 .collapsible(false)
                 .movable(true)
                 .resizable(true)
                 .current_pos(egui::pos2(stored.x, stored.y))
-                .default_size(egui::vec2(stored.width, stored.height))
+                .default_size(default_inner)
                 .open(&mut open)
                 .show(ctx, |ui| {
-                    // Auto-sized egui windows may otherwise report a huge
-                    // available width to decorative heading rules.
-                    ui.set_max_width(stored.width);
+                    // Auto-sized egui windows may report a screen-wide
+                    // available rect to decorative heading rules. Give the
+                    // heading code the real stored content width without
+                    // forcing the window width.
+                    ui.data_mut(|data| {
+                        data.insert_temp(heading_width_id, (default_inner.x - 4.0).max(40.0));
+                    });
                     self.panel_content(panel, ui);
+                    ui.data_mut(|data| {
+                        data.remove::<f32>(heading_width_id);
+                    });
                 });
             if let Some(response) = response {
                 let rect = response.response.rect;

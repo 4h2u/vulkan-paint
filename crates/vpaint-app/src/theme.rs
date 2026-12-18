@@ -379,7 +379,11 @@ pub(crate) fn jp_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
     let rect = ui.available_rect_before_wrap();
     let y = rect.top() + 1.0;
     let painter = ui.painter();
-    let right = bounded_heading_right(rect, ui.max_rect().width());
+    let heading_width_id = egui::Id::new("vpaint_floating_heading_width");
+    let max_width = ui
+        .data(|data| data.get_temp::<f32>(heading_width_id))
+        .unwrap_or(ui.max_rect().width());
+    let right = bounded_heading_right(rect, max_width);
     painter.hline(rect.left()..=right, y, egui::Stroke::new(1.0_f32, accent));
     painter.hline(rect.left()..=(rect.left() + 42.0).min(right), y, egui::Stroke::new(2.0_f32, accent));
     ui.add_space(5.0);
