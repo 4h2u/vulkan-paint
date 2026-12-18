@@ -1608,7 +1608,10 @@ impl super::app::EditorApp {
                 let press_origin = ctx.input(|input| input.pointer.press_origin());
                 if self.radial_resize_panel.is_none()
                     && response.hovered()
-                    && ctx.input(|input| input.pointer.primary_down())
+                    // Only the actual press frame: while moving, press_origin
+                    // stays fixed on screen and would otherwise enter the
+                    // moved wheel's rim after dragging far enough.
+                    && ctx.input(|input| input.pointer.primary_pressed())
                     && response.is_pointer_button_down_on()
                     && let Some(origin) = press_origin
                     && in_edge_zone(origin)
