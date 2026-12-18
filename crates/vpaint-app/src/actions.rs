@@ -2918,7 +2918,10 @@ impl EditorApp {
         let layer_path = self.active_path();
         let layer_base = self.doc.active_layer().surface.clone();
         self.record_before_labeled("Paste");
-        self.doc.active_layer_mut().surface.copy_from(&content, at);
+        self.doc
+            .active_layer_mut()
+            .surface
+            .blit(&content, at, BlendMode::Normal, 1.0);
         self.doc.set_selection(Some(selection));
         self.paste_transform = Some(crate::app::PasteTransform::new(
             content.clone(),
@@ -2965,7 +2968,7 @@ impl EditorApp {
         };
         let at = Point::new((state.x + dx).round() as i32, (state.y + dy).round() as i32);
         let mut surface = state.layer_base.clone();
-        surface.copy_from(&content, at);
+        surface.blit(&content, at, BlendMode::Normal, 1.0);
         let mut selection = Selection::empty(self.doc.width(), self.doc.height());
         for y in 0..mask.height() as i32 {
             for x in 0..mask.width() as i32 {
@@ -4469,6 +4472,49 @@ mod tests {
         app.cancel_paste_transform();
         assert_eq!(app.doc.layers().len(), 1, "cancel also removes the new layer");
         assert_eq!(app.history.undo_len(), 0);
+    }
+
+    #[test]
+    fn paste_scale_up_down_and_rotation_preserve_transparent_base_pixels() {
+        let image = crate::clipboard::ClipboardImage::new(
+            2,
+            2,
+            vec![
+                0, 0, 255, 255, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0,
+            ],
+        )
+        .expect("one opaque pixel, three transparent pixels");
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        let base = Rgba8::opaque(80, 40, 20);
+        app.doc.active_layer_mut().surface.fill(base);
+        app.paste_clipboard_image(&image, None, false);
+        assert_eq!(app.doc.active_layer().surface.get(Point::new(0, 0)), Some(Rgba8::BLUE));
+        assert_eq!(app.doc.active_layer().surface.get(Point::new(1, 1)), Some(base));
+        assert!(app.doc.active_layer().surface.pixels().iter().all(|pixel| pixel.a == 255));
+
+        // Platz für Scale um den Mittelpunkt; sonst würde die Selection am
+        // oberen/linken Rand korrekt geclippt statt 4×4 groß.
+        app.move_paste_by(2.0, 2.0);
+        assert_eq!(app.doc.selection().and_then(Selection::bounds), Some(Rect::new(2, 2, 2, 2)));
+        assert_eq!(app.doc.active_layer().surface.get(Point::new(0, 0)), Some(base));
+        app.rotate_paste_by(90.0);
+        assert!(app.doc.active_layer().surface.pixels().iter().all(|pixel| pixel.a == 255));
+        assert_eq!(app.doc.active_layer().surface.get(Point::new(7, 7)), Some(base));
+        assert!(app.doc.selection().is_some());
+
+        app.scale_paste_by(2.0);
+        let selection = app.doc.selection().and_then(Selection::bounds).expect("scaled selection");
+        assert_eq!((selection.width, selection.height), (4, 4));
+        assert_eq!(app.paste_transform.as_ref().map(|state| state.scale), Some(2.0));
+        assert!(app.doc.active_layer().surface.pixels().iter().all(|pixel| pixel.a == 255));
+        app.scale_paste_by(0.5);
+        let selection = app.doc.selection().and_then(Selection::bounds).expect("restored selection");
+        assert_eq!((selection.width, selection.height), (2, 2));
+        assert_eq!(app.paste_transform.as_ref().map(|state| state.scale), Some(1.0));
+        assert_eq!(app.history.undo_len(), 1, "scale and rotation share Paste history");
+        app.undo();
+        assert!(app.doc.active_layer().surface.pixels().iter().all(|pixel| *pixel == base));
     }
 
     #[test]

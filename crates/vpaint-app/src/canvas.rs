@@ -982,10 +982,10 @@ impl EditorApp {
         let (cx, cy) = state.center();
         let center = self.doc_pos_to_screen(cx, cy);
         let hit = |pointer: egui::Pos2| {
-            if pointer.distance(rotate) <= 10.0 {
+            if pointer.distance(rotate) <= 12.0 {
                 return Some(Hit::Rotate);
             }
-            if handles.iter().any(|handle| pointer.distance(*handle) <= 9.0) {
+            if handles.iter().any(|handle| pointer.distance(*handle) <= 12.0) {
                 return Some(Hit::Scale);
             }
             let mut sign = 0.0_f32;
@@ -1016,7 +1016,11 @@ impl EditorApp {
 
         let primary = egui::PointerButton::Primary;
         if response.drag_started_by(primary) {
-            let Some(pointer) = response.interact_pointer_pos() else {
+            let current = response.interact_pointer_pos();
+            // `drag_started` wird erst nach der Bewegungs-Schwelle gemeldet.
+            // Hit-Test und Startwinkel/-distanz gehören deshalb zum ursprünglichen
+            // Press-Punkt; Move beginnt dagegen ohne Sprung am aktuellen Punkt.
+            let Some(pointer) = ctx.input(|input| input.pointer.press_origin()).or(current) else {
                 return;
             };
             self.paste_drag = match hit(pointer) {
@@ -1028,7 +1032,9 @@ impl EditorApp {
                     start_distance: pointer.distance(center).max(1.0),
                     start_scale: self.paste_transform.as_ref().map_or(1.0, |state| state.scale),
                 }),
-                Some(Hit::Move) => Some(crate::app::PasteTransformDrag::Move { last: pointer }),
+                Some(Hit::Move) => Some(crate::app::PasteTransformDrag::Move {
+                    last: current.unwrap_or(pointer),
+                }),
                 None => {
                     self.commit_paste_transform();
                     None
