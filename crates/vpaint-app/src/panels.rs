@@ -1151,11 +1151,12 @@ impl super::app::EditorApp {
             }
             crate::app::PanelKind::Colors => {
                 let palette = self.effective_radial_palette();
+                let target_color = self.target_color(self.color_target);
                 let (start, end, page) = crate::radial::page_bounds(palette.len(), 10, current_page);
                 let mut items: Vec<RadialItem> = palette[start..end]
                     .iter()
                     .map(|color| RadialItem {
-                        selected: self.color == *color || self.color2 == *color,
+                        selected: target_color == *color,
                         color: Some(*color),
                         ..RadialItem::new(
                             crate::color_ui::format_hex(*color),
@@ -1165,13 +1166,22 @@ impl super::app::EditorApp {
                     })
                     .collect();
                 items.push(RadialItem {
-                    selected: true,
+                    selected: self.color_target == crate::color_ui::ColorTarget::Primary,
                     color: Some(self.color),
-                    ..RadialItem::new("Primary", RadialAction::Primary(self.color), RadialRing::Inner)
+                    ..RadialItem::new(
+                        "Primary",
+                        RadialAction::SelectColorTarget(crate::color_ui::ColorTarget::Primary),
+                        RadialRing::Inner,
+                    )
                 });
                 items.push(RadialItem {
+                    selected: self.color_target == crate::color_ui::ColorTarget::Secondary,
                     color: Some(self.color2),
-                    ..RadialItem::new("Secondary", RadialAction::Secondary(self.color2), RadialRing::Inner)
+                    ..RadialItem::new(
+                        "Secondary",
+                        RadialAction::SelectColorTarget(crate::color_ui::ColorTarget::Secondary),
+                        RadialRing::Inner,
+                    )
                 });
                 items.push(RadialItem::new(
                     "Edit colors",
@@ -1181,7 +1191,7 @@ impl super::app::EditorApp {
                 let pages = crate::radial::page_count(palette.len(), 10);
                 let mut model = RadialPanelModel::new(format!(
                     "{}\n{}/{}",
-                    crate::color_ui::format_hex(self.color),
+                    crate::color_ui::format_hex(target_color),
                     page + 1,
                     pages
                 ));
@@ -1290,14 +1300,19 @@ impl super::app::EditorApp {
             RadialAction::Redo => self.redo(),
             RadialAction::UndoSteps(steps) => self.jump_history_undo(steps),
             RadialAction::RedoSteps(steps) => self.jump_history_redo(steps),
-            RadialAction::Primary(color) => {
-                if secondary {
-                    self.color2 = color.with_alpha(self.color2.a);
-                } else {
-                    self.color = color.with_alpha(self.color.a);
-                }
+            RadialAction::SelectColorTarget(target) => {
+                self.color_target = target;
+                self.status = format!("Color target: {}", target.label());
             }
-            RadialAction::Secondary(color) => self.color2 = color.with_alpha(self.color2.a),
+            RadialAction::Primary(color) => {
+                let target = if secondary {
+                    crate::color_ui::ColorTarget::Secondary
+                } else {
+                    self.color_target
+                };
+                let alpha = self.target_color(target).a;
+                self.set_target_color(target, color.with_alpha(alpha));
+            }
             RadialAction::SelectLayer(path) => self.set_active_path(&path),
             RadialAction::AddLayer => self.add_layer(),
             RadialAction::AddGroup => self.add_group(),
@@ -1414,20 +1429,30 @@ impl super::app::EditorApp {
                             item.label.clone(),
                         )),
                         hot || item.selected,
-                        0.24,
+                        0.30,
                         egui::emath::easing::cubic_out,
                     );
                     if progress > 0.0 && progress < 1.0 {
                         ctx.request_repaint();
                     }
-                    let fill = crate::radial::blend_fill(base, accent, progress);
                     let points = crate::radial::sector_points(item_wheel, ring_index, 18);
                     if points.len() >= 3 {
                         painter.add(egui::Shape::convex_polygon(
                             points,
-                            fill,
+                            base,
                             egui::Stroke::new(1.0_f32, surface),
                         ));
+                    }
+                    if progress > 0.0 {
+                        let fill_points =
+                            crate::radial::sector_fraction_points(item_wheel, ring_index, progress, 18);
+                        if fill_points.len() >= 3 {
+                            painter.add(egui::Shape::convex_polygon(
+                                fill_points,
+                                accent,
+                                egui::Stroke::new(1.0_f32, accent),
+                            ));
+                        }
                     }
                     if let RadialAction::Tool(tool) = &item.action
                         && let Some(layout) = crate::radial::tool_layout(item_wheel, ring_index)
@@ -1436,7 +1461,7 @@ impl super::app::EditorApp {
                         let chord = 2.0
                             * label_radius
                             * (std::f32::consts::PI / ring_segments.max(1) as f32).sin();
-                        let font_size = (outer * 0.060).clamp(7.5, 9.5);
+                        let font_size = (outer * 0.075).clamp(9.0, 11.5);
                         let icon_size = layout.icon.width();
                         let gap = (font_size * 0.5).max(3.0);
                         let (label, _font) = crate::radial::fit_label(
@@ -1484,7 +1509,7 @@ impl super::app::EditorApp {
                         let chord = 2.0
                             * label_radius
                             * (std::f32::consts::PI / ring_segments.max(1) as f32).sin();
-                        let font_size = (outer * 0.060).clamp(7.5, 9.5);
+                        let font_size = (outer * 0.075).clamp(9.0, 11.5);
                         let swatch = (font_size * 0.42).clamp(3.0, 5.0);
                         let gap = (font_size * 0.5).max(3.0);
                         let reserve = if item.color.is_some() { swatch * 2.0 + gap } else { 0.0 };
@@ -1561,7 +1586,7 @@ impl super::app::EditorApp {
                     Some(hotkey) => format!("{center_label}\n{hotkey}"),
                     None => center_label,
                 };
-                let center_font_size = (outer * 0.085).clamp(9.0, 13.0);
+                let center_font_size = (outer * 0.095).clamp(10.0, 14.0);
                 let (center_text, center_font) = if hovered.is_some() {
                     crate::radial::fit_label(
                         &painter,
@@ -1582,7 +1607,7 @@ impl super::app::EditorApp {
                 );
                 if has_titles {
                     let band_center = content_outer + title_band * 0.5;
-                    let title_font_size = (outer * 0.085).clamp(8.0, 12.0);
+                    let title_font_size = (outer * 0.095).clamp(10.0, 13.0);
                     let safe_radius = band_center + title_font_size * 0.55;
                     let max_title_width = (2.0
                         * (outer * outer - safe_radius * safe_radius).max(0.0).sqrt()
@@ -4638,6 +4663,27 @@ mod tests {
             true,
         );
         assert_eq!(app.color2, swatch);
+
+        // Explicit Primary/Secondary target selection for the radial palette.
+        let primary_before = app.color;
+        let secondary_swatch = crate::color_ui::PALETTE[1];
+        app.apply_radial_action(
+            crate::app::PanelKind::Colors,
+            RadialAction::SelectColorTarget(crate::color_ui::ColorTarget::Secondary),
+            false,
+        );
+        app.apply_radial_action(
+            crate::app::PanelKind::Colors,
+            RadialAction::Primary(secondary_swatch),
+            false,
+        );
+        assert_eq!(app.color, primary_before);
+        assert_eq!(app.color2, secondary_swatch);
+        app.apply_radial_action(
+            crate::app::PanelKind::Colors,
+            RadialAction::SelectColorTarget(crate::color_ui::ColorTarget::Primary),
+            false,
+        );
 
         app.apply_radial_action(
             crate::app::PanelKind::Layers,

@@ -111,7 +111,7 @@ pub(crate) fn paint_arc_text(
     if text.is_empty() || !radius.is_finite() || radius <= 1.0 {
         return;
     }
-    let font = egui::FontId::proportional(font_size.max(6.0));
+    let font = egui::FontId::proportional(font_size.round().max(8.0));
     let total_width: f32 = text
         .chars()
         .map(|ch| {
@@ -151,7 +151,13 @@ pub(crate) fn paint_arc_text(
             half.x * angle.cos() - half.y * angle.sin(),
             half.x * angle.sin() + half.y * angle.cos(),
         );
-        let mut shape = egui::epaint::TextShape::new(pos - rotated, galley, color);
+        let ppp = painter.ctx().pixels_per_point();
+        let text_pos = pos - rotated;
+        let text_pos = egui::pos2(
+            (text_pos.x * ppp).round() / ppp,
+            (text_pos.y * ppp).round() / ppp,
+        );
+        let mut shape = egui::epaint::TextShape::new(text_pos, galley, color);
         shape.angle = angle;
         painter.add(egui::Shape::Text(shape));
         cursor += advance;
@@ -271,9 +277,29 @@ pub(crate) fn page_bounds(total: usize, per_page: usize, page: usize) -> (usize,
 }
 
 pub(crate) fn sector_points(wheel: RadialWheel, index: usize, steps: usize) -> Vec<egui::Pos2> {
+    sector_fraction_points(wheel, index, 1.0, steps)
+}
+
+/// Teilsektor fuer die Füllanimation: `fraction` 0..=1 laeuft in
+/// Leserichtung des Segments von Start zu Ende.
+pub(crate) fn sector_fraction_points(
+    wheel: RadialWheel,
+    index: usize,
+    fraction: f32,
+    steps: usize,
+) -> Vec<egui::Pos2> {
     let Some((start, end)) = wheel.segment_angles(index) else {
         return Vec::new();
     };
+    let fraction = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if fraction <= 0.0 {
+        return Vec::new();
+    }
+    let end = start + (end - start) * fraction;
     let steps = steps.max(1);
     let mut points = Vec::with_capacity(steps * 2 + 2);
     for step in 0..=steps {
@@ -288,6 +314,7 @@ pub(crate) fn sector_points(wheel: RadialWheel, index: usize, steps: usize) -> V
 }
 
 /// Normaler Theme-Fill → Akzent-Fill; Textfarbe wird separat nicht verändert.
+#[cfg(test)]
 pub(crate) fn blend_fill(base: egui::Color32, accent: egui::Color32, amount: f32) -> egui::Color32 {
     let amount = if amount.is_finite() { amount.clamp(0.0, 1.0) } else { 0.0 };
     let channel = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * amount).round() as u8;
@@ -353,7 +380,7 @@ pub(crate) enum RadialAction {
     UndoSteps(usize),
     RedoSteps(usize),
     Primary(Rgba8),
-    Secondary(Rgba8),
+    SelectColorTarget(crate::color_ui::ColorTarget),
     SelectLayer(Vec<usize>),
     AddLayer,
     AddGroup,
