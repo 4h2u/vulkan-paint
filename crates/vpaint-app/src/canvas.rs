@@ -37,7 +37,7 @@ impl EditorApp {
 
         // Washi-Arbeitsfläche, Seigaiha + Kirschzweig hinter dem Bild,
         // Doppelrahmen mit Eck-Marken um das Dokument (nur Sakura dekoriert).
-        crate::theme::paint_canvas_backdrop(ctx, painter, rect, image_rect, self.theme);
+        crate::theme::paint_canvas_backdrop(ctx, painter, rect, image_rect, self.theme, self.accent_color());
 
         if image_rect.intersects(rect) {
             // Transparenz-Hintergrund: optional Schachbrett (Repeat-Textur),
@@ -68,10 +68,7 @@ impl EditorApp {
                     egui::Color32::WHITE,
                 );
             }
-            let edge = match self.theme {
-                crate::settings::Theme::Sakura => crate::theme::BURGUNDY,
-                _ => egui::Color32::from_gray(130),
-            };
+            let edge = self.accent_color();
             painter.rect_stroke(
                 image_rect,
                 0.0,
@@ -180,13 +177,13 @@ impl EditorApp {
             }
             for (index, point) in self.freeform_points.iter().enumerate() {
                 let pos = self.doc_to_screen(*point);
-                painter.circle_filled(pos, 3.5, egui::Color32::from_rgb(255, 214, 64));
+                painter.circle_filled(pos, 3.5, self.accent_color());
                 painter.text(
                     pos + egui::vec2(6.0, -6.0),
                     egui::Align2::LEFT_BOTTOM,
                     format!("{}", index + 1),
                     egui::FontId::monospace(11.0),
-                    egui::Color32::from_rgb(255, 214, 64),
+                    self.accent_color(),
                 );
             }
         }
@@ -406,7 +403,7 @@ impl EditorApp {
         if rect.width() <= thickness || rect.height() <= thickness {
             return;
         }
-        let colors = crate::theme::ruler_colors(self.theme);
+        let colors = crate::theme::ruler_colors(self.theme, self.accent_color());
         let background = colors.background;
         let border = colors.border;
         let tick_color = colors.tick;

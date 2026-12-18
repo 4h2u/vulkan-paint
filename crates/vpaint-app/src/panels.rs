@@ -1721,7 +1721,7 @@ impl super::app::EditorApp {
                 ui.painter().hline(
                     rect.x_range(),
                     rect.top() + 0.5,
-                    egui::Stroke::new(1.5_f32, crate::theme::BURGUNDY),
+                    egui::Stroke::new(1.5_f32, self.accent_color()),
                 );
             }
             ui.horizontal(|ui| {

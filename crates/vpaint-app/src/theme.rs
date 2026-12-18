@@ -13,15 +13,10 @@ pub(crate) const INK: egui::Color32 = egui::Color32::from_rgb(0x3d, 0x27, 0x30);
 
 /// Erweiterte japanische Palette für Akzente und die Farbpalette.
 pub(crate) const SAKURA: egui::Color32 = egui::Color32::from_rgb(0xf6, 0xc1, 0xcf);
-pub(crate) const BENI: egui::Color32 = egui::Color32::from_rgb(0xc7, 0x3e, 0x3a);
 pub(crate) const MATCHA: egui::Color32 = egui::Color32::from_rgb(0x8a, 0x9a, 0x5b);
 pub(crate) const YAMABUKI: egui::Color32 = egui::Color32::from_rgb(0xd9, 0xa6, 0x2e);
 pub(crate) const FUJI: egui::Color32 = egui::Color32::from_rgb(0x8a, 0x7b, 0xa8);
 pub(crate) const WASHI: egui::Color32 = egui::Color32::from_rgb(0xfa, 0xf6, 0xee);
-
-fn rose_ink() -> egui::Color32 {
-    egui::Color32::from_rgb(0xb5, 0x6a, 0x7d)
-}
 
 fn ui_accent(ui: &egui::Ui) -> egui::Color32 {
     ui.visuals().selection.stroke.color
@@ -306,6 +301,7 @@ pub(crate) fn paint_panel_motif(ui: &mut egui::Ui, theme: Theme, settings_panel:
     if rect.width() < 42.0 || rect.height() < 90.0 {
         return;
     }
+    let accent = ui_accent(ui);
     // Seigaiha-Wellenband am oberen Panelrand (deutlich sichtbar).
     let band = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 84.0));
     paint_seigaiha(ui.painter(), ui.ctx(), band, 72.0, 58);
@@ -321,7 +317,7 @@ pub(crate) fn paint_panel_motif(ui: &mut egui::Ui, theme: Theme, settings_panel:
             egui::Align2::CENTER_CENTER,
             "朝",
             egui::FontId::proportional(enso * 0.42),
-            egui::Color32::from_rgba_unmultiplied(0x7a, 0x17, 0x3a, 110),
+            egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 110),
         );
 
         // Ukiyo-e-Illustration als schmale Kolonne am rechten Rand.
@@ -340,7 +336,7 @@ pub(crate) fn paint_panel_motif(ui: &mut egui::Ui, theme: Theme, settings_panel:
         let cat_size = egui::vec2(cat_width, cat_width * 423.0 / 360.0);
         let cat_rect = egui::Rect::from_min_size(rect.right_bottom() - cat_size, cat_size);
         motif_image(ui, "sakura-cat", SAKURA_CAT, cat_rect, 108);
-        vertical_kanji(ui, "設定", false, egui::Color32::from_rgba_unmultiplied(0x7a, 0x17, 0x3a, 96));
+        vertical_kanji(ui, "設定", false, egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 96));
     } else {
         let branch_width = (rect.width() * 1.45).clamp(100.0, 290.0);
         let branch_size = egui::vec2(branch_width, branch_width * 2.0 / 3.0);
@@ -349,7 +345,7 @@ pub(crate) fn paint_panel_motif(ui: &mut egui::Ui, theme: Theme, settings_panel:
             branch_size,
         );
         motif_image(ui, "sakura-branch", SAKURA_BRANCH, branch_rect, 96);
-        vertical_kanji(ui, "道具", true, egui::Color32::from_rgba_unmultiplied(0x7a, 0x17, 0x3a, 96));
+        vertical_kanji(ui, "道具", true, egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 96));
     }
 }
 
@@ -359,12 +355,12 @@ pub(crate) fn jp_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
     let accent = ui_accent(ui);
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(en).heading().color(accent));
-        ui.label(egui::RichText::new(jp).color(rose_ink()));
+        ui.label(egui::RichText::new(jp).color(accent));
     });
     let rect = ui.available_rect_before_wrap();
     let y = rect.top() + 1.0;
     let painter = ui.painter();
-    painter.hline(rect.x_range(), y, egui::Stroke::new(1.0_f32, ROSE));
+    painter.hline(rect.x_range(), y, egui::Stroke::new(1.0_f32, accent));
     painter.hline(rect.left()..=(rect.left() + 42.0).min(rect.right()), y, egui::Stroke::new(2.0_f32, accent));
     ui.add_space(5.0);
 }
@@ -379,9 +375,10 @@ pub(crate) fn paint_brand(ui: &mut egui::Ui, theme: Theme) {
         return;
     }
     let painter = ui.painter();
+    let accent = ui_accent(ui);
     let center_y = rect.center().y;
     let mark_center = egui::pos2(rect.right() - 132.0, center_y);
-    painter.circle_filled(mark_center, 9.5, BENI);
+    painter.circle_filled(mark_center, 9.5, accent);
     painter.circle_stroke(mark_center, 11.5, egui::Stroke::new(1.0_f32, SAKURA));
     painter.text(
         mark_center,
@@ -395,7 +392,7 @@ pub(crate) fn paint_brand(ui: &mut egui::Ui, theme: Theme) {
         egui::Align2::LEFT_CENTER,
         "VULKAN PAINT",
         egui::FontId::proportional(14.0),
-        BURGUNDY,
+        accent,
     );
     painter.text(
         egui::pos2(rect.right() - 116.0, center_y + 8.0),
@@ -414,7 +411,7 @@ pub(crate) fn chrome_rule(ui: &egui::Ui, theme: Theme, bottom: bool) {
     let rect = ui.max_rect();
     let y = if bottom { rect.bottom() - 0.5 } else { rect.top() + 0.5 };
     ui.painter()
-        .hline(rect.x_range(), y, egui::Stroke::new(1.0_f32, ROSE));
+        .hline(rect.x_range(), y, egui::Stroke::new(1.0_f32, ui_accent(ui)));
 }
 
 /// Lineal-Farben je Theme (Sakura: Papier/Rosé/Bordeau statt Dunkelgrau).
@@ -426,28 +423,28 @@ pub(crate) struct RulerColors {
     pub(crate) marker: egui::Color32,
 }
 
-pub(crate) fn ruler_colors(theme: Theme) -> RulerColors {
+pub(crate) fn ruler_colors(theme: Theme, accent: egui::Color32) -> RulerColors {
     match theme {
         Theme::Sakura => RulerColors {
             background: egui::Color32::from_rgb(0xfb, 0xe7, 0xea),
-            border: ROSE,
-            tick: rose_ink(),
-            label: BURGUNDY,
-            marker: BURGUNDY,
+            border: accent,
+            tick: accent,
+            label: accent,
+            marker: accent,
         },
         Theme::Dark => RulerColors {
             background: egui::Color32::from_rgba_unmultiplied(24, 26, 30, 235),
             border: egui::Color32::from_gray(70),
             tick: egui::Color32::from_gray(170),
             label: egui::Color32::from_gray(205),
-            marker: egui::Color32::from_rgb(255, 190, 60),
+            marker: accent,
         },
         Theme::Light => RulerColors {
             background: egui::Color32::from_gray(238),
             border: egui::Color32::from_gray(180),
             tick: egui::Color32::from_gray(90),
             label: egui::Color32::from_gray(50),
-            marker: egui::Color32::from_rgb(190, 60, 40),
+            marker: accent,
         },
     }
 }
@@ -470,6 +467,7 @@ pub(crate) fn paint_canvas_backdrop(
     rect: egui::Rect,
     image_rect: egui::Rect,
     theme: Theme,
+    accent: egui::Color32,
 ) {
     if theme != Theme::Sakura {
         painter.rect_filled(rect, 0.0, surface_fill(theme));
@@ -496,11 +494,11 @@ pub(crate) fn paint_canvas_backdrop(
     if image_rect.intersects(rect) {
         let outer = image_rect.expand(7.0).intersect(rect);
         let inner = image_rect.expand(3.5).intersect(rect);
-        painter.rect_stroke(outer, 0.0, egui::Stroke::new(2.0_f32, BURGUNDY), egui::StrokeKind::Inside);
-        painter.rect_stroke(inner, 0.0, egui::Stroke::new(1.0_f32, ROSE), egui::StrokeKind::Inside);
-        // Eck-Marken (Kakejiku-Ecken): kurze Bordeau-Winkel außerhalb des Rahmens.
+        painter.rect_stroke(outer, 0.0, egui::Stroke::new(2.0_f32, accent), egui::StrokeKind::Inside);
+        painter.rect_stroke(inner, 0.0, egui::Stroke::new(1.0_f32, accent.gamma_multiply(0.75)), egui::StrokeKind::Inside);
+        // Eck-Marken (Kakejiku-Ecken): kurze Akzent-Winkel außerhalb des Rahmens.
         let tick = 10.0;
-        let stroke = egui::Stroke::new(2.5_f32, BURGUNDY);
+        let stroke = egui::Stroke::new(2.5_f32, accent);
         for (c, dx, dy) in [
             (outer.left_top(), egui::vec2(tick, 0.0), egui::vec2(0.0, tick)),
             (outer.right_top(), egui::vec2(-tick, 0.0), egui::vec2(0.0, tick)),
@@ -595,7 +593,7 @@ pub(crate) fn tool_group_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
     let accent = ui_accent(ui);
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(en).size(12.0).strong().color(accent));
-        ui.label(egui::RichText::new(jp).size(12.0).color(ROSE));
+        ui.label(egui::RichText::new(jp).size(12.0).color(accent));
     });
 }
 
@@ -701,14 +699,14 @@ fn chip_colors(ui: &egui::Ui, selected: bool, hovered: bool, pressed: bool) -> (
         if dark {
             egui::Color32::from_white_alpha(22)
         } else if sakura {
-            egui::Color32::from_rgba_unmultiplied(0x7a, 0x17, 0x3a, 24)
+            egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 24)
         } else {
             egui::Color32::from_black_alpha(16)
         }
     } else if dark {
         egui::Color32::from_white_alpha(8)
     } else if sakura {
-        egui::Color32::from_rgba_unmultiplied(0x7a, 0x17, 0x3a, 8)
+        egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 8)
     } else {
         egui::Color32::from_black_alpha(6)
     };
