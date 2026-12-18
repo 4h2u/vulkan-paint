@@ -1401,15 +1401,17 @@ impl super::app::EditorApp {
                     if let RadialAction::Tool(tool) = &item.action
                         && let Some(layout) = crate::radial::tool_layout(item_wheel, ring_index)
                     {
-                        crate::tool_icon::paint(&painter, layout.icon, *tool, text);
+                        let label_radius = layout.label.distance(center);
                         let chord = 2.0
-                            * layout.label.distance(center)
+                            * label_radius
                             * (std::f32::consts::PI / ring_segments.max(1) as f32).sin();
-                        let font_size = (outer * 0.068).clamp(8.0, 10.5);
+                        let font_size = (outer * 0.060).clamp(7.5, 9.5);
+                        let icon_size = layout.icon.width();
+                        let gap = (font_size * 0.5).max(3.0);
                         let (label, _font) = crate::radial::fit_label(
                             &painter,
                             &item.label,
-                            (chord * 0.68).max(18.0),
+                            (chord * 0.80 - icon_size - gap).max(12.0),
                             font_size,
                             text,
                         );
@@ -1417,39 +1419,84 @@ impl super::app::EditorApp {
                             .segment_angles(ring_index)
                             .map(|(start, end)| (start + end) * 0.5)
                             .unwrap_or(-std::f32::consts::FRAC_PI_2);
+                        let bottom = center_angle.sin() > 0.0;
+                        let direction = if bottom { -1.0 } else { 1.0 };
+                        let text_width = painter
+                            .layout_no_wrap(label.clone(), egui::FontId::proportional(font_size), text)
+                            .size()
+                            .x;
+                        let before_angle = center_angle
+                            - direction
+                                * (text_width / label_radius * 0.5
+                                    + (gap + icon_size * 0.5) / label_radius);
+                        let icon_center = center
+                            + egui::vec2(before_angle.cos(), before_angle.sin()) * label_radius;
+                        let icon_rect =
+                            egui::Rect::from_center_size(icon_center, egui::vec2(icon_size, icon_size));
+                        crate::tool_icon::paint(&painter, icon_rect, *tool, text);
                         crate::radial::paint_arc_text(
                             &painter,
                             center,
-                            layout.label.distance(center),
+                            label_radius,
                             center_angle,
                             &label,
                             font_size,
                             text,
-                            center_angle.sin() > 0.0,
+                            bottom,
                         );
                     } else if let Some(label_at) = item_wheel.segment_midpoint(
                         ring_index,
                         item_wheel.inner_radius
                             + (item_wheel.outer_radius - item_wheel.inner_radius) * 0.55,
                     ) {
+                        let label_radius = label_at.distance(center);
                         let chord = 2.0
-                            * label_at.distance(center)
+                            * label_radius
                             * (std::f32::consts::PI / ring_segments.max(1) as f32).sin();
-                        let font_size = (outer * 0.070).clamp(8.0, 10.5);
+                        let font_size = (outer * 0.060).clamp(7.5, 9.5);
+                        let swatch = (font_size * 0.42).clamp(3.0, 5.0);
+                        let gap = (font_size * 0.5).max(3.0);
+                        let reserve = if item.color.is_some() { swatch * 2.0 + gap } else { 0.0 };
                         let label_color = if item.enabled { text } else { text.gamma_multiply(0.45) };
                         let (label, _font) = crate::radial::fit_label(
                             &painter,
                             &item.label,
-                            (chord * 0.68).max(18.0),
+                            (chord * 0.80 - reserve).max(12.0),
                             font_size,
                             label_color,
                         );
-                        let label_radius = item_wheel.inner_radius
-                            + (item_wheel.outer_radius - item_wheel.inner_radius) * 0.55;
                         let center_angle = item_wheel
                             .segment_angles(ring_index)
                             .map(|(start, end)| (start + end) * 0.5)
                             .unwrap_or(-std::f32::consts::FRAC_PI_2);
+                        let bottom = center_angle.sin() > 0.0;
+                        let direction = if bottom { -1.0 } else { 1.0 };
+                        let text_width = painter
+                            .layout_no_wrap(
+                                label.clone(),
+                                egui::FontId::proportional(font_size),
+                                label_color,
+                            )
+                            .size()
+                            .x;
+                        if let Some(color) = item.color {
+                            let before_angle = center_angle
+                                - direction
+                                    * (text_width / label_radius * 0.5
+                                        + (gap + swatch) / label_radius);
+                            let swatch_center = center
+                                + egui::vec2(before_angle.cos(), before_angle.sin()) * label_radius;
+                            painter.circle_filled(
+                                swatch_center,
+                                swatch,
+                                egui::Color32::from_rgba_unmultiplied(
+                                    color.r,
+                                    color.g,
+                                    color.b,
+                                    color.a,
+                                ),
+                            );
+                        }
                         crate::radial::paint_arc_text(
                             &painter,
                             center,
@@ -1458,16 +1505,8 @@ impl super::app::EditorApp {
                             &label,
                             font_size,
                             label_color,
-                            center_angle.sin() > 0.0,
+                            bottom,
                         );
-                        if let Some(color) = item.color {
-                            let swatch = (font_size * 0.42).clamp(3.0, 5.0);
-                            painter.circle_filled(
-                                label_at + egui::vec2(0.0, font_size * 1.25),
-                                swatch,
-                                egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a),
-                            );
-                        }
                     }
                 }
                 painter.circle_filled(center, content_wheel.inner_radius - 2.0, surface);
@@ -1544,10 +1583,16 @@ impl super::app::EditorApp {
                     content_outer,
                     egui::Stroke::new(1.0_f32, surface),
                 );
-                let edge_tolerance = ((outer - content_outer) + 5.0).max(9.0);
-                let near_edge = pointer.is_some_and(|point| {
-                    ((point - center).length() - outer).abs() <= edge_tolerance
-                });
+                let edge_inner = if has_titles {
+                    (content_outer - 2.0).max(0.0)
+                } else {
+                    (outer - 8.0).max(0.0)
+                };
+                let in_edge_zone = |point: egui::Pos2| {
+                    let distance = (point - center).length();
+                    distance >= edge_inner && distance <= outer + 6.0
+                };
+                let near_edge = pointer.is_some_and(in_edge_zone);
                 if near_edge && response.hovered() {
                     let dx = pointer.map_or(0.0, |point| point.x - center.x);
                     let dy = pointer.map_or(0.0, |point| point.y - center.y);
@@ -1565,7 +1610,7 @@ impl super::app::EditorApp {
                     && ctx.input(|input| input.pointer.primary_down())
                     && response.is_pointer_button_down_on()
                     && let Some(origin) = press_origin
-                    && ((origin - center).length() - outer).abs() <= edge_tolerance
+                    && in_edge_zone(origin)
                 {
                     self.radial_resize_panel = Some(panel);
                     self.radial_resize_start_radius = outer;
