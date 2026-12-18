@@ -71,6 +71,44 @@ pub(crate) struct RadialToolLayout {
     pub(crate) label: egui::Pos2,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum RadialRing {
+    Outer,
+    Inner,
+}
+
+/// Innen- und Außenring haben getrennte Radien und Segmentzahlen. Der Gap ist
+/// auch die No-Hit-Zone, damit visuelle und interaktive Geometrie übereinstimmen.
+pub(crate) fn ring_wheel(wheel: RadialWheel, ring: RadialRing, segments: usize) -> RadialWheel {
+    let split = wheel.inner_radius + (wheel.outer_radius - wheel.inner_radius) * 0.58;
+    match ring {
+        RadialRing::Inner => RadialWheel {
+            outer_radius: (split - 1.5).max(wheel.inner_radius + 1.0),
+            segments,
+            ..wheel
+        },
+        RadialRing::Outer => RadialWheel {
+            inner_radius: (split + 1.5).min(wheel.outer_radius - 1.0),
+            segments,
+            ..wheel
+        },
+    }
+}
+
+pub(crate) fn radial_ring_hit(
+    wheel: RadialWheel,
+    point: egui::Pos2,
+    outer_segments: usize,
+    inner_segments: usize,
+) -> Option<(RadialRing, usize)> {
+    radial_hit(ring_wheel(wheel, RadialRing::Inner, inner_segments), point)
+        .map(|index| (RadialRing::Inner, index))
+        .or_else(|| {
+            radial_hit(ring_wheel(wheel, RadialRing::Outer, outer_segments), point)
+                .map(|index| (RadialRing::Outer, index))
+        })
+}
+
 /// Icon und Label liegen auf getrennten Radien desselben Segments; beide folgen
 /// dem Size-Regler, ohne bei acht Segmenten zu kollidieren.
 pub(crate) fn tool_layout(wheel: RadialWheel, index: usize) -> Option<RadialToolLayout> {
@@ -172,7 +210,21 @@ pub(crate) struct RadialItem {
     pub(crate) selected: bool,
     pub(crate) enabled: bool,
     pub(crate) color: Option<Rgba8>,
+    pub(crate) ring: RadialRing,
     pub(crate) action: RadialAction,
+}
+
+impl RadialItem {
+    pub(crate) fn new(label: impl Into<String>, action: RadialAction, ring: RadialRing) -> Self {
+        Self {
+            label: label.into(),
+            selected: false,
+            enabled: true,
+            color: None,
+            ring,
+            action,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -180,6 +232,20 @@ pub(crate) struct RadialPanelModel {
     pub(crate) items: Vec<RadialItem>,
     pub(crate) center_label: String,
     pub(crate) center_action: RadialAction,
+    pub(crate) top_title: &'static str,
+    pub(crate) bottom_title: &'static str,
+}
+
+impl RadialPanelModel {
+    pub(crate) fn new(center_label: impl Into<String>) -> Self {
+        Self {
+            items: Vec::new(),
+            center_label: center_label.into(),
+            center_action: RadialAction::NoAction,
+            top_title: "",
+            bottom_title: "",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -192,7 +258,18 @@ pub(crate) enum RadialAction {
     UndoSteps(usize),
     RedoSteps(usize),
     Primary(Rgba8),
+    Secondary(Rgba8),
     SelectLayer(Vec<usize>),
+    AddLayer,
+    AddGroup,
+    AddChild,
+    GroupLayer,
+    UngroupLayer,
+    DuplicateLayer,
+    DeleteLayer,
+    FlattenLayers,
+    ToggleLayerVisibility,
+    LayerProperties,
     ThemeNext,
     AccentReset,
     FontDialog,
@@ -280,5 +357,23 @@ mod tests {
         assert!(small_layout.icon.center().distance(small_layout.label) > small_layout.icon.width() / 2.0);
         assert!(large_layout.icon.center().distance(large_layout.label) > large_layout.icon.width() / 2.0);
         assert_eq!(radial_hit(small, large.segment_midpoint(0, 100.0).unwrap()), None);
+    }
+
+    #[test]
+    fn multi_ring_hit_testing_matches_outer_inner_and_gap() {
+        for radius in [70.0, 140.0, 220.0] {
+            let wheel = RadialWheel::with_outer_radius(egui::pos2(200.0, 200.0), 18, radius);
+            for (ring, count) in [(RadialRing::Outer, 10), (RadialRing::Inner, 8)] {
+                let ring_wheel = ring_wheel(wheel, ring, count);
+                let point = ring_wheel
+                    .segment_midpoint(0, (ring_wheel.inner_radius + ring_wheel.outer_radius) / 2.0)
+                    .expect("ring midpoint");
+                assert_eq!(radial_ring_hit(wheel, point, 10, 8), Some((ring, 0)));
+            }
+            let inner = ring_wheel(wheel, RadialRing::Inner, 8);
+            let outer = ring_wheel(wheel, RadialRing::Outer, 10);
+            let gap = inner.outer_radius + (outer.inner_radius - inner.outer_radius) / 2.0;
+            assert_eq!(radial_ring_hit(wheel, wheel.point_at(0.0, gap), 10, 8), None);
+        }
     }
 }

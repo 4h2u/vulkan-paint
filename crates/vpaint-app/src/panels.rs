@@ -1068,108 +1068,152 @@ impl super::app::EditorApp {
     }
 
     fn radial_panel_model(&self, panel: crate::app::PanelKind) -> crate::radial::RadialPanelModel {
-        use crate::radial::{RadialAction, RadialItem, RadialPanelModel};
+        use crate::radial::{RadialAction, RadialItem, RadialPanelModel, RadialRing};
         let current_page = self.radial_pages[panel as usize];
         match panel {
             crate::app::PanelKind::Tools => {
                 let (start, end, page) = crate::radial::page_bounds(Tool::COUNT, 8, current_page);
-                let items = Tool::ALL[start..end]
+                let mut items: Vec<RadialItem> = Tool::ALL[start..end]
                     .iter()
                     .map(|tool| RadialItem {
-                        label: tool.label().to_owned(),
                         selected: self.tool == *tool,
-                        enabled: true,
-                        color: None,
-                        action: RadialAction::Tool(*tool),
+                        ..RadialItem::new(tool.label(), RadialAction::Tool(*tool), RadialRing::Outer)
                     })
                     .collect();
+                items.push(RadialItem {
+                    selected: true,
+                    ..RadialItem::new(self.tool.label(), RadialAction::Tool(self.tool), RadialRing::Inner)
+                });
+                items.push(RadialItem::new(
+                    "Tool settings",
+                    RadialAction::SettingsDialog,
+                    RadialRing::Inner,
+                ));
                 let pages = crate::radial::page_count(Tool::COUNT, 8);
-                RadialPanelModel {
-                    items,
-                    center_label: format!("Tools\n{}/{}", page + 1, pages),
-                    center_action: if pages > 1 { RadialAction::NextPage } else { RadialAction::NoAction },
-                }
+                let mut model = RadialPanelModel::new(format!("Tools\n{}/{}", page + 1, pages));
+                model.items = items;
+                model.center_action = if pages > 1 { RadialAction::NextPage } else { RadialAction::NoAction };
+                model.top_title = "TOOLS 道具";
+                model.bottom_title = "TOOL SETTINGS";
+                model
             }
             crate::app::PanelKind::History => {
                 let mut items = vec![
                     RadialItem {
-                        label: "Undo".to_owned(),
-                        selected: false,
                         enabled: self.history.can_undo(),
-                        color: None,
-                        action: RadialAction::Undo,
+                        ..RadialItem::new("Undo", RadialAction::Undo, RadialRing::Outer)
                     },
                     RadialItem {
-                        label: "Redo".to_owned(),
-                        selected: false,
                         enabled: self.history.can_redo(),
-                        color: None,
-                        action: RadialAction::Redo,
+                        ..RadialItem::new("Redo", RadialAction::Redo, RadialRing::Outer)
                     },
                 ];
                 items.extend(self.history.undo_labels().take(6).enumerate().map(|(index, label)| {
-                    RadialItem {
-                        label: label.to_owned(),
-                        selected: false,
-                        enabled: true,
-                        color: None,
-                        action: RadialAction::UndoSteps(crate::app::undo_steps_for_entry(index)),
-                    }
+                    RadialItem::new(
+                        label,
+                        RadialAction::UndoSteps(crate::app::undo_steps_for_entry(index)),
+                        RadialRing::Inner,
+                    )
                 }));
                 items.extend(self.history.redo_labels().take(4).enumerate().map(|(index, label)| {
-                    RadialItem {
-                        label: label.to_owned(),
-                        selected: false,
-                        enabled: true,
-                        color: None,
-                        action: RadialAction::RedoSteps(crate::app::redo_steps_for_entry(index)),
-                    }
+                    RadialItem::new(
+                        label,
+                        RadialAction::RedoSteps(crate::app::redo_steps_for_entry(index)),
+                        RadialRing::Inner,
+                    )
                 }));
-                RadialPanelModel {
-                    items,
-                    center_label: "History".to_owned(),
-                    center_action: RadialAction::NoAction,
-                }
+                let mut model = RadialPanelModel::new(format!(
+                    "History\n{} / {}",
+                    self.history.undo_len(),
+                    self.history.redo_len()
+                ));
+                model.items = items;
+                model.top_title = "HISTORY 履歴";
+                model.bottom_title = "UNDO / REDO";
+                model
             }
             crate::app::PanelKind::Colors => {
                 let palette = self.effective_radial_palette();
                 let (start, end, page) = crate::radial::page_bounds(palette.len(), 10, current_page);
-                let items = palette[start..end]
+                let mut items: Vec<RadialItem> = palette[start..end]
                     .iter()
                     .map(|color| RadialItem {
-                        label: crate::color_ui::format_hex(*color),
                         selected: self.color == *color || self.color2 == *color,
-                        enabled: true,
                         color: Some(*color),
-                        action: RadialAction::Primary(*color),
+                        ..RadialItem::new(
+                            crate::color_ui::format_hex(*color),
+                            RadialAction::Primary(*color),
+                            RadialRing::Outer,
+                        )
                     })
                     .collect();
+                items.push(RadialItem {
+                    selected: true,
+                    color: Some(self.color),
+                    ..RadialItem::new("Primary", RadialAction::Primary(self.color), RadialRing::Inner)
+                });
+                items.push(RadialItem {
+                    color: Some(self.color2),
+                    ..RadialItem::new("Secondary", RadialAction::Secondary(self.color2), RadialRing::Inner)
+                });
+                items.push(RadialItem::new(
+                    "Edit colors",
+                    RadialAction::SettingsDialog,
+                    RadialRing::Inner,
+                ));
                 let pages = crate::radial::page_count(palette.len(), 10);
-                RadialPanelModel {
-                    items,
-                    center_label: format!("Colors\n{}/{}", page + 1, pages),
-                    center_action: RadialAction::NextPage,
-                }
+                let mut model = RadialPanelModel::new(format!(
+                    "{}\n{}/{}",
+                    crate::color_ui::format_hex(self.color),
+                    page + 1,
+                    pages
+                ));
+                model.items = items;
+                model.center_action = RadialAction::NextPage;
+                model.top_title = "COLORS 色";
+                model.bottom_title = "PRIMARY / SECONDARY";
+                model
             }
             crate::app::PanelKind::Layers => {
+                let path = self.active_path();
+                let path = path.as_slice();
+                let layers = self.doc.layers();
+                let actions = [
+                    ("+ Layer", RadialAction::AddLayer, true),
+                    ("+ Group", RadialAction::AddGroup, true),
+                    ("+ Child", RadialAction::AddChild, crate::app::can_add_child_to_path(layers, path)),
+                    ("Group", RadialAction::GroupLayer, crate::app::can_group_path(layers, path)),
+                    ("Ungroup", RadialAction::UngroupLayer, crate::app::can_ungroup_path(layers, path)),
+                    ("Duplicate", RadialAction::DuplicateLayer, crate::app::can_duplicate_path(path)),
+                    ("Delete", RadialAction::DeleteLayer, crate::app::can_delete_path(layers, path)),
+                    ("Flatten", RadialAction::FlattenLayers, self.doc.total_layer_count() > 1),
+                    ("Visibility", RadialAction::ToggleLayerVisibility, true),
+                    ("Properties", RadialAction::LayerProperties, true),
+                ];
                 let rows = crate::app::layer_tree_rows(&self.doc, &self.collapsed_groups);
                 let (start, end, page) = crate::radial::page_bounds(rows.len(), 8, current_page);
-                let items = rows[start..end]
-                    .iter()
-                    .map(|row| RadialItem {
-                        label: row.name.clone(),
-                        selected: row.selected,
-                        enabled: true,
-                        color: None,
-                        action: RadialAction::SelectLayer(row.path.clone()),
+                let mut items: Vec<RadialItem> = actions
+                    .into_iter()
+                    .map(|(label, action, enabled)| RadialItem {
+                        enabled,
+                        ..RadialItem::new(label, action, RadialRing::Outer)
                     })
                     .collect();
+                items.extend(rows[start..end].iter().map(|row| RadialItem {
+                    selected: row.selected,
+                    ..RadialItem::new(
+                        row.name.clone(),
+                        RadialAction::SelectLayer(row.path.clone()),
+                        RadialRing::Inner,
+                    )
+                }));
                 let pages = crate::radial::page_count(rows.len(), 8);
-                RadialPanelModel {
-                    items,
-                    center_label: format!("Layers\n{}/{}", page + 1, pages),
-                    center_action: if pages > 1 { RadialAction::NextPage } else { RadialAction::NoAction },
-                }
+                let mut model = RadialPanelModel::new(format!("Layers\n{}/{}", page + 1, pages));
+                model.items = items;
+                model.center_action = if pages > 1 { RadialAction::NextPage } else { RadialAction::NoAction };
+                model.top_title = "LAYERS 層";
+                model.bottom_title = "PROPERTIES 特性";
+                model
             }
             crate::app::PanelKind::Settings => {
                 let theme_index = crate::settings::Theme::ALL
@@ -1183,61 +1227,23 @@ impl super::app::EditorApp {
                     .unwrap_or(0);
                 let next_design = crate::settings::WindowDesign::ALL
                     [(design_index + 1) % crate::settings::WindowDesign::ALL.len()];
-                RadialPanelModel {
-                    items: vec![
-                        RadialItem {
-                            label: format!("Theme: {}", next_theme.label()),
-                            selected: false,
-                            enabled: true,
-                            color: None,
-                            action: RadialAction::ThemeNext,
-                        },
-                        RadialItem {
-                            label: "Sakura accent".to_owned(),
-                            selected: self.theme_accent == crate::settings::DEFAULT_THEME_ACCENT,
-                            enabled: true,
-                            color: None,
-                            action: RadialAction::AccentReset,
-                        },
-                        RadialItem {
-                            label: "Font…".to_owned(),
-                            selected: false,
-                            enabled: true,
-                            color: None,
-                            action: RadialAction::FontDialog,
-                        },
-                        RadialItem {
-                            label: "Tool settings…".to_owned(),
-                            selected: self.show_settings_dialog,
-                            enabled: true,
-                            color: None,
-                            action: RadialAction::SettingsDialog,
-                        },
-                        RadialItem {
-                            label: format!("Design: {}", next_design.label()),
-                            selected: false,
-                            enabled: true,
-                            color: None,
-                            action: RadialAction::DesignNext,
-                        },
-                        RadialItem {
-                            label: "Settings…".to_owned(),
-                            selected: self.show_settings_dialog,
-                            enabled: true,
-                            color: None,
-                            action: RadialAction::SettingsDialog,
-                        },
-                        RadialItem {
-                            label: "Radial settings…".to_owned(),
-                            selected: false,
-                            enabled: true,
-                            color: None,
-                            action: RadialAction::SettingsDialog,
-                        },
-                    ],
-                    center_label: "Settings".to_owned(),
-                    center_action: RadialAction::NoAction,
-                }
+                let mut items = vec![
+                    RadialItem::new(format!("Theme: {}", next_theme.label()), RadialAction::ThemeNext, RadialRing::Outer),
+                    RadialItem::new("Sakura accent", RadialAction::AccentReset, RadialRing::Outer),
+                    RadialItem::new("Font…", RadialAction::FontDialog, RadialRing::Outer),
+                    RadialItem::new(format!("Design: {}", next_design.label()), RadialAction::DesignNext, RadialRing::Outer),
+                    RadialItem::new("Settings…", RadialAction::SettingsDialog, RadialRing::Outer),
+                    RadialItem::new("Tool settings", RadialAction::SettingsDialog, RadialRing::Inner),
+                    RadialItem::new("Custom colors", RadialAction::SettingsDialog, RadialRing::Inner),
+                    RadialItem::new("Radial settings", RadialAction::SettingsDialog, RadialRing::Inner),
+                ];
+                items[1].selected = self.theme_accent == crate::settings::DEFAULT_THEME_ACCENT;
+                items[4].selected = self.show_settings_dialog;
+                let mut model = RadialPanelModel::new("Settings");
+                model.items = items;
+                model.top_title = "SETTINGS 設定";
+                model.bottom_title = "CUSTOMIZE";
+                model
             }
         }
     }
@@ -1274,7 +1280,18 @@ impl super::app::EditorApp {
                     self.color = color.with_alpha(self.color.a);
                 }
             }
+            RadialAction::Secondary(color) => self.color2 = color.with_alpha(self.color2.a),
             RadialAction::SelectLayer(path) => self.set_active_path(&path),
+            RadialAction::AddLayer => self.add_layer(),
+            RadialAction::AddGroup => self.add_group(),
+            RadialAction::AddChild => self.add_layer_to_group(),
+            RadialAction::GroupLayer => self.group_active_layer(),
+            RadialAction::UngroupLayer => self.ungroup_active_group(),
+            RadialAction::DuplicateLayer => self.duplicate_active_layer(),
+            RadialAction::DeleteLayer => self.delete_active_layer(),
+            RadialAction::FlattenLayers => self.flatten_document(),
+            RadialAction::ToggleLayerVisibility => self.toggle_active_layer_visibility(),
+            RadialAction::LayerProperties => self.open_layer_properties_dialog(),
             RadialAction::ThemeNext => {
                 let index = crate::settings::Theme::ALL
                     .iter()
@@ -1332,11 +1349,34 @@ impl super::app::EditorApp {
                 let text = ui.visuals().text_color();
                 painter.circle_filled(center, outer, base);
                 let pointer = response.hover_pos().or_else(|| ctx.pointer_hover_pos());
-                let hovered = pointer.and_then(|point| crate::radial::radial_hit(wheel, point));
+                let outer_count = model
+                    .items
+                    .iter()
+                    .filter(|item| item.ring == crate::radial::RadialRing::Outer)
+                    .count();
+                let inner_count = model.items.len().saturating_sub(outer_count);
+                let hovered = pointer.and_then(|point| {
+                    crate::radial::radial_ring_hit(wheel, point, outer_count, inner_count)
+                });
                 for (index, item) in model.items.iter().enumerate() {
-                    let hot = hovered == Some(index) && item.enabled;
+                    let ring_index = model.items[..index]
+                        .iter()
+                        .filter(|other| other.ring == item.ring)
+                        .count();
+                    let ring_segments = if item.ring == crate::radial::RadialRing::Outer {
+                        outer_count
+                    } else {
+                        inner_count
+                    };
+                    let item_wheel = crate::radial::ring_wheel(wheel, item.ring, ring_segments);
+                    let hot = hovered == Some((item.ring, ring_index)) && item.enabled;
                     let progress = ctx.animate_bool_with_time_and_easing(
-                        egui::Id::new(("vpaint_radial_segment_fill", panel as usize, item.label.clone())),
+                        egui::Id::new((
+                            "vpaint_radial_segment_fill",
+                            panel as usize,
+                            item.ring,
+                            item.label.clone(),
+                        )),
                         hot || item.selected,
                         0.24,
                         egui::emath::easing::cubic_out,
@@ -1345,7 +1385,7 @@ impl super::app::EditorApp {
                         ctx.request_repaint();
                     }
                     let fill = crate::radial::blend_fill(base, accent, progress);
-                    let points = crate::radial::sector_points(wheel, index, 18);
+                    let points = crate::radial::sector_points(item_wheel, ring_index, 18);
                     if points.len() >= 3 {
                         painter.add(egui::Shape::convex_polygon(
                             points,
@@ -1354,7 +1394,7 @@ impl super::app::EditorApp {
                         ));
                     }
                     if let RadialAction::Tool(tool) = &item.action
-                        && let Some(layout) = crate::radial::tool_layout(wheel, index)
+                        && let Some(layout) = crate::radial::tool_layout(item_wheel, ring_index)
                     {
                         crate::tool_icon::paint(&painter, layout.icon, *tool, text);
                         painter.text(
@@ -1364,16 +1404,17 @@ impl super::app::EditorApp {
                             egui::FontId::proportional((outer * 0.08).clamp(10.0, 14.0)),
                             text,
                         );
-                    } else if let Some(label_at) = wheel.segment_midpoint(
-                        index,
-                        wheel.inner_radius + (wheel.outer_radius - wheel.inner_radius) * 0.55,
+                    } else if let Some(label_at) = item_wheel.segment_midpoint(
+                        ring_index,
+                        item_wheel.inner_radius
+                            + (item_wheel.outer_radius - item_wheel.inner_radius) * 0.55,
                     ) {
                         let label: String = item.label.chars().take(14).collect();
                         painter.text(
                             label_at,
                             egui::Align2::CENTER_CENTER,
                             label,
-                            egui::FontId::proportional(11.0),
+                            egui::FontId::proportional((outer * 0.08).clamp(10.0, 12.0)),
                             if item.enabled { text } else { text.gamma_multiply(0.45) },
                         );
                         if let Some(color) = item.color {
@@ -1387,7 +1428,9 @@ impl super::app::EditorApp {
                 }
                 painter.circle_filled(center, wheel.inner_radius - 2.0, surface);
                 let center_label = hovered
-                    .and_then(|index| model.items.get(index))
+                    .and_then(|(ring, ring_index)| {
+                        model.items.iter().filter(|item| item.ring == ring).nth(ring_index)
+                    })
                     .map(|item| item.label.as_str())
                     .unwrap_or(&model.center_label);
                 painter.text(
@@ -1397,13 +1440,42 @@ impl super::app::EditorApp {
                     egui::FontId::proportional(13.0),
                     text,
                 );
+                if !model.top_title.is_empty() {
+                    painter.text(
+                        center + egui::vec2(0.0, -outer - 9.0),
+                        egui::Align2::CENTER_CENTER,
+                        model.top_title,
+                        egui::FontId::proportional(11.0),
+                        text,
+                    );
+                }
+                if !model.bottom_title.is_empty() {
+                    painter.text(
+                        center + egui::vec2(0.0, outer + 9.0),
+                        egui::Align2::CENTER_CENTER,
+                        model.bottom_title,
+                        egui::FontId::proportional(10.0),
+                        text,
+                    );
+                }
                 if response.clicked_by(activation)
                     && !response.dragged_by(egui::PointerButton::Primary)
                     && !response.dragged_by(egui::PointerButton::Secondary)
                     && let Some(point) = response.interact_pointer_pos()
                 {
-                    if let Some(index) = crate::radial::radial_hit(wheel, point) {
-                        if let Some(item) = model.items.get(index).filter(|item| item.enabled) {
+                    if let Some((ring, ring_index)) = crate::radial::radial_ring_hit(
+                        wheel,
+                        point,
+                        outer_count,
+                        inner_count,
+                    ) {
+                        if let Some(item) = model
+                            .items
+                            .iter()
+                            .filter(|item| item.ring == ring)
+                            .nth(ring_index)
+                            .filter(|item| item.enabled)
+                        {
                             action = item.action.clone();
                         }
                     } else if crate::radial::radial_center_hit(wheel, point) {
@@ -1423,12 +1495,12 @@ impl super::app::EditorApp {
                     );
                 }
             });
-        let secondary = ctx.input(|input| input.modifiers.ctrl || input.modifiers.command || input.modifiers.shift);
+        let secondary = ctx.input(|input| {
+            input.modifiers.ctrl || input.modifiers.command || input.modifiers.shift
+        });
         self.apply_radial_action(panel, action, secondary);
     }
 
-    /// Floating und Radial teilen unabhängige Positionen, aber keine Fenster.
-    /// Radial ersetzt nur das Window-Menü durch das Kreis-Menü.
     pub(crate) fn floating_panels(&mut self, ctx: &egui::Context) {
         if !self.window_design.uses_floating_panels() {
             return;
@@ -4287,6 +4359,10 @@ mod tests {
         for panel in crate::app::PanelKind::ALL {
             assert!(!app.radial_panel_model(panel).items.is_empty(), "{panel:?}");
         }
+        let layer_model = app.radial_panel_model(crate::app::PanelKind::Layers);
+        assert_eq!(layer_model.top_title, "LAYERS 層");
+        assert_eq!(layer_model.bottom_title, "PROPERTIES 特性");
+        assert_eq!(layer_model.items.iter().filter(|item| item.ring == crate::radial::RadialRing::Outer).count(), 10);
 
         app.apply_radial_action(
             crate::app::PanelKind::Tools,
@@ -4315,7 +4391,11 @@ mod tests {
         );
         assert_eq!(app.color2, swatch);
 
-        app.doc.add_layer("Second");
+        app.apply_radial_action(
+            crate::app::PanelKind::Layers,
+            RadialAction::AddLayer,
+            false,
+        );
         app.doc.set_active_index(0);
         app.apply_radial_action(
             crate::app::PanelKind::Layers,
@@ -4349,11 +4429,13 @@ mod tests {
     fn radial_pages_cover_tools_and_palette_without_global_state() {
         let app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
         let tools = app.radial_panel_model(crate::app::PanelKind::Tools);
-        assert_eq!(tools.items.len(), 8);
+        assert_eq!(tools.items.iter().filter(|item| item.ring == crate::radial::RadialRing::Outer).count(), 8);
+        assert_eq!(tools.items.iter().filter(|item| item.ring == crate::radial::RadialRing::Inner).count(), 2);
         assert!(matches!(tools.center_action, RadialAction::NextPage));
         assert!(tools.center_label.contains("1/"));
         let colors = app.radial_panel_model(crate::app::PanelKind::Colors);
-        assert_eq!(colors.items.len(), 10);
+        assert_eq!(colors.items.iter().filter(|item| item.ring == crate::radial::RadialRing::Outer).count(), 10);
+        assert_eq!(colors.items.iter().filter(|item| item.ring == crate::radial::RadialRing::Inner).count(), 3);
         assert!(matches!(colors.center_action, RadialAction::NextPage));
         assert_eq!(app.radial_pages, [0; 5]);
     }
@@ -4364,25 +4446,27 @@ mod tests {
         let colors: Vec<Rgba8> = (0..12).map(|value| Rgba8::opaque(value, 1, 2)).collect();
         app.set_radial_palette(colors.clone());
         let first = app.radial_panel_model(crate::app::PanelKind::Colors);
-        assert_eq!(first.items.len(), 10);
-        assert!(first.items.iter().all(|item| item.color.is_some()));
+        let outer = first.items.iter().filter(|item| item.ring == crate::radial::RadialRing::Outer).count();
+        assert_eq!(outer, 10);
+        assert!(first.items.iter().filter(|item| item.ring == crate::radial::RadialRing::Outer).all(|item| item.color.is_some()));
         app.apply_radial_action(
             crate::app::PanelKind::Colors,
             RadialAction::NextPage,
             false,
         );
         let second = app.radial_panel_model(crate::app::PanelKind::Colors);
-        assert_eq!(second.items.len(), 2);
+        assert_eq!(second.items.iter().filter(|item| item.ring == crate::radial::RadialRing::Outer).count(), 2);
         assert!(second.center_label.contains("2/2"));
 
         app.set_radial_palette(Vec::new());
         let empty = app.radial_panel_model(crate::app::PanelKind::Colors);
-        assert!(empty.items.is_empty());
+        assert_eq!(empty.items.iter().filter(|item| item.ring == crate::radial::RadialRing::Outer).count(), 0);
+        assert_eq!(empty.items.iter().filter(|item| item.ring == crate::radial::RadialRing::Inner).count(), 3);
         app.apply_radial_action(
             crate::app::PanelKind::Colors,
             empty.center_action,
             false,
         );
-        assert!(app.radial_panel_model(crate::app::PanelKind::Colors).items.is_empty());
+        assert_eq!(app.radial_panel_model(crate::app::PanelKind::Colors).items.iter().filter(|item| item.ring == crate::radial::RadialRing::Outer).count(), 0);
     }
 }
