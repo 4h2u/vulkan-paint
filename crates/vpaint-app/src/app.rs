@@ -2509,6 +2509,10 @@ impl EditorApp {
             portable: None,
         };
         app.sessions.push(app.snapshot_active_session());
+        // egui activates new font definitions at the start of the next pass.
+        // Install them before the first update so custom radial families are
+        // bound when the first frame draws.
+        crate::theme::install_ui_font(ctx, app.ui_font, app.custom_font.as_deref());
         app
     }
 

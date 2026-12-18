@@ -904,6 +904,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn radial_font_family_is_registered() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            install_ui_font(ctx, UiFont::LatoThin, None);
+        });
+        // set_fonts takes effect at the start of the following pass.
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let _ = ctx.fonts(|fonts| {
+                fonts.layout_no_wrap(
+                    "B".to_owned(),
+                    crate::radial::radial_font(10.0),
+                    egui::Color32::WHITE,
+                )
+            });
+        });
+    }
+
+    #[test]
     fn apply_keeps_mode_and_drops_selection_fill() {
         let mut dark = egui::Visuals::dark();
         apply(&mut dark, Theme::Dark, ROSE);
