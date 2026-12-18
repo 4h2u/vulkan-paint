@@ -118,6 +118,10 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "Bleach Bypass",
             "Cyanotype",
             "Night Vision",
+            "XDoG Ink",
+            "Sobel Lines",
+            "Hatching",
+            "Contour",
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);
