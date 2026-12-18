@@ -537,30 +537,6 @@ impl super::app::EditorApp {
                 });
 
                 ui.menu_button("View", |ui| {
-                    for panel in crate::app::PanelKind::ALL {
-                        let mut visible = self.panel_visible(panel);
-                        let shortcut = panel.function_key();
-                        let label = format!(
-                            "{}    {:?}",
-                            panel.label(),
-                            shortcut
-                        );
-                        if ui
-                            .checkbox(&mut visible, label)
-                            .on_hover_text(format!(
-                                "Ctrl+Shift+{:?} = immer einblenden",
-                                shortcut
-                            ))
-                            .changed()
-                        {
-                            if visible {
-                                self.show_panel(panel);
-                            } else {
-                                self.toggle_panel(panel);
-                            }
-                        }
-                    }
-                    ui.separator();
                     if crate::theme::button(ui, "Next Tab    Ctrl+Tab").clicked() {
                         self.select_next_tab();
                         ui.close_menu();
@@ -596,6 +572,47 @@ impl super::app::EditorApp {
                     ui.separator();
                     if crate::theme::button(ui, "GPU neu komponieren").clicked() {
                         self.gpu_dirty = true;
+                        ui.close_menu();
+                    }
+                });
+
+                ui.menu_button("Window", |ui| {
+                    for panel in crate::app::PanelKind::ALL {
+                        let mut visible = self.panel_visible(panel);
+                        let shortcut = panel.function_key();
+                        let label = format!("{}    {:?}", panel.label(), shortcut);
+                        if ui
+                            .checkbox(&mut visible, label)
+                            .on_hover_text(format!(
+                                "Ctrl+Shift+{:?} = immer einblenden",
+                                shortcut
+                            ))
+                            .changed()
+                        {
+                            if visible {
+                                self.show_panel(panel);
+                            } else {
+                                self.toggle_panel(panel);
+                            }
+                        }
+                    }
+                    let mut settings_open = self.show_side_panel;
+                    if ui
+                        .checkbox(&mut settings_open, "Settings Panel    F9")
+                        .on_hover_text(
+                            "Rechte Einstellungsleiste. Alt+X öffnet den Einstellungsdialog. Ctrl+Shift+F9 = immer einblenden",
+                        )
+                        .changed()
+                    {
+                        self.set_side_panel_visible(settings_open);
+                    }
+                    ui.separator();
+                    if crate::theme::button(ui, "Show All Panels").clicked() {
+                        self.set_all_panels_visible(true);
+                        ui.close_menu();
+                    }
+                    if crate::theme::button(ui, "Hide All Panels").clicked() {
+                        self.set_all_panels_visible(false);
                         ui.close_menu();
                     }
                 });
@@ -811,9 +828,9 @@ impl super::app::EditorApp {
             crate::theme::paint_panel_motif(ui, self.theme, true);
             ui.horizontal(|ui| {
                 let tip = if open {
-                    "Collapse settings"
+                    "Collapse settings (F9)"
                 } else {
-                    "Expand settings"
+                    "Expand settings (F9)"
                 };
                 if crate::theme::fold_button(ui, open)
                     .on_hover_text(tip)

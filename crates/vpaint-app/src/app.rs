@@ -1679,7 +1679,7 @@ pub(crate) struct EditorApp {
     pub(crate) show_history_panel: bool,
     pub(crate) show_layers_panel: bool,
     pub(crate) show_colors_panel: bool,
-    /// Rechte Einstellungsleiste, unabhängig von F7/F8.
+    /// Rechte Einstellungsleiste (F9), unabhängig von F7/F8 und vom Alt+X-Dialog.
     pub(crate) show_side_panel: bool,
     /// Breite der rechten Leiste, solange sie offen ist. Nicht persistiert.
     pub(crate) side_open_width: f32,
@@ -2508,6 +2508,36 @@ impl EditorApp {
         self.set_panel_visible(panel, true);
     }
 
+    /// F9: rechte Einstellungsleiste ein-/ausblenden. Nicht der Alt+X-Dialog.
+    pub(crate) fn toggle_side_panel(&mut self) {
+        self.set_side_panel_visible(!self.show_side_panel);
+    }
+
+    pub(crate) fn set_side_panel_visible(&mut self, visible: bool) {
+        self.show_side_panel = visible;
+        self.status = format!(
+            "Settings panel: {}",
+            if visible { "sichtbar" } else { "ausgeblendet" }
+        );
+    }
+
+    /// Window → Show/Hide All Panels: die vier Docks plus die Einstellungsleiste.
+    pub(crate) fn set_all_panels_visible(&mut self, visible: bool) {
+        for panel in PanelKind::ALL {
+            match panel {
+                PanelKind::Tools => self.show_tools_panel = visible,
+                PanelKind::History => self.show_history_panel = visible,
+                PanelKind::Layers => self.show_layers_panel = visible,
+                PanelKind::Colors => self.show_colors_panel = visible,
+            }
+        }
+        self.show_side_panel = visible;
+        self.status = format!(
+            "Panels: {}",
+            if visible { "sichtbar" } else { "ausgeblendet" }
+        );
+    }
+
     /// Passt das Dokument beim nächsten Frame ins Canvas ein (Ctrl+B).
     pub(crate) fn zoom_to_window(&mut self) {
         self.fit_pending = true;
@@ -3147,10 +3177,12 @@ impl EditorApp {
                 history_panel_toggle: !cmd && !ctrl && !alt && key(egui::Key::F6),
                 layers_panel_toggle: !cmd && !ctrl && !alt && key(egui::Key::F7),
                 colors_panel_toggle: !cmd && !ctrl && !alt && key(egui::Key::F8),
+                settings_panel_toggle: !cmd && !ctrl && !alt && key(egui::Key::F9),
                 tools_panel_show: ctrl && shift && key(egui::Key::F5),
                 history_panel_show: ctrl && shift && key(egui::Key::F6),
                 layers_panel_show: ctrl && shift && key(egui::Key::F7),
                 colors_panel_show: ctrl && shift && key(egui::Key::F8),
+                settings_panel_show: ctrl && shift && key(egui::Key::F9),
                 tool_key,
                 tool_shift: shift,
             }
@@ -3394,6 +3426,12 @@ impl EditorApp {
         }
         if shortcut.colors_panel_show {
             self.show_panel(PanelKind::Colors);
+        }
+        if shortcut.settings_panel_toggle {
+            self.toggle_side_panel();
+        }
+        if shortcut.settings_panel_show {
+            self.set_side_panel_visible(true);
         }
         if let Some(key) = shortcut.tool_key {
             self.select_tool_shortcut(key, shortcut.tool_shift);
@@ -3802,10 +3840,12 @@ pub(crate) const PAINTNET_MENU_SHORTCUTS: &[(&str, &str)] = &[
     ("F6", "Toggle history panel"),
     ("F7", "Toggle layers panel"),
     ("F8", "Toggle colors panel"),
+    ("F9", "Toggle settings panel"),
     ("Ctrl+Shift+F5", "Show toolbar"),
     ("Ctrl+Shift+F6", "Show history panel"),
     ("Ctrl+Shift+F7", "Show Layers"),
     ("Ctrl+Shift+F8", "Show colors panel"),
+    ("Ctrl+Shift+F9", "Show settings panel"),
     ("Ctrl+F", "Repeat last effect"),
     ("Ctrl+L", "Levels"),
     ("Ctrl+Shift+L", "Auto-Level"),
@@ -3939,10 +3979,12 @@ struct Shortcuts {
     history_panel_toggle: bool,
     layers_panel_toggle: bool,
     colors_panel_toggle: bool,
+    settings_panel_toggle: bool,
     tools_panel_show: bool,
     history_panel_show: bool,
     layers_panel_show: bool,
     colors_panel_show: bool,
+    settings_panel_show: bool,
     tool_key: Option<char>,
     tool_shift: bool,
 }
@@ -5492,6 +5534,59 @@ mod tests {
                 .any(|(keys, _)| *keys == "Ctrl+Shift+F8")
         );
         assert!(!UNSUPPORTED_HOTKEY_FEATURES.contains(&"F5–F8 (Panel-Toggles)"));
+    }
+    #[test]
+    fn window_menu_toggles_settings_panel_and_all_panels() {
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        assert!(app.show_side_panel);
+        for panel in PanelKind::ALL {
+            assert!(app.panel_visible(panel));
+        }
+
+        app.toggle_side_panel();
+        assert!(!app.show_side_panel);
+        assert!(app.status.contains("Settings panel"));
+        assert!(app.status.contains("ausgeblendet"));
+        app.set_side_panel_visible(true);
+        assert!(app.show_side_panel);
+        assert!(app.status.contains("sichtbar"));
+
+        app.set_all_panels_visible(false);
+        for panel in PanelKind::ALL {
+            assert!(!app.panel_visible(panel));
+        }
+        assert!(!app.show_side_panel);
+        let hidden = app.current_settings();
+        assert!(!hidden.show_tools_panel);
+        assert!(!hidden.show_history_panel);
+        assert!(!hidden.show_layers_panel);
+        assert!(!hidden.show_colors_panel);
+        assert!(!hidden.show_side_panel);
+        let json = serde_json::to_vec(&hidden).expect("json");
+        let loaded: crate::settings::PersistedSettings =
+            serde_json::from_slice(&json).expect("parse");
+        assert!(!loaded.show_side_panel);
+        assert!(!loaded.show_tools_panel);
+
+        app.set_all_panels_visible(true);
+        for panel in PanelKind::ALL {
+            assert!(app.panel_visible(panel));
+        }
+        assert!(app.show_side_panel);
+        let shown = app.current_settings();
+        assert!(shown.show_side_panel);
+        assert!(shown.show_colors_panel);
+
+        let action = |combo: &str| {
+            PAINTNET_MENU_SHORTCUTS
+                .iter()
+                .find(|(keys, _)| *keys == combo)
+                .map(|(_, action)| *action)
+        };
+        assert_eq!(action("F9"), Some("Toggle settings panel"));
+        assert_eq!(action("Ctrl+Shift+F9"), Some("Show settings panel"));
+        assert_eq!(action("Alt+X"), Some("Settings"));
+        assert_ne!(action("F9"), action("Alt+X"));
     }
     #[test]
     fn sessions_stash_load_and_keep_separate_history() {
