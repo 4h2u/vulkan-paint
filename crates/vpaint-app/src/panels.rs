@@ -758,7 +758,7 @@ impl super::app::EditorApp {
             .frame(frame)
             .show(ctx, |ui| {
                 crate::theme::paint_panel_motif(ui, self.theme, false);
-                self.toolbar_fold_row(ui, open, width);
+                self.toolbar_fold_row(ui, width);
                 if width < 96.0 {
                     return;
                 }
@@ -824,25 +824,10 @@ impl super::app::EditorApp {
         });
     }
 
-    fn toolbar_fold_row(&mut self, ui: &mut egui::Ui, open: bool, width: f32) {
-        ui.horizontal(|ui| {
-            if width >= 96.0 {
-                crate::theme::jp_heading(ui, "TOOLS", "道具");
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let tip = if open {
-                    "Collapse toolbar (F5)"
-                } else {
-                    "Expand toolbar (F5)"
-                };
-                if crate::theme::fold_button(ui, !open)
-                    .on_hover_text(tip)
-                    .clicked()
-                {
-                    self.show_tools_panel = !open;
-                }
-            });
-        });
+    fn toolbar_fold_row(&mut self, ui: &mut egui::Ui, width: f32) {
+        if width >= 96.0 {
+            crate::theme::jp_heading(ui, "TOOLS", "道具");
+        }
     }
 
     // ------------------------------------------------------- Rechtes Panel
@@ -880,22 +865,12 @@ impl super::app::EditorApp {
             crate::theme::use_toolbar_fill(ui, self.theme);
             crate::theme::enlarge_panel_text(ui);
             crate::theme::paint_panel_motif(ui, self.theme, true);
-            ui.horizontal(|ui| {
-                let tip = if open {
-                    "Collapse settings (F9)"
-                } else {
-                    "Expand settings (F9)"
-                };
-                if crate::theme::fold_button(ui, open)
-                    .on_hover_text(tip)
-                    .clicked()
-                {
-                    self.show_side_panel = !open;
-                }
-                if width >= 120.0 {
-                    crate::theme::jp_heading(ui, "SETTINGS", "設定");
-                }
-            });
+            if self.show_rulers {
+                ui.add_space(crate::app::RULER_THICKNESS);
+            }
+            if width >= 120.0 {
+                crate::theme::jp_heading(ui, "SETTINGS", "設定");
+            }
             if width < 120.0 {
                 return;
             }

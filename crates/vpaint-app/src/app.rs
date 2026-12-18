@@ -4334,6 +4334,7 @@ impl eframe::App for EditorApp {
         self.side_panel(ctx);
         self.status_bar(ctx);
         self.canvas(ctx);
+        self.side_ruler_extension(ctx);
         self.floating_panels(ctx);
         self.show_windows(ctx);
         crate::theme::solid_slider_handles(ctx, self.theme, self.accent_color());

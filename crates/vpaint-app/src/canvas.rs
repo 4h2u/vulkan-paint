@@ -395,6 +395,75 @@ impl EditorApp {
     }
 
     /// Zeichnet die 18-px-Lineale oben/links samt Ticks, Labels und Mausmarker.
+    /// Verlängert das obere Lineal über die rechte Settings-Leiste, damit
+    /// die Leiste unter dem Lineal beginnt und es nicht abschneidet.
+    pub(crate) fn side_ruler_extension(&self, ctx: &egui::Context) {
+        if !self.show_rulers {
+            return;
+        }
+        let canvas = self.canvas_rect;
+        let right = ctx.screen_rect().right();
+        let thickness = crate::app::RULER_THICKNESS;
+        if !canvas.right().is_finite() || canvas.right() >= right - 1.0 || canvas.top() < 0.0 {
+            return;
+        }
+        let band = egui::Rect::from_min_max(
+            egui::pos2(canvas.right(), canvas.top()),
+            egui::pos2(right, canvas.top() + thickness),
+        );
+        let image_left = canvas.left() + self.offset.x;
+        egui::Area::new(egui::Id::new("vpaint_side_ruler_extension"))
+            .order(egui::Order::Middle)
+            .interactable(false)
+            .fixed_pos(band.min)
+            .show(ctx, |ui| {
+                let painter = ui.painter_at(band);
+                let colors = crate::theme::ruler_colors(self.theme, self.accent_color());
+                painter.rect_filled(band, 0.0, colors.background);
+                painter.line_segment(
+                    [
+                        egui::pos2(band.left(), band.bottom()),
+                        egui::pos2(band.right(), band.bottom()),
+                    ],
+                    egui::Stroke::new(1.0_f32, colors.border),
+                );
+                let font = egui::FontId::monospace(9.0);
+                let step = crate::app::ruler_step_doc(self.zoom, 50.0);
+                let start_doc = ((band.left() - image_left) / self.zoom).floor() as i32;
+                let end_doc = ((band.right() - image_left) / self.zoom).ceil() as i32;
+                let top_painter = painter.with_clip_rect(band);
+                for doc_x in crate::app::ruler_ticks(start_doc, end_doc, step) {
+                    let x = image_left + doc_x as f32 * self.zoom;
+                    if x < band.left() || x > band.right() {
+                        continue;
+                    }
+                    top_painter.line_segment(
+                        [
+                            egui::pos2(x, band.bottom() - 6.0),
+                            egui::pos2(x, band.bottom()),
+                        ],
+                        egui::Stroke::new(1.0_f32, colors.tick),
+                    );
+                    top_painter.text(
+                        egui::pos2(x + 2.0, band.top() + 1.0),
+                        egui::Align2::LEFT_TOP,
+                        crate::app::ruler_label(doc_x),
+                        font.clone(),
+                        colors.label,
+                    );
+                }
+                if let Some(cursor) = self.cursor_doc {
+                    let x = image_left + cursor.x as f32 * self.zoom;
+                    if x >= band.left() && x <= band.right() {
+                        painter.line_segment(
+                            [egui::pos2(x, band.top()), egui::pos2(x, band.bottom())],
+                            egui::Stroke::new(1.0_f32, colors.marker),
+                        );
+                    }
+                }
+            });
+    }
+
     fn draw_rulers(&self, painter: &egui::Painter, rect: egui::Rect, image_rect: egui::Rect) {
         if !self.show_rulers {
             return;

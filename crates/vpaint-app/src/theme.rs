@@ -648,27 +648,6 @@ pub(crate) fn fold_width(amount: f32, open_width: f32) -> f32 {
     egui::lerp(RAIL_WIDTH..=open_width, amount.clamp(0.0, 1.0))
 }
 
-/// Chevron 28 px. `points_right` ist die Pfeilrichtung, nicht der Panel-Zustand.
-pub(crate) fn fold_button(ui: &mut egui::Ui, points_right: bool) -> egui::Response {
-    let size = 28.0_f32;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let color = if response.hovered() || response.highlighted() {
-            ui_accent(ui)
-        } else {
-            ui.visuals().text_color()
-        };
-        let center = rect.center();
-        let dir = if points_right { 1.0 } else { -1.0 };
-        let tip = center + egui::vec2(6.0 * dir, 0.0);
-        let back = center + egui::vec2(-5.0 * dir, 0.0);
-        let stroke = egui::Stroke::new(2.0_f32, color);
-        ui.painter().line_segment([tip, back + egui::vec2(0.0, -7.0)], stroke);
-        ui.painter().line_segment([tip, back + egui::vec2(0.0, 7.0)], stroke);
-    }
-    response
-}
-
 pub(crate) fn selectable(
     ui: &mut egui::Ui,
     selected: bool,
