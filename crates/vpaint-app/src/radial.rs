@@ -95,6 +95,69 @@ pub(crate) fn ring_wheel(wheel: RadialWheel, ring: RadialRing, segments: usize) 
     }
 }
 
+/// Schreibt Text als Bogen entlang des Kreises. `bottom` dreht die
+/// Laufrichtung um, damit Titel unten ebenfalls von links nach rechts lesbar
+/// sind; jedes Zeichen wird tangential rotiert.
+pub(crate) fn paint_arc_text(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    center_angle: f32,
+    text: &str,
+    font_size: f32,
+    color: egui::Color32,
+    bottom: bool,
+) {
+    if text.is_empty() || !radius.is_finite() || radius <= 1.0 {
+        return;
+    }
+    let font = egui::FontId::proportional(font_size.max(6.0));
+    let total_width: f32 = text
+        .chars()
+        .map(|ch| {
+            painter
+                .layout_no_wrap(ch.to_string(), font.clone(), color)
+                .size()
+                .x
+        })
+        .sum();
+    if total_width <= 0.0 || !total_width.is_finite() {
+        return;
+    }
+    let span = total_width / radius;
+    let start = if bottom {
+        center_angle + span * 0.5
+    } else {
+        center_angle - span * 0.5
+    };
+    let mut cursor = 0.0;
+    for ch in text.chars() {
+        let galley = painter.layout_no_wrap(ch.to_string(), font.clone(), color);
+        let advance = galley.size().x;
+        let mid = cursor + advance * 0.5;
+        let theta = if bottom {
+            start - mid / radius
+        } else {
+            start + mid / radius
+        };
+        let pos = center + egui::vec2(theta.cos(), theta.sin()) * radius;
+        let angle = if bottom {
+            theta - std::f32::consts::FRAC_PI_2
+        } else {
+            theta + std::f32::consts::FRAC_PI_2
+        };
+        let half = egui::vec2(galley.size().x * 0.5, galley.size().y * 0.5);
+        let rotated = egui::vec2(
+            half.x * angle.cos() - half.y * angle.sin(),
+            half.x * angle.sin() + half.y * angle.cos(),
+        );
+        let mut shape = egui::epaint::TextShape::new(pos - rotated, galley, color);
+        shape.angle = angle;
+        painter.add(egui::Shape::Text(shape));
+        cursor += advance;
+    }
+}
+
 /// Kuerzt einen Text auf eine Breite (gemessen mit der egui-Galley), damit
 /// Labels nicht aus ihrem Kreis/Segment herauslaufen.
 pub(crate) fn fit_label(

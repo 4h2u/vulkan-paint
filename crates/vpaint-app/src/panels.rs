@@ -1483,19 +1483,26 @@ impl super::app::EditorApp {
                         if title.is_empty() {
                             continue;
                         }
-                        let (text, font) = crate::radial::fit_label(
+                        let (text, _font) = crate::radial::fit_label(
                             &painter,
                             title,
                             max_title_width,
                             title_font_size,
                             accent,
                         );
-                        painter.text(
-                            center + egui::vec2(0.0, sign * band_center),
-                            egui::Align2::CENTER_CENTER,
-                            text,
-                            font,
+                        crate::radial::paint_arc_text(
+                            &painter,
+                            center,
+                            band_center,
+                            if sign < 0.0 {
+                                -std::f32::consts::FRAC_PI_2
+                            } else {
+                                std::f32::consts::FRAC_PI_2
+                            },
+                            &text,
+                            title_font_size,
                             accent,
+                            sign > 0.0,
                         );
                     }
                 }
