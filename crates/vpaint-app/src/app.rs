@@ -1785,11 +1785,8 @@ pub(crate) struct EditorApp {
     pub(crate) show_side_panel: bool,
     pub(crate) window_design: crate::settings::WindowDesign,
     pub(crate) panel_geometry: [crate::settings::PanelWindowRect; 5],
-    /// Offenes Radial-Menü. Nicht persistiert.
-    pub(crate) radial_menu_open: bool,
-    pub(crate) radial_anchor: Option<egui::Rect>,
-    /// Öffnungsklick nicht als „außerhalb“ werten.
-    pub(crate) radial_suppress_dismiss: bool,
+    /// Aktuelle Seite jedes Einzelpanel-Rads; nicht persistiert.
+    pub(crate) radial_pages: [usize; 5],
     /// Breite der rechten Leiste, solange sie offen ist. Nicht persistiert.
     pub(crate) side_open_width: f32,
     /// Speicherlimit der History in MiB.
@@ -2232,9 +2229,7 @@ impl EditorApp {
             show_side_panel: settings.show_side_panel,
             window_design: settings.window_design,
             panel_geometry: settings.panel_geometry,
-            radial_menu_open: false,
-            radial_anchor: None,
-            radial_suppress_dismiss: false,
+            radial_pages: [0; 5],
             side_open_width: 300.0,
             undo_memory_mb: settings.undo_memory_mb,
             checker_texture: checkerboard_texture(ctx),
@@ -2648,14 +2643,7 @@ impl EditorApp {
     pub(crate) fn set_window_design(&mut self, design: crate::settings::WindowDesign) {
         if self.window_design != design {
             self.window_design = design;
-            if design == crate::settings::WindowDesign::Radial {
-                self.radial_menu_open = true;
-                self.radial_suppress_dismiss = true;
-                self.status = "Radial pie menu".to_owned();
-            } else {
-                self.radial_menu_open = false;
-                self.status = format!("Window design: {}", design.label());
-            }
+            self.status = format!("Window design: {}", design.label());
             self.settings_dirty = true;
         }
     }
@@ -4181,7 +4169,6 @@ impl eframe::App for EditorApp {
         self.canvas(ctx);
         self.floating_panels(ctx);
         self.show_windows(ctx);
-        self.show_radial_menu(ctx);
         crate::theme::solid_slider_handles(ctx, self.theme, self.accent_color());
         self.finish_live_effect_preview();
         self.update_title(ctx);
@@ -5782,17 +5769,9 @@ mod tests {
         assert!(app.settings_dirty);
         assert!(app.window_design.uses_floating_panels());
 
-        assert!(!app.radial_menu_open);
         app.set_window_design(crate::settings::WindowDesign::Radial);
-        assert!(
-            app.radial_menu_open,
-            "choosing Radial must open the pie without a second click"
-        );
-        assert!(app.radial_suppress_dismiss);
-        assert!(
-            app.status.contains("Radial pie menu"),
-            "status must confirm the pie opened"
-        );
+        assert!(app.status.contains("Window design: Radial"));
+        assert_eq!(app.radial_pages, [0; 5], "choosing Radial must not auto-open anything");
         let radial = app.current_settings();
         assert_eq!(radial.window_design, crate::settings::WindowDesign::Radial);
         assert!(app.window_design.uses_floating_panels());
@@ -5802,7 +5781,6 @@ mod tests {
         assert_eq!(loaded.panel_geometry[PanelKind::Tools as usize], rect);
         app.set_window_design(crate::settings::WindowDesign::Docked);
         assert!(!app.window_design.uses_floating_panels());
-        assert!(!app.radial_menu_open, "leaving Radial closes the pie");
 
         app.settings_dirty = false;
         app.set_panel_rect(PanelKind::Tools, rect);

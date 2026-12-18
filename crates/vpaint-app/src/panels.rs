@@ -8,6 +8,21 @@ use vpaint_core::{
 
 use crate::app::{FileDialog, PasteCanvasChoice, PendingAction, ResizeDialogState};
 
+/// Submenü-Trigger im Chip-/Button-Look. Style muss direkt am Parent-UI
+/// gesetzt werden (kein ui.scope), sonst bleibt das Submenü beim Hovern
+/// anderer Einträge offen.
+fn submenu_button<R>(
+    ui: &mut egui::Ui,
+    title: impl Into<egui::WidgetText>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let previous_style = ui.style().clone();
+    crate::theme::style_menu_submenu_button(ui);
+    let response = ui.menu_button(title, add_contents);
+    ui.set_style(previous_style);
+    response
+}
+
 impl super::app::EditorApp {
     // ---------------------------------------------------------------- Menü
 
@@ -26,12 +41,7 @@ impl super::app::EditorApp {
                         self.open_dialog(FileDialog::Open);
                         ui.close_menu();
                     }
-                    // Style directly on the File-menu UI; wrapping in ui.scope
-                    // would make egui's submenu close-check use only the scope
-                    // rect and leave "Recently Opened" open while hovering New.
-                    let previous_style = ui.style().clone();
-                    crate::theme::style_menu_submenu_button(ui);
-                    ui.menu_button("Recently Opened", |ui| {
+                    submenu_button(ui, "Recently Opened", |ui| {
                         let recent = self.recent_files.clone();
                         if recent.is_empty() {
                             ui.label("(no files)");
@@ -67,7 +77,6 @@ impl super::app::EditorApp {
                             ui.close_menu();
                         }
                     });
-                    ui.set_style(previous_style);
                     if crate::theme::button(ui, "Import as Layer…").clicked() {
                         self.open_dialog(FileDialog::ImportLayer);
                         ui.close_menu();
@@ -103,7 +112,7 @@ impl super::app::EditorApp {
                         self.open_print_dialog();
                         ui.close_menu();
                     }
-                    ui.menu_button("Acquire", |ui| {
+                    submenu_button(ui, "Acquire", |ui| {
                         if crate::theme::button(ui, "Screenshot…").clicked() {
                             self.acquire_screenshot();
                             ui.close_menu();
@@ -248,7 +257,7 @@ impl super::app::EditorApp {
                         self.copy_selection_to_clipboard();
                         ui.close_menu();
                     }
-                    ui.menu_button("Paste Selection", |ui| {
+                    submenu_button(ui, "Paste Selection", |ui| {
                         for (mode, label) in [
                             (SelectionCombineMode::Replace, "Replace"),
                             (SelectionCombineMode::Add, "Add (Union)"),
@@ -363,7 +372,7 @@ impl super::app::EditorApp {
                     }
                     let can_transform = crate::app::can_transform_layer(self.doc.layers(), &path);
                     ui.add_enabled_ui(can_transform, |ui| {
-                        ui.menu_button("Transform layer", |ui| {
+                        submenu_button(ui, "Transform layer", |ui| {
                             if crate::theme::button(ui, "90° clockwise").clicked() {
                                 self.rotate_active_layer(90.0);
                                 ui.close_menu();
@@ -477,7 +486,7 @@ impl super::app::EditorApp {
                         ui.add_enabled(false, crate::theme::CornerButton::new("Move into Group…"));
                     } else {
                         ui.add_enabled_ui(can_move_in, |ui| {
-                            ui.menu_button("Move into Group…", |ui| {
+                            submenu_button(ui, "Move into Group…", |ui| {
                                 for (index, name) in groups {
                                     ui.push_id(index, |ui| {
                                         if crate::theme::button(ui, name).clicked() {
@@ -576,25 +585,7 @@ impl super::app::EditorApp {
                     }
                 });
 
-                if self.window_design == crate::settings::WindowDesign::Radial {
-                    let mut button = egui::Button::new("Window");
-                    if self.radial_menu_open {
-                        button = button.fill(ui.visuals().widgets.open.weak_bg_fill);
-                        button = button.stroke(ui.visuals().widgets.open.bg_stroke);
-                    }
-                    let response = ui
-                        .add(button)
-                        .on_hover_text("Radial menu. Alt+X still opens the Settings dialog.");
-                    self.radial_anchor = Some(response.rect);
-                    if response.clicked() {
-                        self.radial_menu_open = !self.radial_menu_open;
-                        if self.radial_menu_open {
-                            self.radial_suppress_dismiss = true;
-                            self.status = "Radial pie menu".to_owned();
-                        }
-                    }
-                } else {
-                    let menu = ui.menu_button("Window", |ui| {
+                ui.menu_button("Window", |ui| {
                         for panel in crate::app::PanelKind::ALL {
                             let mut visible = self.panel_visible(panel);
                             let shortcut = panel.function_key();
@@ -615,7 +606,8 @@ impl super::app::EditorApp {
                             }
                         }
                         ui.separator();
-                        ui.menu_button(
+                        submenu_button(
+                            ui,
                             format!("Window design: {}", self.window_design.label()),
                             |ui| {
                                 for design in crate::settings::WindowDesign::ALL {
@@ -626,17 +618,12 @@ impl super::app::EditorApp {
                                     )
                                     .clicked()
                                     {
-                                        // Radial opens the pie in the same click.
-                                        // Close this dropdown so it cannot cover it.
                                         self.set_window_design(design);
                                         ui.close_menu();
                                     }
                                 }
                             },
                         );
-                        if self.window_design == crate::settings::WindowDesign::Radial {
-                            ui.close_menu();
-                        }
                         ui.separator();
                         if crate::theme::button(ui, "Show All Panels").clicked() {
                             self.set_all_panels_visible(true);
@@ -647,9 +634,6 @@ impl super::app::EditorApp {
                             ui.close_menu();
                         }
                     });
-                    self.radial_anchor = Some(menu.response.rect);
-                }
-
                 ui.menu_button("Help", |ui| {
                     if crate::theme::button(ui, "Keyboard Shortcuts").clicked() {
                         self.show_shortcuts = true;
@@ -998,190 +982,341 @@ impl super::app::EditorApp {
         }
     }
 
-    pub(crate) fn show_radial_menu(&mut self, ctx: &egui::Context) {
-        if self.window_design != crate::settings::WindowDesign::Radial {
-            self.radial_menu_open = false;
-            return;
-        }
-        if !self.radial_menu_open {
-            return;
-        }
-        ctx.request_repaint();
-        let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
-        let screen = ctx.screen_rect();
-        let anchor = self.radial_anchor.unwrap_or_else(|| {
-            egui::Rect::from_center_size(
-                egui::pos2(screen.center().x, screen.top() + 18.0),
-                egui::vec2(72.0, 22.0),
-            )
-        });
-        let wheel = crate::radial::place_wheel(anchor, screen, crate::radial::OUTER_RADIUS);
-        let mut clicked_outside = false;
-        egui::Area::new(egui::Id::new("vpaint_radial_dismiss"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(egui::Pos2::ZERO)
-            .constrain(false)
-            .interactable(true)
-            .show(ctx, |ui| {
-                let response = ui.allocate_rect(screen, egui::Sense::click());
-                ui.painter().rect_filled(
-                    screen,
-                    0.0,
-                    egui::Color32::BLACK.gamma_multiply(0.45),
-                );
-                if response.clicked() {
-                    clicked_outside = true;
+    fn radial_panel_model(&self, panel: crate::app::PanelKind) -> crate::radial::RadialPanelModel {
+        use crate::radial::{RadialAction, RadialItem, RadialPanelModel};
+        let current_page = self.radial_pages[panel as usize];
+        match panel {
+            crate::app::PanelKind::Tools => {
+                let (start, end, page) = crate::radial::page_bounds(Tool::COUNT, 8, current_page);
+                let items = Tool::ALL[start..end]
+                    .iter()
+                    .map(|tool| RadialItem {
+                        label: tool.label().to_owned(),
+                        selected: self.tool == *tool,
+                        enabled: true,
+                        color: None,
+                        action: RadialAction::Tool(*tool),
+                    })
+                    .collect();
+                let pages = crate::radial::page_count(Tool::COUNT, 8);
+                RadialPanelModel {
+                    items,
+                    center_label: format!("Tools\n{}/{}", page + 1, pages),
+                    center_action: if pages > 1 { RadialAction::NextPage } else { RadialAction::NoAction },
                 }
-            });
-        let pad = 10.0;
-        let diameter = (wheel.outer_radius + pad) * 2.0;
-        let origin = wheel.center - egui::vec2(wheel.outer_radius + pad, wheel.outer_radius + pad);
-        let mut toggle = None;
-        let mut design_choice = None;
-        let mut show_all = None;
-        egui::Area::new(egui::Id::new("vpaint_radial_menu"))
+            }
+            crate::app::PanelKind::History => {
+                let mut items = vec![
+                    RadialItem {
+                        label: "Undo".to_owned(),
+                        selected: false,
+                        enabled: self.history.can_undo(),
+                        color: None,
+                        action: RadialAction::Undo,
+                    },
+                    RadialItem {
+                        label: "Redo".to_owned(),
+                        selected: false,
+                        enabled: self.history.can_redo(),
+                        color: None,
+                        action: RadialAction::Redo,
+                    },
+                ];
+                items.extend(self.history.undo_labels().take(6).enumerate().map(|(index, label)| {
+                    RadialItem {
+                        label: label.to_owned(),
+                        selected: false,
+                        enabled: true,
+                        color: None,
+                        action: RadialAction::UndoSteps(crate::app::undo_steps_for_entry(index)),
+                    }
+                }));
+                items.extend(self.history.redo_labels().take(4).enumerate().map(|(index, label)| {
+                    RadialItem {
+                        label: label.to_owned(),
+                        selected: false,
+                        enabled: true,
+                        color: None,
+                        action: RadialAction::RedoSteps(crate::app::redo_steps_for_entry(index)),
+                    }
+                }));
+                RadialPanelModel {
+                    items,
+                    center_label: "History".to_owned(),
+                    center_action: RadialAction::NoAction,
+                }
+            }
+            crate::app::PanelKind::Colors => {
+                let (start, end, page) = crate::radial::page_bounds(crate::color_ui::PALETTE.len(), 10, current_page);
+                let items = crate::color_ui::PALETTE[start..end]
+                    .iter()
+                    .map(|color| RadialItem {
+                        label: crate::color_ui::format_hex(*color),
+                        selected: self.color == *color || self.color2 == *color,
+                        enabled: true,
+                        color: Some(*color),
+                        action: RadialAction::Primary(*color),
+                    })
+                    .collect();
+                let pages = crate::radial::page_count(crate::color_ui::PALETTE.len(), 10);
+                RadialPanelModel {
+                    items,
+                    center_label: format!("Colors\n{}/{}", page + 1, pages),
+                    center_action: RadialAction::NextPage,
+                }
+            }
+            crate::app::PanelKind::Layers => {
+                let rows = crate::app::layer_tree_rows(&self.doc, &self.collapsed_groups);
+                let (start, end, page) = crate::radial::page_bounds(rows.len(), 8, current_page);
+                let items = rows[start..end]
+                    .iter()
+                    .map(|row| RadialItem {
+                        label: row.name.clone(),
+                        selected: row.selected,
+                        enabled: true,
+                        color: None,
+                        action: RadialAction::SelectLayer(row.path.clone()),
+                    })
+                    .collect();
+                let pages = crate::radial::page_count(rows.len(), 8);
+                RadialPanelModel {
+                    items,
+                    center_label: format!("Layers\n{}/{}", page + 1, pages),
+                    center_action: if pages > 1 { RadialAction::NextPage } else { RadialAction::NoAction },
+                }
+            }
+            crate::app::PanelKind::Settings => {
+                let theme_index = crate::settings::Theme::ALL
+                    .iter()
+                    .position(|theme| *theme == self.theme)
+                    .unwrap_or(0);
+                let next_theme = crate::settings::Theme::ALL[(theme_index + 1) % crate::settings::Theme::ALL.len()];
+                let design_index = crate::settings::WindowDesign::ALL
+                    .iter()
+                    .position(|design| *design == self.window_design)
+                    .unwrap_or(0);
+                let next_design = crate::settings::WindowDesign::ALL
+                    [(design_index + 1) % crate::settings::WindowDesign::ALL.len()];
+                RadialPanelModel {
+                    items: vec![
+                        RadialItem {
+                            label: format!("Theme: {}", next_theme.label()),
+                            selected: false,
+                            enabled: true,
+                            color: None,
+                            action: RadialAction::ThemeNext,
+                        },
+                        RadialItem {
+                            label: "Sakura accent".to_owned(),
+                            selected: self.theme_accent == crate::settings::DEFAULT_THEME_ACCENT,
+                            enabled: true,
+                            color: None,
+                            action: RadialAction::AccentReset,
+                        },
+                        RadialItem {
+                            label: "Font…".to_owned(),
+                            selected: false,
+                            enabled: true,
+                            color: None,
+                            action: RadialAction::FontDialog,
+                        },
+                        RadialItem {
+                            label: format!("Design: {}", next_design.label()),
+                            selected: false,
+                            enabled: true,
+                            color: None,
+                            action: RadialAction::DesignNext,
+                        },
+                        RadialItem {
+                            label: "Settings…".to_owned(),
+                            selected: self.show_settings_dialog,
+                            enabled: true,
+                            color: None,
+                            action: RadialAction::SettingsDialog,
+                        },
+                    ],
+                    center_label: "Settings".to_owned(),
+                    center_action: RadialAction::NoAction,
+                }
+            }
+        }
+    }
+
+    fn apply_radial_action(
+        &mut self,
+        panel: crate::app::PanelKind,
+        action: crate::radial::RadialAction,
+        secondary: bool,
+    ) {
+        use crate::radial::RadialAction;
+        match action {
+            RadialAction::NoAction => {}
+            RadialAction::NextPage => {
+                let total = match panel {
+                    crate::app::PanelKind::Tools => Tool::COUNT,
+                    crate::app::PanelKind::Colors => crate::color_ui::PALETTE.len(),
+                    crate::app::PanelKind::Layers => self.doc.total_layer_count(),
+                    _ => 1,
+                };
+                let per_page = if panel == crate::app::PanelKind::Colors { 10 } else { 8 };
+                self.radial_pages[panel as usize] =
+                    (self.radial_pages[panel as usize] + 1) % crate::radial::page_count(total, per_page);
+            }
+            RadialAction::Tool(tool) => self.select_tool(tool),
+            RadialAction::Undo => self.undo(),
+            RadialAction::Redo => self.redo(),
+            RadialAction::UndoSteps(steps) => self.jump_history_undo(steps),
+            RadialAction::RedoSteps(steps) => self.jump_history_redo(steps),
+            RadialAction::Primary(color) => {
+                if secondary {
+                    self.color2 = color.with_alpha(self.color2.a);
+                } else {
+                    self.color = color.with_alpha(self.color.a);
+                }
+            }
+            RadialAction::SelectLayer(path) => self.set_active_path(&path),
+            RadialAction::ThemeNext => {
+                let index = crate::settings::Theme::ALL
+                    .iter()
+                    .position(|theme| *theme == self.theme)
+                    .unwrap_or(0);
+                self.theme = crate::settings::Theme::ALL[(index + 1) % crate::settings::Theme::ALL.len()];
+            }
+            RadialAction::AccentReset => {
+                self.theme_accent = crate::settings::DEFAULT_THEME_ACCENT;
+            }
+            RadialAction::FontDialog => self.open_dialog(FileDialog::ImportFont),
+            RadialAction::SettingsDialog => self.show_settings_dialog = true,
+            RadialAction::DesignNext => {
+                let index = crate::settings::WindowDesign::ALL
+                    .iter()
+                    .position(|design| *design == self.window_design)
+                    .unwrap_or(0);
+                let design = crate::settings::WindowDesign::ALL
+                    [(index + 1) % crate::settings::WindowDesign::ALL.len()];
+                self.set_window_design(design);
+            }
+        }
+    }
+
+    fn draw_radial_panel(&mut self, ctx: &egui::Context, panel: crate::app::PanelKind) {
+        use crate::radial::{RadialAction, RadialWheel};
+        let model = self.radial_panel_model(panel);
+        let stored = self.panel_rect(panel);
+        let outer = crate::radial::OUTER_RADIUS;
+        let pad = 16.0;
+        let origin = egui::pos2(stored.x, stored.y);
+        let center = origin + egui::vec2(outer + pad, outer + pad);
+        let wheel = RadialWheel::for_items(center, model.items.len());
+        let mut action = RadialAction::NoAction;
+        egui::Area::new(egui::Id::new(format!("vpaint_radial_panel_{panel:?}")))
             .order(egui::Order::Foreground)
-            .fixed_pos(origin)
+            .current_pos(origin)
             .constrain(false)
             .interactable(true)
             .show(ctx, |ui| {
+                let diameter = (outer + pad) * 2.0;
                 let (rect, response) = ui.allocate_exact_size(
                     egui::vec2(diameter, diameter),
-                    egui::Sense::click(),
+                    egui::Sense::click_and_drag(),
                 );
                 let painter = ui.painter_at(rect);
                 let accent = self.accent_color();
-                let text = ui.visuals().text_color();
                 let base = crate::theme::toolbar_fill(self.theme);
                 let surface = crate::theme::surface_fill(self.theme);
-                painter.circle_filled(
-                    wheel.center,
-                    wheel.outer_radius + 6.0,
-                    egui::Color32::BLACK.gamma_multiply(0.28),
-                );
-                painter.circle_filled(wheel.center, wheel.outer_radius, base);
-                painter.circle_stroke(
-                    wheel.center,
-                    wheel.outer_radius,
-                    egui::Stroke::new(1.5_f32, accent.gamma_multiply(0.85)),
-                );
+                let text = ui.visuals().text_color();
+                painter.circle_filled(center, outer, base);
                 let pointer = response.hover_pos().or_else(|| ctx.pointer_hover_pos());
                 let hovered = pointer.and_then(|point| crate::radial::radial_hit(wheel, point));
-                for (index, panel) in crate::app::PanelKind::ALL.into_iter().enumerate() {
-                    let active = self.panel_visible(panel);
-                    let hot = hovered == Some(index);
+                for (index, item) in model.items.iter().enumerate() {
+                    let hot = hovered == Some(index) && item.enabled;
+                    let progress = ctx.animate_bool_with_time_and_easing(
+                        response.id.with(("radial_segment", index)),
+                        hot || item.selected,
+                        0.16,
+                        egui::emath::easing::cubic_out,
+                    );
+                    let fill = crate::radial::blend_fill(base, accent, progress);
                     let points = crate::radial::sector_points(wheel, index, 18);
                     if points.len() >= 3 {
-                        let fill = if hot {
-                            accent.gamma_multiply(0.72)
-                        } else if active {
-                            accent.gamma_multiply(0.38)
-                        } else {
-                            egui::Color32::from_black_alpha(150)
-                        };
                         painter.add(egui::Shape::convex_polygon(
                             points,
                             fill,
-                            egui::Stroke::new(1.5_f32, accent),
+                            egui::Stroke::new(1.0_f32, surface),
                         ));
                     }
-                    if let Some((start, _)) = wheel.segment_angles(index) {
-                        painter.line_segment(
-                            [
-                                wheel.point_at(start, wheel.inner_radius),
-                                wheel.point_at(start, wheel.outer_radius),
-                            ],
-                            egui::Stroke::new(1.0_f32, surface),
-                        );
-                    }
-                    let icon_radius = wheel.inner_radius + (wheel.outer_radius - wheel.inner_radius) * 0.38;
-                    let label_radius = wheel.inner_radius + (wheel.outer_radius - wheel.inner_radius) * 0.74;
-                    if let Some(icon_at) = wheel.segment_midpoint(index, icon_radius) {
-                        let icon = egui::Rect::from_center_size(icon_at, egui::vec2(18.0, 18.0));
-                        let color = if hot || active { egui::Color32::WHITE } else { text };
-                        crate::radial::paint_glyph(&painter, icon, panel, color);
-                    }
-                    if let Some(label_at) = wheel.segment_midpoint(index, label_radius) {
+                    let radius = wheel.inner_radius + (wheel.outer_radius - wheel.inner_radius) * 0.55;
+                    if let Some(label_at) = wheel.segment_midpoint(index, radius) {
+                        let label: String = item.label.chars().take(14).collect();
                         painter.text(
                             label_at,
                             egui::Align2::CENTER_CENTER,
-                            panel.label(),
+                            label,
                             egui::FontId::proportional(11.0),
-                            if hot { accent } else { text },
+                            if item.enabled { text } else { text.gamma_multiply(0.45) },
                         );
+                        if let Some(color) = item.color {
+                            painter.circle_filled(
+                                label_at + egui::vec2(0.0, 17.0),
+                                6.0,
+                                egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a),
+                            );
+                        }
                     }
                 }
-                painter.circle_filled(wheel.center, wheel.inner_radius - 1.0, surface);
-                painter.circle_stroke(
-                    wheel.center,
-                    wheel.inner_radius - 1.0,
-                    egui::Stroke::new(1.5_f32, accent),
-                );
+                painter.circle_filled(center, wheel.inner_radius - 2.0, surface);
                 let center_label = hovered
-                    .and_then(crate::radial::panel_for_segment)
-                    .map(crate::app::PanelKind::label)
-                    .unwrap_or("Windows");
+                    .and_then(|index| model.items.get(index))
+                    .map(|item| item.label.as_str())
+                    .unwrap_or(&model.center_label);
                 painter.text(
-                    wheel.center,
+                    center,
                     egui::Align2::CENTER_CENTER,
                     center_label,
-                    egui::FontId::proportional(14.0),
+                    egui::FontId::proportional(13.0),
                     text,
                 );
                 if response.clicked()
+                    && !response.dragged()
                     && let Some(point) = response.interact_pointer_pos()
                 {
-                    toggle = crate::radial::radial_hit(wheel, point);
-                }
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    if crate::theme::small_button(ui, "Show all").clicked() {
-                        show_all = Some(true);
-                    }
-                    if crate::theme::small_button(ui, "Hide all").clicked() {
-                        show_all = Some(false);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Design:");
-                    for design in crate::settings::WindowDesign::ALL {
-                        if crate::theme::selectable(ui, self.window_design == design, design.label())
-                            .clicked()
-                        {
-                            design_choice = Some(design);
+                    if let Some(index) = crate::radial::radial_hit(wheel, point) {
+                        if let Some(item) = model.items.get(index).filter(|item| item.enabled) {
+                            action = item.action.clone();
                         }
+                    } else if crate::radial::radial_center_hit(wheel, point) {
+                        action = model.center_action.clone();
                     }
-                });
+                }
+                if response.dragged() {
+                    let moved = wheel.center + response.drag_delta();
+                    self.set_panel_rect(
+                        panel,
+                        crate::settings::PanelWindowRect::new(
+                            moved.x - outer - pad,
+                            moved.y - outer - pad,
+                            diameter,
+                            diameter,
+                        ),
+                    );
+                }
             });
-        if let Some(index) = toggle
-            && let Some(panel) = crate::radial::panel_for_segment(index)
-        {
-            let before = crate::app::PanelKind::ALL.map(|panel| self.panel_visible(panel));
-            let after = crate::radial::apply_radial_toggle(before, Some(index));
-            if after != before {
-                self.toggle_panel(panel);
-            }
-        }
-        if let Some(visible) = show_all {
-            self.set_all_panels_visible(visible);
-        }
-        if let Some(design) = design_choice {
-            self.set_window_design(design);
-        }
-        if crate::radial::radial_should_dismiss(
-            self.radial_suppress_dismiss,
-            escape,
-            clicked_outside,
-        ) {
-            self.radial_menu_open = false;
-        }
-        self.radial_suppress_dismiss = false;
+        let secondary = ctx.input(|input| input.modifiers.ctrl || input.modifiers.command || input.modifiers.shift);
+        self.apply_radial_action(panel, action, secondary);
     }
 
-    /// Floating und Radial teilen dieselben unabhängigen Panel-Fenster.
+    /// Floating und Radial teilen unabhängige Positionen, aber keine Fenster.
     /// Radial ersetzt nur das Window-Menü durch das Kreis-Menü.
     pub(crate) fn floating_panels(&mut self, ctx: &egui::Context) {
         if !self.window_design.uses_floating_panels() {
+            return;
+        }
+        if self.window_design == crate::settings::WindowDesign::Radial {
+            for panel in crate::app::PanelKind::ALL {
+                if self.panel_visible(panel) {
+                    self.draw_radial_panel(ctx, panel);
+                }
+            }
             return;
         }
         for panel in crate::app::PanelKind::ALL {
@@ -3976,4 +4111,88 @@ fn custom_font_label(path: &std::path::Path) -> Option<String> {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::radial::RadialAction;
+
+    #[test]
+    fn every_radial_panel_has_actions_and_uses_existing_state() {
+        let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
+        app.window_design = crate::settings::WindowDesign::Radial;
+        for panel in crate::app::PanelKind::ALL {
+            assert!(!app.radial_panel_model(panel).items.is_empty(), "{panel:?}");
+        }
+
+        app.apply_radial_action(
+            crate::app::PanelKind::Tools,
+            RadialAction::Tool(Tool::RectSelect),
+            false,
+        );
+        assert_eq!(app.tool, Tool::RectSelect);
+
+        app.record_before_labeled("test");
+        app.apply_radial_action(crate::app::PanelKind::History, RadialAction::Undo, false);
+        assert!(!app.history.can_undo());
+        app.apply_radial_action(crate::app::PanelKind::History, RadialAction::Redo, false);
+        assert!(app.history.can_undo());
+
+        let swatch = crate::color_ui::PALETTE[0];
+        app.apply_radial_action(
+            crate::app::PanelKind::Colors,
+            RadialAction::Primary(swatch),
+            false,
+        );
+        assert_eq!(app.color, swatch);
+        app.apply_radial_action(
+            crate::app::PanelKind::Colors,
+            RadialAction::Primary(swatch),
+            true,
+        );
+        assert_eq!(app.color2, swatch);
+
+        app.doc.add_layer("Second");
+        app.doc.set_active_index(0);
+        app.apply_radial_action(
+            crate::app::PanelKind::Layers,
+            RadialAction::SelectLayer(vec![1]),
+            false,
+        );
+        assert_eq!(app.active_path(), &[1]);
+
+        app.theme_accent = [1, 2, 3];
+        app.apply_radial_action(
+            crate::app::PanelKind::Settings,
+            RadialAction::AccentReset,
+            false,
+        );
+        assert_eq!(app.theme_accent, crate::settings::DEFAULT_THEME_ACCENT);
+        app.apply_radial_action(
+            crate::app::PanelKind::Settings,
+            RadialAction::SettingsDialog,
+            false,
+        );
+        assert!(app.show_settings_dialog);
+        app.apply_radial_action(
+            crate::app::PanelKind::Settings,
+            RadialAction::DesignNext,
+            false,
+        );
+        assert_eq!(app.window_design, crate::settings::WindowDesign::Docked);
+    }
+
+    #[test]
+    fn radial_pages_cover_tools_and_palette_without_global_state() {
+        let app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
+        let tools = app.radial_panel_model(crate::app::PanelKind::Tools);
+        assert_eq!(tools.items.len(), 8);
+        assert!(matches!(tools.center_action, RadialAction::NextPage));
+        assert!(tools.center_label.contains("1/"));
+        let colors = app.radial_panel_model(crate::app::PanelKind::Colors);
+        assert_eq!(colors.items.len(), 10);
+        assert!(matches!(colors.center_action, RadialAction::NextPage));
+        assert_eq!(app.radial_pages, [0; 5]);
+    }
 }
