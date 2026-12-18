@@ -23,6 +23,23 @@ fn submenu_button<R>(
     response
 }
 
+/// Tastaturkuerzel fuer radiale Aktionen; None, wenn die Aktion keinen hat.
+fn radial_action_hotkey(action: &crate::radial::RadialAction) -> Option<String> {
+    use crate::radial::RadialAction;
+    match action {
+        RadialAction::Tool(tool) => tool
+            .shortcut()
+            .map(|key| key.to_ascii_uppercase().to_string()),
+        RadialAction::Undo => Some("Ctrl+Z".to_owned()),
+        RadialAction::Redo => Some("Ctrl+Y".to_owned()),
+        RadialAction::AddLayer => Some("Ctrl+Shift+N".to_owned()),
+        RadialAction::DuplicateLayer => Some("Ctrl+Shift+D".to_owned()),
+        RadialAction::DeleteLayer => Some("Ctrl+Shift+Delete".to_owned()),
+        RadialAction::SettingsDialog => Some("Alt+X".to_owned()),
+        _ => None,
+    }
+}
+
 impl super::app::EditorApp {
     // ---------------------------------------------------------------- Menü
 
@@ -1524,23 +1541,37 @@ impl super::app::EditorApp {
                     }
                 }
                 painter.circle_filled(center, content_wheel.inner_radius - 2.0, surface);
-                let center_label = hovered
-                    .and_then(|(ring, ring_index)| {
-                        model.items.iter().filter(|item| item.ring == ring).nth(ring_index)
-                    })
-                    .map(|item| item.label.as_str())
-                    .unwrap_or(&model.center_label);
+                let hovered_item = hovered.and_then(|(ring, ring_index)| {
+                    model.items.iter().filter(|item| item.ring == ring).nth(ring_index)
+                });
+                let selected_hotkey = model
+                    .items
+                    .iter()
+                    .find(|item| item.selected)
+                    .and_then(|item| radial_action_hotkey(&item.action));
+                let (center_label, hotkey) = if let Some(item) = hovered_item {
+                    (
+                        item.label.clone(),
+                        radial_action_hotkey(&item.action).or(selected_hotkey),
+                    )
+                } else {
+                    (model.center_label.clone(), selected_hotkey)
+                };
+                let center_text = match hotkey {
+                    Some(hotkey) => format!("{center_label}\n{hotkey}"),
+                    None => center_label,
+                };
                 let center_font_size = (outer * 0.085).clamp(9.0, 13.0);
                 let (center_text, center_font) = if hovered.is_some() {
                     crate::radial::fit_label(
                         &painter,
-                        center_label,
+                        &center_text,
                         (content_wheel.inner_radius - 4.0) * 2.0,
                         center_font_size,
                         text,
                     )
                 } else {
-                    (center_label.to_owned(), egui::FontId::proportional(center_font_size))
+                    (center_text, egui::FontId::proportional(center_font_size))
                 };
                 painter.text(
                     center,
