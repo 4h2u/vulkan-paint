@@ -1406,14 +1406,27 @@ impl super::app::EditorApp {
                             * layout.label.distance(center)
                             * (std::f32::consts::PI / ring_segments.max(1) as f32).sin();
                         let font_size = (outer * 0.068).clamp(8.0, 10.5);
-                        let (label, font) = crate::radial::fit_label(
+                        let (label, _font) = crate::radial::fit_label(
                             &painter,
                             &item.label,
-                            (chord * 0.78).max(18.0),
+                            (chord * 0.68).max(18.0),
                             font_size,
                             text,
                         );
-                        painter.text(layout.label, egui::Align2::CENTER_CENTER, label, font, text);
+                        let center_angle = item_wheel
+                            .segment_angles(ring_index)
+                            .map(|(start, end)| (start + end) * 0.5)
+                            .unwrap_or(-std::f32::consts::FRAC_PI_2);
+                        crate::radial::paint_arc_text(
+                            &painter,
+                            center,
+                            layout.label.distance(center),
+                            center_angle,
+                            &label,
+                            font_size,
+                            text,
+                            center_angle.sin() > 0.0,
+                        );
                     } else if let Some(label_at) = item_wheel.segment_midpoint(
                         ring_index,
                         item_wheel.inner_radius
@@ -1424,14 +1437,29 @@ impl super::app::EditorApp {
                             * (std::f32::consts::PI / ring_segments.max(1) as f32).sin();
                         let font_size = (outer * 0.070).clamp(8.0, 10.5);
                         let label_color = if item.enabled { text } else { text.gamma_multiply(0.45) };
-                        let (label, font) = crate::radial::fit_label(
+                        let (label, _font) = crate::radial::fit_label(
                             &painter,
                             &item.label,
-                            (chord * 0.78).max(18.0),
+                            (chord * 0.68).max(18.0),
                             font_size,
                             label_color,
                         );
-                        painter.text(label_at, egui::Align2::CENTER_CENTER, label, font, label_color);
+                        let label_radius = item_wheel.inner_radius
+                            + (item_wheel.outer_radius - item_wheel.inner_radius) * 0.55;
+                        let center_angle = item_wheel
+                            .segment_angles(ring_index)
+                            .map(|(start, end)| (start + end) * 0.5)
+                            .unwrap_or(-std::f32::consts::FRAC_PI_2);
+                        crate::radial::paint_arc_text(
+                            &painter,
+                            center,
+                            label_radius,
+                            center_angle,
+                            &label,
+                            font_size,
+                            label_color,
+                            center_angle.sin() > 0.0,
+                        );
                         if let Some(color) = item.color {
                             let swatch = (font_size * 0.42).clamp(3.0, 5.0);
                             painter.circle_filled(
