@@ -720,12 +720,11 @@ fn chip_colors(ui: &egui::Ui, selected: bool, hovered: bool, pressed: bool) -> (
     };
     let hover = ui.visuals().widgets.hovered.bg_fill;
     let pressed_fill = accent;
-    let pressed_text = if dark { INK } else { egui::Color32::WHITE };
     let normal_text = if selected { accent } else { ui.visuals().text_color() };
     if pressed {
-        (pressed_fill, hover, pressed_text)
+        (pressed_fill, hover, normal_text)
     } else if hovered {
-        (hover, hover, accent)
+        (base, hover, normal_text)
     } else {
         (base, hover, normal_text)
     }
@@ -736,8 +735,6 @@ fn chip_colors(ui: &egui::Ui, selected: bool, hovered: bool, pressed: bool) -> (
 pub(crate) fn style_menu_submenu_button(ui: &mut egui::Ui) {
     let (base, hover, normal_text) = chip_colors(ui, false, false, false);
     let accent = ui_accent(ui);
-    let dark = ui.visuals().dark_mode;
-    let pressed_text = if dark { INK } else { egui::Color32::WHITE };
     let style = ui.style_mut();
     style.spacing.button_padding = egui::vec2(11.0, 5.0);
     style.spacing.interact_size.y = 27.0;
@@ -754,11 +751,11 @@ pub(crate) fn style_menu_submenu_button(ui: &mut egui::Ui) {
     style.visuals.widgets.inactive.weak_bg_fill = base;
     style.visuals.widgets.inactive.fg_stroke.color = normal_text;
     style.visuals.widgets.hovered.weak_bg_fill = hover;
-    style.visuals.widgets.hovered.fg_stroke.color = accent;
+    style.visuals.widgets.hovered.fg_stroke.color = normal_text;
     style.visuals.widgets.open.weak_bg_fill = base;
-    style.visuals.widgets.open.fg_stroke.color = accent;
+    style.visuals.widgets.open.fg_stroke.color = normal_text;
     style.visuals.widgets.active.weak_bg_fill = accent;
-    style.visuals.widgets.active.fg_stroke.color = pressed_text;
+    style.visuals.widgets.active.fg_stroke.color = normal_text;
 }
 
 impl egui::Widget for CornerButton {
@@ -783,17 +780,38 @@ impl egui::Widget for CornerButton {
         if ui.is_rect_visible(rect) {
             let hovered = ui.is_enabled() && (response.hovered() || response.highlighted());
             let pressed = ui.is_enabled() && response.is_pointer_button_down_on();
-            let (fill, _hover, text_color) = chip_colors(ui, false, hovered, pressed);
+            let (base, _hover, _text_color) = chip_colors(ui, false, false, false);
+            let accent = ui_accent(ui);
             let radius = egui::CornerRadius::same(if self.small { 5 } else { 7 });
             let stroke = if response.has_focus() {
-                egui::Stroke::new(1.5_f32, ui_accent(ui))
+                egui::Stroke::new(1.5_f32, accent)
             } else {
                 egui::Stroke::NONE
             };
             let painter = ui.painter();
-            painter.rect(rect, radius, fill, stroke, egui::StrokeKind::Inside);
+            if pressed {
+                painter.rect(rect, radius, accent, stroke, egui::StrokeKind::Inside);
+            } else {
+                painter.rect(rect, radius, base, stroke, egui::StrokeKind::Inside);
+                // Pink fill sweep from left to right while hovered; never a
+                // darkened hover background. Text stays normal/white.
+                let progress = ui.ctx().animate_bool_with_time_and_easing(
+                    response.id.with("vpaint_hover_fill"),
+                    hovered,
+                    0.16,
+                    egui::emath::easing::cubic_out,
+                );
+                if progress > 0.0 {
+                    let filled = egui::Rect::from_min_max(
+                        rect.min,
+                        egui::pos2(rect.min.x + rect.width() * progress, rect.max.y),
+                    );
+                    let clip = painter.with_clip_rect(filled);
+                    clip.rect(rect, radius, accent, egui::Stroke::NONE, egui::StrokeKind::Inside);
+                }
+            }
             let color = if ui.is_enabled() {
-                text_color
+                ui.visuals().text_color()
             } else {
                 ui.visuals().text_color().gamma_multiply(0.45)
             };
