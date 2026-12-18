@@ -1791,6 +1791,8 @@ pub(crate) struct EditorApp {
     pub(crate) radial_radii: [f32; 5],
     /// Laufender Resize-Drag eines Radial-Rads (links vom Rand ziehen).
     pub(crate) radial_resize_panel: Option<PanelKind>,
+    pub(crate) radial_resize_start_radius: f32,
+    pub(crate) radial_resize_start_distance: f32,
     pub(crate) radial_click_button: crate::settings::RadialClickButton,
     pub(crate) radial_palette: Option<Vec<Rgba8>>,
     /// Breite der rechten Leiste, solange sie offen ist. Nicht persistiert.
@@ -2239,6 +2241,8 @@ impl EditorApp {
             radial_outer_radius: settings.radial_outer_radius,
             radial_radii: settings.radial_radii,
             radial_resize_panel: None,
+            radial_resize_start_radius: 0.0,
+            radial_resize_start_distance: 0.0,
             radial_click_button: settings.radial_click_button,
             radial_palette: settings
                 .radial_palette

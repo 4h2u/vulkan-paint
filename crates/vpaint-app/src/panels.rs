@@ -1544,7 +1544,7 @@ impl super::app::EditorApp {
                     content_outer,
                     egui::Stroke::new(1.0_f32, surface),
                 );
-                let edge_tolerance = (outer * 0.06).clamp(5.0, 10.0);
+                let edge_tolerance = ((outer - content_outer) + 5.0).max(9.0);
                 let near_edge = pointer.is_some_and(|point| {
                     ((point - center).length() - outer).abs() <= edge_tolerance
                 });
@@ -1557,8 +1557,19 @@ impl super::app::EditorApp {
                         egui::CursorIcon::ResizeNeSw
                     });
                 }
-                if response.drag_started_by(egui::PointerButton::Primary) && near_edge {
+                // Resize intent must be captured on the mouse press: egui only
+                // reports drag_started after the pointer has already moved,
+                // often past a narrow edge tolerance.
+                let press_origin = ctx.input(|input| input.pointer.press_origin());
+                if self.radial_resize_panel.is_none()
+                    && ctx.input(|input| input.pointer.primary_down())
+                    && response.is_pointer_button_down_on()
+                    && let Some(origin) = press_origin
+                    && ((origin - center).length() - outer).abs() <= edge_tolerance
+                {
                     self.radial_resize_panel = Some(panel);
+                    self.radial_resize_start_radius = outer;
+                    self.radial_resize_start_distance = origin.distance(center);
                 }
                 if response.clicked_by(activation)
                     && !response.dragged_by(egui::PointerButton::Primary)
@@ -1587,10 +1598,14 @@ impl super::app::EditorApp {
                 if response.dragged_by(egui::PointerButton::Primary) {
                     if self.radial_resize_panel == Some(panel) {
                         if let Some(point) = response.interact_pointer_pos() {
-                            let radius = (point.distance(center) - pad).clamp(
-                                crate::settings::MIN_RADIAL_OUTER_RADIUS,
-                                crate::settings::MAX_RADIAL_OUTER_RADIUS,
-                            );
+                            let distance = point.distance(center);
+                            let radius = (self.radial_resize_start_radius
+                                + distance
+                                - self.radial_resize_start_distance)
+                                .clamp(
+                                    crate::settings::MIN_RADIAL_OUTER_RADIUS,
+                                    crate::settings::MAX_RADIAL_OUTER_RADIUS,
+                                );
                             if (radius - outer).abs() > 0.01 {
                                 self.set_radial_panel_radius(panel, radius);
                                 let origin = center - egui::vec2(radius + pad, radius + pad);
