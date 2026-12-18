@@ -964,6 +964,9 @@ impl EditorApp {
                 if let Some(error) = &error {
                     ui.colored_label(egui::Color32::from_rgb(255, 110, 110), format!("⚠ {error}"));
                 }
+                if let Some(path) = self.recent_folder_bar(ui) {
+                    navigate = Some(path);
+                }
                 ui.separator();
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.weak("Tab completes · ↑↓←→ select · Enter opens · Esc cancels");

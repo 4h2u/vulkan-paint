@@ -2263,6 +2263,44 @@ impl super::app::EditorApp {
         }
     }
 
+    /// Immer sichtbare Leiste der zuletzt in vkpaint geöffneten Ordner.
+    /// Liefert den angeklickten Ordner, falls einer gewählt wurde.
+    pub(crate) fn recent_folder_bar(&self, ui: &mut egui::Ui) -> Option<std::path::PathBuf> {
+        let dirs: Vec<std::path::PathBuf> = self
+            .recent_dirs
+            .iter()
+            .filter(|dir| dir.is_dir())
+            .take(crate::settings::MAX_RECENT_DIRS)
+            .cloned()
+            .collect();
+        let mut picked = None;
+        ui.label(
+            egui::RichText::new("Recent folders")
+                .strong()
+                .color(ui.visuals().selection.stroke.color),
+        );
+        if dirs.is_empty() {
+            ui.weak("(no vkpaint folders yet)");
+            return None;
+        }
+        ui.horizontal_wrapped(|ui| {
+            for dir in dirs {
+                let name = dir
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| dir.to_str().unwrap_or("folder"));
+                let label = format!("📁 {name}");
+                let response = crate::theme::small_button(ui, label)
+                    .on_hover_text(dir.display().to_string());
+                if response.clicked() {
+                    picked = Some(dir.clone());
+                }
+            }
+        });
+        picked
+    }
+
     fn path_dialog(&mut self, ctx: &egui::Context, kind: FileDialog) {
         if kind.shows_image_wizard() {
             self.image_picker_dialog(ctx, kind);
@@ -2306,6 +2344,9 @@ impl super::app::EditorApp {
                 });
                 if let Some(error) = &error {
                     ui.colored_label(egui::Color32::from_rgb(255, 110, 110), format!("⚠ {error}"));
+                }
+                if let Some(path) = self.recent_folder_bar(ui) {
+                    navigate = Some(path);
                 }
                 ui.separator();
                 egui::ScrollArea::vertical()

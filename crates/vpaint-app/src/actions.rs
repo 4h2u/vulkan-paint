@@ -2708,6 +2708,7 @@ impl EditorApp {
 
     /// Wechselt im Browser in ein Verzeichnis (None = Wurzel erreicht).
     pub(crate) fn browser_navigate(&mut self, dir: PathBuf, kind: FileDialog) {
+        self.remember_recent_dir(&dir);
         self.browser_dir = dir;
         self.browser_filename.clear();
         self.browser_query.clear();
@@ -2727,6 +2728,7 @@ impl EditorApp {
             self.browser_navigate(target, kind);
             return;
         }
+        self.remember_recent_dir(&self.browser_dir.clone());
         self.path_input = target.display().to_string();
         self.picker.clear();
         self.perform_dialog(kind);

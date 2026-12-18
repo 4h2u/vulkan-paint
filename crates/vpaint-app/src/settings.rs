@@ -14,6 +14,8 @@ use vpaint_core::{GradientKind, Rgba8, ShapeStyle};
 pub(crate) const SETTINGS_VERSION: u32 = 1;
 /// Maximale Anzahl MRU-Dateien.
 pub(crate) const MAX_RECENT_FILES: usize = 10;
+/// Maximale Anzahl zuletzt in vkpaint geöffneter Ordner.
+pub(crate) const MAX_RECENT_DIRS: usize = 6;
 /// Default-Undo-Limit.
 pub(crate) const DEFAULT_UNDO_LIMIT: usize = 64;
 /// Undo-Limit-Grenzen.
@@ -150,6 +152,8 @@ pub(crate) struct PersistedSettings {
     pub(crate) undo_memory_mb: u32,
     /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
     pub(crate) recent_files: Vec<PathBuf>,
+    /// Zuletzt in vkpaint geöffnete Ordner, neueste zuerst (max. 6).
+    pub(crate) recent_dirs: Vec<PathBuf>,
     /// Zuletzt genutzte Effekt-Menü-IDs, neueste zuerst (max. 5).
     pub(crate) recent_effects: Vec<String>,
     /// Zuletzt geöffnete/gespeicherte Datei (informativ/MRU-Fallback).
@@ -183,6 +187,7 @@ impl Default for PersistedSettings {
             show_side_panel: DEFAULT_SHOW_SIDE_PANEL,
             undo_memory_mb: DEFAULT_UNDO_MEMORY_MB,
             recent_files: Vec::new(),
+            recent_dirs: Vec::new(),
             recent_effects: Vec::new(),
             last_path: None,
         }
@@ -237,6 +242,33 @@ impl PersistedSettings {
             }
         }
         self.recent_files = cleaned;
+        let mut cleaned_dirs: Vec<PathBuf> = Vec::with_capacity(self.recent_dirs.len());
+        for path in self.recent_dirs {
+            if path.as_os_str().is_empty() {
+                continue;
+            }
+            let normalized = normalize_dir(&path);
+            if cleaned_dirs.iter().any(|existing| existing == &normalized) {
+                continue;
+            }
+            cleaned_dirs.push(normalized);
+            if cleaned_dirs.len() >= MAX_RECENT_DIRS {
+                break;
+            }
+        }
+        self.recent_dirs = cleaned_dirs;
+        // Migration für bestehende Sessions: die Ordner der zuletzt in
+        // vkpaint geöffneten Dateien sind ebenfalls vkpaint-eigene Verläufe.
+        if self.recent_dirs.is_empty() {
+            for path in self.recent_files.clone() {
+                if let Some(parent) = path.parent() {
+                    push_recent_dir(&mut self.recent_dirs, parent);
+                }
+                if self.recent_dirs.len() >= MAX_RECENT_DIRS {
+                    break;
+                }
+            }
+        }
         self.recent_effects = crate::effect_menu::sanitize_recent_ids(self.recent_effects);
         if self
             .last_path
@@ -371,6 +403,23 @@ pub(crate) fn push_recent(recent: &mut Vec<PathBuf>, path: &Path) {
     recent.truncate(MAX_RECENT_FILES);
 }
 
+/// Normalisiert einen Ordnerpfad für den Verlauf (Symlinks/`..`/Slash-
+/// Varianten sollen nicht als getrennte Einträge erscheinen).
+pub(crate) fn normalize_dir(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Merkt einen in vkpaint geöffneten Ordner (max. 6, dedupliziert).
+pub(crate) fn push_recent_dir(recent: &mut Vec<PathBuf>, path: &Path) {
+    if path.as_os_str().is_empty() || !path.is_dir() {
+        return;
+    }
+    let normalized = normalize_dir(path);
+    recent.retain(|existing| normalize_dir(existing) != normalized);
+    recent.insert(0, normalized);
+    recent.truncate(MAX_RECENT_DIRS);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,6 +483,7 @@ mod tests {
             shape_style: ShapeStyle::Outline,
             shape_stroke_width: 7.0,
             recent_files: vec![PathBuf::from("/tmp/a.png"), PathBuf::from("/tmp/b.vpaint")],
+            recent_dirs: vec![PathBuf::from("/tmp/projekt-a"), PathBuf::from("/tmp/projekt-b")],
             last_path: Some(PathBuf::from("/tmp/b.vpaint")),
             ..PersistedSettings::default()
         };
@@ -458,6 +508,10 @@ mod tests {
         assert_eq!(loaded.brush_radius, 12.5);
         assert_eq!(loaded.shape_style, ShapeStyle::Outline);
         assert_eq!(loaded.recent_files.len(), 2);
+        assert_eq!(
+            loaded.recent_dirs,
+            vec![PathBuf::from("/tmp/projekt-a"), PathBuf::from("/tmp/projekt-b")]
+        );
         assert_eq!(
             loaded.last_path.as_deref(),
             Some(Path::new("/tmp/b.vpaint"))
@@ -518,6 +572,46 @@ mod tests {
         for path in &settings.recent_files {
             assert!(seen.insert(path.clone()), "duplicate path {path:?}");
         }
+    }
+
+    #[test]
+    fn recent_dirs_are_deduped_and_capped_at_six() {
+        let root = temp_dir("recent-dirs");
+        let dirs: Vec<PathBuf> = (0..9)
+            .map(|index| {
+                let dir = root.join(format!("folder-{index}"));
+                std::fs::create_dir_all(&dir).expect("mkdir");
+                dir
+            })
+            .collect();
+        let mut recent = Vec::new();
+        for dir in &dirs {
+            push_recent_dir(&mut recent, dir);
+            push_recent_dir(&mut recent, dir);
+        }
+        assert_eq!(recent.len(), MAX_RECENT_DIRS);
+        assert_eq!(recent[0], normalize_dir(&dirs[8]));
+        // same folder with a trailing slash must not create a second entry
+        push_recent_dir(&mut recent, Path::new(&format!("{}/", dirs[7].display())));
+        assert_eq!(recent.len(), MAX_RECENT_DIRS);
+        assert_eq!(recent[0], normalize_dir(&dirs[7]));
+        assert_eq!(
+            recent.iter().filter(|path| **path == normalize_dir(&dirs[7])).count(),
+            1
+        );
+        let cleaned = PersistedSettings {
+            recent_dirs: vec![
+                dirs[0].clone(),
+                PathBuf::new(),
+                PathBuf::from(format!("{}/", dirs[0].display())),
+                dirs[1].clone(),
+            ],
+            ..PersistedSettings::default()
+        }
+        .sanitized();
+        assert_eq!(cleaned.recent_dirs.len(), 2);
+        assert_eq!(cleaned.recent_dirs[0], normalize_dir(&dirs[0]));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

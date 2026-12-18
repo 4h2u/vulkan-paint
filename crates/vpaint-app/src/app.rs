@@ -1664,6 +1664,8 @@ pub(crate) struct EditorApp {
     pub(crate) pdf_path: Option<PathBuf>,
     /// MRU-Dateien (neueste zuerst, max. 10).
     pub(crate) recent_files: Vec<PathBuf>,
+    /// Zuletzt in vkpaint geöffnete Ordner, neueste zuerst (max. 6).
+    pub(crate) recent_dirs: Vec<PathBuf>,
     /// Zuletzt persistierte Einstellungen (Change-Erkennung für Autosave).
     saved_settings: PersistedSettings,
     pub(crate) settings_dirty: bool,
@@ -2087,6 +2089,7 @@ impl EditorApp {
             pdf_margin: DEFAULT_PDF_MARGIN_PT,
             pdf_path: None,
             recent_files: settings.recent_files.clone(),
+            recent_dirs: settings.recent_dirs.clone(),
             saved_settings: settings,
             settings_dirty: false,
             last_settings_save: Instant::now(),
@@ -2356,6 +2359,7 @@ impl EditorApp {
             shape_style: self.shape_style,
             shape_stroke_width: self.shape_stroke_width,
             recent_files: self.recent_files.clone(),
+            recent_dirs: self.recent_dirs.clone(),
             recent_effects: self
                 .recent_effects
                 .iter()
@@ -2369,7 +2373,22 @@ impl EditorApp {
     /// Merkt eine geöffnete/gespeicherte Datei in der MRU-Liste.
     pub(crate) fn remember_recent(&mut self, path: &Path) {
         crate::settings::push_recent(&mut self.recent_files, path);
+        if let Some(parent) = path.parent() {
+            self.remember_recent_dir(parent);
+        }
         self.settings_dirty = true;
+    }
+
+    /// Merkt einen in vkpaint geöffneten Ordner im eigenen Verlauf (max. 6).
+    pub(crate) fn remember_recent_dir(&mut self, dir: &Path) {
+        if dir.as_os_str().is_empty() || !dir.is_dir() {
+            return;
+        }
+        let before = self.recent_dirs.clone();
+        crate::settings::push_recent_dir(&mut self.recent_dirs, dir);
+        if before != self.recent_dirs {
+            self.settings_dirty = true;
+        }
     }
 
     pub(crate) fn clear_recent_files(&mut self) {
@@ -5017,6 +5036,37 @@ mod tests {
         let missing = dir.join("does-not-exist");
         assert!(browser_entries_for_dir(&missing, &["png"]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_folders_track_vkpaint_dialogs_and_settings() {
+        let root = std::env::temp_dir().join(format!(
+            "vpaint-recent-dirs-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let first = root.join("first");
+        let second = root.join("second");
+        std::fs::create_dir_all(&first).expect("mkdir first");
+        std::fs::create_dir_all(&second).expect("mkdir second");
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        app.open_dialog(FileDialog::Open);
+        app.browser_navigate(first.clone(), FileDialog::Open);
+        app.browser_navigate(second.clone(), FileDialog::Open);
+        app.browser_navigate(first.clone(), FileDialog::Open);
+        assert_eq!(
+            app.recent_dirs,
+            vec![
+                crate::settings::normalize_dir(&first),
+                crate::settings::normalize_dir(&second),
+            ]
+        );
+        // A saved file records its parent without duplicating it.
+        app.remember_recent(&first.join("saved.vpaint"));
+        assert_eq!(app.recent_dirs.len(), 2);
+        assert_eq!(app.recent_dirs[0], crate::settings::normalize_dir(&first));
+        assert_eq!(app.current_settings().recent_dirs, app.recent_dirs);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
