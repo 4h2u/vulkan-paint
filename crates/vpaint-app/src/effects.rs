@@ -2762,7 +2762,12 @@ impl EditorApp {
         spec: &EffectSpec,
         selection: Option<&Selection>,
     ) -> Option<(Surface, Option<String>)> {
-        let (effected, gpu_error) = match self.gpu.apply_effect(base, spec) {
+        let gpu_result = if spec.runs_on_cpu_only() {
+            None
+        } else {
+            self.gpu.apply_effect(base, spec)
+        };
+        let (effected, gpu_error) = match gpu_result {
             Some(Ok(surface)) => (surface, None),
             Some(Err(message)) => (cpu_apply_effect(base, spec), Some(message)),
             None => (cpu_apply_effect(base, spec), None),
@@ -2795,7 +2800,12 @@ impl EditorApp {
         let base = self.doc.active_layer().surface.clone();
         let selection = self.doc.selection().cloned();
 
-        let (effected, gpu_error) = match self.gpu.apply_effect(&base, &spec) {
+        let gpu_result = if spec.runs_on_cpu_only() {
+            None
+        } else {
+            self.gpu.apply_effect(&base, &spec)
+        };
+        let (effected, gpu_error) = match gpu_result {
             Some(Ok(surface)) => (surface, None),
             Some(Err(message)) => (cpu_apply_effect(&base, &spec), Some(message)),
             None => (cpu_apply_effect(&base, &spec), None),
@@ -3369,6 +3379,7 @@ impl EditorApp {
         if self.show_night_dialog {
             self.show_night_window(ctx);
         }
+        self.show_lineart_dialogs(ctx);
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
         }
@@ -3385,7 +3396,7 @@ impl EditorApp {
     }
 
     /// CPU-Vorschau-Toggle + Thumbnail (max. 256 px) für einen Effekt-Dialog.
-    fn effect_preview_section(&mut self, ui: &mut egui::Ui, spec: EffectSpec) {
+    pub(crate) fn effect_preview_section(&mut self, ui: &mut egui::Ui, spec: EffectSpec) {
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.show_effect_preview, "Live preview on canvas");
         });

@@ -21,6 +21,7 @@ pub mod gradient;
 pub mod healing;
 pub mod history;
 pub mod layer;
+pub mod lineart;
 pub mod liquify;
 pub mod recolor;
 pub mod selection;
@@ -467,7 +468,7 @@ mod api_contract {
                 strength: 0.5
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(73), None);
+        assert_eq!(EffectSpec::from_mode_id(77), None);
         let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
         let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
@@ -784,7 +785,7 @@ mod api_contract {
                 strength: 0.5
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(73), None);
+        assert_eq!(EffectSpec::from_mode_id(77), None);
     }
 
     /// Compile-time check that every signature promised by
@@ -1094,7 +1095,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 21);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 73);
+        assert_eq!(EffectSpec::COUNT, 77);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

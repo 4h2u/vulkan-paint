@@ -17,6 +17,7 @@ mod effect_menu;
 mod effects;
 mod gpu;
 mod instance;
+mod lineart_ui;
 mod ops;
 mod panels;
 mod picker;

@@ -1831,6 +1831,8 @@ pub(crate) struct EditorApp {
     /// Zuletzt in die Radiale synchronisierte Auswahl.
     pub(crate) radial_synced_tool: Tool,
     pub(crate) radial_synced_path: Vec<usize>,
+    /// Persistente Außenbreite des Bild-Picker-Dialogs (nicht in Settings).
+    pub(crate) picker_dialog_width: f32,
     /// Laufender Resize-Drag eines Radial-Rads (links vom Rand ziehen).
     pub(crate) radial_resize_panel: Option<PanelKind>,
     pub(crate) radial_resize_start_radius: f32,
@@ -2051,6 +2053,14 @@ pub(crate) struct EditorApp {
     /// Tuscheskizze/Wolken (Effekte-Menü).
     pub(crate) show_ink_sketch_dialog: bool,
     pub(crate) ink_sketch_params: InkSketchParams,
+    pub(crate) show_xdog_dialog: bool,
+    pub(crate) xdog_params: crate::lineart_ui::XdogParams,
+    pub(crate) show_sobel_line_dialog: bool,
+    pub(crate) sobel_line_params: crate::lineart_ui::SobelLineParams,
+    pub(crate) show_hatching_dialog: bool,
+    pub(crate) hatching_params: crate::lineart_ui::HatchingParams,
+    pub(crate) show_contour_dialog: bool,
+    pub(crate) contour_params: crate::lineart_ui::ContourParams,
     pub(crate) show_clouds_dialog: bool,
     pub(crate) clouds_params: CloudsParams,
     /// Schlagschatten-Dialog (Effekte-Menü).
@@ -2344,6 +2354,7 @@ impl EditorApp {
             radial_rotation_target: [-std::f32::consts::FRAC_PI_2; 5],
             radial_synced_tool: Tool::Brush,
             radial_synced_path: Vec::new(),
+            picker_dialog_width: 960.0,
             radial_resize_panel: None,
             radial_resize_start_radius: 0.0,
             radial_resize_start_distance: 0.0,
@@ -2522,6 +2533,14 @@ impl EditorApp {
             vignette_params: VignetteParams::default(),
             show_ink_sketch_dialog: false,
             ink_sketch_params: InkSketchParams::default(),
+            show_xdog_dialog: false,
+            xdog_params: crate::lineart_ui::XdogParams::default(),
+            show_sobel_line_dialog: false,
+            sobel_line_params: crate::lineart_ui::SobelLineParams::default(),
+            show_hatching_dialog: false,
+            hatching_params: crate::lineart_ui::HatchingParams::default(),
+            show_contour_dialog: false,
+            contour_params: crate::lineart_ui::ContourParams::default(),
             show_clouds_dialog: false,
             clouds_params: CloudsParams::default(),
             show_drop_shadow_dialog: false,
@@ -2644,6 +2663,10 @@ impl EditorApp {
             portable: None,
         };
         app.sessions.push(app.snapshot_active_session());
+        // egui activates new font definitions at the start of the next pass.
+        // Install them before the first update so custom radial families are
+        // bound when the first frame draws.
+        crate::theme::install_ui_font(ctx, app.ui_font, app.custom_font.as_deref());
         app
     }
 
@@ -3358,6 +3381,10 @@ impl EditorApp {
             || self.show_hue_saturation_dialog
             || self.show_vignette_dialog
             || self.show_ink_sketch_dialog
+            || self.show_xdog_dialog
+            || self.show_sobel_line_dialog
+            || self.show_hatching_dialog
+            || self.show_contour_dialog
             || self.show_clouds_dialog
             || self.show_drop_shadow_dialog
             || self.show_outline_dialog
@@ -3494,6 +3521,10 @@ impl EditorApp {
             || self.show_hue_saturation_dialog
             || self.show_vignette_dialog
             || self.show_ink_sketch_dialog
+            || self.show_xdog_dialog
+            || self.show_sobel_line_dialog
+            || self.show_hatching_dialog
+            || self.show_contour_dialog
             || self.show_clouds_dialog
             || self.show_drop_shadow_dialog
             || self.show_outline_dialog
@@ -3547,6 +3578,10 @@ impl EditorApp {
             self.show_hue_saturation_dialog = false;
             self.show_vignette_dialog = false;
             self.show_ink_sketch_dialog = false;
+            self.show_xdog_dialog = false;
+            self.show_sobel_line_dialog = false;
+            self.show_hatching_dialog = false;
+            self.show_contour_dialog = false;
             self.show_clouds_dialog = false;
             self.show_drop_shadow_dialog = false;
             self.show_outline_dialog = false;

@@ -941,7 +941,9 @@ impl EditorApp {
             }
         }
 
-        egui::Window::new(kind.title())
+        let frame_margin = ctx.style().spacing.window_margin.sum();
+        let picker_content_width = (self.picker_dialog_width - frame_margin.x).max(680.0);
+        let picker_response = egui::Window::new(kind.title())
             .id(egui::Id::new("vpaint_image_picker"))
             .collapsible(false)
             .resizable(true)
@@ -952,6 +954,10 @@ impl EditorApp {
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
+                // The old layout used available_width() inside an auto-sized
+                // window; that grew to the screen width every frame. Use the
+                // last outer width minus frame margin instead.
+                ui.set_width(picker_content_width);
                 ui.label(match kind {
                     FileDialog::ImportLayer => {
                         "Choose an image. Tab completes, double-click imports, Esc cancels."
@@ -1245,6 +1251,12 @@ impl EditorApp {
                     );
                 });
             });
+        if let Some(response) = picker_response {
+            let width = response.response.rect.width();
+            if width.is_finite() && width >= 720.0 {
+                self.picker_dialog_width = width;
+            }
+        }
 
         if reload {
             self.refresh_browser(kind);

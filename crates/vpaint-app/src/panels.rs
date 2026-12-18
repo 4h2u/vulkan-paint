@@ -738,35 +738,35 @@ impl super::app::EditorApp {
             .show_separator_line(false)
             .frame(crate::theme::surface_frame(&ctx.style(), self.theme))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    for (index, name, dirty) in &tabs {
-                        let label = if *dirty {
-                            format!("{name} •")
-                        } else {
-                            name.clone()
-                        };
-                        if crate::theme::selectable(ui, *index == self.active_session, label)
-                            .clicked()
-                        {
-                            switch_to = Some(*index);
-                        }
-                        if crate::theme::icon_button(ui, "×")
-                            .on_hover_text("Close tab (Ctrl+W)")
-                            .clicked()
-                        {
-                            close_tab = Some(*index);
-                        }
-                        ui.separator();
-                    }
-                    if crate::theme::icon_button(ui, "+")
-                        .on_hover_text("New tab (Ctrl+N)")
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (index, name, dirty) in &tabs {
+                    let label = if *dirty {
+                        format!("{name} •")
+                    } else {
+                        name.clone()
+                    };
+                    if crate::theme::selectable(ui, *index == self.active_session, label)
                         .clicked()
                     {
-                        new_tab = true;
+                        switch_to = Some(*index);
                     }
-                });
-                crate::theme::chrome_rule(ui, self.theme, true);
+                    if crate::theme::icon_button(ui, "×")
+                        .on_hover_text("Close tab (Ctrl+W)")
+                        .clicked()
+                    {
+                        close_tab = Some(*index);
+                    }
+                }
+                if crate::theme::icon_button(ui, "+")
+                    .on_hover_text("New tab (Ctrl+N)")
+                    .clicked()
+                {
+                    new_tab = true;
+                }
             });
+            crate::theme::chrome_rule(ui, self.theme, true);
+        });
         if new_tab {
             self.new_empty_tab();
         }
@@ -811,18 +811,20 @@ impl super::app::EditorApp {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(4.0);
             ui.label(format!("Zoom: {:.0} %", self.zoom * 100.0));
-            if crate::theme::button(ui, "Fit").clicked() {
-                self.fit_pending = true;
-            }
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
                 if crate::theme::icon_button(ui, "−").clicked() {
                     self.zoom_by(0.8);
                 }
                 if crate::theme::icon_button(ui, "+").clicked() {
                     self.zoom_by(1.25);
                 }
+                ui.separator();
                 if crate::theme::small_button(ui, "1:1").clicked() {
                     self.set_zoom(1.0);
+                }
+                if crate::theme::small_button(ui, "Fit").clicked() {
+                    self.fit_pending = true;
                 }
             });
             crate::theme::jp_heading(ui, "VIEW", "表示");
@@ -5281,6 +5283,7 @@ impl super::app::EditorApp {
         };
 
         let mut save = false;
+        let mut save_copy = false;
         let mut discard = false;
         let mut cancel = false;
         egui::Window::new(title)
@@ -5291,10 +5294,24 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(detail);
+                ui.add_space(4.0);
+                let copy_path = self.copy_save_path();
+                let copy_name = copy_path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| copy_path.display().to_string());
+                ui.weak(format!("Copy name: {copy_name}"))
+                    .on_hover_text(copy_path.display().to_string());
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if crate::theme::button(ui, "Save and continue").clicked() {
                         save = true;
+                    }
+                    if crate::theme::button(ui, "Save under new name")
+                        .on_hover_text(format!("Save as {} and continue", copy_path.display()))
+                        .clicked()
+                    {
+                        save_copy = true;
                     }
                     if crate::theme::button(ui, "Discard").clicked() {
                         discard = true;
@@ -5307,6 +5324,8 @@ impl super::app::EditorApp {
 
         if save {
             self.save_then_continue(ctx);
+        } else if save_copy {
+            self.save_copy_then_continue(ctx);
         } else if discard {
             self.perform_pending(ctx);
         } else if cancel {

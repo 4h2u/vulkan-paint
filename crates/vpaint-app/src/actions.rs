@@ -92,6 +92,28 @@ pub(crate) fn default_pdn_path(current: Option<&Path>, doc_name: &str) -> String
     }
 }
 
+/// Freier Geschwisterpfad mit fortlaufendem `(1)`, `(2)`, ...; Endung bleibt.
+pub(crate) fn next_copy_path(path: &Path) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "unbenannt".to_owned());
+    let extension = path.extension().and_then(|ext| ext.to_str());
+    let mut index = 1_u32;
+    loop {
+        let file_name = match extension {
+            Some(ext) => format!("{stem}({index}).{ext}"),
+            None => format!("{stem}({index})"),
+        };
+        let candidate = parent.join(file_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+        index = index.saturating_add(1);
+    }
+}
+
 pub(crate) fn sanitize_stem(name: &str) -> String {
     let cleaned: String = name
         .chars()
@@ -4308,6 +4330,26 @@ impl EditorApp {
         }
     }
 
+    /// Vorschau-Ziel fuer „Save under new name" im Bestätigungsdialog.
+    pub(crate) fn copy_save_path(&self) -> PathBuf {
+        if let Some(path) = &self.path {
+            return next_copy_path(path);
+        }
+        let base = crate::app::home_dir()
+            .join(format!("{}.png", sanitize_stem(&self.doc.name)));
+        next_copy_path(&base)
+    }
+
+    /// Speichert als automatisch freien Namensvetter (`original(1).png`, ...)
+    /// und setzt die anstehende Aktion (Quit/Tab/Open) danach fort.
+    pub(crate) fn save_copy_then_continue(&mut self, ctx: &egui::Context) {
+        let path = self.copy_save_path();
+        self.save_to(&path);
+        if self.error.is_none() && !self.dirty {
+            self.perform_pending(ctx);
+        }
+    }
+
     /// „Speichern und fortfahren" im Bestätigungsdialog.
     pub(crate) fn save_then_continue(&mut self, ctx: &egui::Context) {
         if self.path.is_some() {
@@ -4352,6 +4394,48 @@ mod tests {
         app.remove_custom_font(&font.canonicalize().unwrap());
         assert!(app.custom_font.is_none());
         assert!(app.custom_fonts.is_empty());
+    }
+
+    #[test]
+    fn copy_path_uses_next_free_numbered_name() {
+        let dir = std::env::temp_dir().join(format!(
+            "vpaint-copy-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let original = dir.join("original.png");
+        let first = dir.join("original(1).png");
+        std::fs::write(&original, b"x").expect("original");
+        std::fs::write(&first, b"x").expect("first");
+        assert_eq!(next_copy_path(&original), dir.join("original(2).png"));
+        assert_eq!(
+            next_copy_path(&dir.join("project.vpaint")),
+            dir.join("project(1).vpaint")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copy_save_path_uses_the_actual_loaded_filename() {
+        let dir = std::env::temp_dir().join(format!(
+            "vpaint-copy-name-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let original = dir.join("echtes-bild.jpg");
+        std::fs::write(&original, b"x").expect("original");
+        let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
+        app.path = Some(original.clone());
+        assert_eq!(app.copy_save_path(), dir.join("echtes-bild(1).jpg"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

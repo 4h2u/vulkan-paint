@@ -104,9 +104,7 @@ pub(crate) fn ring_wheel(wheel: RadialWheel, ring: RadialRing, segments: usize) 
 pub(crate) fn radial_font(size: f32) -> egui::FontId {
     egui::FontId::new(
         size.round().max(9.0),
-        // Proportional is always bound by egui, including before custom UI font
-        // installation. A custom named family could otherwise panic at launch.
-        egui::FontFamily::Proportional,
+        egui::FontFamily::Name("vpaint-radial".into()),
     )
 }
 
