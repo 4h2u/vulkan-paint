@@ -40,6 +40,9 @@ pub(crate) const DEFAULT_SHOW_RULERS: bool = true;
 /// Standard-Akzentfarbe: Sakura-Rosé.
 pub(crate) const DEFAULT_THEME_ACCENT: [u8; 3] = [0xe7, 0xa3, 0xb4];
 
+/// Maximale Anzahl gespeicherter Custom-Font-Dateien.
+pub(crate) const MAX_CUSTOM_FONTS: usize = 16;
+
 fn default_theme_accent() -> [u8; 3] {
     DEFAULT_THEME_ACCENT
 }
@@ -148,6 +151,10 @@ pub(crate) struct PersistedSettings {
     pub(crate) theme: Theme,
     /// UI-Schriftfamilie.
     pub(crate) ui_font: UiFont,
+    /// Zusätzlich importierte TTF/OTF-Dateien.
+    pub(crate) custom_fonts: Vec<PathBuf>,
+    /// Aktive Custom-Font-Datei; `None` = gebündelte UiFont.
+    pub(crate) custom_font: Option<PathBuf>,
     /// Manuell gewählte Theme-Akzentfarbe (Default: Sakura-Rosé).
     #[serde(default = "default_theme_accent")]
     pub(crate) theme_accent: [u8; 3],
@@ -190,6 +197,8 @@ impl Default for PersistedSettings {
             show_rulers: DEFAULT_SHOW_RULERS,
             theme: Theme::default(),
             ui_font: UiFont::default(),
+            custom_fonts: Vec::new(),
+            custom_font: None,
             theme_accent: DEFAULT_THEME_ACCENT,
             show_tools_panel: DEFAULT_SHOW_TOOLS_PANEL,
             show_history_panel: DEFAULT_SHOW_HISTORY_PANEL,
@@ -268,6 +277,31 @@ impl PersistedSettings {
             }
         }
         self.recent_dirs = cleaned_dirs;
+        let mut fonts: Vec<PathBuf> = Vec::new();
+        for path in self.custom_fonts {
+            if path.as_os_str().is_empty() {
+                continue;
+            }
+            if fonts.iter().any(|existing| existing == &path) {
+                continue;
+            }
+            fonts.push(path);
+            if fonts.len() >= MAX_CUSTOM_FONTS {
+                break;
+            }
+        }
+        if let Some(active) = self.custom_font.as_ref() {
+            if active.as_os_str().is_empty() {
+                self.custom_font = None;
+            } else if !fonts.iter().any(|existing| existing == active) {
+                if fonts.len() < MAX_CUSTOM_FONTS {
+                    fonts.push(active.clone());
+                } else {
+                    self.custom_font = None;
+                }
+            }
+        }
+        self.custom_fonts = fonts;
         // Migration für bestehende Sessions: die Ordner der zuletzt in
         // vkpaint geöffneten Dateien sind ebenfalls vkpaint-eigene Verläufe.
         if self.recent_dirs.is_empty() {
@@ -485,6 +519,8 @@ mod tests {
             show_rulers: false,
             theme: Theme::Light,
             theme_accent: [12, 34, 56],
+            custom_fonts: vec![PathBuf::from("/tmp/TestFont.ttf")],
+            custom_font: Some(PathBuf::from("/tmp/TestFont.ttf")),
             show_tools_panel: false,
             show_history_panel: false,
             show_layers_panel: false,
@@ -514,6 +550,8 @@ mod tests {
         assert!(!loaded.show_rulers);
         assert_eq!(loaded.theme, Theme::Light);
         assert_eq!(loaded.theme_accent, [12, 34, 56]);
+        assert_eq!(loaded.custom_fonts, vec![PathBuf::from("/tmp/TestFont.ttf")]);
+        assert_eq!(loaded.custom_font, Some(PathBuf::from("/tmp/TestFont.ttf")));
         assert_eq!(loaded.undo_memory_mb, 2048);
         assert!(!loaded.show_tools_panel);
         assert!(!loaded.show_history_panel);

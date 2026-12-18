@@ -862,7 +862,7 @@ impl super::app::EditorApp {
                     self.theme_accent = rgb;
                     self.status = "Theme color updated".to_owned();
                 }
-                if crate::theme::small_button(ui, "Sakura")
+                if crate::theme::button(ui, "Sakura")
                     .on_hover_text("Reset theme color to Sakura rose")
                     .clicked()
                 {
@@ -870,16 +870,7 @@ impl super::app::EditorApp {
                     self.status = "Theme color reset to Sakura".to_owned();
                 }
             });
-            ui.horizontal(|ui| {
-                ui.label("Font:");
-                egui::ComboBox::from_id_salt("vpaint_font_sidebar")
-                    .selected_text(self.ui_font.label())
-                    .show_ui(ui, |ui| {
-                        for font in crate::settings::UiFont::ALL {
-                            crate::theme::selectable_value(ui, &mut self.ui_font, font, font.label());
-                        }
-                    });
-            });
+            self.font_selector(ui, "vpaint_font_sidebar");
             ui.separator();
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if self.show_layers_panel {
@@ -904,6 +895,55 @@ impl super::app::EditorApp {
                 self.side_open_width = measured;
             }
         }
+    }
+
+    /// Font-Auswahl inkl. persistierter Custom-TTF/OTF-Dateien.
+    fn font_selector(&mut self, ui: &mut egui::Ui, id_salt: &str) {
+        let custom_fonts = self.custom_fonts.clone();
+        let selected_label = self
+            .custom_font
+            .as_ref()
+            .and_then(|path| custom_font_label(path))
+            .unwrap_or_else(|| self.ui_font.label().to_owned());
+        ui.horizontal(|ui| {
+            ui.label("Font:");
+            egui::ComboBox::from_id_salt(id_salt)
+                .selected_text(selected_label)
+                .show_ui(ui, |ui| {
+                    for font in crate::settings::UiFont::ALL {
+                        let selected = self.custom_font.is_none() && self.ui_font == font;
+                        if crate::theme::selectable(ui, selected, font.label()).clicked() {
+                            self.ui_font = font;
+                            self.custom_font = None;
+                        }
+                    }
+                    if !custom_fonts.is_empty() {
+                        ui.separator();
+                        for path in &custom_fonts {
+                            let label = custom_font_label(path).unwrap_or_else(|| path.display().to_string());
+                            let selected = self.custom_font.as_ref() == Some(path);
+                            if crate::theme::selectable(ui, selected, label)
+                                .on_hover_text(path.display().to_string())
+                                .clicked()
+                            {
+                                self.custom_font = Some(path.clone());
+                            }
+                        }
+                    }
+                });
+        });
+        ui.horizontal(|ui| {
+            if crate::theme::button(ui, "Add custom font…").clicked() {
+                self.open_dialog(FileDialog::ImportFont);
+            }
+            if let Some(path) = self.custom_font.clone()
+                && crate::theme::button(ui, "Remove custom font")
+                    .on_hover_text(path.display().to_string())
+                    .clicked()
+            {
+                self.remove_custom_font(&path);
+            }
+        });
     }
 
     fn tool_settings_section(&mut self, ui: &mut egui::Ui) {
@@ -2169,23 +2209,14 @@ impl super::app::EditorApp {
                     if ui.color_edit_button_srgb(&mut rgb).changed() {
                         self.theme_accent = rgb;
                     }
-                    if crate::theme::small_button(ui, "Sakura")
+                    if crate::theme::button(ui, "Sakura")
                         .on_hover_text("Reset theme color to Sakura rose")
                         .clicked()
                     {
                         self.theme_accent = crate::settings::DEFAULT_THEME_ACCENT;
                     }
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Font:");
-                    egui::ComboBox::from_id_salt("vpaint_font")
-                        .selected_text(self.ui_font.label())
-                        .show_ui(ui, |ui| {
-                            for font in crate::settings::UiFont::ALL {
-                                crate::theme::selectable_value(ui, &mut self.ui_font, font, font.label());
-                            }
-                        });
-                });
+                self.font_selector(ui, "vpaint_font");
                 ui.checkbox(
                     &mut self.checkerboard,
                     "Show transparency as checkerboard",
@@ -3585,4 +3616,10 @@ fn canvas_anchor_symbol(anchor: vpaint_core::CanvasAnchor) -> &'static str {
         CanvasAnchor::Bottom => "↓",
         CanvasAnchor::BottomRight => "↘",
     }
+}
+
+fn custom_font_label(path: &std::path::Path) -> Option<String> {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
 }

@@ -2897,6 +2897,7 @@ impl EditorApp {
                 .unwrap_or_default(),
             FileDialog::ExportPdf => self.default_pdf_path(),
             FileDialog::SavePdn => default_pdn_path(self.path.as_deref(), &self.doc.name),
+            FileDialog::ImportFont => String::new(),
         };
         self.dialog = Some(kind);
         self.open_browser_for(kind);
@@ -2924,6 +2925,7 @@ impl EditorApp {
                 FileDialog::Export => format!("{}.png", sanitize_stem(&self.doc.name)),
                 FileDialog::ExportPdf => format!("{}.pdf", sanitize_stem(&self.doc.name)),
                 FileDialog::SavePdn => format!("{}.pdn", sanitize_stem(&self.doc.name)),
+                FileDialog::ImportFont => String::new(),
             };
         }
         self.browser_query.clear();
@@ -3578,7 +3580,46 @@ impl EditorApp {
                 self.show_pdf_dialog = true;
                 self.status = "PDF export: choose page size and margin.".to_owned();
             }
+            FileDialog::ImportFont => self.add_custom_font(&path),
         }
+    }
+
+    /// Importiert eine TTF/OTF-Datei fuer die UI-Schriftauswahl.
+    pub(crate) fn add_custom_font(&mut self, path: &Path) {
+        let extension = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !path.is_file() || (extension != "ttf" && extension != "otf") {
+            self.error = Some(format!(
+                "Font import failed ({}): choose an existing .ttf or .otf file",
+                path.display()
+            ));
+            self.status = "Custom font was not added.".to_owned();
+            return;
+        }
+        let normalized = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.custom_fonts.retain(|existing| existing != &normalized);
+        self.custom_fonts.insert(0, normalized.clone());
+        self.custom_fonts.truncate(crate::settings::MAX_CUSTOM_FONTS);
+        self.custom_font = Some(normalized.clone());
+        self.error = None;
+        self.status = format!(
+            "Custom font added: {}",
+            normalized
+                .file_name()
+                .map_or_else(|| normalized.display().to_string(), |name| name.to_string_lossy().into_owned())
+        );
+    }
+
+    /// Entfernt einen Custom-Font aus der Auswahl; aktive Wahl faellt auf Lato Thin zurueck.
+    pub(crate) fn remove_custom_font(&mut self, path: &Path) {
+        self.custom_fonts.retain(|existing| existing != path);
+        if self.custom_font.as_deref() == Some(path) {
+            self.custom_font = None;
+        }
+        self.status = "Custom font removed".to_owned();
     }
 
     // ------------------------------------------------------ Neue Dokumente
@@ -3687,6 +3728,30 @@ impl EditorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_font_import_persists_and_rejects_non_fonts() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
+        let font = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/Lato-Light.ttf");
+        app.add_custom_font(&font);
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert_eq!(app.custom_font.as_deref(), Some(font.canonicalize().unwrap().as_path()));
+        assert_eq!(app.custom_fonts.len(), 1);
+        // Adding the same file again must not duplicate the entry.
+        app.add_custom_font(&font);
+        assert_eq!(app.custom_fonts.len(), 1);
+        let saved = app.current_settings();
+        assert_eq!(saved.custom_font, app.custom_font);
+        assert_eq!(saved.custom_fonts, app.custom_fonts);
+
+        app.add_custom_font(Path::new("assets/vpaint.png"));
+        assert!(app.error.is_some());
+        assert_eq!(app.custom_fonts.len(), 1);
+
+        app.remove_custom_font(&font.canonicalize().unwrap());
+        assert!(app.custom_font.is_none());
+        assert!(app.custom_fonts.is_empty());
+    }
 
     #[test]
     fn project_extension_detection_is_case_insensitive() {

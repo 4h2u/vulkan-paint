@@ -48,6 +48,7 @@ pub(crate) enum FileDialog {
     ImportLayer,
     ExportPdf,
     SavePdn,
+    ImportFont,
 }
 
 impl FileDialog {
@@ -59,6 +60,7 @@ impl FileDialog {
             Self::ImportLayer => "Import image as layer",
             Self::ExportPdf => "Export as PDF",
             Self::SavePdn => "Als Paint.NET (.pdn) speichern",
+            Self::ImportFont => "Add custom font",
         }
     }
 
@@ -78,6 +80,9 @@ impl FileDialog {
             Self::SavePdn => {
                 "Target path for a Paint.NET container, default extension .pdn (Enter = save)"
             }
+            Self::ImportFont => {
+                "Path to a .ttf/.otf font file to add to the font selector"
+            }
         }
     }
 
@@ -90,6 +95,7 @@ impl FileDialog {
             Self::ImportLayer => &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
             Self::ExportPdf => &["pdf"],
             Self::SavePdn => &["pdn"],
+            Self::ImportFont => &["ttf", "otf"],
         }
     }
 
@@ -106,6 +112,7 @@ impl FileDialog {
             Self::ImportLayer => "Import",
             Self::ExportPdf => "PDF",
             Self::SavePdn => "Save",
+            Self::ImportFont => "Add",
         }
     }
 }
@@ -1676,6 +1683,10 @@ pub(crate) struct EditorApp {
     pub(crate) theme: crate::settings::Theme,
     /// UI-Schriftfamilie.
     pub(crate) ui_font: crate::settings::UiFont,
+    /// Importierte Custom-Font-Dateien (TTF/OTF).
+    pub(crate) custom_fonts: Vec<PathBuf>,
+    /// Aktive Custom-Font-Datei; None = eingebaute UiFont.
+    pub(crate) custom_font: Option<PathBuf>,
     /// Panel-Sichtbarkeit (F5–F8), persistiert.
     pub(crate) show_tools_panel: bool,
     pub(crate) show_history_panel: bool,
@@ -2115,6 +2126,8 @@ impl EditorApp {
             show_rulers: settings.show_rulers,
             theme: settings.theme,
             ui_font: settings.ui_font,
+            custom_fonts: settings.custom_fonts.clone(),
+            custom_font: settings.custom_font.clone(),
             theme_accent: settings.theme_accent,
             show_tools_panel: settings.show_tools_panel,
             show_history_panel: settings.show_history_panel,
@@ -2395,6 +2408,8 @@ impl EditorApp {
             show_rulers: self.show_rulers,
             theme: self.theme,
             ui_font: self.ui_font,
+            custom_fonts: self.custom_fonts.clone(),
+            custom_font: self.custom_font.clone(),
             theme_accent: self.theme_accent,
             show_tools_panel: self.show_tools_panel,
             show_history_panel: self.show_history_panel,
@@ -3524,7 +3539,7 @@ impl EditorApp {
         };
         crate::theme::apply(&mut visuals, self.theme, self.accent_color());
         ctx.set_visuals(visuals);
-        crate::theme::install_ui_font(ctx, self.ui_font);
+        crate::theme::install_ui_font(ctx, self.ui_font, self.custom_font.as_deref());
     }
 
     /// Wurzelverzeichnis im Portable-Modus (None = XDG-Standard).

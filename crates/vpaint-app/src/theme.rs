@@ -144,9 +144,14 @@ const SAKURA_ILLUSTRATION: &[u8] = include_bytes!("../../../assets/sakura-illust
 /// Registriert die gebündelten UI-Schriften und setzt die gewählte Familie als
 /// primären Proportional-Font. Shippori Mincho bleibt als japanischer Fallback
 /// erhalten, damit 朝/桜/設定 nie als Tofu erscheinen.
-pub(crate) fn install_ui_font(ctx: &egui::Context, ui_font: UiFont) {
+pub(crate) fn install_ui_font(
+    ctx: &egui::Context,
+    ui_font: UiFont,
+    custom_font: Option<&std::path::Path>,
+) {
     let id = egui::Id::new("vpaint_ui_font_installed");
-    if ctx.data(|data| data.get_temp::<UiFont>(id)) == Some(ui_font) {
+    let key = (ui_font, custom_font.map(std::path::Path::to_path_buf));
+    if ctx.data(|data| data.get_temp::<(UiFont, Option<std::path::PathBuf>)>(id)) == Some(key.clone()) {
         return;
     }
     let mut fonts = egui::FontDefinitions::default();
@@ -161,13 +166,19 @@ pub(crate) fn install_ui_font(ctx: &egui::Context, ui_font: UiFont) {
             .font_data
             .insert(name.to_owned(), egui::FontData::from_static(bytes).into());
     }
-    let selected = match ui_font {
+    let mut selected = match ui_font {
         UiFont::LatoThin => "lato-thin",
         UiFont::LatoLight => "lato-light",
         UiFont::LatoRegular => "lato-regular",
         UiFont::DejaVuSans => "dejavu-sans",
         UiFont::ShipporiMincho => "shippori-mincho",
     };
+    if let Some(bytes) = custom_font.and_then(|path| std::fs::read(path).ok()) {
+        fonts
+            .font_data
+            .insert("custom-ui-font".to_owned(), egui::FontData::from_owned(bytes).into());
+        selected = "custom-ui-font";
+    }
     let defaults = fonts
         .families
         .entry(egui::FontFamily::Proportional)
@@ -189,7 +200,7 @@ pub(crate) fn install_ui_font(ctx: &egui::Context, ui_font: UiFont) {
         .families
         .insert(egui::FontFamily::Proportional, family);
     ctx.set_fonts(fonts);
-    ctx.data_mut(|data| data.insert_temp(id, ui_font));
+    ctx.data_mut(|data| data.insert_temp(id, key));
 }
 
 fn motif_texture_opts(
