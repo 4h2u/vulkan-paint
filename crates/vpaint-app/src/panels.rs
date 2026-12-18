@@ -26,45 +26,48 @@ impl super::app::EditorApp {
                         self.open_dialog(FileDialog::Open);
                         ui.close_menu();
                     }
-                    ui.scope(|ui| {
-                        crate::theme::style_menu_submenu_button(ui);
-                        ui.menu_button("Recently Opened", |ui| {
-                            let recent = self.recent_files.clone();
-                            if recent.is_empty() {
-                                ui.label("(no files)");
-                            }
-                            for path in recent {
-                                let exists = path.exists();
-                                let label = path
-                                    .file_name()
-                                    .map(|name| name.to_string_lossy().into_owned())
-                                    .unwrap_or_else(|| path.display().to_string());
-                                let response = ui
-                                    .add_enabled(exists, crate::theme::CornerButton::new(label))
-                                    .on_hover_text(path.display().to_string());
-                                let response = if exists {
-                                    response
-                                } else {
-                                    response.on_disabled_hover_text("File no longer exists")
-                                };
-                                if response.clicked() {
-                                    self.request_open(path);
-                                    ui.close_menu();
-                                }
-                            }
-                            ui.separator();
-                            if ui
-                                .add_enabled(
-                                    !self.recent_files.is_empty(),
-                                    crate::theme::CornerButton::new("Liste leeren"),
-                                )
-                                .clicked()
-                            {
-                                self.clear_recent_files();
+                    // Style directly on the File-menu UI; wrapping in ui.scope
+                    // would make egui's submenu close-check use only the scope
+                    // rect and leave "Recently Opened" open while hovering New.
+                    let previous_style = ui.style().clone();
+                    crate::theme::style_menu_submenu_button(ui);
+                    ui.menu_button("Recently Opened", |ui| {
+                        let recent = self.recent_files.clone();
+                        if recent.is_empty() {
+                            ui.label("(no files)");
+                        }
+                        for path in recent {
+                            let exists = path.exists();
+                            let label = path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| path.display().to_string());
+                            let response = ui
+                                .add_enabled(exists, crate::theme::CornerButton::new(label))
+                                .on_hover_text(path.display().to_string());
+                            let response = if exists {
+                                response
+                            } else {
+                                response.on_disabled_hover_text("File no longer exists")
+                            };
+                            if response.clicked() {
+                                self.request_open(path);
                                 ui.close_menu();
                             }
-                        });
+                        }
+                        ui.separator();
+                        if ui
+                            .add_enabled(
+                                !self.recent_files.is_empty(),
+                                crate::theme::CornerButton::new("Liste leeren"),
+                            )
+                            .clicked()
+                        {
+                            self.clear_recent_files();
+                            ui.close_menu();
+                        }
                     });
+                    ui.set_style(previous_style);
                     if crate::theme::button(ui, "Import as Layer…").clicked() {
                         self.open_dialog(FileDialog::ImportLayer);
                         ui.close_menu();
