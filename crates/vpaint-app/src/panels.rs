@@ -746,35 +746,35 @@ impl super::app::EditorApp {
             .show_separator_line(false)
             .frame(crate::theme::surface_frame(&ctx.style(), self.theme))
             .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for (index, name, dirty) in &tabs {
-                    let label = if *dirty {
-                        format!("{name} •")
-                    } else {
-                        name.clone()
-                    };
-                    if crate::theme::selectable(ui, *index == self.active_session, label)
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (index, name, dirty) in &tabs {
+                        let label = if *dirty {
+                            format!("{name} •")
+                        } else {
+                            name.clone()
+                        };
+                        if crate::theme::selectable(ui, *index == self.active_session, label)
+                            .clicked()
+                        {
+                            switch_to = Some(*index);
+                        }
+                        if crate::theme::icon_button(ui, "×")
+                            .on_hover_text("Close tab (Ctrl+W)")
+                            .clicked()
+                        {
+                            close_tab = Some(*index);
+                        }
+                    }
+                    if crate::theme::icon_button(ui, "+")
+                        .on_hover_text("New tab (Ctrl+N)")
                         .clicked()
                     {
-                        switch_to = Some(*index);
+                        new_tab = true;
                     }
-                    if crate::theme::icon_button(ui, "×")
-                        .on_hover_text("Close tab (Ctrl+W)")
-                        .clicked()
-                    {
-                        close_tab = Some(*index);
-                    }
-                }
-                if crate::theme::icon_button(ui, "+")
-                    .on_hover_text("New tab (Ctrl+N)")
-                    .clicked()
-                {
-                    new_tab = true;
-                }
+                });
+                crate::theme::chrome_rule(ui, self.theme, true);
             });
-            crate::theme::chrome_rule(ui, self.theme, true);
-        });
         if new_tab {
             self.new_empty_tab();
         }
@@ -3412,8 +3412,11 @@ impl super::app::EditorApp {
         } else {
             vec![0.0; bars]
         };
-        self.visualizer_bands =
-            crate::visualizer::smooth_bands(&self.visualizer_bands, &raw, self.visualizer.smoothing);
+        self.visualizer_bands = crate::visualizer::smooth_bands(
+            &self.visualizer_bands,
+            &raw,
+            self.visualizer.smoothing,
+        );
         if self.visualizer_bands.len() != bars {
             self.visualizer_bands.resize(bars, 0.0);
         }
@@ -3473,7 +3476,9 @@ impl super::app::EditorApp {
                 let mut enabled = self.visualizer.enabled;
                 if ui
                     .checkbox(&mut enabled, "Enable")
-                    .on_hover_text("Show the strip above the status bar and listen to the default output.")
+                    .on_hover_text(
+                        "Show the strip above the status bar and listen to the default output.",
+                    )
                     .changed()
                 {
                     self.visualizer.enabled = enabled;
@@ -4312,7 +4317,7 @@ impl super::app::EditorApp {
                     Ok(relative) => format!("~/{}", relative.display()),
                     Err(_) => dir.display().to_string(),
                 };
-                let label = format!("📁 {display}");
+                let label = format!("📁 {}", crate::picker::truncate_name(&display, 48));
                 let response =
                     crate::theme::small_button(ui, label).on_hover_text(dir.display().to_string());
                 if response.clicked() {
@@ -4390,7 +4395,13 @@ impl super::app::EditorApp {
                     if crate::theme::button(ui, "Refresh").clicked() {
                         reload = true;
                     }
-                    ui.label(format!("Folder: {}", dir.display()));
+                    let folder = dir.display().to_string();
+                    let chars = (ui.available_width() / 7.0).floor().clamp(16.0, 96.0) as usize;
+                    ui.label(format!(
+                        "Folder: {}",
+                        crate::picker::truncate_name(&folder, chars)
+                    ))
+                    .on_hover_text(&folder);
                 });
                 if let Some(error) = &error {
                     ui.colored_label(egui::Color32::from_rgb(255, 110, 110), format!("⚠ {error}"));
@@ -4402,6 +4413,7 @@ impl super::app::EditorApp {
                 egui::ScrollArea::vertical()
                     .id_salt("vpaint_file_browser")
                     .max_height(220.0)
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if entries.is_empty() {
                             ui.label("(no matching entries)");
@@ -4413,7 +4425,12 @@ impl super::app::EditorApp {
                                 format!("📄 {}", entry.name)
                             };
                             let selected = !entry.is_dir && self.browser_filename == entry.name;
-                            let response = crate::theme::selectable(ui, selected, label);
+                            let response = crate::theme::selectable(
+                                ui,
+                                selected,
+                                crate::picker::truncate_name(&label, 72),
+                            )
+                            .on_hover_text(&label);
                             if response.double_clicked() {
                                 double_clicked = Some((dir.join(&entry.name), entry.is_dir));
                             } else if response.clicked() {
@@ -4433,10 +4450,15 @@ impl super::app::EditorApp {
                         submit = true;
                     }
                 });
+                let target = crate::app::browser_target_path(&dir, self.browser_filename.trim())
+                    .display()
+                    .to_string();
+                let chars = (ui.available_width() / 7.0).floor().clamp(24.0, 96.0) as usize;
                 ui.label(format!(
                     "Target: {}",
-                    crate::app::browser_target_path(&dir, self.browser_filename.trim()).display()
-                ));
+                    crate::picker::truncate_name(&target, chars)
+                ))
+                .on_hover_text(&target);
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
@@ -5821,9 +5843,7 @@ fn paint_visualizer(
                         egui::vec2(width, height),
                     )
                 };
-                if settings.color_mode
-                    == crate::visualizer::VisualizerColorMode::GradientVertical
-                {
+                if settings.color_mode == crate::visualizer::VisualizerColorMode::GradientVertical {
                     // A per-bar mesh gives every bar its own vertical
                     // Start(top) → End(bottom) transition.
                     let mut mesh = egui::Mesh::default();
@@ -5879,7 +5899,11 @@ fn paint_visualizer(
                     let level = level_at(position);
                     let x = rect.left() + rect.width() * position;
                     let offset = level * amplitude;
-                    let edge_y = if top { baseline - offset } else { baseline + offset };
+                    let edge_y = if top {
+                        baseline - offset
+                    } else {
+                        baseline + offset
+                    };
                     let baseline_y = baseline;
                     let edge_color = color_at_pos(egui::pos2(x, edge_y), level);
                     let baseline_color = color_at_pos(egui::pos2(x, baseline_y), level);

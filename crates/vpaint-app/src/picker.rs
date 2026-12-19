@@ -23,6 +23,55 @@ const PICKER_CACHE_CAP: usize = 420;
 /// Gleichzeitige Dekodierungen. Ein Thread würde einen Ordner mit 185 Fotos minutenlang leer lassen.
 const PICKER_DECODE_PARALLEL: u32 = 4;
 const SUGGESTION_LIMIT: usize = 8;
+const PICKER_MIN_WIDTH: f32 = 720.0;
+const PICKER_MIN_HEIGHT: f32 = 440.0;
+const PICKER_DEFAULT_WIDTH: f32 = 960.0;
+const PICKER_DEFAULT_HEIGHT: f32 = 640.0;
+const PICKER_HARD_MAX_WIDTH: f32 = 1600.0;
+const PICKER_HARD_MAX_HEIGHT: f32 = 1200.0;
+const PICKER_SCREEN_MARGIN: f32 = 24.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PickerWindowLayout {
+    min_size: egui::Vec2,
+    default_size: egui::Vec2,
+    max_size: egui::Vec2,
+}
+
+fn picker_window_layout(screen: egui::Vec2, remembered_width: f32) -> PickerWindowLayout {
+    fn screen_limit(value: f32, hard_max: f32) -> f32 {
+        if value.is_finite() && value > PICKER_SCREEN_MARGIN + 1.0 {
+            hard_max.min(value - PICKER_SCREEN_MARGIN).max(1.0)
+        } else {
+            hard_max
+        }
+    }
+    let max_size = egui::vec2(
+        screen_limit(screen.x, PICKER_HARD_MAX_WIDTH),
+        screen_limit(screen.y, PICKER_HARD_MAX_HEIGHT),
+    );
+    let min_size = egui::vec2(
+        PICKER_MIN_WIDTH.min(max_size.x),
+        PICKER_MIN_HEIGHT.min(max_size.y),
+    );
+    let fallback = egui::vec2(
+        PICKER_DEFAULT_WIDTH.clamp(min_size.x, max_size.x),
+        PICKER_DEFAULT_HEIGHT.clamp(min_size.y, max_size.y),
+    );
+    let width = if remembered_width.is_finite()
+        && remembered_width >= min_size.x
+        && remembered_width <= max_size.x
+    {
+        remembered_width
+    } else {
+        fallback.x
+    };
+    PickerWindowLayout {
+        min_size,
+        default_size: egui::vec2(width, fallback.y),
+        max_size,
+    }
+}
 
 /// Listen- oder Kachelansicht des Bildwählers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,7 +215,8 @@ impl PickerCache {
                 .wanted
                 .iter()
                 .find(|path| {
-                    !self.thumbs.contains_key(*path) && !self.inflight.iter().any(|item| item == *path)
+                    !self.thumbs.contains_key(*path)
+                        && !self.inflight.iter().any(|item| item == *path)
                 })
                 .cloned()
             else {
@@ -304,7 +354,13 @@ impl PickerCache {
             self.job_txs.clear();
             self.done_rx = None;
             let state = load_thumb(&path, PICKER_PREVIEW_SIDE, PICKER_MAX_PREVIEW_BYTES);
-            self.insert_thumb(path, ThumbSlot { state, texture: None });
+            self.insert_thumb(
+                path,
+                ThumbSlot {
+                    state,
+                    texture: None,
+                },
+            );
             return;
         }
         self.outstanding = self.outstanding.saturating_add(1);
@@ -333,10 +389,7 @@ fn load_thumb(path: &Path, max_side: u32, max_bytes: u64) -> ThumbState {
         Err(err) => return ThumbState::Failed(format!("not readable: {err}")),
     };
     if len > max_bytes {
-        return ThumbState::Skipped(format!(
-            "too large for the preview ({})",
-            format_bytes(len)
-        ));
+        return ThumbState::Skipped(format!("too large for the preview ({})", format_bytes(len)));
     }
     match decode_preview(path, max_side) {
         Ok(preview) => ThumbState::Ready(preview),
@@ -355,8 +408,7 @@ pub(crate) fn picker_places() -> Vec<Place> {
     let config_home = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config"));
-    let dirs_text =
-        std::fs::read_to_string(config_home.join("user-dirs.dirs")).unwrap_or_default();
+    let dirs_text = std::fs::read_to_string(config_home.join("user-dirs.dirs")).unwrap_or_default();
     let specs = [
         ("Pictures", "XDG_PICTURES_DIR", &["Bilder", "Pictures"][..]),
         (
@@ -434,7 +486,11 @@ pub(crate) fn is_hidden_name(name: &str) -> bool {
     name.starts_with('.')
 }
 
-pub(crate) fn picker_visible(entries: &[BrowserEntry], query: &str, show_hidden: bool) -> Vec<usize> {
+pub(crate) fn picker_visible(
+    entries: &[BrowserEntry],
+    query: &str,
+    show_hidden: bool,
+) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     entries
         .iter()
@@ -747,7 +803,11 @@ fn decode_raster(path: &Path, max_side: u32) -> Result<RasterPreview, String> {
 }
 
 fn probe_raster_size(path: &Path) -> Option<(u32, u32)> {
-    let ext = extension_of(path.file_name().and_then(|name| name.to_str()).unwrap_or(""));
+    let ext = extension_of(
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(""),
+    );
     if !matches!(
         ext.as_str(),
         "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"
@@ -930,8 +990,11 @@ impl EditorApp {
                 ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
                 self.browser_filename = completed;
             } else if ctx.input(|input| input.key_pressed(egui::Key::ArrowDown)) {
-                let suggestions =
-                    filename_suggestions(&entries, &self.browser_filename, self.browser_show_hidden);
+                let suggestions = filename_suggestions(
+                    &entries,
+                    &self.browser_filename,
+                    self.browser_show_hidden,
+                );
                 if let Some(index) = suggestions.first() {
                     ctx.input_mut(|input| {
                         input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
@@ -941,23 +1004,23 @@ impl EditorApp {
             }
         }
 
-        let frame_margin = ctx.style().spacing.window_margin.sum();
-        let picker_content_width = (self.picker_dialog_width - frame_margin.x).max(680.0);
-        let picker_response = egui::Window::new(kind.title())
+        let window_layout =
+            picker_window_layout(ctx.screen_rect().size(), self.picker_dialog_width);
+        let _picker_response = egui::Window::new(kind.title())
             .id(egui::Id::new("vpaint_image_picker"))
             .collapsible(false)
             .resizable(true)
-            .min_size(egui::vec2(720.0, 440.0))
-            .max_size(ctx.screen_rect().size() - egui::vec2(24.0, 24.0))
-            .default_size(egui::vec2(960.0, 640.0))
+            .min_size(window_layout.min_size)
+            .max_size(window_layout.max_size)
+            .default_size(window_layout.default_size)
             .open(&mut window_open)
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
-                // The old layout used available_width() inside an auto-sized
-                // window; that grew to the screen width every frame. Use the
-                // last outer width minus frame margin instead.
-                ui.set_width(picker_content_width);
+                // Never feed the remembered/available window width back as a
+                // fixed content width: egui Resize would treat it as minimum
+                // content size, growing the window and preventing shrinking.
+                ui.set_clip_rect(ui.max_rect());
                 ui.label(match kind {
                     FileDialog::ImportLayer => {
                         "Choose an image. Tab completes, double-click imports, Esc cancels."
@@ -966,7 +1029,12 @@ impl EditorApp {
                 });
                 ui.weak(format!("Angezeigt: {}", kind.extensions().join(", ")));
                 if let Some(error) = &error {
-                    ui.colored_label(egui::Color32::from_rgb(255, 110, 110), format!("⚠ {error}"));
+                    let chars = (ui.available_width() / 7.0).floor().clamp(24.0, 160.0) as usize;
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 110, 110),
+                        format!("⚠ {}", truncate_name(error, chars)),
+                    )
+                    .on_hover_text(error);
                 }
                 if let Some(path) = self.recent_folder_bar(ui) {
                     navigate = Some(path);
@@ -997,7 +1065,10 @@ impl EditorApp {
                     if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                         cancel = true;
                     }
-                    ui.weak(format!("Target: {}", target.display()));
+                    let target_text = target.display().to_string();
+                    let chars = (ui.available_width() / 7.0).floor().clamp(24.0, 160.0) as usize;
+                    ui.weak(format!("Target: {}", truncate_name(&target_text, chars)))
+                        .on_hover_text(&target_text);
                     if ctx.memory(|mem| mem.has_focus(text_id)) {
                         let suggestions = filename_suggestions(
                             &entries,
@@ -1009,12 +1080,15 @@ impl EditorApp {
                                 ui.weak("Suggestions:");
                                 for index in suggestions {
                                     let entry = &entries[index];
-                                    let label = if entry.is_dir {
-                                        format!("{}/", entry.name)
-                                    } else {
-                                        entry.name.clone()
-                                    };
-                                    if crate::theme::small_button(ui, label).clicked() {
+                                        let label = if entry.is_dir {
+                                            format!("{}/", entry.name)
+                                        } else {
+                                            entry.name.clone()
+                                        };
+                                        if crate::theme::small_button(ui, truncate_name(&label, 48))
+                                            .on_hover_text(&label)
+                                            .clicked()
+                                        {
                                         self.browser_filename = entry.name.clone();
                                     }
                                 }
@@ -1028,7 +1102,7 @@ impl EditorApp {
                             egui::TextEdit::singleline(&mut self.browser_filename)
                                 .id(text_id)
                                 .hint_text("bild.png")
-                                .desired_width(ui.available_width().max(240.0)),
+                                .desired_width(ui.available_width().clamp(120.0, 480.0)),
                         );
                         if response.lost_focus()
                             && ui.input(|input| input.key_pressed(egui::Key::Enter))
@@ -1038,14 +1112,24 @@ impl EditorApp {
                     });
                     ui.separator();
                     let columns_h = ui.available_height().max(160.0);
-                    let full = ui.available_width();
+                    let available_width = ui.available_width();
+                    let full = if available_width.is_finite() {
+                        available_width.max(1.0)
+                    } else {
+                        window_layout.default_size.x
+                    };
                     let places_w = 156.0;
                     let preview_w = 240.0;
                     let center_w = (full - places_w - preview_w - 28.0).max(180.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(full, columns_h),
-                        egui::Layout::left_to_right(egui::Align::TOP),
-                        |ui| {
+                    egui::ScrollArea::horizontal()
+                        .id_salt("vpaint_picker_columns")
+                        .auto_shrink([false, false])
+                        .max_height(columns_h)
+                        .show(ui, |ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(full, columns_h),
+                                egui::Layout::left_to_right(egui::Align::TOP),
+                                |ui| {
                     ui.set_clip_rect(ui.max_rect());
                     ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
@@ -1162,6 +1246,7 @@ impl EditorApp {
                         egui::ScrollArea::vertical()
                             .id_salt("vpaint_picker_files")
                             .max_height(list_h)
+                            .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 if visible.is_empty() {
                                     ui.weak("(no matching entries)");
@@ -1221,7 +1306,12 @@ impl EditorApp {
                                             );
                                             let face = self.tile_face(ctx, &dir, entry);
                                             paint_mini(ui, rect, &face);
-                                            let response = crate::theme::selectable(ui, selected, label);
+                                            let response = crate::theme::selectable(
+                                                ui,
+                                                selected,
+                                                truncate_name(&label, 96),
+                                            )
+                                            .on_hover_text(&label);
                                             if scroll_name.as_deref() == Some(entry.name.as_str()) {
                                                 response.scroll_to_me(Some(egui::Align::Center));
                                             }
@@ -1248,15 +1338,14 @@ impl EditorApp {
                     });
                 });
                         },
-                    );
+                            );
+                        });
                 });
             });
-        if let Some(response) = picker_response {
-            let width = response.response.rect.width();
-            if width.is_finite() && width >= 720.0 {
-                self.picker_dialog_width = width;
-            }
-        }
+        // Deliberately do not write response.rect.width() back into the app or
+        // Window::default_size: that is an outer width, while Resize expects an
+        // inner default. Feeding it back adds the window margin every frame.
+        // egui's Resize state owns the live size and remembers user resizing.
 
         if reload {
             self.refresh_browser(kind);
@@ -1327,7 +1416,8 @@ impl EditorApp {
             return;
         }
         let target = crate::app::browser_target_path(dir, &filename);
-        ui.label(truncate_name(&filename, 28)).on_hover_text(&filename);
+        ui.label(truncate_name(&filename, 28))
+            .on_hover_text(&filename);
         let Some(facts) = file_facts(&target) else {
             ui.weak("Not in this folder.");
             return;
@@ -1445,10 +1535,7 @@ mod tests {
         ];
         assert!(filename_suggestions(&entries, "", false).is_empty());
         assert!(filename_suggestions(&entries, "ordner/a", false).is_empty());
-        assert_eq!(
-            filename_suggestions(&entries, "a", false),
-            vec![0, 1, 2]
-        );
+        assert_eq!(filename_suggestions(&entries, "a", false), vec![0, 1, 2]);
         assert_eq!(filename_suggestions(&entries, "alp", false), vec![0]);
         assert_eq!(
             tab_completion("alp", &["Alpha.png", "album"]),
@@ -1502,6 +1589,70 @@ mod tests {
     }
 
     #[test]
+    fn picker_window_layout_sanitizes_width_and_allows_both_resize_directions() {
+        let screen = egui::vec2(1600.0, 1000.0);
+        let normal = picker_window_layout(screen, 960.0);
+        assert_eq!(normal.min_size, egui::vec2(720.0, 440.0));
+        assert_eq!(normal.default_size, egui::vec2(960.0, 640.0));
+        assert_eq!(normal.max_size, egui::vec2(1576.0, 976.0));
+        assert_eq!(picker_window_layout(screen, 760.0).default_size.x, 760.0);
+        assert_eq!(picker_window_layout(screen, 1400.0).default_size.x, 1400.0);
+        for poisoned in [f32::NAN, f32::INFINITY, -1.0, 0.0, 1999.0, 2500.0] {
+            assert_eq!(
+                picker_window_layout(screen, poisoned).default_size,
+                normal.default_size
+            );
+        }
+        let small = picker_window_layout(egui::vec2(640.0, 480.0), 2500.0);
+        assert_eq!(small.min_size, egui::vec2(616.0, 440.0));
+        assert_eq!(small.max_size, egui::vec2(616.0, 456.0));
+        assert_eq!(small.default_size, egui::vec2(616.0, 456.0));
+    }
+
+    #[test]
+    fn picker_window_width_stays_stable_with_long_and_changing_content() {
+        let ctx = egui::Context::default();
+        let mut app = EditorApp::test_new(vpaint_core::Document::new(4, 4));
+        app.picker_dialog_width = 2500.0;
+        app.browser_dir = PathBuf::from("/tmp").join("very-long-folder".repeat(40));
+        app.browser_filename = format!("{}.txt", "selected-file".repeat(40));
+        app.browser_entries = vec![entry(&format!("{}.txt", "file-name".repeat(80)), false)];
+        let screen = egui::vec2(1400.0, 900.0);
+        let id = egui::Id::new("vpaint_image_picker");
+        let mut widths = Vec::new();
+        for frame in 0..7 {
+            if frame == 3 {
+                app.browser_entries = (0..20)
+                    .map(|index| entry(&format!("{index}-{}.txt", "changed".repeat(30)), false))
+                    .collect();
+                app.browser_query = "changed".to_owned();
+            }
+            if frame == 4 {
+                app.browser_dir = PathBuf::from("/tmp").join("another-folder".repeat(50));
+                app.browser_filename = format!("{}.png", "renamed-target".repeat(40));
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| app.image_picker_dialog(ctx, FileDialog::Open));
+            let rect = ctx
+                .memory(|memory| memory.area_rect(id))
+                .expect("picker area");
+            assert!(rect.width().is_finite() && rect.width() > 0.0);
+            assert!(rect.width() <= 1376.0, "frame {frame}: {}", rect.width());
+            widths.push(rect.width());
+        }
+        let settled = widths[1];
+        for (frame, width) in widths.into_iter().enumerate().skip(2) {
+            assert!(
+                (width - settled).abs() < 0.01,
+                "width changed at frame {frame}: {width} vs {settled}"
+            );
+        }
+    }
+
+    #[test]
     fn xdg_user_dir_expands_home() {
         let home = Path::new("/home/user");
         let text = "XDG_PICTURES_DIR=\"$HOME/Bilder\"\n# XDG_DESKTOP_DIR=\"$HOME/no\"\n";
@@ -1521,10 +1672,7 @@ mod tests {
         assert_eq!((preview.source_width, preview.source_height), (2, 2));
         assert_eq!(preview.rgba.len(), 16);
         assert_eq!(preview.rgba[0], 10);
-        assert!(matches!(
-            load_thumb(&png, 16, 4),
-            ThumbState::Skipped(_)
-        ));
+        assert!(matches!(load_thumb(&png, 16, 4), ThumbState::Skipped(_)));
         let _ = std::fs::remove_file(&png);
     }
 
