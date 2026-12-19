@@ -31,6 +31,13 @@ impl EditorApp {
                     ctx.data_mut(|data| data.insert_temp(ppp_id, pixels_per_point));
                     self.fit_pending = true;
                 }
+                // On the first pass eframe/winit can report a provisional,
+                // enormous window/canvas rect. Keep fitting for a few frames
+                // so the document is centred once the window geometry settles.
+                if self.fit_retry_frames > 0 {
+                    self.fit_pending = true;
+                    self.fit_retry_frames -= 1;
+                }
                 if self.fit_pending {
                     self.fit_to(rect);
                     self.fit_pending = false;

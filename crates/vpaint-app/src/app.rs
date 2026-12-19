@@ -1902,6 +1902,9 @@ pub(crate) struct EditorApp {
     pub(crate) scroll_hold: Option<(f64, (f32, f32))>,
     pub(crate) canvas_rect: egui::Rect,
     pub(crate) fit_pending: bool,
+    /// Re-run the initial fit for a few frames: window/title-bar geometry is
+    /// not final on the very first pass.
+    pub(crate) fit_retry_frames: u8,
 
     pub(crate) dirty: bool,
     pub(crate) gpu_dirty: bool,
@@ -2472,6 +2475,7 @@ impl EditorApp {
                 egui::vec2(900.0, 700.0),
             ),
             fit_pending: true,
+            fit_retry_frames: 4,
             dirty: false,
             gpu_dirty: true,
             gpu_partial_upload: None,
@@ -4765,6 +4769,85 @@ struct Shortcuts {
     tool_shift: bool,
 }
 
+
+impl EditorApp {
+    /// Borderless windows lose the compositor's resize borders. Provide
+    /// invisible edge/corner hit areas using ViewportCommand::BeginResize.
+    pub(crate) fn window_resize_handles(&self, ctx: &egui::Context) {
+        let screen = ctx.screen_rect();
+        let edge = 5.0_f32;
+        let corner = 12.0_f32;
+        let id_base = egui::Id::new("vpaint_window_resize");
+        egui::Area::new(egui::Id::new("vpaint_window_resize_area"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let mut add = |rect: egui::Rect,
+                               id: egui::Id,
+                               direction: egui::viewport::ResizeDirection,
+                               cursor: egui::CursorIcon| {
+                    let response = ui.interact(rect, id, egui::Sense::click_and_drag());
+                    if response.drag_started() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+                    }
+                    if response.hovered() {
+                        ctx.set_cursor_icon(cursor);
+                    }
+                };
+                let (l, r, t0, b) = (screen.left(), screen.right(), screen.top(), screen.bottom());
+                // Corners first so they win over the thin edge strips.
+                add(
+                    egui::Rect::from_min_max(egui::pos2(l, t0), egui::pos2(l + corner, t0 + corner)),
+                    id_base.with("nw"),
+                    egui::viewport::ResizeDirection::NorthWest,
+                    egui::CursorIcon::ResizeNwSe,
+                );
+                add(
+                    egui::Rect::from_min_max(egui::pos2(r - corner, t0), egui::pos2(r, t0 + corner)),
+                    id_base.with("ne"),
+                    egui::viewport::ResizeDirection::NorthEast,
+                    egui::CursorIcon::ResizeNeSw,
+                );
+                add(
+                    egui::Rect::from_min_max(egui::pos2(l, b - corner), egui::pos2(l + corner, b)),
+                    id_base.with("sw"),
+                    egui::viewport::ResizeDirection::SouthWest,
+                    egui::CursorIcon::ResizeNeSw,
+                );
+                add(
+                    egui::Rect::from_min_max(egui::pos2(r - corner, b - corner), egui::pos2(r, b)),
+                    id_base.with("se"),
+                    egui::viewport::ResizeDirection::SouthEast,
+                    egui::CursorIcon::ResizeNwSe,
+                );
+                add(
+                    egui::Rect::from_min_max(egui::pos2(l, t0 + corner), egui::pos2(l + edge, b - corner)),
+                    id_base.with("w"),
+                    egui::viewport::ResizeDirection::West,
+                    egui::CursorIcon::ResizeHorizontal,
+                );
+                add(
+                    egui::Rect::from_min_max(egui::pos2(r - edge, t0 + corner), egui::pos2(r, b - corner)),
+                    id_base.with("e"),
+                    egui::viewport::ResizeDirection::East,
+                    egui::CursorIcon::ResizeHorizontal,
+                );
+                add(
+                    egui::Rect::from_min_max(egui::pos2(l + corner, t0), egui::pos2(r - corner, t0 + edge)),
+                    id_base.with("n"),
+                    egui::viewport::ResizeDirection::North,
+                    egui::CursorIcon::ResizeVertical,
+                );
+                add(
+                    egui::Rect::from_min_max(egui::pos2(l + corner, b - edge), egui::pos2(r - corner, b)),
+                    id_base.with("s"),
+                    egui::viewport::ResizeDirection::South,
+                    egui::CursorIcon::ResizeVertical,
+                );
+            });
+    }
+}
+
 impl eframe::App for EditorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_ai_colorize();
@@ -4815,6 +4898,7 @@ impl eframe::App for EditorApp {
         self.side_ruler_extension(ctx);
         self.floating_panels(ctx);
         self.show_windows(ctx);
+        self.window_resize_handles(ctx);
         crate::theme::solid_slider_handles(ctx, self.theme, self.accent_color());
         self.finish_live_effect_preview();
         self.update_title(ctx);
