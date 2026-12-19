@@ -433,3 +433,30 @@ GPU: Noise in the pointwise pass (bit-exact), Sharpen/Emboss in the neighborhood
 - Alpha stays at the destination pixel. `COUNT = 73`
 - UI: "Mirror…", "Offset…", "Shear…", "Ripple…", "Bayer Dither…",
   "Block Shift…", "Split Tone…", "Bleach…", "Cyanotype…", "Night Vision…"
+
+## Advanced Recoloring (CPU-only)
+
+All effects in this group preserve alpha byte-identically, use the standard live
+preview and selection mask, and create one undo step on Apply. `EffectSpec::COUNT = 84`.
+
+- **Gradient Map** (77): four editable colors, two middle luma positions with
+  fixed 0/255 endpoints, presets and strength; a 256-entry OkLab-interpolated LUT.
+- **OkLCh Tint** (78): target hue/chroma, neutral threshold, strength and optional
+  neutrals-only mode; preserves OkLab L, keeps black/white neutral and reduces
+  chroma for out-of-gamut colors.
+- **Palette Map** (79): six editable colors, Earth/Jewel/Default presets, soft
+  assignment, strength and optional source-luminance preservation. Neutral pixels
+  use luminance distance while colored pixels also use chroma distance.
+- **Color Transfer** (80): load a reference image path; its OkLab means/stddevs
+  are snapshotted into the effect. Reinhard-style transfer with a 0.02 source
+  chroma floor, optional luminance preservation and strength. Missing/invalid
+  references produce a visible error and a neutral effect.
+- **Histogram Match** (81): load 3×17 reference quantile knots from an image and
+  apply independent 1D quantile/optimal-transport matching on OkLab L/a/b, with
+  optional luminance preservation and strength.
+- **3D LUT (.cube)** (82): standard `LUT_3D_SIZE`, `DOMAIN_MIN/MAX`, exact table
+  validation and trilinear interpolation. This compact implementation accepts
+  sizes 2–4 and rejects larger files clearly. Strength 0 is identity.
+- **Selective Hue/Chroma** (83): source hue, soft circular hue width, target hue,
+  chroma scale, neutral threshold and strength. Neutral gray is skipped; use
+  OkLCh Tint when the goal is to add chroma to grayscale.

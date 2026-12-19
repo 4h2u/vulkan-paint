@@ -106,6 +106,11 @@ pub(crate) enum EffectMenuId {
     Colorize,
     GradientMap,
     OklchTint,
+    PaletteMap,
+    ColorTransfer,
+    HistogramMatch,
+    CubeLut,
+    SelectiveChroma,
     Scanlines,
     ChromaticAberration,
     FrostedGlass,
@@ -132,7 +137,7 @@ pub(crate) enum EffectMenuId {
 }
 
 impl EffectMenuId {
-    pub(crate) const ALL: [Self; 77] = [
+    pub(crate) const ALL: [Self; 82] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast,
@@ -187,6 +192,11 @@ impl EffectMenuId {
         Self::Colorize,
         Self::GradientMap,
         Self::OklchTint,
+        Self::PaletteMap,
+        Self::ColorTransfer,
+        Self::HistogramMatch,
+        Self::CubeLut,
+        Self::SelectiveChroma,
         Self::Scanlines,
         Self::ChromaticAberration,
         Self::FrostedGlass,
@@ -236,6 +246,11 @@ impl EffectMenuId {
             | Self::Colorize
             | Self::GradientMap
             | Self::OklchTint
+            | Self::PaletteMap
+            | Self::ColorTransfer
+            | Self::HistogramMatch
+            | Self::CubeLut
+            | Self::SelectiveChroma
             | Self::Duotone
             | Self::Thermal
             | Self::SplitTone
@@ -348,6 +363,11 @@ impl EffectMenuId {
             Self::Colorize => "Colorize…",
             Self::GradientMap => "Gradient Map…",
             Self::OklchTint => "OkLCh Tint…",
+            Self::PaletteMap => "Palette Map…",
+            Self::ColorTransfer => "Color Transfer…",
+            Self::HistogramMatch => "Histogram Match…",
+            Self::CubeLut => "3D LUT (.cube)…",
+            Self::SelectiveChroma => "Selective Hue/Chroma…",
             Self::Scanlines => "Scanlines…",
             Self::ChromaticAberration => "Chromatic Aberration…",
             Self::FrostedGlass => "Frosted Glass…",
@@ -430,6 +450,11 @@ impl EffectMenuId {
             Self::Colorize => "colorize",
             Self::GradientMap => "gradient_map",
             Self::OklchTint => "oklch_tint",
+            Self::PaletteMap => "palette_map",
+            Self::ColorTransfer => "color_transfer",
+            Self::HistogramMatch => "histogram_match",
+            Self::CubeLut => "cube_lut",
+            Self::SelectiveChroma => "selective_chroma",
             Self::Scanlines => "scanlines",
             Self::ChromaticAberration => "chromatic_aberration",
             Self::FrostedGlass => "frosted_glass",
@@ -521,6 +546,11 @@ impl EffectMenuId {
             EffectSpec::Colorize { .. } => Self::Colorize,
             EffectSpec::GradientMap { .. } => Self::GradientMap,
             EffectSpec::OklchTint { .. } => Self::OklchTint,
+            EffectSpec::PaletteMap { .. } => Self::PaletteMap,
+            EffectSpec::ColorTransfer { .. } => Self::ColorTransfer,
+            EffectSpec::HistogramMatch { .. } => Self::HistogramMatch,
+            EffectSpec::CubeLut { .. } => Self::CubeLut,
+            EffectSpec::SelectiveChroma { .. } => Self::SelectiveChroma,
             EffectSpec::Scanlines { .. } => Self::Scanlines,
             EffectSpec::ChromaticAberration { .. } => Self::ChromaticAberration,
             EffectSpec::FrostedGlass { .. } => Self::FrostedGlass,
@@ -657,6 +687,11 @@ impl EditorApp {
             EffectMenuId::Colorize => self.open_colorize_dialog(),
             EffectMenuId::GradientMap => self.open_gradient_map_dialog(),
             EffectMenuId::OklchTint => self.open_oklch_tint_dialog(),
+            EffectMenuId::PaletteMap => self.open_palette_map_dialog(),
+            EffectMenuId::ColorTransfer => self.open_color_transfer_dialog(),
+            EffectMenuId::HistogramMatch => self.open_histogram_match_dialog(),
+            EffectMenuId::CubeLut => self.open_cube_lut_dialog(),
+            EffectMenuId::SelectiveChroma => self.open_selective_chroma_dialog(),
             EffectMenuId::Scanlines => self.open_scanlines_dialog(),
             EffectMenuId::ChromaticAberration => self.open_chromatic_dialog(),
             EffectMenuId::FrostedGlass => self.open_frosted_dialog(),

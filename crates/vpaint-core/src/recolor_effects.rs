@@ -104,7 +104,7 @@ fn inside_gamut(rgb: [f32; 3]) -> bool {
 }
 
 /// Convert with chroma reduction instead of hard RGB clipping, preserving L/hue.
-fn oklab_to_rgba_gamut(lab: [f32; 3]) -> Rgba8 {
+pub(crate) fn oklab_to_rgba_gamut(lab: [f32; 3]) -> Rgba8 {
     let mut scale = 1.0_f32;
     let mut rgb = oklab_to_linear_rgb(lab);
     for _ in 0..24 {
@@ -236,6 +236,360 @@ pub fn oklch_tint(
     out
 }
 
+pub const PALETTE_MAP_DEFAULT_COLORS: [Rgba8; 6] = [
+    Rgba8::BLACK,
+    Rgba8::opaque(55, 45, 100),
+    Rgba8::opaque(40, 130, 160),
+    Rgba8::opaque(210, 110, 70),
+    Rgba8::opaque(240, 200, 130),
+    Rgba8::WHITE,
+];
+
+fn blend_rgb_strength(original: Rgba8, mapped: Rgba8, strength: f32) -> Rgba8 {
+    let mix = |a: u8, b: u8| {
+        (a as f32 + (b as f32 - a as f32) * strength)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Rgba8::new(
+        mix(original.r, mapped.r),
+        mix(original.g, mapped.g),
+        mix(original.b, mapped.b),
+        original.a,
+    )
+}
+
+/// Soft nearest-palette assignment in OkLab. Neutrals use luminance distance;
+/// colored pixels additionally use chroma distance. This is not a luma ramp.
+pub fn palette_map(
+    input: &Surface,
+    colors: [Rgba8; 6],
+    softness: f32,
+    strength: f32,
+    preserve_luminance: bool,
+) -> Surface {
+    let softness = if softness.is_finite() {
+        softness.clamp(0.0, 1.0)
+    } else {
+        0.25
+    };
+    let strength = sanitize_oklch_strength(strength);
+    let mut out = input.clone();
+    if strength == 0.0 || input.is_empty() {
+        return out;
+    }
+    let palette = colors.map(color_oklab);
+    for pixel in out.pixels_mut() {
+        let original = *pixel;
+        let lab = color_oklab(original);
+        let neutral = lab[1].hypot(lab[2]) <= 0.02;
+        let mut weights = [0.0_f32; 6];
+        let mut total = 0.0;
+        for (index, candidate) in palette.iter().enumerate() {
+            let dl = lab[0] - candidate[0];
+            let distance = if neutral {
+                (dl / 0.18).powi(2)
+            } else {
+                (dl / 0.30).powi(2)
+                    + ((lab[1] - candidate[1]).powi(2) + (lab[2] - candidate[2]).powi(2)) / 0.02
+            };
+            let weight = (-distance / (0.002 + softness * 0.20)).exp();
+            weights[index] = weight;
+            total += weight;
+        }
+        if total <= f32::EPSILON {
+            let nearest = palette
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    let da = (lab[0] - a[0]).abs();
+                    let db = (lab[0] - b[0]).abs();
+                    da.total_cmp(&db)
+                })
+                .map(|(index, _)| index)
+                .unwrap_or(0);
+            weights[nearest] = 1.0;
+            total = 1.0;
+        }
+        let mut mapped = [0.0_f32; 3];
+        for (index, candidate) in palette.iter().enumerate() {
+            for channel in 0..3 {
+                mapped[channel] += candidate[channel] * weights[index] / total;
+            }
+        }
+        if preserve_luminance {
+            mapped[0] = lab[0];
+        }
+        let mapped = oklab_to_rgba_gamut(mapped);
+        *pixel = blend_rgb_strength(original, mapped, strength);
+    }
+    out
+}
+
+pub fn reference_moments(input: &Surface) -> [f32; 6] {
+    let mut sum = [0.0_f64; 3];
+    let mut sum2 = [0.0_f64; 3];
+    let mut count = 0u64;
+    for pixel in input.pixels().iter().filter(|pixel| pixel.a > 0) {
+        let lab = color_oklab(*pixel);
+        for channel in 0..3 {
+            sum[channel] += lab[channel] as f64;
+            sum2[channel] += (lab[channel] * lab[channel]) as f64;
+        }
+        count += 1;
+    }
+    if count == 0 {
+        return [0.5, 0.0, 0.0, 1.0, 1.0, 1.0];
+    }
+    let mut result = [0.0_f32; 6];
+    for channel in 0..3 {
+        let mean = sum[channel] / count as f64;
+        let variance = (sum2[channel] / count as f64 - mean * mean).max(0.0);
+        result[channel] = mean as f32;
+        result[channel + 3] = variance.sqrt() as f32;
+    }
+    result
+}
+
+/// Reinhard-style mean/std transfer in OkLab with a source chroma floor.
+pub fn color_transfer(
+    input: &Surface,
+    target: [f32; 6],
+    preserve_luminance: bool,
+    strength: f32,
+) -> Surface {
+    let strength = sanitize_oklch_strength(strength);
+    let mut out = input.clone();
+    if strength == 0.0 || input.is_empty() {
+        return out;
+    }
+    let source = reference_moments(input);
+    for pixel in out.pixels_mut() {
+        let original = *pixel;
+        let mut lab = color_oklab(original);
+        let start = usize::from(preserve_luminance);
+        for channel in start..3 {
+            let source_mean = if source[channel].is_finite() {
+                source[channel]
+            } else {
+                0.0
+            };
+            let source_std = if source[channel + 3].is_finite() {
+                source[channel + 3].abs().max(0.02)
+            } else {
+                0.02
+            };
+            let target_mean = if target[channel].is_finite() {
+                target[channel]
+            } else {
+                source_mean
+            };
+            let target_std = if target[channel + 3].is_finite() {
+                target[channel + 3].abs().clamp(0.0, 1.0)
+            } else {
+                source_std
+            };
+            lab[channel] = (lab[channel] - source_mean) / source_std * target_std + target_mean;
+        }
+        let mapped = oklab_to_rgba_gamut(lab);
+        *pixel = blend_rgb_strength(original, mapped, strength);
+    }
+    out
+}
+
+pub const REFERENCE_QUANTILE_COUNT: usize = 17;
+
+const fn identity_quantiles() -> [[u8; REFERENCE_QUANTILE_COUNT]; 3] {
+    let mut result = [[0u8; REFERENCE_QUANTILE_COUNT]; 3];
+    let mut channel = 0;
+    while channel < 3 {
+        let mut index = 0;
+        while index < REFERENCE_QUANTILE_COUNT {
+            result[channel][index] = (index * 255 / (REFERENCE_QUANTILE_COUNT - 1)) as u8;
+            index += 1;
+        }
+        channel += 1;
+    }
+    result
+}
+
+pub const IDENTITY_QUANTILES: [[u8; REFERENCE_QUANTILE_COUNT]; 3] = identity_quantiles();
+
+fn encode_lab_channel(value: f32, channel: usize) -> u8 {
+    let value = if channel == 0 { value } else { value + 0.5 };
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn decode_lab_channel(value: u8, channel: usize) -> f32 {
+    let value = value as f32 / 255.0;
+    if channel == 0 { value } else { value - 0.5 }
+}
+
+fn quantiles_from_values<const N: usize>(mut values: Vec<u8>) -> [u8; N] {
+    if values.is_empty() {
+        return std::array::from_fn(|index| (index * 255 / (N - 1)) as u8);
+    }
+    values.sort_unstable();
+    let mut result = [0u8; N];
+    for (index, slot) in result.iter_mut().enumerate() {
+        *slot = values[index * (values.len() - 1) / (N - 1)];
+    }
+    result
+}
+
+fn reference_quantiles_n<const N: usize>(input: &Surface) -> [[u8; N]; 3] {
+    let mut values: [Vec<u8>; 3] = std::array::from_fn(|_| Vec::new());
+    for pixel in input.pixels().iter().filter(|pixel| pixel.a > 0) {
+        let lab = color_oklab(*pixel);
+        for channel in 0..3 {
+            values[channel].push(encode_lab_channel(lab[channel], channel));
+        }
+    }
+    [
+        quantiles_from_values(std::mem::take(&mut values[0])),
+        quantiles_from_values(std::mem::take(&mut values[1])),
+        quantiles_from_values(std::mem::take(&mut values[2])),
+    ]
+}
+
+pub fn reference_quantiles(input: &Surface) -> [[u8; REFERENCE_QUANTILE_COUNT]; 3] {
+    reference_quantiles_n::<REFERENCE_QUANTILE_COUNT>(input)
+}
+
+fn sanitize_quantiles(
+    mut target: [[u8; REFERENCE_QUANTILE_COUNT]; 3],
+) -> [[u8; REFERENCE_QUANTILE_COUNT]; 3] {
+    for channel in &mut target {
+        for index in 1..REFERENCE_QUANTILE_COUNT {
+            channel[index] = channel[index].max(channel[index - 1]);
+        }
+    }
+    target
+}
+
+fn histogram_mapping(source: &[u8; 256], target: &[u8; REFERENCE_QUANTILE_COUNT]) -> [u8; 256] {
+    let mut mapping = [0u8; 256];
+    for value in 0..256usize {
+        let quantile = if value <= source[0] as usize {
+            0.0
+        } else if value >= source[255] as usize {
+            255.0
+        } else {
+            let mut upper = 1usize;
+            while upper < 255 && (source[upper] as usize) < value {
+                upper += 1;
+            }
+            let lower = upper - 1;
+            let a = source[lower] as f32;
+            let b = source[upper] as f32;
+            let t = if b > a {
+                (value as f32 - a) / (b - a)
+            } else {
+                0.0
+            };
+            (lower as f32 + t).clamp(0.0, 255.0)
+        };
+        let target_position = quantile * (REFERENCE_QUANTILE_COUNT - 1) as f32 / 255.0;
+        let low = target_position.floor() as usize;
+        let high = (low + 1).min(REFERENCE_QUANTILE_COUNT - 1);
+        let t = target_position - low as f32;
+        mapping[value] =
+            (target[low] as f32 + (target[high] as f32 - target[low] as f32) * t).round() as u8;
+    }
+    mapping
+}
+
+/// 1D optimal-transport/quantile matching independently on OkLab L, a and b.
+pub fn histogram_match(
+    input: &Surface,
+    target: [[u8; REFERENCE_QUANTILE_COUNT]; 3],
+    preserve_luminance: bool,
+    strength: f32,
+) -> Surface {
+    let strength = sanitize_oklch_strength(strength);
+    let mut out = input.clone();
+    if strength == 0.0 || input.is_empty() {
+        return out;
+    }
+    let source = reference_quantiles_n::<256>(input);
+    let target = sanitize_quantiles(target);
+    let mappings = [
+        if preserve_luminance {
+            std::array::from_fn(|index| index as u8)
+        } else {
+            histogram_mapping(&source[0], &target[0])
+        },
+        histogram_mapping(&source[1], &target[1]),
+        histogram_mapping(&source[2], &target[2]),
+    ];
+    for pixel in out.pixels_mut() {
+        let original = *pixel;
+        let lab = color_oklab(original);
+        let mut mapped = [0.0_f32; 3];
+        for channel in 0..3 {
+            let encoded = encode_lab_channel(lab[channel], channel);
+            mapped[channel] = decode_lab_channel(mappings[channel][encoded as usize], channel);
+        }
+        let mapped = oklab_to_rgba_gamut(mapped);
+        *pixel = blend_rgb_strength(original, mapped, strength);
+    }
+    out
+}
+
+/// Soft circular hue-range selection with target hue/chroma and preserved L.
+#[allow(clippy::too_many_arguments)]
+pub fn selective_chroma(
+    input: &Surface,
+    source_hue: f32,
+    hue_width: f32,
+    target_hue: f32,
+    chroma_scale: f32,
+    neutral_threshold: f32,
+    strength: f32,
+) -> Surface {
+    let source_hue = sanitize_oklch_hue(source_hue);
+    let target_hue = sanitize_oklch_hue(target_hue).to_radians();
+    let width = if hue_width.is_finite() {
+        hue_width.clamp(1.0, 180.0)
+    } else {
+        30.0
+    };
+    let scale = if chroma_scale.is_finite() {
+        chroma_scale.clamp(0.0, 2.0)
+    } else {
+        1.0
+    };
+    let threshold = sanitize_oklch_neutral_threshold(neutral_threshold);
+    let strength = sanitize_oklch_strength(strength);
+    let mut out = input.clone();
+    if strength == 0.0 || input.is_empty() {
+        return out;
+    }
+    for pixel in out.pixels_mut() {
+        let original = *pixel;
+        let lab = color_oklab(original);
+        let chroma = lab[1].hypot(lab[2]);
+        if chroma <= threshold {
+            continue;
+        }
+        let hue = lab[2].atan2(lab[1]).to_degrees().rem_euclid(360.0);
+        let distance = (hue - source_hue)
+            .abs()
+            .min(360.0 - (hue - source_hue).abs());
+        if distance >= width {
+            continue;
+        }
+        let t = 1.0 - distance / width;
+        let weight = t * t * (3.0 - 2.0 * t) * strength;
+        let target_c = chroma * scale;
+        let a = lab[1] + (target_c * target_hue.cos() - lab[1]) * weight;
+        let b = lab[2] + (target_c * target_hue.sin() - lab[2]) * weight;
+        let mapped = oklab_to_rgba_gamut([lab[0], a, b]);
+        *pixel = mapped.with_alpha(original.a);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,6 +698,91 @@ mod tests {
                 .pixels()
                 .iter()
                 .all(|pixel| pixel.a == 100 || pixel.a == 120)
+        );
+    }
+
+    #[test]
+    fn palette_map_colors_true_gray_and_preserves_alpha() {
+        let surface = Surface::from_pixels(
+            3,
+            1,
+            vec![gray(40, 10), gray(140, 20), Rgba8::new(180, 30, 20, 30)],
+        )
+        .expect("surface");
+        let hard = palette_map(&surface, PALETTE_MAP_DEFAULT_COLORS, 0.0, 1.0, true);
+        let soft = palette_map(&surface, PALETTE_MAP_DEFAULT_COLORS, 0.8, 1.0, true);
+        assert_ne!(hard.pixels()[0], surface.pixels()[0]);
+        assert_ne!(hard.pixels()[1], surface.pixels()[1]);
+        assert_ne!(hard, soft);
+        for (before, after) in surface.pixels().iter().zip(soft.pixels()) {
+            assert_eq!(before.a, after.a);
+        }
+        assert_eq!(
+            palette_map(&surface, PALETTE_MAP_DEFAULT_COLORS, 0.2, 0.0, true),
+            surface
+        );
+    }
+
+    #[test]
+    fn transfer_and_histogram_reference_statistics_are_safe_and_usable() {
+        let source = Surface::from_pixels(3, 1, vec![gray(30, 10), gray(128, 20), gray(230, 30)])
+            .expect("source");
+        let gray_reference = Surface::new(2, 2, gray(180, 255));
+        let moments = reference_moments(&gray_reference);
+        let transferred = color_transfer(&source, moments, true, 1.0);
+        assert!(
+            transferred
+                .pixels()
+                .iter()
+                .all(|pixel| { pixel.r.abs_diff(pixel.g) <= 1 && pixel.g.abs_diff(pixel.b) <= 1 })
+        );
+        for (before, after) in source.pixels().iter().zip(transferred.pixels()) {
+            assert_eq!(before.a, after.a);
+        }
+        let quantiles = reference_quantiles(&source);
+        let matched = histogram_match(&source, quantiles, false, 1.0);
+        for (before, after) in source.pixels().iter().zip(matched.pixels()) {
+            assert_eq!(before.a, after.a);
+            assert!(
+                before.r.abs_diff(after.r) <= 2
+                    && before.g.abs_diff(after.g) <= 2
+                    && before.b.abs_diff(after.b) <= 2
+            );
+        }
+        assert_eq!(
+            histogram_match(&source, IDENTITY_QUANTILES, false, 0.0),
+            source
+        );
+    }
+
+    #[test]
+    fn selective_chroma_uses_soft_hue_range_and_leaves_neutrals() {
+        let surface = Surface::from_pixels(
+            4,
+            1,
+            vec![
+                Rgba8::new(200, 20, 10, 10),
+                Rgba8::new(20, 180, 30, 20),
+                gray(128, 30),
+                Rgba8::new(180, 80, 20, 40),
+            ],
+        )
+        .expect("surface");
+        let red_hue = {
+            let lab = color_oklab(surface.pixels()[0]);
+            lab[2].atan2(lab[1]).to_degrees().rem_euclid(360.0)
+        };
+        let result = selective_chroma(&surface, red_hue, 60.0, 240.0, 1.2, 0.02, 1.0);
+        assert_ne!(result.pixels()[0], surface.pixels()[0]);
+        assert_eq!(result.pixels()[1], surface.pixels()[1]);
+        assert_eq!(result.pixels()[2], surface.pixels()[2]);
+        assert_ne!(result.pixels()[3], surface.pixels()[3]);
+        for (before, after) in surface.pixels().iter().zip(result.pixels()) {
+            assert_eq!(before.a, after.a);
+        }
+        assert_eq!(
+            selective_chroma(&surface, red_hue, 60.0, 240.0, 1.0, 0.02, 0.0),
+            surface
         );
     }
 }

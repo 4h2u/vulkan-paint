@@ -14,6 +14,7 @@ pub mod brush;
 pub mod clone_stamp;
 pub mod color;
 pub mod content_fill;
+pub mod cube_lut;
 pub mod document;
 pub mod effects;
 pub mod geom;
@@ -38,6 +39,7 @@ pub use brush::{
 pub use clone_stamp::{clone_line, clone_stamp};
 pub use color::Rgba8;
 pub use content_fill::{ContentFillOptions, content_aware_fill};
+pub use cube_lut::{apply_cube_lut, identity_cube_lut, parse_cube_lut};
 pub use document::{
     CanvasAnchor, DPI_DEFAULT, DPI_MAX, DPI_MIN, Document, DocumentSnapshot, LAYER_OVERHEAD_BYTES,
     MAX_IMAGE_DIMENSION, SELECTION_OVERHEAD_BYTES, SNAPSHOT_CODEC_VERSION, SNAPSHOT_OVERHEAD_BYTES,
@@ -124,7 +126,10 @@ pub use history::{DEFAULT_HISTORY_LABEL, History};
 pub use layer::{Layer, LayerId, LayerMask, LayerMeta};
 pub use liquify::{LiquifyMode, LiquifyOptions, liquify_dab};
 pub use recolor::{recolor_line, recolor_matches, recolor_stamp};
-pub use recolor_effects::{gradient_map, gradient_map_lut, oklch_tint, rgb_to_oklab};
+pub use recolor_effects::{
+    color_transfer, gradient_map, gradient_map_lut, histogram_match, oklch_tint, palette_map,
+    reference_moments, reference_quantiles, rgb_to_oklab, selective_chroma,
+};
 pub use selection::{
     MagicWandOptions, SELECTION_TRANSFORM_DEFAULT_SCALE, SELECTION_TRANSFORM_MAX_SCALE,
     SELECTION_TRANSFORM_MIN_SCALE, Selection, SelectionCombineMode, magic_wand,
@@ -470,7 +475,7 @@ mod api_contract {
                 strength: 0.5
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(79), None);
+        assert_eq!(EffectSpec::from_mode_id(84), None);
         let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
         let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
@@ -787,7 +792,7 @@ mod api_contract {
                 strength: 0.5
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(79), None);
+        assert_eq!(EffectSpec::from_mode_id(84), None);
     }
 
     /// Compile-time check that every signature promised by
@@ -1097,7 +1102,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 21);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 79);
+        assert_eq!(EffectSpec::COUNT, 84);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

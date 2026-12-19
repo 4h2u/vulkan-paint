@@ -234,7 +234,10 @@ fn temp_png_paths_and_missing_tool_errors_are_safe() {
             }
         ))
     }
-    let missing = screenshot_commands(Path::new("/tmp/x.png"));
+    let missing = vec![(
+        "vpaint-qa-definitely-missing-screenshot-tool".to_owned(),
+        vec![],
+    )];
     let error = capture_with(&missing).expect_err("no screenshot tool in PATH");
     assert!(error.contains("Screenshot fehlgeschlagen"), "{error}");
     assert!(error.contains("nicht installiert"), "{error}");

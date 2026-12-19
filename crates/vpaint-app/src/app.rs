@@ -19,17 +19,19 @@ use crate::{
     effects::{
         BayerParams, BevelParams, BlackAndWhiteParams, BleachParams, BlockShiftParams, BlurParams,
         BrightnessContrastParams, BulgeParams, ChromaticParams, CloudsParams, ColorBalanceParams,
-        ColorizeParams, CurvesParams, CyanotypeParams, DentsParams, DesaturateParams,
-        DropShadowParams, DuotoneParams, EdgeDetectParams, EmbossParams, ExposureParams,
-        FragmentBlurParams, FrostedParams, GlowParams, GradientMapParams, HalftoneParams,
-        HighlightsShadowsParams, HueSaturationParams, InkSketchParams, JuliaFractalParams,
-        KaleidoscopeParams, LensParams, LevelsParams, MandelbrotParams, MedianBlurParams,
-        MirrorParams, MotionBlurParams, NightParams, NoiseParams, OffsetParams, OilPaintParams,
-        OklchTintParams, OutlineParams, PencilSketchParams, PixelateParams, PolarInversionParams,
+        ColorTransferParams, ColorizeParams, CubeLutParams, CurvesParams, CyanotypeParams,
+        DentsParams, DesaturateParams, DropShadowParams, DuotoneParams, EdgeDetectParams,
+        EmbossParams, ExposureParams, FragmentBlurParams, FrostedParams, GlowParams,
+        GradientMapParams, HalftoneParams, HighlightsShadowsParams, HistogramMatchParams,
+        HueSaturationParams, InkSketchParams, JuliaFractalParams, KaleidoscopeParams, LensParams,
+        LevelsParams, MandelbrotParams, MedianBlurParams, MirrorParams, MotionBlurParams,
+        NightParams, NoiseParams, OffsetParams, OilPaintParams, OklchTintParams, OutlineParams,
+        PaletteMapParams, PencilSketchParams, PixelateParams, PolarInversionParams,
         PosterizeParams, RadialBlurParams, RedEyeParams, ReduceNoiseParams, RippleParams,
-        ScanlinesParams, SharpenParams, ShearParams, SliceParams, SoftenParams, SolarizeParams,
-        SplitToneParams, SurfaceBlurParams, TemperatureTintParams, ThermalParams, ThresholdParams,
-        TileParams, TwistParams, VibranceParams, VignetteParams, WaveParams, ZoomBlurParams,
+        ScanlinesParams, SelectiveChromaParams, SharpenParams, ShearParams, SliceParams,
+        SoftenParams, SolarizeParams, SplitToneParams, SurfaceBlurParams, TemperatureTintParams,
+        ThermalParams, ThresholdParams, TileParams, TwistParams, VibranceParams, VignetteParams,
+        WaveParams, ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -2135,6 +2137,16 @@ pub(crate) struct EditorApp {
     pub(crate) gradient_map_params: GradientMapParams,
     pub(crate) show_oklch_tint_dialog: bool,
     pub(crate) oklch_tint_params: OklchTintParams,
+    pub(crate) show_palette_map_dialog: bool,
+    pub(crate) palette_map_params: PaletteMapParams,
+    pub(crate) show_color_transfer_dialog: bool,
+    pub(crate) color_transfer_params: ColorTransferParams,
+    pub(crate) show_histogram_match_dialog: bool,
+    pub(crate) histogram_match_params: HistogramMatchParams,
+    pub(crate) show_cube_lut_dialog: bool,
+    pub(crate) cube_lut_params: CubeLutParams,
+    pub(crate) show_selective_chroma_dialog: bool,
+    pub(crate) selective_chroma_params: SelectiveChromaParams,
     pub(crate) show_scanlines_dialog: bool,
     pub(crate) scanlines_params: ScanlinesParams,
     pub(crate) show_chromatic_dialog: bool,
@@ -2611,6 +2623,16 @@ impl EditorApp {
             gradient_map_params: GradientMapParams::default(),
             show_oklch_tint_dialog: false,
             oklch_tint_params: OklchTintParams::default(),
+            show_palette_map_dialog: false,
+            palette_map_params: PaletteMapParams::default(),
+            show_color_transfer_dialog: false,
+            color_transfer_params: ColorTransferParams::default(),
+            show_histogram_match_dialog: false,
+            histogram_match_params: HistogramMatchParams::default(),
+            show_cube_lut_dialog: false,
+            cube_lut_params: CubeLutParams::default(),
+            show_selective_chroma_dialog: false,
+            selective_chroma_params: SelectiveChromaParams::default(),
             show_scanlines_dialog: false,
             scanlines_params: ScanlinesParams::default(),
             show_chromatic_dialog: false,
@@ -3436,6 +3458,11 @@ impl EditorApp {
             || self.show_colorize_dialog
             || self.show_gradient_map_dialog
             || self.show_oklch_tint_dialog
+            || self.show_palette_map_dialog
+            || self.show_color_transfer_dialog
+            || self.show_histogram_match_dialog
+            || self.show_cube_lut_dialog
+            || self.show_selective_chroma_dialog
             || self.show_scanlines_dialog
             || self.show_chromatic_dialog
             || self.show_frosted_dialog
@@ -3636,6 +3663,11 @@ impl EditorApp {
             self.show_colorize_dialog = false;
             self.show_gradient_map_dialog = false;
             self.show_oklch_tint_dialog = false;
+            self.show_palette_map_dialog = false;
+            self.show_color_transfer_dialog = false;
+            self.show_histogram_match_dialog = false;
+            self.show_cube_lut_dialog = false;
+            self.show_selective_chroma_dialog = false;
             self.show_scanlines_dialog = false;
             self.show_chromatic_dialog = false;
             self.show_frosted_dialog = false;

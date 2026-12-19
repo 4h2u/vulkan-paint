@@ -2100,6 +2100,186 @@ impl OklchTintParams {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PaletteMapParams {
+    pub(crate) colors: [Rgba8; 6],
+    pub(crate) softness: f32,
+    pub(crate) strength: f32,
+    pub(crate) preserve_luminance: bool,
+}
+
+impl Default for PaletteMapParams {
+    fn default() -> Self {
+        Self {
+            colors: vpaint_core::recolor_effects::PALETTE_MAP_DEFAULT_COLORS,
+            softness: 0.25,
+            strength: 1.0,
+            preserve_luminance: true,
+        }
+    }
+}
+
+impl PaletteMapParams {
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::PaletteMap {
+            colors: self.colors.map(|color| color.with_alpha(255)),
+            softness: if self.softness.is_finite() {
+                self.softness.clamp(0.0, 1.0)
+            } else {
+                0.25
+            },
+            strength: vpaint_core::recolor_effects::sanitize_oklch_strength(self.strength),
+            preserve_luminance: self.preserve_luminance,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ColorTransferParams {
+    pub(crate) reference_path: String,
+    pub(crate) moments: Option<[f32; 6]>,
+    pub(crate) preserve_luminance: bool,
+    pub(crate) strength: f32,
+    pub(crate) error: Option<String>,
+}
+
+impl Default for ColorTransferParams {
+    fn default() -> Self {
+        Self {
+            reference_path: String::new(),
+            moments: None,
+            preserve_luminance: true,
+            strength: 1.0,
+            error: None,
+        }
+    }
+}
+
+impl ColorTransferParams {
+    pub(crate) fn into_spec(&self) -> EffectSpec {
+        EffectSpec::ColorTransfer {
+            moments: self.moments.unwrap_or([0.5, 0.0, 0.0, 1.0, 1.0, 1.0]),
+            preserve_luminance: self.preserve_luminance,
+            strength: if self.moments.is_some() {
+                self.strength
+            } else {
+                0.0
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct HistogramMatchParams {
+    pub(crate) reference_path: String,
+    pub(crate) quantiles: Option<[[u8; vpaint_core::recolor_effects::REFERENCE_QUANTILE_COUNT]; 3]>,
+    pub(crate) preserve_luminance: bool,
+    pub(crate) strength: f32,
+    pub(crate) error: Option<String>,
+}
+
+impl Default for HistogramMatchParams {
+    fn default() -> Self {
+        Self {
+            reference_path: String::new(),
+            quantiles: None,
+            preserve_luminance: false,
+            strength: 1.0,
+            error: None,
+        }
+    }
+}
+
+impl HistogramMatchParams {
+    pub(crate) fn into_spec(&self) -> EffectSpec {
+        EffectSpec::HistogramMatch {
+            target_quantiles: self
+                .quantiles
+                .unwrap_or(vpaint_core::recolor_effects::IDENTITY_QUANTILES),
+            preserve_luminance: self.preserve_luminance,
+            strength: if self.quantiles.is_some() {
+                self.strength
+            } else {
+                0.0
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CubeLutParams {
+    pub(crate) path: String,
+    pub(crate) lut: Option<vpaint_core::cube_lut::ParsedCubeLut>,
+    pub(crate) strength: f32,
+    pub(crate) error: Option<String>,
+}
+
+impl Default for CubeLutParams {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            lut: None,
+            strength: 1.0,
+            error: None,
+        }
+    }
+}
+
+impl CubeLutParams {
+    pub(crate) fn into_spec(&self) -> EffectSpec {
+        let lut = self
+            .lut
+            .unwrap_or_else(|| vpaint_core::identity_cube_lut(2));
+        EffectSpec::CubeLut {
+            size: lut.size,
+            table: lut.table,
+            domain_min: lut.domain_min,
+            domain_max: lut.domain_max,
+            strength: if self.lut.is_some() {
+                self.strength
+            } else {
+                0.0
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SelectiveChromaParams {
+    pub(crate) source_hue: f32,
+    pub(crate) hue_width: f32,
+    pub(crate) target_hue: f32,
+    pub(crate) chroma_scale: f32,
+    pub(crate) neutral_threshold: f32,
+    pub(crate) strength: f32,
+}
+
+impl Default for SelectiveChromaParams {
+    fn default() -> Self {
+        Self {
+            source_hue: 0.0,
+            hue_width: 40.0,
+            target_hue: 180.0,
+            chroma_scale: 1.0,
+            neutral_threshold: 0.02,
+            strength: 1.0,
+        }
+    }
+}
+
+impl SelectiveChromaParams {
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::SelectiveChroma {
+            source_hue: self.source_hue,
+            hue_width: self.hue_width,
+            target_hue: self.target_hue,
+            chroma_scale: self.chroma_scale,
+            neutral_threshold: self.neutral_threshold,
+            strength: self.strength,
+        }
+    }
+}
+
 /// Abtastzeilen. Stärke `0` ist die Identität.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScanlinesParams {
@@ -3188,6 +3368,83 @@ impl EditorApp {
         self.show_oklch_tint_dialog = true;
     }
 
+    pub(crate) fn open_palette_map_dialog(&mut self) {
+        self.palette_map_params = PaletteMapParams::default();
+        self.show_palette_map_dialog = true;
+    }
+
+    pub(crate) fn open_color_transfer_dialog(&mut self) {
+        self.color_transfer_params = ColorTransferParams::default();
+        self.show_color_transfer_dialog = true;
+    }
+
+    pub(crate) fn open_histogram_match_dialog(&mut self) {
+        self.histogram_match_params = HistogramMatchParams::default();
+        self.show_histogram_match_dialog = true;
+    }
+
+    pub(crate) fn open_cube_lut_dialog(&mut self) {
+        self.cube_lut_params = CubeLutParams::default();
+        self.show_cube_lut_dialog = true;
+    }
+
+    pub(crate) fn open_selective_chroma_dialog(&mut self) {
+        self.selective_chroma_params = SelectiveChromaParams::default();
+        self.show_selective_chroma_dialog = true;
+    }
+
+    fn reference_surface(path: &str) -> Result<Surface, String> {
+        if path.trim().is_empty() {
+            return Err("Enter a reference image path first.".to_owned());
+        }
+        vpaint_io::load_image(std::path::Path::new(path.trim()))
+            .map(|document| document.composite())
+            .map_err(|error| format!("Reference image: {error:#}"))
+    }
+
+    pub(crate) fn load_color_transfer_reference(&mut self) {
+        match Self::reference_surface(&self.color_transfer_params.reference_path) {
+            Ok(surface) => {
+                self.color_transfer_params.moments = Some(vpaint_core::reference_moments(&surface));
+                self.color_transfer_params.error = None;
+            }
+            Err(error) => {
+                self.color_transfer_params.moments = None;
+                self.color_transfer_params.error = Some(error);
+            }
+        }
+    }
+
+    pub(crate) fn load_histogram_reference(&mut self) {
+        match Self::reference_surface(&self.histogram_match_params.reference_path) {
+            Ok(surface) => {
+                self.histogram_match_params.quantiles =
+                    Some(vpaint_core::reference_quantiles(&surface));
+                self.histogram_match_params.error = None;
+            }
+            Err(error) => {
+                self.histogram_match_params.quantiles = None;
+                self.histogram_match_params.error = Some(error);
+            }
+        }
+    }
+
+    pub(crate) fn load_cube_lut_file(&mut self) {
+        let result = std::fs::read_to_string(self.cube_lut_params.path.trim())
+            .map_err(|error| format!("LUT file: {error}"))
+            .and_then(|text| vpaint_core::parse_cube_lut(&text));
+        match result {
+            Ok(lut) => {
+                self.cube_lut_params.lut = Some(lut);
+                self.cube_lut_params.error = None;
+            }
+            Err(error) => {
+                self.cube_lut_params.lut = None;
+                self.cube_lut_params.error = Some(error);
+            }
+        }
+    }
+
     pub(crate) fn open_scanlines_dialog(&mut self) {
         self.scanlines_params = ScanlinesParams::default();
         self.show_scanlines_dialog = true;
@@ -3433,6 +3690,21 @@ impl EditorApp {
         }
         if self.show_oklch_tint_dialog {
             self.show_oklch_tint_window(ctx);
+        }
+        if self.show_palette_map_dialog {
+            self.show_palette_map_window(ctx);
+        }
+        if self.show_color_transfer_dialog {
+            self.show_color_transfer_window(ctx);
+        }
+        if self.show_histogram_match_dialog {
+            self.show_histogram_match_window(ctx);
+        }
+        if self.show_cube_lut_dialog {
+            self.show_cube_lut_window(ctx);
+        }
+        if self.show_selective_chroma_dialog {
+            self.show_selective_chroma_window(ctx);
         }
         if self.show_scanlines_dialog {
             self.show_scanlines_window(ctx);
@@ -7100,6 +7372,308 @@ impl EditorApp {
         }
     }
 
+    fn show_palette_map_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "Palette Map",
+            "vpaint_effect_palette_map",
+            |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.palette_map_params.into_spec());
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    if crate::theme::small_button(ui, "Earth").clicked() {
+                        self.palette_map_params.colors = [
+                            Rgba8::BLACK,
+                            Rgba8::opaque(55, 45, 40),
+                            Rgba8::opaque(100, 75, 50),
+                            Rgba8::opaque(150, 120, 75),
+                            Rgba8::opaque(210, 180, 130),
+                            Rgba8::WHITE,
+                        ];
+                    }
+                    if crate::theme::small_button(ui, "Jewel").clicked() {
+                        self.palette_map_params.colors = [
+                            Rgba8::BLACK,
+                            Rgba8::opaque(80, 20, 90),
+                            Rgba8::opaque(20, 80, 150),
+                            Rgba8::opaque(20, 150, 110),
+                            Rgba8::opaque(220, 80, 80),
+                            Rgba8::WHITE,
+                        ];
+                    }
+                    if crate::theme::small_button(ui, "Default").clicked() {
+                        self.palette_map_params.colors =
+                            vpaint_core::recolor_effects::PALETTE_MAP_DEFAULT_COLORS;
+                    }
+                });
+                for index in 0..6 {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Color {}", index + 1));
+                        let color = self.palette_map_params.colors[index];
+                        let mut rgb = [color.r, color.g, color.b];
+                        if ui.color_edit_button_srgb(&mut rgb).changed() {
+                            self.palette_map_params.colors[index] =
+                                Rgba8::opaque(rgb[0], rgb[1], rgb[2]);
+                        }
+                    });
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.palette_map_params.softness, 0.0..=1.0)
+                        .text("Soft assignment"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.palette_map_params.strength, 0.0..=1.0)
+                        .text("Strength"),
+                );
+                ui.checkbox(
+                    &mut self.palette_map_params.preserve_luminance,
+                    "Preserve source luminance",
+                );
+                ui.label("Soft nearest-palette assignment in OkLab. Neutral pixels use luminance distance; colored pixels also use chroma.");
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.palette_map_params = PaletteMapParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            },
+        );
+        if apply {
+            self.show_palette_map_dialog = false;
+            self.apply_effect_to_active_layer(self.palette_map_params.into_spec());
+        } else if close {
+            self.show_palette_map_dialog = false;
+        }
+    }
+
+    fn show_color_transfer_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "Color Transfer",
+            "vpaint_effect_color_transfer",
+            |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.color_transfer_params.into_spec());
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.color_transfer_params.reference_path)
+                            .hint_text("Reference image path")
+                            .desired_width(300.0),
+                    );
+                    if crate::theme::button(ui, "Load Reference").clicked() {
+                        self.load_color_transfer_reference();
+                    }
+                });
+                if let Some(error) = &self.color_transfer_params.error {
+                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                }
+                if let Some(moments) = self.color_transfer_params.moments {
+                    ui.weak(format!(
+                        "Reference means L/a/b: {:.3}, {:.3}, {:.3}; std: {:.3}, {:.3}, {:.3}",
+                        moments[0], moments[1], moments[2], moments[3], moments[4], moments[5]
+                    ));
+                } else {
+                    ui.weak("No reference statistics loaded; applying is a no-op.");
+                }
+                ui.checkbox(
+                    &mut self.color_transfer_params.preserve_luminance,
+                    "Preserve source luminance",
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.color_transfer_params.strength, 0.0..=1.0)
+                        .text("Strength"),
+                );
+                ui.label("Reinhard-style OkLab mean/std transfer with a 0.02 source chroma floor. Statistics are snapshotted for preview and undo.");
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.color_transfer_params = ColorTransferParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            },
+        );
+        if apply {
+            self.show_color_transfer_dialog = false;
+            self.apply_effect_to_active_layer(self.color_transfer_params.into_spec());
+        } else if close {
+            self.show_color_transfer_dialog = false;
+        }
+    }
+
+    fn show_histogram_match_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "Histogram Match",
+            "vpaint_effect_histogram_match",
+            |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.histogram_match_params.into_spec());
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.histogram_match_params.reference_path)
+                            .hint_text("Reference image path")
+                            .desired_width(300.0),
+                    );
+                    if crate::theme::button(ui, "Load Reference").clicked() {
+                        self.load_histogram_reference();
+                    }
+                });
+                if let Some(error) = &self.histogram_match_params.error {
+                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                }
+                if self.histogram_match_params.quantiles.is_some() {
+                    ui.weak("Loaded 3 × 17 OkLab reference quantile knots (256-level source CDF).");
+                } else {
+                    ui.weak("No reference histogram loaded; applying is a no-op.");
+                }
+                ui.checkbox(
+                    &mut self.histogram_match_params.preserve_luminance,
+                    "Preserve source luminance",
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.histogram_match_params.strength, 0.0..=1.0)
+                        .text("Strength"),
+                );
+                ui.label("1D optimal-transport/quantile matching independently on OkLab L, a and b. Alpha is preserved.");
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.histogram_match_params = HistogramMatchParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            },
+        );
+        if apply {
+            self.show_histogram_match_dialog = false;
+            self.apply_effect_to_active_layer(self.histogram_match_params.into_spec());
+        } else if close {
+            self.show_histogram_match_dialog = false;
+        }
+    }
+
+    fn show_cube_lut_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "3D LUT (.cube)",
+            "vpaint_effect_cube_lut",
+            |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.cube_lut_params.into_spec());
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.cube_lut_params.path)
+                            .hint_text("Path to .cube LUT")
+                            .desired_width(300.0),
+                    );
+                    if crate::theme::button(ui, "Load LUT").clicked() {
+                        self.load_cube_lut_file();
+                    }
+                });
+                if let Some(error) = &self.cube_lut_params.error {
+                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                }
+                if let Some(lut) = self.cube_lut_params.lut {
+                    ui.weak(format!("Loaded {}³ LUT (trilinear).", lut.size));
+                } else {
+                    ui.weak("No LUT loaded; applying is a no-op.");
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.cube_lut_params.strength, 0.0..=1.0)
+                        .text("Strength"),
+                );
+                ui.label("Supports standard LUT_3D_SIZE 2–4 and DOMAIN_MIN/MAX. Larger files are rejected clearly.");
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.cube_lut_params = CubeLutParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            },
+        );
+        if apply {
+            self.show_cube_lut_dialog = false;
+            self.apply_effect_to_active_layer(self.cube_lut_params.into_spec());
+        } else if close {
+            self.show_cube_lut_dialog = false;
+        }
+    }
+
+    fn show_selective_chroma_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "Selective Hue/Chroma",
+            "vpaint_effect_selective_chroma",
+            |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.selective_chroma_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.selective_chroma_params.source_hue, 0.0..=360.0)
+                        .text("Source hue")
+                        .suffix("°"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.selective_chroma_params.hue_width, 1.0..=180.0)
+                        .text("Soft hue width")
+                        .suffix("°"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.selective_chroma_params.target_hue, 0.0..=360.0)
+                        .text("Target hue")
+                        .suffix("°"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.selective_chroma_params.chroma_scale, 0.0..=2.0)
+                        .text("Chroma scale"),
+                );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.selective_chroma_params.neutral_threshold,
+                        0.0..=0.2,
+                    )
+                    .text("Neutral threshold")
+                    .fixed_decimals(3),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.selective_chroma_params.strength, 0.0..=1.0)
+                        .text("Strength"),
+                );
+                ui.label("Recolors only the soft source-hue range and preserves OkLab L. Neutral gray is skipped; use OkLCh Tint to color gray.");
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.selective_chroma_params = SelectiveChromaParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            },
+        );
+        if apply {
+            self.show_selective_chroma_dialog = false;
+            self.apply_effect_to_active_layer(self.selective_chroma_params.into_spec());
+        } else if close {
+            self.show_selective_chroma_dialog = false;
+        }
+    }
+
     fn show_scanlines_window(&mut self, ctx: &egui::Context) {
         let (apply, close) =
             effect_dialog_frame(ctx, "Scanlines", "vpaint_effect_scanlines", |ui| {
@@ -7185,30 +7759,31 @@ impl EditorApp {
     }
 
     fn show_frosted_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Frosted Glass", "vpaint_effect_frosted", |ui| {
-            self.effect_layer_caption(ui);
-            self.effect_preview_section(ui, self.frosted_params.into_spec());
-            ui.separator();
-            ui.add(
-                egui::Slider::new(&mut self.frosted_params.radius, 0..=FROSTED_MAX_RADIUS)
-                    .text("Radius"),
-            );
-            ui.add(egui::DragValue::new(&mut self.frosted_params.seed).prefix("Seed "));
-            ui.label(if self.frosted_params.is_noop() {
+        let (apply, close) =
+            effect_dialog_frame(ctx, "Frosted Glass", "vpaint_effect_frosted", |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.frosted_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.frosted_params.radius, 0..=FROSTED_MAX_RADIUS)
+                        .text("Radius"),
+                );
+                ui.add(egui::DragValue::new(&mut self.frosted_params.seed).prefix("Seed "));
+                ui.label(if self.frosted_params.is_noop() {
                 "Radius 0 = no change (no undo step)."
             } else {
                 "Each pixel fetches RGB from a hash neighbor. Alpha stays on the destination pixel."
             });
-            match effect_dialog_buttons(ui) {
-                EffectDialogClick::Reset => {
-                    self.frosted_params = FrostedParams::default();
-                    (false, false)
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.frosted_params = FrostedParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
                 }
-                EffectDialogClick::Apply => (true, false),
-                EffectDialogClick::Cancel => (false, true),
-                EffectDialogClick::None => (false, false),
-            }
-        });
+            });
         if apply {
             self.show_frosted_dialog = false;
             self.apply_effect_to_active_layer(self.frosted_params.into_spec());
@@ -7744,26 +8319,33 @@ impl EditorApp {
     }
 
     fn show_bleach_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Bleach Bypass", "vpaint_effect_bleach", |ui| {
-            self.effect_layer_caption(ui);
-            self.effect_preview_section(ui, self.bleach_params.into_spec());
-            ui.separator();
-            ui.add(egui::Slider::new(&mut self.bleach_params.amount, 0.0..=1.0).text("Strength"));
-            ui.label(if self.bleach_params.is_noop() {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "Bleach Bypass",
+            "vpaint_effect_bleach",
+            |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.bleach_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.bleach_params.amount, 0.0..=1.0).text("Strength"),
+                );
+                ui.label(if self.bleach_params.is_noop() {
                 "Strength 0 = no change (no undo step)."
             } else {
                 "Contrast rises, then blends toward the luminance. Alpha stays on the destination pixel."
             });
-            match effect_dialog_buttons(ui) {
-                EffectDialogClick::Reset => {
-                    self.bleach_params = BleachParams::default();
-                    (false, false)
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.bleach_params = BleachParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
                 }
-                EffectDialogClick::Apply => (true, false),
-                EffectDialogClick::Cancel => (false, true),
-                EffectDialogClick::None => (false, false),
-            }
-        });
+            },
+        );
         if apply {
             self.show_bleach_dialog = false;
             self.apply_effect_to_active_layer(self.bleach_params.into_spec());
@@ -7806,26 +8388,29 @@ impl EditorApp {
     }
 
     fn show_night_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Night Vision", "vpaint_effect_night", |ui| {
-            self.effect_layer_caption(ui);
-            self.effect_preview_section(ui, self.night_params.into_spec());
-            ui.separator();
-            ui.add(egui::Slider::new(&mut self.night_params.amount, 0.0..=1.0).text("Strength"));
-            ui.label(if self.night_params.is_noop() {
-                "Strength 0 = no change (no undo step)."
-            } else {
-                "Green phosphor, every third row darker. Alpha stays on the destination pixel."
-            });
-            match effect_dialog_buttons(ui) {
-                EffectDialogClick::Reset => {
-                    self.night_params = NightParams::default();
-                    (false, false)
+        let (apply, close) =
+            effect_dialog_frame(ctx, "Night Vision", "vpaint_effect_night", |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.night_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.night_params.amount, 0.0..=1.0).text("Strength"),
+                );
+                ui.label(if self.night_params.is_noop() {
+                    "Strength 0 = no change (no undo step)."
+                } else {
+                    "Green phosphor, every third row darker. Alpha stays on the destination pixel."
+                });
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.night_params = NightParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
                 }
-                EffectDialogClick::Apply => (true, false),
-                EffectDialogClick::Cancel => (false, true),
-                EffectDialogClick::None => (false, false),
-            }
-        });
+            });
         if apply {
             self.show_night_dialog = false;
             self.apply_effect_to_active_layer(self.night_params.into_spec());
@@ -8037,7 +8622,123 @@ mod tests {
         assert!(app.show_oklch_tint_dialog && app.any_effect_dialog_open());
         app.close_transient_dialogs();
         assert!(!app.show_oklch_tint_dialog);
-        assert_eq!(EffectSpec::COUNT, 79);
+        assert_eq!(EffectSpec::COUNT, 84);
+    }
+
+    #[test]
+    fn classical_recolor_effects_load_real_references_and_apply_safely() {
+        let dir =
+            std::env::temp_dir().join(format!("vpaint-classical-recolor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reference_path = dir.join("reference.png");
+        let reference = vpaint_core::Document::from_surface(
+            Surface::from_pixels(
+                2,
+                1,
+                vec![Rgba8::new(20, 80, 180, 255), Rgba8::new(230, 120, 40, 255)],
+            )
+            .expect("reference"),
+            "reference",
+        );
+        vpaint_io::save_image(&reference, &reference_path).expect("reference PNG");
+
+        let mut app = EditorApp::test_new(vpaint_core::Document::new(3, 1));
+        app.doc.active_layer_mut().surface = Surface::from_pixels(
+            3,
+            1,
+            vec![
+                Rgba8::new(180, 20, 10, 10),
+                Rgba8::new(100, 100, 100, 20),
+                Rgba8::new(240, 240, 240, 30),
+            ],
+        )
+        .expect("surface");
+        let original = app.doc.active_layer().surface.clone();
+
+        app.open_color_transfer_dialog();
+        app.color_transfer_params.reference_path = reference_path.display().to_string();
+        app.load_color_transfer_reference();
+        assert!(app.color_transfer_params.moments.is_some());
+        assert!(app.color_transfer_params.error.is_none());
+        let transfer = app.color_transfer_params.into_spec();
+        assert_eq!(transfer.mode_id(), 80);
+        assert!(transfer.runs_on_cpu_only());
+        assert!(ColorTransferParams::default().into_spec().is_identity());
+
+        app.open_histogram_match_dialog();
+        app.histogram_match_params.reference_path = reference_path.display().to_string();
+        app.load_histogram_reference();
+        assert!(app.histogram_match_params.quantiles.is_some());
+        let histogram = app.histogram_match_params.into_spec();
+        assert_eq!(histogram.mode_id(), 81);
+        assert!(HistogramMatchParams::default().into_spec().is_identity());
+
+        let cube_path = dir.join("identity.cube");
+        std::fs::write(
+            &cube_path,
+            "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1",
+        )
+        .expect("cube");
+        app.open_cube_lut_dialog();
+        app.cube_lut_params.path = cube_path.display().to_string();
+        app.load_cube_lut_file();
+        assert_eq!(app.cube_lut_params.lut.expect("loaded LUT").size, 2);
+        assert!(app.cube_lut_params.error.is_none());
+        let mut inverse = vpaint_core::identity_cube_lut(2);
+        for color in &mut inverse.table[..8] {
+            *color = Rgba8::opaque(255 - color.r, 255 - color.g, 255 - color.b);
+        }
+        app.cube_lut_params.lut = Some(inverse);
+        let cube = app.cube_lut_params.into_spec();
+        assert_eq!(cube.mode_id(), 82);
+        assert!(CubeLutParams::default().into_spec().is_identity());
+
+        let palette = PaletteMapParams::default().into_spec();
+        assert_eq!(palette.mode_id(), 79);
+        let selective = SelectiveChromaParams {
+            source_hue: 40.0,
+            hue_width: 180.0,
+            ..SelectiveChromaParams::default()
+        }
+        .into_spec();
+        assert_eq!(selective.mode_id(), 83);
+        for spec in [palette, transfer, histogram, cube, selective] {
+            assert!(spec.runs_on_cpu_only());
+            let preview = crate::preview::build_preview(&original, None, &spec).expect("preview");
+            assert_eq!(preview, cpu_apply_effect(&original, &spec));
+        }
+
+        app.apply_effect_to_active_layer(palette);
+        assert_eq!(app.history.undo_len(), 1);
+        for (before, after) in original
+            .pixels()
+            .iter()
+            .zip(app.doc.active_layer().surface.pixels())
+        {
+            assert_eq!(before.a, after.a);
+        }
+        app.undo();
+        app.apply_effect_to_active_layer(cube);
+        assert_eq!(app.history.undo_len(), 1);
+        app.undo();
+        assert_eq!(app.doc.active_layer().surface, original);
+
+        app.color_transfer_params.reference_path = dir.join("missing.png").display().to_string();
+        app.load_color_transfer_reference();
+        assert!(app.color_transfer_params.moments.is_none());
+        assert!(app.color_transfer_params.error.is_some());
+        app.cube_lut_params.path = reference_path.display().to_string();
+        app.load_cube_lut_file();
+        assert!(app.cube_lut_params.lut.is_none());
+        assert!(app.cube_lut_params.error.is_some());
+        app.close_transient_dialogs();
+        assert!(
+            !app.show_color_transfer_dialog
+                && !app.show_histogram_match_dialog
+                && !app.show_cube_lut_dialog
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
