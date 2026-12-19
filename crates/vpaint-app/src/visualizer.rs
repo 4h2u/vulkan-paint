@@ -48,17 +48,57 @@ pub(crate) enum VisualizerColorMode {
     #[default]
     Accent,
     Custom,
-    Gradient,
+    /// Left-to-right gradient. Also accepts the legacy wire name `gradient`.
+    #[serde(alias = "gradient")]
+    GradientHorizontal,
+    /// Top-to-bottom gradient.
+    GradientVertical,
 }
 
 impl VisualizerColorMode {
-    pub(crate) const ALL: [Self; 3] = [Self::Accent, Self::Custom, Self::Gradient];
+    pub(crate) const ALL: [Self; 4] = [
+        Self::Accent,
+        Self::Custom,
+        Self::GradientHorizontal,
+        Self::GradientVertical,
+    ];
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Accent => "Theme accent",
             Self::Custom => "Custom",
-            Self::Gradient => "Gradient",
+            Self::GradientHorizontal => "Horizontal gradient",
+            Self::GradientVertical => "Vertical gradient",
+        }
+    }
+
+    pub(crate) const fn description(self) -> &'static str {
+        match self {
+            Self::Accent => "Uses the active theme accent color.",
+            Self::Custom => "One fixed color for the whole visualizer.",
+            Self::GradientHorizontal => "Blends the Start color on the left into the End color on the right.",
+            Self::GradientVertical => "Blends the Start color at the top into the End color at the bottom.",
+        }
+    }
+
+    pub(crate) const fn is_gradient(self) -> bool {
+        matches!(self, Self::GradientHorizontal | Self::GradientVertical)
+    }
+
+    pub(crate) const fn gradient_start_label(self) -> &'static str {
+        match self {
+            Self::GradientHorizontal => "Start (left):",
+            Self::GradientVertical => "Start (top):",
+            _ => "Color:",
+        }
+    }
+
+    pub(crate) const fn gradient_end_label(self) -> &'static str {
+        match self {
+            Self::GradientHorizontal => "End (right):",
+            Self::GradientVertical => "End (bottom):",
+            Self::Custom => "End:",
+            Self::Accent => "End:",
         }
     }
 }
@@ -557,13 +597,31 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_vertical_gradients_and_legacy_alias() {
+        assert_eq!(VisualizerColorMode::ALL.len(), 4);
+        assert!(VisualizerColorMode::GradientHorizontal.is_gradient());
+        assert!(VisualizerColorMode::GradientVertical.is_gradient());
+        assert!(VisualizerColorMode::GradientHorizontal.description().contains("left"));
+        assert!(VisualizerColorMode::GradientVertical.description().contains("top"));
+        let legacy: VisualizerSettings = serde_json::from_str(r#"{"color_mode":"gradient"}"#).expect("legacy gradient");
+        assert_eq!(legacy.color_mode, VisualizerColorMode::GradientHorizontal);
+        let vertical = VisualizerSettings {
+            color_mode: VisualizerColorMode::GradientVertical,
+            ..VisualizerSettings::default()
+        };
+        let json = serde_json::to_string(&vertical).expect("json");
+        let loaded: VisualizerSettings = serde_json::from_str(&json).expect("parse");
+        assert_eq!(loaded.color_mode, VisualizerColorMode::GradientVertical);
+    }
+
+    #[test]
     fn settings_roundtrip() {
         let settings = VisualizerSettings {
             enabled: true,
             bars: 40,
             mirror: true,
             style: VisualizerStyle::Wave,
-            color_mode: VisualizerColorMode::Gradient,
+            color_mode: VisualizerColorMode::GradientHorizontal,
             ..VisualizerSettings::default()
         }
         .sanitized();

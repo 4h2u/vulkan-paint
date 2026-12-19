@@ -3555,36 +3555,41 @@ impl super::app::EditorApp {
                         }
                     }
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Color:");
                     for mode in crate::visualizer::VisualizerColorMode::ALL {
-                        if crate::theme::selectable(
+                        let response = crate::theme::selectable(
                             ui,
                             self.visualizer.color_mode == mode,
                             mode.label(),
                         )
-                        .clicked()
-                        {
+                        .on_hover_text(mode.description());
+                        if response.clicked() {
                             self.visualizer.color_mode = mode;
                             self.settings_dirty = true;
                         }
                     }
                 });
+                ui.weak(self.visualizer.color_mode.description());
                 if self.visualizer.color_mode != crate::visualizer::VisualizerColorMode::Accent {
-                    ui.horizontal(|ui| {
-                        ui.label("Custom:");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(self.visualizer.color_mode.gradient_start_label());
                         if ui
                             .color_edit_button_srgb(&mut self.visualizer.custom_color)
+                            .on_hover_text(if self.visualizer.color_mode.is_gradient() {
+                                "Start color of the gradient"
+                            } else {
+                                "Visualizer color"
+                            })
                             .changed()
                         {
                             self.settings_dirty = true;
                         }
-                        if self.visualizer.color_mode
-                            == crate::visualizer::VisualizerColorMode::Gradient
-                        {
-                            ui.label("End:");
+                        if self.visualizer.color_mode.is_gradient() {
+                            ui.label(self.visualizer.color_mode.gradient_end_label());
                             if ui
                                 .color_edit_button_srgb(&mut self.visualizer.gradient_end)
+                                .on_hover_text("End color of the gradient")
                                 .changed()
                             {
                                 self.settings_dirty = true;
@@ -5739,8 +5744,18 @@ fn paint_visualizer(
     let count = bars.max(1);
     let gap = 2.0;
     let slot = (rect.width() / count as f32).max(1.0);
-    let color_at = |index: usize, level: f32| -> egui::Color32 {
-        let t = index as f32 / (count.saturating_sub(1).max(1) as f32);
+    let blend_color = |from: [u8; 3], to: [u8; 3], t: f32| -> egui::Color32 {
+        let t = t.clamp(0.0, 1.0);
+        egui::Color32::from_rgb(
+            (from[0] as f32 + (to[0] as f32 - from[0] as f32) * t) as u8,
+            (from[1] as f32 + (to[1] as f32 - from[1] as f32) * t) as u8,
+            (from[2] as f32 + (to[2] as f32 - from[2] as f32) * t) as u8,
+        )
+    };
+    // `t_x` runs left-to-right, `t_y` top-to-bottom. All modes get the same
+    // level-dependent brightness shaping; the two gradient modes only differ
+    // in which axis drives the Start → End blend.
+    let color_at = |t_x: f32, t_y: f32, level: f32| -> egui::Color32 {
         let base = match settings.color_mode {
             crate::visualizer::VisualizerColorMode::Accent => accent,
             crate::visualizer::VisualizerColorMode::Custom => egui::Color32::from_rgb(
@@ -5748,17 +5763,19 @@ fn paint_visualizer(
                 settings.custom_color[1],
                 settings.custom_color[2],
             ),
-            crate::visualizer::VisualizerColorMode::Gradient => {
-                let from = settings.custom_color;
-                let to = settings.gradient_end;
-                egui::Color32::from_rgb(
-                    (from[0] as f32 + (to[0] as f32 - from[0] as f32) * t) as u8,
-                    (from[1] as f32 + (to[1] as f32 - from[1] as f32) * t) as u8,
-                    (from[2] as f32 + (to[2] as f32 - from[2] as f32) * t) as u8,
-                )
+            crate::visualizer::VisualizerColorMode::GradientHorizontal => {
+                blend_color(settings.custom_color, settings.gradient_end, t_x)
+            }
+            crate::visualizer::VisualizerColorMode::GradientVertical => {
+                blend_color(settings.custom_color, settings.gradient_end, t_y)
             }
         };
         base.gamma_multiply(0.45 + 0.55 * level)
+    };
+    let color_at_pos = |position: egui::Pos2, level: f32| -> egui::Color32 {
+        let t_x = (position.x - rect.left()) / rect.width().max(1.0);
+        let t_y = (position.y - rect.top()) / rect.height().max(1.0);
+        color_at(t_x, t_y, level)
     };
     match settings.style {
         crate::visualizer::VisualizerStyle::Wave => {
@@ -5776,11 +5793,12 @@ fn paint_visualizer(
                 };
                 points.push(egui::pos2(x, y));
             }
-            if points.len() >= 2 {
-                painter.add(egui::Shape::line(
-                    points,
-                    egui::Stroke::new(2.0_f32, color_at(0, 1.0)),
-                ));
+            for segment in points.windows(2) {
+                let midpoint = segment[0] + (segment[1] - segment[0]) * 0.5;
+                painter.line_segment(
+                    [segment[0], segment[1]],
+                    egui::Stroke::new(2.0_f32, color_at_pos(midpoint, 1.0)),
+                );
             }
         }
         crate::visualizer::VisualizerStyle::Bars => {
@@ -5803,7 +5821,30 @@ fn paint_visualizer(
                         egui::vec2(width, height),
                     )
                 };
-                painter.rect_filled(bar, 1.5, color_at(index, level));
+                if settings.color_mode
+                    == crate::visualizer::VisualizerColorMode::GradientVertical
+                {
+                    // A per-bar mesh gives every bar its own vertical
+                    // Start(top) → End(bottom) transition.
+                    let mut mesh = egui::Mesh::default();
+                    let left = bar.left();
+                    let right = bar.right();
+                    let top = bar.top();
+                    let bottom = bar.bottom();
+                    let top_color = color_at_pos(egui::pos2((left + right) * 0.5, top), level);
+                    let bottom_color =
+                        color_at_pos(egui::pos2((left + right) * 0.5, bottom), level);
+                    mesh.colored_vertex(egui::pos2(left, top), top_color);
+                    mesh.colored_vertex(egui::pos2(right, top), top_color);
+                    mesh.colored_vertex(egui::pos2(left, bottom), bottom_color);
+                    mesh.colored_vertex(egui::pos2(right, bottom), bottom_color);
+                    mesh.add_triangle(0, 1, 2);
+                    mesh.add_triangle(2, 1, 3);
+                    painter.add(egui::Shape::mesh(mesh));
+                } else {
+                    let center = bar.center();
+                    painter.rect_filled(bar, 1.5, color_at_pos(center, level));
+                }
             }
         }
         crate::visualizer::VisualizerStyle::Filled => {
@@ -5840,12 +5881,10 @@ fn paint_visualizer(
                     let offset = level * amplitude;
                     let edge_y = if top { baseline - offset } else { baseline + offset };
                     let baseline_y = baseline;
-                    let color = color_at(
-                        (position * (count.saturating_sub(1)) as f32).round() as usize,
-                        level,
-                    );
-                    mesh.colored_vertex(egui::pos2(x, edge_y), color);
-                    mesh.colored_vertex(egui::pos2(x, baseline_y), color);
+                    let edge_color = color_at_pos(egui::pos2(x, edge_y), level);
+                    let baseline_color = color_at_pos(egui::pos2(x, baseline_y), level);
+                    mesh.colored_vertex(egui::pos2(x, edge_y), edge_color);
+                    mesh.colored_vertex(egui::pos2(x, baseline_y), baseline_color);
                 }
                 for step in 0..samples {
                     let base = (step * 2) as u32;
