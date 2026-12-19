@@ -3648,8 +3648,8 @@ impl EditorApp {
                         .fixed_decimals(2),
                 );
                 ui.label(
-                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
-                     Bildern kann „Anwenden“ kurz dauern.",
+                    "Note: GPU effects read the result back; applying can take a moment on very \
+                     large images.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -3712,8 +3712,8 @@ impl EditorApp {
                      σ = max(Radius/2, 0.5); der Rand wird fortgesetzt (edge repeat).",
                 );
                 ui.label(
-                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
-                     Bildern kann „Anwenden“ kurz dauern.",
+                    "Note: GPU effects read the result back; applying can take a moment on very \
+                     large images.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -3790,8 +3790,8 @@ impl EditorApp {
                 }
                 ui.label("c' = clamp(((c − black point) / (white point − black point))^(1/Gamma))");
                 ui.label(
-                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
-                     Bildern kann „Anwenden“ kurz dauern.",
+                    "Note: GPU effects read the result back; applying can take a moment on very \
+                     large images.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -3851,8 +3851,8 @@ impl EditorApp {
                 );
                 ui.label("Reduces each color channel to the given number of levels.");
                 ui.label(
-                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
-                     Bildern kann „Anwenden“ kurz dauern.",
+                    "Note: GPU effects read the result back; applying can take a moment on very \
+                     large images.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -3915,8 +3915,8 @@ impl EditorApp {
                      Randblöcke werden beschnitten.",
                 );
                 ui.label(
-                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
-                     Bildern kann „Anwenden“ kurz dauern.",
+                    "Note: GPU effects read the result back; applying can take a moment on very \
+                     large images.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -3980,8 +3980,8 @@ impl EditorApp {
                      erhalten.",
                 );
                 ui.label(
-                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
-                     Bildern kann „Anwenden“ kurz dauern.",
+                    "Note: GPU effects read the result back; applying can take a moment on very \
+                     large images.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -4046,8 +4046,8 @@ impl EditorApp {
                     }
                 });
                 ui.label(
-                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
-                     Bildern kann „Anwenden“ kurz dauern.",
+                    "Note: GPU effects read the result back; applying can take a moment on very \
+                     large images.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -4114,8 +4114,8 @@ impl EditorApp {
                      Änderung (kein Undo-Schritt). Alpha bleibt erhalten.",
                 );
                 ui.label(
-                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
-                     Bildern kann „Anwenden“ kurz dauern.",
+                    "Note: GPU effects read the result back; applying can take a moment on very \
+                     large images.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -4185,8 +4185,8 @@ impl EditorApp {
                     );
                 }
                 ui.label(
-                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
-                     Bildern kann „Anwenden“ kurz dauern.",
+                    "Note: GPU effects read the result back; applying can take a moment on very \
+                     large images.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -4261,8 +4261,8 @@ impl EditorApp {
                     "Luma difference along ±direction, centered at 128 and gray; never a no-op (strength 0 = gray). Alpha is preserved.",
                 );
                 ui.label(
-                    "Hinweis: GPU-Effekte lesen das Ergebnis zurück; bei sehr großen \
-                     Bildern kann „Anwenden“ kurz dauern.",
+                    "Note: GPU effects read the result back; applying can take a moment on very \
+                     large images.",
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -4726,7 +4726,7 @@ impl EditorApp {
                 ui.separator();
                 ui.add(
                     egui::Slider::new(&mut self.hue_saturation_params.hue, HUE_RANGE)
-                        .text("Farbton")
+                        .text("Hue")
                         .suffix("°")
                         .fixed_decimals(0),
                 );
@@ -4877,7 +4877,7 @@ impl EditorApp {
                         &mut self.temperature_tint_params.tint,
                         TEMPERATURE_TINT_RANGE,
                     )
-                    .text("Farbton")
+                    .text("Tint")
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
@@ -6234,7 +6234,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Julia-Fraktal")
+        egui::Window::new("Julia Fractal")
             .id(egui::Id::new("vpaint_effect_julia_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -6597,7 +6597,7 @@ impl EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Polare Inversion")
+        egui::Window::new("Polar Inversion")
             .id(egui::Id::new("vpaint_effect_polar_inversion_dialog"))
             .collapsible(false)
             .resizable(true)
@@ -6901,7 +6901,7 @@ impl EditorApp {
             ui.separator();
             ui.add(
                 egui::Slider::new(&mut self.colorize_params.hue, 0.0..=360.0)
-                    .text("Farbton")
+                    .text("Hue")
                     .step_by(1.0)
                     .fixed_decimals(0),
             );
@@ -7145,7 +7145,7 @@ impl EditorApp {
     fn show_chromatic_window(&mut self, ctx: &egui::Context) {
         let (apply, close) = effect_dialog_frame(
             ctx,
-            "Chromatische Aberration",
+            "Chromatic Aberration",
             "vpaint_effect_chromatic",
             |ui| {
                 self.effect_layer_caption(ui);
@@ -7185,7 +7185,7 @@ impl EditorApp {
     }
 
     fn show_frosted_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Milchglas", "vpaint_effect_frosted", |ui| {
+        let (apply, close) = effect_dialog_frame(ctx, "Frosted Glass", "vpaint_effect_frosted", |ui| {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.frosted_params.into_spec());
             ui.separator();
@@ -7218,7 +7218,7 @@ impl EditorApp {
     }
 
     fn show_wave_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Welle", "vpaint_effect_wave", |ui| {
+        let (apply, close) = effect_dialog_frame(ctx, "Wave", "vpaint_effect_wave", |ui| {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.wave_params.into_spec());
             ui.separator();
@@ -7259,7 +7259,7 @@ impl EditorApp {
     fn show_kaleidoscope_window(&mut self, ctx: &egui::Context) {
         let (apply, close) = effect_dialog_frame(
             ctx,
-            "Kaleidoskop",
+            "Kaleidoscope",
             "vpaint_effect_kaleidoscope",
             |ui| {
                 self.effect_layer_caption(ui);
@@ -7341,7 +7341,7 @@ impl EditorApp {
     }
 
     fn show_duotone_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Duoton", "vpaint_effect_duotone", |ui| {
+        let (apply, close) = effect_dialog_frame(ctx, "Duotone", "vpaint_effect_duotone", |ui| {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.duotone_params.into_spec());
             ui.separator();
@@ -7396,7 +7396,7 @@ impl EditorApp {
     }
 
     fn show_slice_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Bandschnitt", "vpaint_effect_slice", |ui| {
+        let (apply, close) = effect_dialog_frame(ctx, "Slice", "vpaint_effect_slice", |ui| {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.slice_params.into_spec());
             ui.separator();
@@ -7530,7 +7530,7 @@ impl EditorApp {
     }
 
     fn show_shear_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Scherung", "vpaint_effect_shear", |ui| {
+        let (apply, close) = effect_dialog_frame(ctx, "Shear", "vpaint_effect_shear", |ui| {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.shear_params.into_spec());
             ui.separator();
@@ -7562,7 +7562,7 @@ impl EditorApp {
     }
 
     fn show_ripple_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Ringwelle", "vpaint_effect_ripple", |ui| {
+        let (apply, close) = effect_dialog_frame(ctx, "Ripple", "vpaint_effect_ripple", |ui| {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.ripple_params.into_spec());
             ui.separator();
@@ -7641,7 +7641,7 @@ impl EditorApp {
 
     fn show_block_shift_window(&mut self, ctx: &egui::Context) {
         let (apply, close) =
-            effect_dialog_frame(ctx, "Blockversatz", "vpaint_effect_block_shift", |ui| {
+            effect_dialog_frame(ctx, "Block Shift", "vpaint_effect_block_shift", |ui| {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.block_shift_params.into_spec());
                 ui.separator();
@@ -7683,7 +7683,7 @@ impl EditorApp {
     fn show_split_tone_window(&mut self, ctx: &egui::Context) {
         let (apply, close) = effect_dialog_frame(
             ctx,
-            "Split-Ton",
+            "Split Tone",
             "vpaint_effect_split_tone",
             |ui| {
                 self.effect_layer_caption(ui);
@@ -7744,7 +7744,7 @@ impl EditorApp {
     }
 
     fn show_bleach_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Bleichen", "vpaint_effect_bleach", |ui| {
+        let (apply, close) = effect_dialog_frame(ctx, "Bleach Bypass", "vpaint_effect_bleach", |ui| {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.bleach_params.into_spec());
             ui.separator();
@@ -7806,7 +7806,7 @@ impl EditorApp {
     }
 
     fn show_night_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Nachtsicht", "vpaint_effect_night", |ui| {
+        let (apply, close) = effect_dialog_frame(ctx, "Night Vision", "vpaint_effect_night", |ui| {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.night_params.into_spec());
             ui.separator();

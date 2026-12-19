@@ -14,6 +14,7 @@ pub(crate) const MAX_RECENT_EFFECTS: usize = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EffectCategory {
     Color,
+    Tone,
     Blur,
     Photo,
     Stylize,
@@ -23,8 +24,9 @@ pub(crate) enum EffectCategory {
 }
 
 impl EffectCategory {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Color,
+        Self::Tone,
         Self::Blur,
         Self::Photo,
         Self::Stylize,
@@ -36,6 +38,7 @@ impl EffectCategory {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Color => "Color",
+            Self::Tone => "Tone",
             Self::Blur => "Blur",
             Self::Photo => "Photo",
             Self::Stylize => "Stylize",
@@ -214,21 +217,21 @@ impl EffectMenuId {
             Self::Invert
             | Self::Grayscale
             | Self::BrightnessContrast
-            | Self::Sepia
             | Self::Levels
             | Self::Posterize
             | Self::Curves
-            | Self::HueSaturation
             | Self::Exposure
-            | Self::TemperatureTint
-            | Self::Desaturate
             | Self::InvertAlpha
             | Self::AutoLevel
             | Self::BlackAndWhite
-            | Self::ColorBalance
             | Self::HighlightsShadows
             | Self::Threshold
-            | Self::Solarize
+            | Self::Solarize => EffectCategory::Tone,
+            Self::Sepia
+            | Self::HueSaturation
+            | Self::TemperatureTint
+            | Self::Desaturate
+            | Self::ColorBalance
             | Self::Vibrance
             | Self::Colorize
             | Self::GradientMap
@@ -302,7 +305,7 @@ impl EffectMenuId {
             Self::Exposure => "Exposure…",
             Self::TemperatureTint => "Temperature/Tint…",
             Self::Desaturate => "Desaturate…",
-            Self::InvertAlpha => "Alpha invertieren    Ctrl+Alt+I",
+            Self::InvertAlpha => "Invert Alpha    Ctrl+Alt+I",
             Self::AutoLevel => "Auto Contrast    Ctrl+Shift+L",
             Self::BlackAndWhite => "Black and White…    Ctrl+Shift+G",
             Self::ColorBalance => "Color Balance…",
@@ -336,9 +339,9 @@ impl EffectMenuId {
             Self::Tile => "Tile…",
             Self::Lens => "Lens…",
             Self::Dents => "Dents…",
-            Self::PolarInversion => "Polare Inversion…",
+            Self::PolarInversion => "Polar Inversion…",
             Self::Clouds => "Clouds…",
-            Self::Julia => "Julia-Fraktal…",
+            Self::Julia => "Julia Fractal…",
             Self::Mandelbrot => "Mandelbrot…",
             Self::Solarize => "Solarize…",
             Self::Vibrance => "Vibrance…",
@@ -346,24 +349,24 @@ impl EffectMenuId {
             Self::GradientMap => "Gradient Map…",
             Self::OklchTint => "OkLCh Tint…",
             Self::Scanlines => "Scanlines…",
-            Self::ChromaticAberration => "Chromatische Aberration…",
-            Self::FrostedGlass => "Milchglas…",
-            Self::Wave => "Welle…",
-            Self::Kaleidoscope => "Kaleidoskop…",
+            Self::ChromaticAberration => "Chromatic Aberration…",
+            Self::FrostedGlass => "Frosted Glass…",
+            Self::Wave => "Wave…",
+            Self::Kaleidoscope => "Kaleidoscope…",
             Self::Halftone => "Halftone Dots…",
-            Self::Duotone => "Duoton…",
-            Self::Slice => "Bandschnitt…",
+            Self::Duotone => "Duotone…",
+            Self::Slice => "Slice…",
             Self::Thermal => "Warmth…",
             Self::Mirror => "Flip…",
             Self::Offset => "Offset…",
-            Self::Shear => "Scherung…",
-            Self::Ripple => "Ringwelle…",
+            Self::Shear => "Shear…",
+            Self::Ripple => "Ripple…",
             Self::Bayer => "Ordered Dither…",
-            Self::BlockShift => "Blockversatz…",
-            Self::SplitTone => "Split-Ton…",
-            Self::BleachBypass => "Bleichen…",
+            Self::BlockShift => "Block Shift…",
+            Self::SplitTone => "Split Tone…",
+            Self::BleachBypass => "Bleach Bypass…",
             Self::Cyanotype => "Cyanotype…",
-            Self::NightVision => "Nachtsicht…",
+            Self::NightVision => "Night Vision…",
             Self::XdogInk => "XDoG Ink…",
             Self::SobelLines => "Sobel Lines…",
             Self::Hatching => "Hatching…",
