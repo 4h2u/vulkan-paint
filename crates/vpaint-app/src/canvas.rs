@@ -19,6 +19,18 @@ impl EditorApp {
                     ui.allocate_painter(available, egui::Sense::click_and_drag());
                 let rect = response.rect;
                 self.canvas_rect = rect;
+                // `ctx.set_zoom_factor` becomes active at the start of the
+                // following pass. The first fit can therefore run with the
+                // old pixels_per_point and leave the document off-centre once
+                // the new scale takes effect. Re-fit whenever the effective
+                // UI scale changes.
+                let pixels_per_point = ctx.pixels_per_point();
+                let ppp_id = egui::Id::new("vpaint_canvas_pixels_per_point");
+                let last_ppp = ctx.data(|data| data.get_temp::<f32>(ppp_id));
+                if last_ppp != Some(pixels_per_point) {
+                    ctx.data_mut(|data| data.insert_temp(ppp_id, pixels_per_point));
+                    self.fit_pending = true;
+                }
                 if self.fit_pending {
                     self.fit_to(rect);
                     self.fit_pending = false;

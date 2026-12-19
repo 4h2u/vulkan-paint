@@ -153,6 +153,7 @@ fn run(
 ) -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(APP_NAME)
+        .with_decorations(false)
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([960.0, 600.0]);
     if let Some(icon) = window_icon() {

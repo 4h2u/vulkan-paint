@@ -734,7 +734,8 @@ impl super::app::EditorApp {
 
     // ------------------------------------------------------------- Toolbar
 
-    /// Tab-Leiste unter der Menüleiste: Name, Dirty-Marker, ×, +.
+    /// Firefox-style custom title/tab strip. It is the topmost panel (the
+    /// menu bar sits below it), drags the window, and owns the window buttons.
     pub(crate) fn tab_bar(&mut self, ctx: &egui::Context) {
         let tabs: Vec<(usize, String, bool)> = self
             .sessions
@@ -787,6 +788,50 @@ impl super::app::EditorApp {
                     {
                         new_tab = true;
                     }
+                    // Leave a draggable title-bar area between the tabs and
+                    // the window buttons. Buttons themselves stay outside it.
+                    const WINDOW_CONTROLS_WIDTH: f32 = 92.0;
+                    let remaining = ui.available_width();
+                    if remaining > WINDOW_CONTROLS_WIDTH + 8.0 {
+                        let (drag_rect, drag_response) = ui.allocate_exact_size(
+                            egui::vec2(remaining - WINDOW_CONTROLS_WIDTH, 26.0),
+                            egui::Sense::click_and_drag(),
+                        );
+                        if drag_response.drag_started() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                        }
+                        if drag_response.double_clicked() {
+                            let maximized = ctx
+                                .input(|input| input.viewport().maximized.unwrap_or(false));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                        }
+                        if drag_response.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                        }
+                        let _ = drag_rect;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::theme::icon_button(ui, "×")
+                            .on_hover_text("Close window")
+                            .clicked()
+                        {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        let maximized = ctx
+                            .input(|input| input.viewport().maximized.unwrap_or(false));
+                        if crate::theme::icon_button(ui, if maximized { "▢" } else { "□" })
+                            .on_hover_text(if maximized { "Restore window" } else { "Maximize window" })
+                            .clicked()
+                        {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                        }
+                        if crate::theme::icon_button(ui, "−")
+                            .on_hover_text("Minimize window")
+                            .clicked()
+                        {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
+                    });
                 });
                 crate::theme::chrome_rule(ui, self.theme, true);
             });

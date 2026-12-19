@@ -4803,8 +4803,8 @@ impl eframe::App for EditorApp {
             self.refresh_layer_thumbnails(ctx);
         }
 
-        self.menu_bar(ctx);
         self.tab_bar(ctx);
+        self.menu_bar(ctx);
         self.toolbar(ctx);
         self.side_panel(ctx);
         self.timeline(ctx);
