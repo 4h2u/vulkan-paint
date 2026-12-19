@@ -1,7 +1,8 @@
 //! Best-effort PSD composite import: 8-bit RGB/RGBA, raw or PackBits RLE.
 //! Layered PSD internals are intentionally not claimed as supported.
 
-use crate::limits::validate_dimensions;
+use crate::limits::{MAX_PROJECT_FILE_BYTES, validate_dimensions};
+use std::io::Read;
 use std::path::Path;
 use vpaint_core::{Document, Rgba8, Surface};
 
@@ -150,7 +151,18 @@ fn load_psd_bytes(data: &[u8]) -> anyhow::Result<Document> {
 }
 
 pub fn load_psd(path: &Path) -> anyhow::Result<Document> {
-    let mut doc = load_psd_bytes(&std::fs::read(path)?)?;
+    let metadata = std::fs::metadata(path)?;
+    if metadata.len() > MAX_PROJECT_FILE_BYTES {
+        return Err(anyhow::anyhow!("PSD file exceeds the on-disk size limit"));
+    }
+    let file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PROJECT_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_PROJECT_FILE_BYTES as usize {
+        return Err(anyhow::anyhow!("PSD file exceeds the on-disk size limit"));
+    }
+    let mut doc = load_psd_bytes(&bytes)?;
     doc.name = crate::image_io::document_name(path);
     Ok(doc)
 }
@@ -199,5 +211,21 @@ mod tests {
         let mut data = raw_document();
         data[22] = 16;
         assert!(load_psd_bytes(&data).is_err());
+    }
+
+    #[test]
+    fn psd_rejects_oversized_file_from_metadata_before_reading() {
+        let path =
+            std::env::temp_dir().join(format!("vpaint-oversized-{}.psd", std::process::id()));
+        let file = std::fs::File::create(&path).expect("sparse");
+        file.set_len(MAX_PROJECT_FILE_BYTES + 1)
+            .expect("sparse length");
+        assert!(
+            load_psd(&path)
+                .expect_err("size")
+                .to_string()
+                .contains("size limit")
+        );
+        let _ = std::fs::remove_file(path);
     }
 }

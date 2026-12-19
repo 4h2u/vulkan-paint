@@ -283,30 +283,27 @@ pub fn palette_map(
         let original = *pixel;
         let lab = color_oklab(original);
         let neutral = lab[1].hypot(lab[2]) <= 0.02;
-        let mut weights = [0.0_f32; 6];
-        let mut total = 0.0;
+        let mut distances = [0.0_f32; 6];
         for (index, candidate) in palette.iter().enumerate() {
             let dl = lab[0] - candidate[0];
-            let distance = if neutral {
+            distances[index] = if neutral {
                 (dl / 0.18).powi(2)
             } else {
                 (dl / 0.30).powi(2)
                     + ((lab[1] - candidate[1]).powi(2) + (lab[2] - candidate[2]).powi(2)) / 0.02
             };
-            let weight = (-distance / (0.002 + softness * 0.20)).exp();
+        }
+        let minimum = distances.iter().copied().fold(f32::INFINITY, f32::min);
+        let mut weights = [0.0_f32; 6];
+        let mut total = 0.0;
+        for index in 0..6 {
+            let weight = (-(distances[index] - minimum) / (0.002 + softness * 0.20)).exp();
             weights[index] = weight;
             total += weight;
         }
         if total <= f32::EPSILON {
-            let nearest = palette
-                .iter()
-                .enumerate()
-                .min_by(|(_, a), (_, b)| {
-                    let da = (lab[0] - a[0]).abs();
-                    let db = (lab[0] - b[0]).abs();
-                    da.total_cmp(&db)
-                })
-                .map(|(index, _)| index)
+            let nearest = (0..6)
+                .min_by(|a, b| distances[*a].total_cmp(&distances[*b]))
                 .unwrap_or(0);
             weights[nearest] = 1.0;
             total = 1.0;
@@ -721,6 +718,9 @@ mod tests {
             palette_map(&surface, PALETTE_MAP_DEFAULT_COLORS, 0.2, 0.0, true),
             surface
         );
+        let dark_blue = Surface::new(1, 1, Rgba8::opaque(0, 0, 64));
+        let mapped = palette_map(&dark_blue, PALETTE_MAP_DEFAULT_COLORS, 0.0, 1.0, false);
+        assert_eq!(mapped.pixels()[0], PALETTE_MAP_DEFAULT_COLORS[1]);
     }
 
     #[test]

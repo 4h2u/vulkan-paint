@@ -2005,6 +2005,8 @@ pub(crate) struct EditorApp {
     pub(crate) scribble_strength: f32,
     pub(crate) scribble_sigma: f32,
     pub(crate) scribble_guard: f32,
+    pub(crate) scribble_session: usize,
+    pub(crate) scribble_layer: u64,
     pub(crate) show_ai_colorize_dialog: bool,
     pub(crate) ai_colorize_program: String,
     pub(crate) ai_colorize_args: String,
@@ -2013,6 +2015,8 @@ pub(crate) struct EditorApp {
     pub(crate) ai_colorize_status: String,
     pub(crate) ai_colorize_dir: Option<std::path::PathBuf>,
     pub(crate) ai_job: Option<crate::ai_colorize::AiJob>,
+    pub(crate) ai_target_session: usize,
+    pub(crate) ai_target_layer: u64,
     pub(crate) pending: Option<PendingAction>,
     pub(crate) show_about: bool,
     pub(crate) show_shortcuts: bool,
@@ -2539,6 +2543,8 @@ impl EditorApp {
             scribble_strength: 1.0,
             scribble_sigma: 0.08,
             scribble_guard: 0.15,
+            scribble_session: 0,
+            scribble_layer: 0,
             show_ai_colorize_dialog: false,
             ai_colorize_program: settings.ai_colorize_program.clone(),
             ai_colorize_args: settings.ai_colorize_args.clone(),
@@ -2547,6 +2553,8 @@ impl EditorApp {
             ai_colorize_status: "Idle. No model is downloaded.".to_owned(),
             ai_colorize_dir: None,
             ai_job: None,
+            ai_target_session: 0,
+            ai_target_layer: 0,
             pending: None,
             show_about: false,
             show_shortcuts: false,
@@ -3588,7 +3596,12 @@ impl EditorApp {
         if self.selection_preview.is_some() {
             self.cancel_selection_preview();
         }
-        let any = self.any_effect_dialog_open()
+        let scribble_open = self.show_scribble_dialog;
+        if scribble_open {
+            self.discard_scribble();
+        }
+        let any = scribble_open
+            || self.any_effect_dialog_open()
             || self.show_brightness_contrast
             || self.show_blur_dialog
             || self.show_resize_dialog
@@ -4233,13 +4246,26 @@ impl EditorApp {
 
     /// Setzt das egui-Theme vor dem Aufbau der Oberfläche.
     pub(crate) fn apply_theme(&self, ctx: &egui::Context) {
-        let mut visuals = match self.theme {
-            crate::settings::Theme::Sakura => egui::Visuals::light(),
-            crate::settings::Theme::Dark => egui::Visuals::dark(),
-            crate::settings::Theme::Light => egui::Visuals::light(),
-        };
-        crate::theme::apply(&mut visuals, self.theme, self.accent_color());
-        ctx.set_visuals(visuals);
+        let stamp = (
+            self.theme,
+            self.theme_accent,
+            self.ui_font,
+            crate::theme::path_fingerprint(self.custom_font.as_deref()),
+        );
+        let id = egui::Id::new("vpaint_applied_theme");
+        let unchanged = ctx.data(|data| {
+            data.get_temp::<(crate::settings::Theme, [u8; 3], crate::settings::UiFont, u64)>(id)
+        }) == Some(stamp);
+        if !unchanged {
+            let mut visuals = match self.theme {
+                crate::settings::Theme::Sakura => egui::Visuals::light(),
+                crate::settings::Theme::Dark => egui::Visuals::dark(),
+                crate::settings::Theme::Light => egui::Visuals::light(),
+            };
+            crate::theme::apply(&mut visuals, self.theme, self.accent_color());
+            ctx.set_visuals(visuals);
+            ctx.data_mut(|data| data.insert_temp(id, stamp));
+        }
         crate::theme::install_ui_font(ctx, self.ui_font, self.custom_font.as_deref());
     }
 
@@ -4786,9 +4812,7 @@ impl eframe::App for EditorApp {
     }
 
     fn on_exit(&mut self) {
-        if let Some(job) = &self.ai_job {
-            job.cancel();
-        }
+        self.shutdown_ai_colorize();
         self.audio.stop();
         crate::settings::save_in(&self.current_settings(), self.portable_root());
     }

@@ -2,7 +2,7 @@
 //!
 //! Marked pixels keep the scribble chrominance. Unmarked pixels diffuse `a` and
 //! `b` in OkLab toward neighbors with similar luminance. Original `L` and alpha
-//! are copied. This is an original Jacobi iteration, not paper code.
+//! are copied. This is an original bidirectional diffusion iteration, not paper code.
 
 use crate::color::Rgba8;
 use crate::recolor_effects::rgb_to_oklab;
@@ -40,11 +40,7 @@ impl ScribbleParams {
 }
 
 fn finite_or(value: f32, fallback: f32) -> f32 {
-    if value.is_finite() {
-        value
-    } else {
-        fallback
-    }
+    if value.is_finite() { value } else { fallback }
 }
 
 fn linear_to_srgb(value: f32) -> f32 {
@@ -101,6 +97,9 @@ pub fn propagate(
     let width = source.width() as i32;
     let height = source.height() as i32;
     let count = source.pixels().len();
+    if selection.is_some_and(|mask| mask.len() != count) {
+        return source.clone();
+    }
     let mut luminance = vec![0.0_f32; count];
     let mut chroma_a = vec![0.0_f32; count];
     let mut chroma_b = vec![0.0_f32; count];
@@ -118,7 +117,11 @@ pub fn propagate(
         luminance[index] = lab[0];
         original_a[index] = lab[1];
         original_b[index] = lab[2];
-        let mark = marks.pixels().get(index).copied().unwrap_or(Rgba8::TRANSPARENT);
+        let mark = marks
+            .pixels()
+            .get(index)
+            .copied()
+            .unwrap_or(Rgba8::TRANSPARENT);
         if mark.a > 0 {
             let stroke = rgb_to_oklab(
                 f32::from(mark.r) / 255.0,
@@ -138,10 +141,11 @@ pub fn propagate(
     let sigma2 = params.sigma * params.sigma * 2.0;
     let neighbors = [(1, 0), (-1, 0), (0, 1), (0, -1)];
     for _ in 0..params.iterations {
-        let (prev_a, prev_b, prev_c) = (chroma_a.clone(), chroma_b.clone(), confidence.clone());
-        for y in 0..height {
-            for x in 0..width {
-                let index = (y * width + x) as usize;
+        for pass in 0..2 {
+            for step in 0..count {
+                let index = if pass == 0 { step } else { count - 1 - step };
+                let x = index as i32 % width;
+                let y = index as i32 / width;
                 if fixed[index] {
                     continue;
                 }
@@ -156,17 +160,20 @@ pub fn propagate(
                         continue;
                     }
                     let neighbor = (ny * width + nx) as usize;
+                    if confidence[neighbor] <= 0.0 {
+                        continue;
+                    }
                     let delta = luminance[index] - luminance[neighbor];
                     let weight = (-delta * delta / sigma2).exp();
                     weight_sum += weight;
-                    acc_a += weight * prev_a[neighbor];
-                    acc_b += weight * prev_b[neighbor];
-                    acc_c += weight * prev_c[neighbor];
+                    acc_a += weight * chroma_a[neighbor];
+                    acc_b += weight * chroma_b[neighbor];
+                    acc_c += weight * confidence[neighbor];
                 }
                 if weight_sum > 1e-6 {
                     chroma_a[index] = acc_a / weight_sum;
                     chroma_b[index] = acc_b / weight_sum;
-                    confidence[index] = acc_c / weight_sum;
+                    confidence[index] = if acc_c > 0.0 { 1.0 } else { 0.0 };
                 }
             }
         }
@@ -180,8 +187,16 @@ pub fn propagate(
             continue;
         }
         let use_solved = confidence[index] >= params.neutral_guard;
-        let solved_a = if use_solved { chroma_a[index] } else { original_a[index] };
-        let solved_b = if use_solved { chroma_b[index] } else { original_b[index] };
+        let solved_a = if use_solved {
+            chroma_a[index]
+        } else {
+            original_a[index]
+        };
+        let solved_b = if use_solved {
+            chroma_b[index]
+        } else {
+            original_b[index]
+        };
         let blend = params.strength * f32::from(coverage) / 255.0;
         let lab = [
             luminance[index],
@@ -246,7 +261,10 @@ mod tests {
             f32::from(pixel.b) / 255.0,
         );
         assert!((lab_out[0] - lab_in[0]).abs() < 0.04, "{lab_out:?}");
-        assert!(pixel.r > pixel.b, "chroma should lean toward the red scribble");
+        assert!(
+            pixel.r > pixel.b,
+            "chroma should lean toward the red scribble"
+        );
     }
 
     #[test]
@@ -286,5 +304,31 @@ mod tests {
             },
         );
         assert_eq!(out.pixels(), source.pixels());
+    }
+
+    #[test]
+    fn diffusion_reaches_across_strip_and_rejects_short_selection() {
+        let source = gray(100, 1, 128);
+        let mut marks = Surface::transparent(100, 1);
+        stamp_mark(&mut marks, 0, 0, 0, Rgba8::RED);
+        let out = propagate(
+            &source,
+            &marks,
+            None,
+            ScribbleParams {
+                iterations: 48,
+                ..ScribbleParams::default()
+            },
+        );
+        let changed = source
+            .pixels()
+            .iter()
+            .zip(out.pixels())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(changed > 90, "only {changed} pixels changed");
+
+        let masked = propagate(&source, &marks, Some(&[255]), ScribbleParams::default());
+        assert_eq!(masked, source);
     }
 }

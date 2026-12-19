@@ -1044,6 +1044,7 @@ impl super::app::EditorApp {
     fn radial_settings_section(&mut self, ui: &mut egui::Ui, id_salt: &str) {
         crate::theme::heading(ui, "Radial panels");
         let mut radius = self.radial_outer_radius;
+        crate::theme::note_slider(ui.ctx());
         if ui
             .add(
                 egui::Slider::new(
@@ -2177,6 +2178,7 @@ impl super::app::EditorApp {
             | Tool::Healing => {
                 self.brush_section(ui);
                 if self.tool == Tool::Healing {
+                    crate::theme::note_slider(ui.ctx());
                     ui.add(
                         egui::Slider::new(&mut self.healing_strength, 0.0..=1.0)
                             .text("Healing strength"),
@@ -2226,12 +2228,15 @@ impl super::app::EditorApp {
                     let (mut shear_x, mut shear_y, mut perspective) =
                         (state.shear_x, state.shear_y, state.perspective);
                     let (mut nearest, mut snap) = (state.nearest, state.snap_transform);
+                    crate::theme::note_slider(ui.ctx());
                     let sx = ui
                         .add(egui::Slider::new(&mut shear_x, -4.0..=4.0).text("Shear X"))
                         .changed();
+                    crate::theme::note_slider(ui.ctx());
                     let sy = ui
                         .add(egui::Slider::new(&mut shear_y, -4.0..=4.0).text("Shear Y"))
                         .changed();
+                    crate::theme::note_slider(ui.ctx());
                     let perspective_changed = ui
                         .add(egui::Slider::new(&mut perspective, -0.9..=0.9).text("Perspective"))
                         .changed();
@@ -2262,14 +2267,17 @@ impl super::app::EditorApp {
                             );
                         }
                     });
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.liquify_options.radius, 1.0..=512.0)
                         .text("Brush size"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.liquify_options.strength, 0.0..=1.0)
                         .text("Strength"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.liquify_options.hardness, 0.0..=1.0)
                         .text("Hardness"),
@@ -2277,10 +2285,13 @@ impl super::app::EditorApp {
                 ui.label("Drag warps the active layer. The complete stroke is undoable.");
             }
             Tool::Path => {
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.path_stroke_width, 1.0..=64.0).text("Stroke width"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(egui::Slider::new(&mut self.path_text_size, 8.0..=256.0).text("Text size"));
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.path_offset, -256.0..=256.0).text("Text offset"),
                 );
@@ -2320,6 +2331,7 @@ impl super::app::EditorApp {
                             }
                         });
                 });
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.angle_snap, 0.0..=90.0)
                         .text("Angle snap")
@@ -2545,6 +2557,7 @@ impl super::app::EditorApp {
                 .mask
                 .as_ref()
                 .map_or(1.0, |mask| mask.density);
+            crate::theme::note_slider(ui.ctx());
             let response = ui.add(egui::Slider::new(&mut density, 0.0..=1.0).text("Mask density"));
             if response.drag_started() || (response.changed() && !response.dragged()) {
                 self.record_before_labeled("Layer: mask density");
@@ -2560,6 +2573,7 @@ impl super::app::EditorApp {
                 .mask
                 .as_ref()
                 .map_or(0.0, |mask| mask.feather);
+            crate::theme::note_slider(ui.ctx());
             let response = ui.add(egui::Slider::new(&mut feather, 0.0..=64.0).text("Mask feather"));
             if response.drag_started() || (response.changed() && !response.dragged()) {
                 self.record_before_labeled("Layer: mask feather");
@@ -2669,9 +2683,11 @@ impl super::app::EditorApp {
                 brightness,
                 contrast,
             } => {
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(egui::Slider::new(brightness, -1.0..=1.0).text("Brightness"))
                     .changed();
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(egui::Slider::new(contrast, -1.0..=1.0).text("Contrast"))
                     .changed();
@@ -2681,17 +2697,21 @@ impl super::app::EditorApp {
                 white,
                 gamma,
             } => {
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(egui::Slider::new(black, 0.0..=1.0).text("Black"))
                     .changed();
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(egui::Slider::new(white, 0.0..=1.0).text("White"))
                     .changed();
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(egui::Slider::new(gamma, 0.1..=10.0).text("Gamma"))
                     .changed();
             }
             EffectSpec::Threshold { level } => {
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(egui::Slider::new(level, 0.0..=1.0).text("Threshold"))
                     .changed();
@@ -2701,23 +2721,28 @@ impl super::app::EditorApp {
                 saturation,
                 lightness,
             } => {
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(egui::Slider::new(hue, -180.0..=180.0).text("Hue"))
                     .changed();
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(egui::Slider::new(saturation, -1.0..=1.0).text("Saturation"))
                     .changed();
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(egui::Slider::new(lightness, -1.0..=1.0).text("Lightness"))
                     .changed();
             }
             EffectSpec::Exposure { amount } => {
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(egui::Slider::new(amount, -5.0..=5.0).text("Exposure"))
                     .changed();
             }
             EffectSpec::Curves { points } => {
                 for (index, point) in points.iter_mut().enumerate() {
+                    crate::theme::note_slider(ui.ctx());
                     changed |= ui
                         .add(egui::Slider::new(point, 0..=255).text(format!("Curve {index}")))
                         .changed();
@@ -2753,6 +2778,7 @@ impl super::app::EditorApp {
         }
 
         let mut opacity = self.doc.active_layer().opacity;
+        crate::theme::note_slider(ui.ctx());
         let response = ui.add(
             egui::Slider::new(&mut opacity, 0.0..=1.0)
                 .text("Opacity")
@@ -2924,6 +2950,7 @@ impl super::app::EditorApp {
                 self.color = Rgba8::new(rgb[0], rgb[1], rgb[2], self.color.a);
             }
             let mut alpha = u32::from(self.color.a);
+            crate::theme::note_slider(ui.ctx());
             if ui
                 .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
                 .changed()
@@ -2938,6 +2965,7 @@ impl super::app::EditorApp {
                 self.color2 = Rgba8::new(rgb[0], rgb[1], rgb[2], self.color2.a);
             }
             let mut alpha = u32::from(self.color2.a);
+            crate::theme::note_slider(ui.ctx());
             if ui
                 .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
                 .changed()
@@ -2953,6 +2981,7 @@ impl super::app::EditorApp {
         // HSV-Slider für die gewählte Zielfarbe.
         let mut hsv = crate::color_ui::rgb_to_hsv(target_color);
         let mut hsv_changed = false;
+        crate::theme::note_slider(ui.ctx());
         hsv_changed |= ui
             .add(
                 egui::Slider::new(&mut hsv.h, 0.0..=360.0)
@@ -2962,6 +2991,7 @@ impl super::app::EditorApp {
             )
             .changed();
         let mut saturation = hsv.s * 100.0;
+        crate::theme::note_slider(ui.ctx());
         if ui
             .add(
                 egui::Slider::new(&mut saturation, 0.0..=100.0)
@@ -2974,6 +3004,7 @@ impl super::app::EditorApp {
             hsv_changed = true;
         }
         let mut value = hsv.v * 100.0;
+        crate::theme::note_slider(ui.ctx());
         if ui
             .add(
                 egui::Slider::new(&mut value, 0.0..=100.0)
@@ -3079,6 +3110,7 @@ impl super::app::EditorApp {
                 self.color2 = vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], alpha);
             }
             let mut alpha = u32::from(self.color2.a);
+            crate::theme::note_slider(ui.ctx());
             if ui
                 .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
                 .changed()
@@ -3092,6 +3124,7 @@ impl super::app::EditorApp {
     }
 
     fn recolor_section(&mut self, ui: &mut egui::Ui) {
+        crate::theme::note_slider(ui.ctx());
         if ui
             .add(egui::Slider::new(&mut self.recolor_tolerance, 0..=255).text("Tolerance"))
             .changed()
@@ -3152,27 +3185,32 @@ impl super::app::EditorApp {
                 self.save_brush_preset();
             }
         });
+        crate::theme::note_slider(ui.ctx());
         ui.add(
             egui::Slider::new(&mut self.brush.radius, 1.0..=128.0)
                 .text("Radius")
                 .logarithmic(true)
                 .fixed_decimals(1),
         );
+        crate::theme::note_slider(ui.ctx());
         ui.add(
             egui::Slider::new(&mut self.brush.hardness, 0.0..=1.0)
                 .text("Hardness")
                 .fixed_decimals(2),
         );
+        crate::theme::note_slider(ui.ctx());
         ui.add(
             egui::Slider::new(&mut self.brush.opacity, 0.01..=1.0)
                 .text("Opacity")
                 .fixed_decimals(2),
         );
+        crate::theme::note_slider(ui.ctx());
         ui.add(
             egui::Slider::new(&mut self.brush.spacing, 0.01..=10.0)
                 .text("Spacing")
                 .fixed_decimals(2),
         );
+        crate::theme::note_slider(ui.ctx());
         ui.add(
             egui::Slider::new(&mut self.brush.flow, 0.01..=1.0)
                 .text("Flow")
@@ -3194,6 +3232,7 @@ impl super::app::EditorApp {
             ui.radio_value(&mut self.shape_style, ShapeStyle::Filled, "Filled");
             ui.radio_value(&mut self.shape_style, ShapeStyle::Outline, "Outline");
         });
+        crate::theme::note_slider(ui.ctx());
         ui.add(
             egui::Slider::new(&mut self.shape_stroke_width, 1.0..=64.0)
                 .text("Outline width")
@@ -3201,6 +3240,7 @@ impl super::app::EditorApp {
         );
         ui.label("Outline width applies to rectangle, ellipse, freeform, and curve. Lines use it as width.");
         if self.tool == Tool::RoundedRect {
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.shape_corner_radius, 0.0..=64.0)
                     .text("Corner radius")
@@ -3210,6 +3250,7 @@ impl super::app::EditorApp {
 
         if self.tool == Tool::CurveShape {
             ui.separator();
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.curve_bend, -2.0..=2.0)
                     .text("Curvature")
@@ -3301,14 +3342,17 @@ impl super::app::EditorApp {
 
         ui.separator();
         ui.label("Content-aware fill");
+        crate::theme::note_slider(ui.ctx());
         ui.add(
             egui::Slider::new(&mut self.content_fill_options.sample_radius, 1..=256)
                 .text("Sample radius"),
         );
+        crate::theme::note_slider(ui.ctx());
         ui.add(
             egui::Slider::new(&mut self.content_fill_options.patch_size, 1..=32).text("Patch size"),
         );
         ui.add(egui::DragValue::new(&mut self.content_fill_options.seed).prefix("Seed "));
+        crate::theme::note_slider(ui.ctx());
         ui.add(egui::Slider::new(&mut self.content_fill_options.blend, 0.0..=1.0).text("Blend"));
         if ui
             .add_enabled(
@@ -3324,6 +3368,7 @@ impl super::app::EditorApp {
             ui.separator();
             let old_tolerance = self.magic_wand_tolerance;
             let old_contiguous = self.magic_wand_contiguous;
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.magic_wand_tolerance, 0..=255)
                     .text("Tolerance")
@@ -3377,6 +3422,7 @@ impl super::app::EditorApp {
                     }
                 });
                 ui.horizontal(|ui| {
+                    crate::theme::note_slider(ui.ctx());
                     ui.add(egui::Slider::new(&mut self.animation_fps, 1..=60).text("FPS"));
                     let delay = &mut self.animation_frames[self.animation_index].delay_ms;
                     ui.add(
@@ -3385,6 +3431,7 @@ impl super::app::EditorApp {
                             .prefix("Delay ms "),
                     );
                     ui.checkbox(&mut self.animation_looped, "Loop");
+                    crate::theme::note_slider(ui.ctx());
                     if ui.checkbox(&mut self.onion_skin, "Onion skin").changed() {
                         self.gpu_dirty = true;
                     }
@@ -3422,29 +3469,50 @@ impl super::app::EditorApp {
     pub(crate) fn tick_visualizer(&mut self, ctx: &egui::Context) {
         let bars = self.visualizer.sanitized().bars as usize;
         self.audio.sync(self.visualizer.enabled, bars);
-        let raw = if self.audio.is_running() {
-            self.audio.raw_bands()
-        } else {
-            vec![0.0; bars]
-        };
-        self.visualizer_bands = crate::visualizer::smooth_bands(
-            &self.visualizer_bands,
-            &raw,
-            self.visualizer.smoothing,
-        );
-        if self.visualizer_bands.len() != bars {
+        if self.audio.is_running() {
+            let raw = self.audio.raw_bands();
+            self.visualizer_bands = crate::visualizer::smooth_bands(
+                &self.visualizer_bands,
+                &raw,
+                self.visualizer.smoothing,
+            );
+        } else if self.visualizer_bands.len() != bars
+            || self.visualizer_bands.iter().any(|band| *band != 0.0)
+        {
+            self.visualizer_bands.clear();
             self.visualizer_bands.resize(bars, 0.0);
         }
-        self.visualizer_status = if !self.visualizer.enabled {
-            "Off".to_owned()
-        } else if let Some(device) = self.audio.device() {
-            format!("Listening: {device}")
-        } else if let Some(error) = self.audio.error() {
-            error.to_owned()
+        let listening = if self.visualizer.enabled {
+            self.audio.device().and_then(|device| {
+                let prefix = "Listening: ";
+                let same = self.visualizer_status.starts_with(prefix)
+                    && &self.visualizer_status[prefix.len()..] == device;
+                if same {
+                    Some(None)
+                } else {
+                    Some(Some(format!("{prefix}{device}")))
+                }
+            })
         } else {
-            "Starting output monitor…".to_owned()
+            None
         };
+        if let Some(Some(text)) = listening {
+            self.visualizer_status = text;
+        } else if listening.is_none() {
+            let status = if !self.visualizer.enabled {
+                "Off"
+            } else if let Some(error) = self.audio.error() {
+                error
+            } else {
+                "Starting output monitor…"
+            };
+            if self.visualizer_status != status {
+                self.visualizer_status = status.to_owned();
+            }
+        }
         if self.visualizer.enabled {
+            // The strip has to move with the audio. 33 ms is one frame at ~30 fps.
+            // Theme, font and the slider walk stay skipped unless their inputs changed.
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
     }
@@ -3523,6 +3591,7 @@ impl super::app::EditorApp {
                 });
                 ui.separator();
                 let mut bars = self.visualizer.bars.clamp(24, 48);
+                crate::theme::note_slider(ui.ctx());
                 if ui
                     .add(egui::Slider::new(&mut bars, 24..=48).text("Bars"))
                     .changed()
@@ -3591,6 +3660,7 @@ impl super::app::EditorApp {
                     }
                 });
                 ui.weak(self.visualizer.color_mode.description());
+                crate::theme::note_slider(ui.ctx());
                 if self.visualizer.color_mode != crate::visualizer::VisualizerColorMode::Accent {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(self.visualizer.color_mode.gradient_start_label());
@@ -3788,6 +3858,7 @@ impl super::app::EditorApp {
                         .get(param_index)
                         .copied()
                         .unwrap_or(param.default_value);
+                    crate::theme::note_slider(ui.ctx());
                     let changed = ui
                         .add(
                             egui::Slider::new(&mut value, param.min..=param.max)
@@ -3997,6 +4068,7 @@ impl super::app::EditorApp {
                     );
                 }
                 ui.checkbox(&mut self.layer_properties.visible, "Visible");
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.layer_properties.opacity, 0.0..=1.0)
                         .text("Opacity")
@@ -4103,6 +4175,7 @@ impl super::app::EditorApp {
                         let mut limit = self.undo_limit.clamp(1, 256) as u32;
                         ui.horizontal(|ui| {
                             ui.label("Undo-Limit:");
+                            crate::theme::note_slider(ui.ctx());
                             if ui
                                 .add(egui::Slider::new(&mut limit, 1..=256).text("Steps"))
                                 .changed()
@@ -4114,6 +4187,7 @@ impl super::app::EditorApp {
                         ui.horizontal(|ui| {
                             ui.label("Undo memory:");
                             let mut memory = self.undo_memory_mb.clamp(64, 8192);
+                            crate::theme::note_slider(ui.ctx());
                             if ui
                                 .add(egui::Slider::new(&mut memory, 64..=8192).text("MiB"))
                                 .changed()
@@ -4168,6 +4242,7 @@ impl super::app::EditorApp {
                         self.tool_settings_section(ui);
                         ui.separator();
                         ui.checkbox(&mut self.checkerboard, "Show transparency as checkerboard");
+                        crate::theme::note_slider(ui.ctx());
                         ui.add_enabled(
                             self.checkerboard,
                             egui::Slider::new(&mut self.checker_size, 4..=64).text("Cell size"),
@@ -4177,6 +4252,7 @@ impl super::app::EditorApp {
                 );
                         ui.separator();
                         ui.checkbox(&mut self.show_grid, "Show document grid");
+                        crate::theme::note_slider(ui.ctx());
                         ui.add_enabled(
                             self.show_grid,
                             egui::Slider::new(&mut self.grid_size, 4..=256).text("Grid spacing"),
@@ -4261,6 +4337,7 @@ impl super::app::EditorApp {
                     }
                 });
                 let image_size = self.pdf_page == vpaint_io::PdfPageSize::ImageSize;
+                crate::theme::note_slider(ui.ctx());
                 ui.add_enabled(
                     !image_size,
                     egui::Slider::new(&mut self.pdf_margin, 0.0..=crate::app::MAX_PDF_MARGIN_PT)
@@ -4545,6 +4622,7 @@ impl super::app::EditorApp {
                     }
                     self.print_state.page = page;
                 });
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.print_state.margin,
@@ -4641,6 +4719,7 @@ impl super::app::EditorApp {
                             }
                         });
                 });
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.batch_amount, -5.0..=64.0).text("Effect amount"),
                 );
@@ -4929,6 +5008,7 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(380.0);
                 ui.label("Blurs the edge of the current selection (Gaussian).");
+                crate::theme::note_slider(ui.ctx());
                 let radius_changed = ui
                     .add(
                         egui::Slider::new(
@@ -5054,6 +5134,7 @@ impl super::app::EditorApp {
                             vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], alpha);
                     }
                     let mut alpha = u32::from(self.canvas_size_state.fill.a);
+                    crate::theme::note_slider(ui.ctx());
                     if ui
                         .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
                         .changed()
@@ -5153,6 +5234,7 @@ impl super::app::EditorApp {
                 ui.label(
                     "Rotates and scales only the active bitmap layer around its center;                      the document size stays, outside becomes transparent.",
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.layer_transform_angle, -180.0..=180.0)
                         .text("Angle")
@@ -5160,6 +5242,7 @@ impl super::app::EditorApp {
                         .step_by(0.1)
                         .fixed_decimals(1),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.layer_transform_scale, 0.1..=4.0)
                         .text("Scale")
@@ -5238,6 +5321,7 @@ impl super::app::EditorApp {
                      gedrehten Bounds, die Ecken werden transparent. Vielfache von 90° \
                      sind pixelgenau.",
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.rotate_degrees, -180.0..=180.0)
                         .text("Angle")
@@ -5308,6 +5392,7 @@ impl super::app::EditorApp {
                 ui.label(
                     "Scales and rotates the active selection mask (soft edges are preserved).",
                 );
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(
                         egui::Slider::new(
@@ -5320,6 +5405,7 @@ impl super::app::EditorApp {
                         .fixed_decimals(0),
                     )
                     .changed();
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(
                         egui::Slider::new(
@@ -5332,6 +5418,7 @@ impl super::app::EditorApp {
                         .fixed_decimals(0),
                     )
                     .changed();
+                crate::theme::note_slider(ui.ctx());
                 changed |= ui
                     .add(
                         egui::Slider::new(
@@ -5496,6 +5583,7 @@ impl super::app::EditorApp {
                             vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], alpha);
                     }
                     let mut alpha = u32::from(self.text_params.color.a);
+                    crate::theme::note_slider(ui.ctx());
                     if ui
                         .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
                         .changed()

@@ -334,6 +334,8 @@ pub(crate) struct AudioSession {
     join: Option<JoinHandle<()>>,
     bands: Arc<Mutex<Vec<f32>>>,
     next_try: Option<Instant>,
+    capture_bars: usize,
+    probe: Option<JoinHandle<Result<String, String>>>,
 }
 
 impl Default for AudioSession {
@@ -353,6 +355,8 @@ impl AudioSession {
             join: None,
             bands: Arc::new(Mutex::new(Vec::new())),
             next_try: None,
+            capture_bars: 0,
+            probe: None,
         }
     }
 
@@ -390,6 +394,7 @@ impl AudioSession {
         self.stop = None;
         self.running = false;
         self.device = None;
+        self.capture_bars = 0;
     }
 
     /// Start only when enabled. A failed probe is remembered for two seconds.
@@ -400,6 +405,9 @@ impl AudioSession {
             }
             self.error = None;
             return;
+        }
+        if self.running && self.capture_bars != bars {
+            self.stop();
         }
         if self.running {
             let exited = self
@@ -416,21 +424,39 @@ impl AudioSession {
                 return;
             }
         }
+        if let Some(handle) = self.probe.take() {
+            if handle.is_finished() {
+                match handle.join() {
+                    Ok(Ok(device)) => match self.spawn(&device, bars) {
+                        Ok(()) => {
+                            self.error = None;
+                            self.next_try = None;
+                        }
+                        Err(message) => {
+                            self.error = Some(message);
+                            self.next_try = Some(Instant::now() + Duration::from_secs(2));
+                        }
+                    },
+                    Ok(Err(message)) => {
+                        self.error = Some(message);
+                        self.next_try = Some(Instant::now() + Duration::from_secs(2));
+                    }
+                    Err(_) => {
+                        self.error = Some("Audio monitor probe failed.".to_owned());
+                        self.next_try = Some(Instant::now() + Duration::from_secs(2));
+                    }
+                }
+            } else {
+                self.probe = Some(handle);
+            }
+            return;
+        }
         if let Some(next) = self.next_try
             && next > Instant::now()
         {
             return;
         }
-        match probe_monitor().and_then(|device| self.spawn(&device, bars)) {
-            Ok(()) => {
-                self.error = None;
-                self.next_try = None;
-            }
-            Err(message) => {
-                self.error = Some(message);
-                self.next_try = Some(Instant::now() + Duration::from_secs(2));
-            }
-        }
+        self.probe = Some(std::thread::spawn(probe_monitor));
     }
 
     pub(crate) fn retry_now(&mut self) {
@@ -453,14 +479,22 @@ impl AudioSession {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let slot = Arc::clone(&self.bands);
-        let join = std::thread::Builder::new()
+        let join = match std::thread::Builder::new()
             .name("vpaint-visualizer".to_owned())
             .spawn(move || read_parec(stdout.by_ref(), &flag, &slot, bars))
-            .map_err(|_| "Could not start the audio thread.".to_owned())?;
+        {
+            Ok(join) => join,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Could not start the audio thread.".to_owned());
+            }
+        };
         self.child = Some(child);
         self.stop = Some(stop);
         self.join = Some(join);
         self.device = Some(device.to_owned());
+        self.capture_bars = bars;
         self.running = true;
         Ok(())
     }

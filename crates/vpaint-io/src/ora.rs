@@ -11,7 +11,11 @@ use quick_xml::events::Event;
 use vpaint_core::{BlendMode, Document, Layer, Surface};
 
 use crate::image_io::surface_from_rgba;
-use crate::limits::{MAX_DECODED_BYTES, MAX_PROJECT_FILE_BYTES, validate_dimensions};
+use crate::limits::{
+    MAX_DECODED_BYTES, MAX_PROJECT_FILE_BYTES, surface_bytes, validate_dimensions,
+};
+
+const MAX_ORA_LAYERS: usize = 4096;
 
 pub fn is_ora_path(path: &Path) -> bool {
     path.extension()
@@ -141,13 +145,18 @@ fn entry_data(data: &[u8], entry: &Entry) -> anyhow::Result<Vec<u8>> {
     Ok(output)
 }
 
-fn decode_png(data: &[u8]) -> anyhow::Result<Surface> {
+fn decode_png(data: &[u8], remaining_budget: u64) -> anyhow::Result<Surface> {
     let reader = ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?;
     if reader.format() != Some(ImageFormat::Png) {
         return Err(anyhow::anyhow!("ORA: layer is not PNG"));
     }
     let (width, height) = reader.into_dimensions()?;
     validate_dimensions(width, height)?;
+    if surface_bytes(width, height) > remaining_budget {
+        return Err(anyhow::anyhow!(
+            "ORA: cumulative decoded pixel budget exceeded"
+        ));
+    }
     let mut reader = ImageReader::with_format(std::io::Cursor::new(data), ImageFormat::Png);
     let mut limits = Limits::default();
     limits.max_image_width = Some(width);
@@ -181,7 +190,17 @@ fn blend_mode(value: &str) -> BlendMode {
 }
 
 pub fn load_ora(path: &Path) -> anyhow::Result<Document> {
-    let bytes = std::fs::read(path)?;
+    let metadata = std::fs::metadata(path)?;
+    if metadata.len() > MAX_PROJECT_FILE_BYTES {
+        return Err(anyhow::anyhow!("ORA file exceeds the on-disk size limit"));
+    }
+    let file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PROJECT_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_PROJECT_FILE_BYTES as usize {
+        return Err(anyhow::anyhow!("ORA file exceeds the on-disk size limit"));
+    }
     let mut doc = load_ora_bytes(&bytes)?;
     doc.name = crate::image_io::document_name(path);
     Ok(doc)
@@ -204,6 +223,7 @@ fn load_ora_bytes(bytes: &[u8]) -> anyhow::Result<Document> {
     let mut height = 0;
     let mut name = "OpenRaster".to_owned();
     let mut layers = Vec::new();
+    let mut decoded_bytes = 0u64;
     loop {
         match reader.read_event()? {
             Event::Empty(tag) | Event::Start(tag) if tag.name().as_ref() == b"image" => {
@@ -240,7 +260,16 @@ fn load_ora_bytes(bytes: &[u8]) -> anyhow::Result<Document> {
                     .iter()
                     .find(|entry| entry.name == source)
                     .ok_or_else(|| anyhow::anyhow!("ORA: missing {source}"))?;
-                let surface = decode_png(&entry_data(bytes, entry)?)?;
+                if layers.len() >= MAX_ORA_LAYERS {
+                    return Err(anyhow::anyhow!("ORA: too many layers"));
+                }
+                let surface = decode_png(
+                    &entry_data(bytes, entry)?,
+                    MAX_DECODED_BYTES.saturating_sub(decoded_bytes),
+                )?;
+                decoded_bytes = decoded_bytes
+                    .checked_add(surface_bytes(surface.width(), surface.height()))
+                    .ok_or_else(|| anyhow::anyhow!("ORA: decoded byte count overflow"))?;
                 let mut layer = Layer::new(0, layer_name, surface);
                 layer.visible = visible;
                 layer.opacity = opacity;
@@ -254,6 +283,15 @@ fn load_ora_bytes(bytes: &[u8]) -> anyhow::Result<Document> {
     validate_dimensions(width, height)?;
     if layers.is_empty() {
         return Err(anyhow::anyhow!("ORA: no layers in stack.xml"));
+    }
+    let final_layer_bytes = surface_bytes(width, height);
+    let final_total = final_layer_bytes
+        .checked_mul(layers.len() as u64)
+        .ok_or_else(|| anyhow::anyhow!("ORA: final document size overflow"))?;
+    if final_total > MAX_DECODED_BYTES {
+        return Err(anyhow::anyhow!(
+            "ORA: final document exceeds decoded pixel budget"
+        ));
     }
     for (index, layer) in layers.iter_mut().enumerate() {
         if layer.surface.width() != width || layer.surface.height() != height {
@@ -361,5 +399,28 @@ mod tests {
     #[test]
     fn ora_rejects_missing_stack() {
         assert!(load_ora_bytes(&archive(&[])).is_err());
+    }
+
+    #[test]
+    fn ora_enforces_decode_budget_and_on_disk_limit_before_reading() {
+        let red = crate::image_io::encode_png(&Surface::new(2, 1, Rgba8::RED)).expect("png");
+        assert!(
+            decode_png(&red, 7)
+                .expect_err("budget")
+                .to_string()
+                .contains("budget")
+        );
+        let path =
+            std::env::temp_dir().join(format!("vpaint-oversized-{}.ora", std::process::id()));
+        let file = std::fs::File::create(&path).expect("sparse");
+        file.set_len(MAX_PROJECT_FILE_BYTES + 1)
+            .expect("sparse length");
+        assert!(
+            load_ora(&path)
+                .expect_err("size")
+                .to_string()
+                .contains("size limit")
+        );
+        let _ = std::fs::remove_file(path);
     }
 }

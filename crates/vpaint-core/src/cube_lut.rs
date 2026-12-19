@@ -4,6 +4,7 @@ use crate::{Rgba8, Surface};
 
 pub const CUBE_LUT_MAX_SIZE: usize = 4;
 pub const CUBE_LUT_TABLE_LEN: usize = CUBE_LUT_MAX_SIZE * CUBE_LUT_MAX_SIZE * CUBE_LUT_MAX_SIZE;
+pub const MAX_CUBE_INPUT_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParsedCubeLut {
@@ -30,6 +31,12 @@ fn parse_vec3(line: &str, prefix: &str) -> Option<Result<[f32; 3], String>> {
 }
 
 pub fn parse_cube_lut(text: &str) -> Result<ParsedCubeLut, String> {
+    if text.len() > MAX_CUBE_INPUT_BYTES {
+        return Err(format!(
+            "cube LUT exceeds the {} byte input limit",
+            MAX_CUBE_INPUT_BYTES
+        ));
+    }
     let mut size = None;
     let mut domain_min = [0.0; 3];
     let mut domain_max = [1.0; 3];
@@ -85,6 +92,17 @@ pub fn parse_cube_lut(text: &str) -> Result<ParsedCubeLut, String> {
             rgb[index] = value;
         }
         values.push(rgb);
+        let row_limit = size.map_or(CUBE_LUT_TABLE_LEN, |size| {
+            size.checked_mul(size)
+                .and_then(|n| n.checked_mul(size))
+                .unwrap_or(CUBE_LUT_TABLE_LEN + 1)
+        });
+        if values.len() > row_limit || values.len() > CUBE_LUT_TABLE_LEN {
+            return Err(format!(
+                "line {}: too many LUT rows for the declared/maximum size",
+                line_index + 1
+            ));
+        }
     }
     let size = size.ok_or_else(|| "missing LUT_3D_SIZE".to_owned())?;
     if !(2..=CUBE_LUT_MAX_SIZE).contains(&size) {
@@ -291,5 +309,17 @@ mod tests {
                 .contains("DOMAIN_MAX")
         );
         assert!(parse_cube_lut("LUT_3D_SIZE 2\nnan 0 0").is_err());
+        let too_many = format!("LUT_3D_SIZE 2\n{}", "0 0 0\n".repeat(9));
+        assert!(
+            parse_cube_lut(&too_many)
+                .expect_err("row cap")
+                .contains("too many")
+        );
+        let huge = "0".repeat(MAX_CUBE_INPUT_BYTES + 1);
+        assert!(
+            parse_cube_lut(&huge)
+                .expect_err("input cap")
+                .contains("input limit")
+        );
     }
 }

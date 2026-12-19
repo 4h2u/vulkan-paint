@@ -137,8 +137,8 @@ impl History {
     /// document's current state (with the same label) for redo. Compressed
     /// entries are decompressed transparently; corrupt data yields `None`.
     pub fn undo(&mut self, current: &Document) -> Option<DocumentSnapshot> {
+        let snapshot = self.undo.last()?.snapshot()?;
         let entry = self.undo.pop()?;
-        let snapshot = entry.snapshot()?;
         self.redo
             .push(Entry::plain(current.snapshot(), entry.label));
         self.trim_undo();
@@ -148,8 +148,8 @@ impl History {
     /// Step forward one state. Returns the snapshot to restore and stores the
     /// document's current state (with the same label) for undo.
     pub fn redo(&mut self, current: &Document) -> Option<DocumentSnapshot> {
+        let snapshot = self.redo.last()?.snapshot()?;
         let entry = self.redo.pop()?;
-        let snapshot = entry.snapshot()?;
         self.undo
             .push(Entry::plain(current.snapshot(), entry.label));
         self.trim_undo();
@@ -907,5 +907,29 @@ mod tests {
         h.set_memory_limit(0);
         assert_eq!(h.compressed_count(), 1);
         assert_eq!(h.memory_usage(), h.snapshot_bytes());
+    }
+
+    #[test]
+    fn corrupt_compressed_entries_are_not_discarded_on_failed_decode() {
+        let doc = Document::new(1, 1);
+        let mut history = History::new(2);
+        history.undo.push(Entry {
+            data: EntryData::Compressed {
+                data: vec![1, 2, 3],
+            },
+            label: "broken".to_owned(),
+        });
+        assert!(history.undo(&doc).is_none());
+        assert_eq!(history.undo_len(), 1);
+        assert_eq!(history.redo_len(), 0);
+
+        history.redo.push(Entry {
+            data: EntryData::Compressed {
+                data: vec![4, 5, 6],
+            },
+            label: "broken redo".to_owned(),
+        });
+        assert!(history.redo(&doc).is_none());
+        assert_eq!(history.redo_len(), 1);
     }
 }

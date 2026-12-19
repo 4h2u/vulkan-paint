@@ -150,10 +150,8 @@ pub(crate) fn install_ui_font(
     custom_font: Option<&std::path::Path>,
 ) {
     let id = egui::Id::new("vpaint_ui_font_installed");
-    let key = (ui_font, custom_font.map(std::path::Path::to_path_buf));
-    if ctx.data(|data| data.get_temp::<(UiFont, Option<std::path::PathBuf>)>(id))
-        == Some(key.clone())
-    {
+    let stamp = (ui_font, path_fingerprint(custom_font));
+    if ctx.data(|data| data.get_temp::<(UiFont, u64)>(id)) == Some(stamp) {
         return;
     }
     let mut fonts = egui::FontDefinitions::default();
@@ -213,7 +211,19 @@ pub(crate) fn install_ui_font(
         ],
     );
     ctx.set_fonts(fonts);
-    ctx.data_mut(|data| data.insert_temp(id, key));
+    ctx.data_mut(|data| data.insert_temp(id, stamp));
+}
+
+pub(crate) fn path_fingerprint(path: Option<&std::path::Path>) -> u64 {
+    let Some(path) = path else {
+        return 0;
+    };
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in path.as_os_str().as_encoded_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash | 1
 }
 
 fn motif_texture_opts(
@@ -306,7 +316,15 @@ fn vertical_kanji(ui: &egui::Ui, text: &str, right_edge: bool, color: egui::Colo
     };
     let y = rect.top() + 132.0;
     let angle = std::f32::consts::FRAC_PI_2;
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
+    let id = egui::Id::new(("vpaint_vertical_kanji", text, color));
+    let galley = if let Some(galley) = ui.ctx().data(|data| data.get_temp::<std::sync::Arc<egui::Galley>>(id))
+    {
+        galley
+    } else {
+        let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
+        ui.ctx().data_mut(|data| data.insert_temp(id, galley.clone()));
+        galley
+    };
     let mut shape = egui::epaint::TextShape::new(egui::pos2(x, y), galley, color);
     shape.angle = angle;
     ui.painter().add(egui::Shape::Text(shape));
@@ -625,7 +643,23 @@ pub(crate) fn enlarge_layers_text(ui: &mut egui::Ui) {
 
 /// Reglerknopf ist bei egui Füllung = Schiene, Rand = Textfarbe. Danach nur
 /// Kreise mit genau dieser Kombination auf die einfarbige Akzentfarbe setzen.
+const SLIDER_DRAWN: &str = "vpaint_slider_drawn";
+
+/// Marks that this frame painted at least one slider, so the accent pass may run.
+pub(crate) fn note_slider(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new(SLIDER_DRAWN), true));
+}
+
+pub(crate) fn slider_recolor_needed(drawn: bool) -> bool {
+    drawn
+}
+
 pub(crate) fn solid_slider_handles(ctx: &egui::Context, theme: Theme, accent: egui::Color32) {
+    let drawn = ctx.data(|data| data.get_temp::<bool>(egui::Id::new(SLIDER_DRAWN)).unwrap_or(false));
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new(SLIDER_DRAWN), false));
+    if !slider_recolor_needed(drawn) {
+        return;
+    }
     let rail = track_fill(theme);
     let layers: Vec<egui::LayerId> = ctx.memory(|memory| memory.layer_ids().collect());
     ctx.graphics_mut(|graphics| {
@@ -947,6 +981,23 @@ impl egui::Widget for UnderlineSelect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slider_walk_is_skipped_until_a_slider_is_drawn() {
+        assert!(!slider_recolor_needed(false));
+        assert!(slider_recolor_needed(true));
+    }
+
+    #[test]
+    fn font_stamp_does_not_need_a_path_clone_to_match() {
+        let path = std::path::Path::new("/tmp/vpaint font.ttf");
+        assert_eq!(path_fingerprint(Some(path)), path_fingerprint(Some(path)));
+        assert_ne!(path_fingerprint(None), path_fingerprint(Some(path)));
+        assert_ne!(
+            path_fingerprint(Some(std::path::Path::new("/tmp/other.ttf"))),
+            path_fingerprint(Some(path))
+        );
+    }
 
     #[test]
     fn radial_font_family_is_registered() {

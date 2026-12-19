@@ -88,11 +88,17 @@ pub(crate) fn build_arguments(
     if template.contains("{model}") && model.trim().is_empty() {
         return Err("This preset needs a local model path. Nothing is downloaded.".to_owned());
     }
-    let expanded = template
-        .replace("{input}", &input.display().to_string())
-        .replace("{output}", &output.display().to_string())
-        .replace("{model}", model.trim());
-    let args = crate::ops::split_external_command(&expanded);
+    let tokens = crate::ops::split_external_command(template);
+    let mut args = Vec::new();
+    for token in tokens {
+        let replaced = token
+            .replace("{input}", &input.display().to_string())
+            .replace("{output}", &output.display().to_string())
+            .replace("{model}", model.trim());
+        if !replaced.is_empty() {
+            args.push(replaced);
+        }
+    }
     if args.is_empty() {
         return Err("The command has no arguments.".to_owned());
     }
@@ -125,6 +131,7 @@ pub(crate) fn run_command(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("Could not start {program}: {error}"))?;
+    let stderr_log = drain_stderr(child.stderr.take());
     let started = Instant::now();
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -143,15 +150,7 @@ pub(crate) fn run_command(
         match child.try_wait() {
             Ok(Some(status)) if status.success() => return Ok(()),
             Ok(Some(status)) => {
-                let mut stderr = String::new();
-                if let Some(mut pipe) = child.stderr.take() {
-                    let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
-                }
-                let stderr = stderr.trim();
-                if stderr.is_empty() {
-                    return Err(format!("External colorizer exited with {status}."));
-                }
-                return Err(format!("External colorizer exited with {status}: {stderr}"));
+                return Err(format_command_error(status, &stderr_log.lock_text()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(40)),
             Err(error) => return Err(format!("Could not wait for the colorizer: {error}")),
@@ -159,9 +158,56 @@ pub(crate) fn run_command(
     }
 }
 
+struct StderrLog {
+    text: Arc<Mutex<String>>,
+}
+
+impl StderrLog {
+    fn lock_text(&self) -> String {
+        self.text
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+}
+
+fn drain_stderr(pipe: Option<std::process::ChildStderr>) -> StderrLog {
+    let text = Arc::new(Mutex::new(String::new()));
+    let slot = Arc::clone(&text);
+    if let Some(mut pipe) = pipe {
+        let _ = std::thread::Builder::new()
+            .name("vpaint-ai-stderr".to_owned())
+            .spawn(move || {
+                let mut buf = [0_u8; 512];
+                loop {
+                    match std::io::Read::read(&mut pipe, &mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => {
+                            let mut stored = slot.lock().unwrap_or_else(|poison| poison.into_inner());
+                            if stored.len() < 2048 {
+                                stored.push_str(&String::from_utf8_lossy(&buf[..read]));
+                            }
+                        }
+                    }
+                }
+            });
+    }
+    StderrLog { text }
+}
+
+fn format_command_error(status: std::process::ExitStatus, stderr: &str) -> String {
+    let stderr = stderr.trim();
+    if stderr.is_empty() {
+        format!("External colorizer exited with {status}.")
+    } else {
+        format!("External colorizer exited with {status}: {stderr}")
+    }
+}
+
 pub(crate) struct AiJob {
     cancel: Arc<AtomicBool>,
     result: Arc<Mutex<Option<Result<PathBuf, String>>>>,
+    join: Option<std::thread::JoinHandle<()>>,
 }
 
 impl AiJob {
@@ -170,18 +216,23 @@ impl AiJob {
         args: Vec<String>,
         output: PathBuf,
         timeout: Duration,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
         let result = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&result);
-        let _ = std::thread::Builder::new()
+        let join = std::thread::Builder::new()
             .name("vpaint-ai-colorize".to_owned())
             .spawn(move || {
                 let outcome = run_command(&program, &args, timeout, &flag).map(|()| output);
                 *slot.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(outcome);
-            });
-        Self { cancel, result }
+            })
+            .map_err(|error| format!("Could not start the colorizer thread: {error}"))?;
+        Ok(Self {
+            cancel,
+            result,
+            join: Some(join),
+        })
     }
 
     pub(crate) fn cancel(&self) {
@@ -194,6 +245,31 @@ impl AiJob {
             .unwrap_or_else(|poison| poison.into_inner())
             .take()
     }
+
+    pub(crate) fn shutdown(mut self) {
+        self.cancel();
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+impl Drop for AiJob {
+    fn drop(&mut self) {
+        self.cancel();
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+pub(crate) fn colorize_target_current(
+    captured_session: usize,
+    captured_layer: u64,
+    current_session: usize,
+    current_layer: u64,
+) -> bool {
+    captured_session == current_session && captured_layer == current_layer
 }
 
 impl crate::app::EditorApp {
@@ -316,10 +392,33 @@ impl crate::app::EditorApp {
             }
             Some(Ok(path)) => self.finish_ai_colorize(&path),
             Some(Err(error)) => {
+                self.cleanup_ai_dir();
                 self.error = Some(error);
                 self.ai_colorize_status = "External colorizer failed.".to_owned();
             }
         }
+    }
+
+    pub(crate) fn shutdown_ai_colorize(&mut self) {
+        if let Some(job) = self.ai_job.take() {
+            job.shutdown();
+        }
+        self.cleanup_ai_dir();
+    }
+
+    fn cleanup_ai_dir(&mut self) {
+        if let Some(dir) = self.ai_colorize_dir.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    fn ai_target_current(&self) -> bool {
+        colorize_target_current(
+            self.ai_target_session,
+            self.ai_target_layer,
+            self.active_session,
+            self.doc.active_layer().id,
+        )
     }
 
     fn start_ai_colorize(&mut self) {
@@ -372,17 +471,30 @@ impl crate::app::EditorApp {
             }
         };
         self.ai_colorize_dir = Some(dir);
+        self.ai_target_session = self.active_session;
+        self.ai_target_layer = self.doc.active_layer().id;
         self.ai_colorize_status = "Running external colorizer…".to_owned();
         self.error = None;
-        self.ai_job = Some(AiJob::spawn(spec.program, args, output, spec.timeout));
+        match AiJob::spawn(spec.program, args, output, spec.timeout) {
+            Ok(job) => self.ai_job = Some(job),
+            Err(error) => {
+                self.cleanup_ai_dir();
+                self.error = Some(error);
+                self.ai_colorize_status = "External colorizer failed to start.".to_owned();
+            }
+        }
     }
 
     fn finish_ai_colorize(&mut self, path: &std::path::Path) {
-        let loaded = vpaint_io::load_image(path);
-        let dir = self.ai_colorize_dir.take();
-        if let Some(dir) = dir {
-            let _ = std::fs::remove_dir_all(dir);
+        if !self.ai_target_current() || self.active_is_group() {
+            self.cleanup_ai_dir();
+            self.ai_colorize_status =
+                "External colorize discarded: the document or layer changed.".to_owned();
+            self.status = self.ai_colorize_status.clone();
+            return;
         }
+        let loaded = vpaint_io::load_image(path);
+        self.cleanup_ai_dir();
         let document = match loaded {
             Ok(document) => document,
             Err(error) => {
@@ -468,6 +580,26 @@ mod tests {
                 "/weights/ddcolor.pt"
             ]
         );
+        let spaced = build_arguments(
+            "--model {model} --input {input} --output {output}",
+            Path::new("/tmp/in file.png"),
+            Path::new("/tmp/out file.png"),
+            "/weights/My Model.pt",
+        )
+        .expect("spaced");
+        assert_eq!(
+            spaced,
+            vec![
+                "--model",
+                "/weights/My Model.pt",
+                "--input",
+                "/tmp/in file.png",
+                "--output",
+                "/tmp/out file.png"
+            ]
+        );
+        assert!(colorize_target_current(0, 4, 0, 4));
+        assert!(!colorize_target_current(0, 4, 1, 4));
         assert!(build_arguments("{input}", input, output, "").is_err());
         assert!(build_arguments("{input} {output} {model}", input, output, "  ").is_err());
         assert!(validate_program("").is_err());

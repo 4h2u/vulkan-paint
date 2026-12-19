@@ -75,14 +75,30 @@ pub fn liquify_dab(
     mode: LiquifyMode,
     options: LiquifyOptions,
 ) -> Option<Rect> {
+    if options.radius.is_nan() || options.strength.is_nan() || options.hardness.is_nan() {
+        return None;
+    }
     let radius = options.radius.clamp(1.0, 512.0);
     let strength = options.strength.clamp(0.0, 1.0);
     let hardness = options.hardness.clamp(0.0, 1.0);
+    if strength == 0.0 {
+        return None;
+    }
+    let extent = (radius * 2.0).ceil() as i64 + 1;
+    let left = center.x as i64 - radius.ceil() as i64;
+    let top = center.y as i64 - radius.ceil() as i64;
+    if left >= surface.width() as i64
+        || top >= surface.height() as i64
+        || left + extent <= 0
+        || top + extent <= 0
+    {
+        return None;
+    }
     let bounds = Rect::new(
-        center.x - radius.ceil() as i32,
-        center.y - radius.ceil() as i32,
-        (radius * 2.0).ceil() as u32 + 1,
-        (radius * 2.0).ceil() as u32 + 1,
+        left.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        top.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        extent as u32,
+        extent as u32,
     )
     .intersect(surface.bounds())?;
     let original = surface.clone();
@@ -150,5 +166,49 @@ mod tests {
             )
             .is_some()
         );
+    }
+
+    #[test]
+    fn liquify_nan_and_extreme_centers_are_safe_noops() {
+        let original = Surface::new(1, 1, Rgba8::RED);
+        for options in [
+            LiquifyOptions {
+                radius: f32::NAN,
+                ..LiquifyOptions::default()
+            },
+            LiquifyOptions {
+                strength: f32::NAN,
+                ..LiquifyOptions::default()
+            },
+            LiquifyOptions {
+                hardness: f32::NAN,
+                ..LiquifyOptions::default()
+            },
+        ] {
+            let mut surface = original.clone();
+            assert_eq!(
+                liquify_dab(
+                    &mut surface,
+                    Point::ZERO,
+                    Point::ZERO,
+                    LiquifyMode::Push,
+                    options
+                ),
+                None
+            );
+            assert_eq!(surface, original);
+        }
+        let mut surface = original.clone();
+        assert_eq!(
+            liquify_dab(
+                &mut surface,
+                Point::new(i32::MIN, i32::MAX),
+                Point::ZERO,
+                LiquifyMode::Push,
+                LiquifyOptions::default()
+            ),
+            None
+        );
+        assert_eq!(surface, original);
     }
 }

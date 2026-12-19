@@ -3956,6 +3956,7 @@ impl EditorApp {
         .sanitized();
         let pdf = crate::app::unique_temp_pdf_path();
         if let Err(err) = self.write_print_pdf(&pdf, state.page, state.margin) {
+            let _ = std::fs::remove_file(&pdf);
             self.status = "Printing failed: PDF could not be created.".to_owned();
             self.error = Some(format!(
                 "Print: could not create temporary PDF ({err:#}). Please use \"Export as PDF…\"."
@@ -3994,6 +3995,7 @@ impl EditorApp {
         let margin = crate::app::sanitize_print_margin(margin);
         let pdf = crate::app::unique_temp_pdf_path();
         if let Err(err) = self.write_print_pdf(&pdf, page, margin) {
+            let _ = std::fs::remove_file(&pdf);
             self.status = "PDF preview failed.".to_owned();
             self.error = Some(format!(
                 "PDF preview: could not create temporary PDF ({err:#})."
@@ -4007,10 +4009,10 @@ impl EditorApp {
                 self.status = format!("PDF preview opened: {}", pdf.display());
             }
             Err(err) => {
+                let _ = std::fs::remove_file(&pdf);
                 self.status = "PDF preview not possible.".to_owned();
                 self.error = Some(format!(
-                    "xdg-open could not be started ({err}). PDF is at {}.",
-                    pdf.display()
+                    "xdg-open could not be started ({err}). Use \"Export as PDF…\"."
                 ));
             }
         }

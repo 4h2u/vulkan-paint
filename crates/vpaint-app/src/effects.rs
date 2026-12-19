@@ -3909,11 +3909,13 @@ impl EditorApp {
                     ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.effect_params.into_spec());
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.effect_params.brightness, BRIGHTNESS_RANGE)
                         .text("Brightness")
                         .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.effect_params.contrast, CONTRAST_RANGE)
                         .text("Contrast")
@@ -3974,6 +3976,7 @@ impl EditorApp {
                     ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.blur_params.into_spec());
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.blur_params.radius, 0.0..=MAX_BLUR_RADIUS)
                         .text("Radius")
@@ -4038,16 +4041,19 @@ impl EditorApp {
                     ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.levels_params.into_spec());
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.levels_params.black, LEVELS_BLACK_RANGE)
                         .text("Black point")
                         .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.levels_params.white, LEVELS_WHITE_RANGE)
                         .text("White point")
                         .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.levels_params.gamma, LEVELS_GAMMA_RANGE)
                         .text("Gamma")
@@ -4116,6 +4122,7 @@ impl EditorApp {
                     ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.posterize_params.into_spec());
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.posterize_params.levels, POSTERIZE_LEVELS_RANGE)
                         .text("Levels")
@@ -4177,6 +4184,7 @@ impl EditorApp {
                     ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.pixelate_params.into_spec());
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.pixelate_params.size, PIXELATE_SIZE_RANGE)
                         .text("Block size")
@@ -4241,6 +4249,7 @@ impl EditorApp {
                     ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.edge_detect_params.into_spec());
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.edge_detect_params.strength, EDGE_STRENGTH_RANGE)
                         .text("Strength")
@@ -4306,6 +4315,7 @@ impl EditorApp {
                     ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.threshold_params.into_spec());
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.threshold_params.level, THRESHOLD_LEVEL_RANGE)
                         .text("Level")
@@ -4372,6 +4382,7 @@ impl EditorApp {
                     ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.noise_params.into_spec());
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.noise_params.amount, NOISE_AMOUNT_RANGE)
                         .text("Strength")
@@ -4440,6 +4451,7 @@ impl EditorApp {
                     ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.sharpen_params.into_spec());
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.sharpen_params.amount,
@@ -4511,6 +4523,7 @@ impl EditorApp {
                     ui.label("Without a selection the whole layer is edited.");
                 }
                 self.effect_preview_section(ui, self.emboss_params.into_spec());
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.emboss_params.angle,
@@ -4520,6 +4533,7 @@ impl EditorApp {
                     .suffix("°")
                     .fixed_decimals(0),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.emboss_params.strength,
@@ -4734,11 +4748,13 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.glow_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.glow_params.radius, GLOW_RADIUS_RANGE)
                         .text("Radius")
                         .fixed_decimals(1),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.glow_params.intensity, GLOW_INTENSITY_RANGE)
                         .text("Intensity")
@@ -4800,6 +4816,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.oil_paint_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.oil_paint_params.brush_size,
@@ -4861,6 +4878,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.motion_blur_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.motion_blur_params.distance,
@@ -4869,6 +4887,7 @@ impl EditorApp {
                     .text("Distanz")
                     .fixed_decimals(1),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.motion_blur_params.angle,
@@ -4934,6 +4953,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.pencil_sketch_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.pencil_sketch_params.strength,
@@ -4996,17 +5016,20 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.hue_saturation_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.hue_saturation_params.hue, HUE_RANGE)
                         .text("Hue")
                         .suffix("°")
                         .fixed_decimals(0),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.hue_saturation_params.saturation, SATURATION_RANGE)
                         .text("Saturation")
                         .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.hue_saturation_params.lightness, SATURATION_RANGE)
                         .text("Brightness")
@@ -5072,6 +5095,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.exposure_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.exposure_params.amount, EXPOSURE_RANGE)
                         .text("Exposure")
@@ -5135,6 +5159,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.temperature_tint_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.temperature_tint_params.temperature,
@@ -5144,6 +5169,7 @@ impl EditorApp {
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.temperature_tint_params.tint,
@@ -5211,6 +5237,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.desaturate_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.desaturate_params.amount, DESATURATE_RANGE)
                         .text("Strength")
@@ -5273,12 +5300,14 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.vignette_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.vignette_params.amount, VIGNETTE_RANGE)
                         .text("Strength")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.vignette_params.radius, VIGNETTE_RANGE)
                         .text("Radius")
@@ -5343,6 +5372,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.ink_sketch_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.ink_sketch_params.strength,
@@ -5410,6 +5440,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.clouds_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.clouds_params.scale, CLOUDS_SCALE_RANGE)
                         .text("Skala (px)")
@@ -5498,6 +5529,7 @@ impl EditorApp {
                             .speed(1.0),
                     );
                 });
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.drop_shadow_params.radius,
@@ -5506,6 +5538,7 @@ impl EditorApp {
                     .text("Radius")
                     .fixed_decimals(1),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.drop_shadow_params.opacity,
@@ -5527,6 +5560,7 @@ impl EditorApp {
                             Rgba8::new(rgb[0], rgb[1], rgb[2], alpha);
                     }
                     let mut alpha = u32::from(self.drop_shadow_params.color.a);
+                    crate::theme::note_slider(ui.ctx());
                     if ui
                         .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
                         .changed()
@@ -5593,6 +5627,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.outline_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.outline_params.width,
@@ -5613,6 +5648,7 @@ impl EditorApp {
                             Rgba8::new(rgb[0], rgb[1], rgb[2], alpha);
                     }
                     let mut alpha = u32::from(self.outline_params.color.a);
+                    crate::theme::note_slider(ui.ctx());
                     if ui
                         .add(egui::Slider::new(&mut alpha, 0..=255).text("Alpha"))
                         .changed()
@@ -5679,6 +5715,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.radial_blur_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.radial_blur_params.angle_degrees,
@@ -5747,6 +5784,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.zoom_blur_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.zoom_blur_params.amount, ZOOM_BLUR_AMOUNT_RANGE)
                         .text("Strength")
@@ -5811,6 +5849,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.bulge_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.bulge_params.amount, BULGE_AMOUNT_RANGE)
                         .text("Strength")
@@ -5875,6 +5914,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.twist_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.twist_params.angle_degrees,
@@ -5943,6 +5983,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.black_and_white_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.black_and_white_params.red,
@@ -5952,6 +5993,7 @@ impl EditorApp {
                     .step_by(0.01)
                     .fixed_decimals(3),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.black_and_white_params.green,
@@ -5961,6 +6003,7 @@ impl EditorApp {
                     .step_by(0.01)
                     .fixed_decimals(3),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.black_and_white_params.blue,
@@ -6024,6 +6067,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.median_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.median_params.radius, MEDIAN_RADIUS_RANGE)
                         .text("Radius"),
@@ -6082,6 +6126,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.surface_blur_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.surface_blur_params.radius,
@@ -6089,6 +6134,7 @@ impl EditorApp {
                     )
                     .text("Radius"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.surface_blur_params.threshold, 0..=255)
                         .text("Threshold"),
@@ -6147,6 +6193,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.red_eye_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.red_eye_params.amount, RED_EYE_AMOUNT_RANGE)
                         .text("Strength")
@@ -6211,6 +6258,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.fragment_blur_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.fragment_blur_params.fragments,
@@ -6218,6 +6266,7 @@ impl EditorApp {
                     )
                     .text("Copies"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.fragment_blur_params.distance,
@@ -6227,6 +6276,7 @@ impl EditorApp {
                     .step_by(0.1)
                     .fixed_decimals(1),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.fragment_blur_params.rotation_degrees,
@@ -6295,16 +6345,19 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.tile_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.tile_params.tile_size, TILE_SIZE_RANGE)
                         .text("Tile size"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.tile_params.intensity, TILE_INTENSITY_RANGE)
                         .text("Strength")
                         .step_by(0.1)
                         .fixed_decimals(1),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.tile_params.rotation_degrees,
@@ -6373,12 +6426,14 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.color_balance_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.color_balance_params.cyan_red, COLOR_BALANCE_RANGE)
                         .text("Cyan ↔ Red")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.color_balance_params.magenta_green,
@@ -6388,6 +6443,7 @@ impl EditorApp {
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.color_balance_params.yellow_blue,
@@ -6453,6 +6509,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.highlights_shadows_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.highlights_shadows_params.highlights,
@@ -6462,6 +6519,7 @@ impl EditorApp {
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.highlights_shadows_params.shadows,
@@ -6529,12 +6587,14 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.julia_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.julia_params.zoom, JULIA_ZOOM_RANGE)
                         .text("Zoom")
                         .logarithmic(true)
                         .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.julia_params.angle_degrees, JULIA_ANGLE_RANGE)
                         .text("Angle")
@@ -6542,6 +6602,7 @@ impl EditorApp {
                         .step_by(1.0)
                         .fixed_decimals(0),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.julia_params.iterations,
@@ -6603,6 +6664,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.mandelbrot_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.mandelbrot_params.zoom,
@@ -6612,6 +6674,7 @@ impl EditorApp {
                     .logarithmic(true)
                     .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.mandelbrot_params.center_x,
@@ -6621,6 +6684,7 @@ impl EditorApp {
                     .step_by(0.01)
                     .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.mandelbrot_params.center_y,
@@ -6684,6 +6748,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.lens_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.lens_params.amount, LENS_AMOUNT_RANGE)
                         .text("Strength")
@@ -6748,12 +6813,14 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.dents_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.dents_params.scale, DENTS_SCALE_RANGE)
                         .text("Skala (px)")
                         .logarithmic(true)
                         .fixed_decimals(0),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.dents_params.depth, DENTS_DEPTH_RANGE)
                         .text("Tiefe")
@@ -6818,6 +6885,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.bevel_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.bevel_params.angle_degrees,
@@ -6828,6 +6896,7 @@ impl EditorApp {
                     .step_by(1.0)
                     .fixed_decimals(0),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.bevel_params.strength, BEVEL_STRENGTH_RANGE)
                         .text("Strength")
@@ -6892,6 +6961,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.polar_inversion_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.polar_inversion_params.amount,
@@ -6959,6 +7029,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.soften_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.soften_params.amount, SOFTEN_AMOUNT_RANGE)
                         .text("Strength")
@@ -7021,6 +7092,7 @@ impl EditorApp {
                 }
                 self.effect_preview_section(ui, self.reduce_noise_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.reduce_noise_params.radius,
@@ -7028,6 +7100,7 @@ impl EditorApp {
                     )
                     .text("Radius"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.reduce_noise_params.strength,
@@ -7103,6 +7176,7 @@ impl EditorApp {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.solarize_params.into_spec());
             ui.separator();
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.solarize_params.threshold, 0.0..=1.0)
                     .text("Threshold")
@@ -7137,6 +7211,7 @@ impl EditorApp {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.vibrance_params.into_spec());
             ui.separator();
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.vibrance_params.amount, -1.0..=1.0)
                     .text("Strength")
@@ -7171,18 +7246,21 @@ impl EditorApp {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.colorize_params.into_spec());
             ui.separator();
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.colorize_params.hue, 0.0..=360.0)
                     .text("Hue")
                     .step_by(1.0)
                     .fixed_decimals(0),
             );
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.colorize_params.saturation, 0.0..=1.0)
                     .text("Saturation")
                     .step_by(0.01)
                     .fixed_decimals(2),
             );
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.colorize_params.amount, 0.0..=1.0)
                     .text("Strength")
@@ -7250,6 +7328,7 @@ impl EditorApp {
                             vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_POSITIONS;
                     }
                 });
+                crate::theme::note_slider(ui.ctx());
                 for index in 0..4 {
                     ui.horizontal(|ui| {
                         ui.label(["Shadow", "Middle 1", "Middle 2", "Highlight"][index]);
@@ -7265,6 +7344,7 @@ impl EditorApp {
                             }
                             1 => {
                                 let maximum = self.gradient_map_params.positions[2];
+                                crate::theme::note_slider(ui.ctx());
                                 ui.add(
                                     egui::Slider::new(
                                         &mut self.gradient_map_params.positions[1],
@@ -7275,6 +7355,7 @@ impl EditorApp {
                             }
                             2 => {
                                 let minimum = self.gradient_map_params.positions[1];
+                                crate::theme::note_slider(ui.ctx());
                                 ui.add(
                                     egui::Slider::new(
                                         &mut self.gradient_map_params.positions[2],
@@ -7325,21 +7406,25 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.oklch_tint_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.oklch_tint_params.hue, 0.0..=360.0)
                         .text("Target hue")
                         .suffix("°"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.oklch_tint_params.chroma, 0.0..=0.4)
                         .text("Chroma")
                         .fixed_decimals(3),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.oklch_tint_params.neutral_threshold, 0.0..=0.2)
                         .text("Neutral threshold")
                         .fixed_decimals(3),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.oklch_tint_params.strength, 0.0..=1.0)
                         .text("Strength"),
@@ -7407,6 +7492,7 @@ impl EditorApp {
                             vpaint_core::recolor_effects::PALETTE_MAP_DEFAULT_COLORS;
                     }
                 });
+                crate::theme::note_slider(ui.ctx());
                 for index in 0..6 {
                     ui.horizontal(|ui| {
                         ui.label(format!("Color {}", index + 1));
@@ -7422,6 +7508,7 @@ impl EditorApp {
                     egui::Slider::new(&mut self.palette_map_params.softness, 0.0..=1.0)
                         .text("Soft assignment"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.palette_map_params.strength, 0.0..=1.0)
                         .text("Strength"),
@@ -7484,6 +7571,7 @@ impl EditorApp {
                     &mut self.color_transfer_params.preserve_luminance,
                     "Preserve source luminance",
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.color_transfer_params.strength, 0.0..=1.0)
                         .text("Strength"),
@@ -7539,6 +7627,7 @@ impl EditorApp {
                     &mut self.histogram_match_params.preserve_luminance,
                     "Preserve source luminance",
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.histogram_match_params.strength, 0.0..=1.0)
                         .text("Strength"),
@@ -7582,6 +7671,7 @@ impl EditorApp {
                         self.load_cube_lut_file();
                     }
                 });
+                crate::theme::note_slider(ui.ctx());
                 if let Some(error) = &self.cube_lut_params.error {
                     ui.colored_label(egui::Color32::LIGHT_RED, error);
                 }
@@ -7623,25 +7713,30 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.selective_chroma_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.selective_chroma_params.source_hue, 0.0..=360.0)
                         .text("Source hue")
                         .suffix("°"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.selective_chroma_params.hue_width, 1.0..=180.0)
                         .text("Soft hue width")
                         .suffix("°"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.selective_chroma_params.target_hue, 0.0..=360.0)
                         .text("Target hue")
                         .suffix("°"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.selective_chroma_params.chroma_scale, 0.0..=2.0)
                         .text("Chroma scale"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.selective_chroma_params.neutral_threshold,
@@ -7650,6 +7745,7 @@ impl EditorApp {
                     .text("Neutral threshold")
                     .fixed_decimals(3),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.selective_chroma_params.strength, 0.0..=1.0)
                         .text("Strength"),
@@ -7680,6 +7776,7 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.scanlines_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.scanlines_params.spacing,
@@ -7687,6 +7784,7 @@ impl EditorApp {
                     )
                     .text("Abstand"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.scanlines_params.strength, 0.0..=1.0)
                         .text("Strength")
@@ -7725,6 +7823,7 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.chromatic_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.chromatic_params.offset,
@@ -7764,6 +7863,7 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.frosted_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.frosted_params.radius, 0..=FROSTED_MAX_RADIUS)
                         .text("Radius"),
@@ -7797,6 +7897,7 @@ impl EditorApp {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.wave_params.into_spec());
             ui.separator();
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(
                     &mut self.wave_params.wavelength,
@@ -7804,6 +7905,7 @@ impl EditorApp {
                 )
                 .text("Wavelength"),
             );
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.wave_params.amplitude, 0..=WAVE_MAX_AMPLITUDE)
                     .text("Amplitude"),
@@ -7840,6 +7942,7 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.kaleidoscope_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.kaleidoscope_params.tile,
@@ -7847,6 +7950,7 @@ impl EditorApp {
                     )
                     .text("Tile"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.kaleidoscope_params.amount, 0.0..=1.0)
                         .text("Strength"),
@@ -7881,6 +7985,7 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.halftone_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.halftone_params.cell,
@@ -7888,6 +7993,7 @@ impl EditorApp {
                     )
                     .text("Zelle"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.halftone_params.strength, 0.0..=1.0)
                         .text("Strength"),
@@ -7946,6 +8052,7 @@ impl EditorApp {
                     self.duotone_params.highlight_b = rgb[2];
                 }
             });
+            crate::theme::note_slider(ui.ctx());
             ui.add(egui::Slider::new(&mut self.duotone_params.amount, 0.0..=1.0).text("Strength"));
             ui.label(if self.duotone_params.is_noop() {
                 "Strength 0 = no change (no undo step)."
@@ -7975,10 +8082,12 @@ impl EditorApp {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.slice_params.into_spec());
             ui.separator();
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.slice_params.band, SLICE_MIN_BAND..=SLICE_MAX_BAND)
                     .text("Band height"),
             );
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.slice_params.amount, 0..=SLICE_MAX_AMOUNT)
                     .text("Offset"),
@@ -8012,6 +8121,7 @@ impl EditorApp {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.thermal_params.into_spec());
             ui.separator();
+            crate::theme::note_slider(ui.ctx());
             ui.add(egui::Slider::new(&mut self.thermal_params.amount, 0.0..=1.0).text("Strength"));
             ui.label(if self.thermal_params.is_noop() {
                 "Strength 0 = no change (no undo step)."
@@ -8046,6 +8156,7 @@ impl EditorApp {
                 ui.selectable_value(&mut self.mirror_params.axis, 0, "Waagerecht");
                 ui.selectable_value(&mut self.mirror_params.axis, 1, "Senkrecht");
             });
+            crate::theme::note_slider(ui.ctx());
             ui.add(egui::Slider::new(&mut self.mirror_params.amount, 0.0..=1.0).text("Strength"));
             ui.label(if self.mirror_params.is_noop() {
                 "Strength 0 = no change (no undo step)."
@@ -8075,9 +8186,11 @@ impl EditorApp {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.offset_params.into_spec());
             ui.separator();
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.offset_params.dx, -OFFSET_MAX..=OFFSET_MAX).text("X"),
             );
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.offset_params.dy, -OFFSET_MAX..=OFFSET_MAX).text("Y"),
             );
@@ -8109,6 +8222,7 @@ impl EditorApp {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.shear_params.into_spec());
             ui.separator();
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.shear_params.amount, -SHEAR_MAX..=SHEAR_MAX)
                     .text("Strength"),
@@ -8141,6 +8255,7 @@ impl EditorApp {
             self.effect_layer_caption(ui);
             self.effect_preview_section(ui, self.ripple_params.into_spec());
             ui.separator();
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(
                     &mut self.ripple_params.wavelength,
@@ -8148,6 +8263,7 @@ impl EditorApp {
                 )
                 .text("Wavelength"),
             );
+            crate::theme::note_slider(ui.ctx());
             ui.add(
                 egui::Slider::new(&mut self.ripple_params.amplitude, 0..=RIPPLE_MAX_AMPLITUDE)
                     .text("Amplitude"),
@@ -8181,6 +8297,7 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.bayer_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.bayer_params.levels,
@@ -8188,6 +8305,7 @@ impl EditorApp {
                     )
                     .text("Levels"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.bayer_params.amount, 0.0..=1.0).text("Strength"),
                 );
@@ -8220,6 +8338,7 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.block_shift_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(
                         &mut self.block_shift_params.cell,
@@ -8227,6 +8346,7 @@ impl EditorApp {
                     )
                     .text("Zelle"),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.block_shift_params.amount, 0..=BLOCK_MAX_AMOUNT)
                         .text("Offset"),
@@ -8290,6 +8410,7 @@ impl EditorApp {
                         self.split_tone_params.highlight_b = rgb[2];
                     }
                 });
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.split_tone_params.amount, 0.0..=1.0)
                         .text("Strength"),
@@ -8327,6 +8448,7 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.bleach_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.bleach_params.amount, 0.0..=1.0).text("Strength"),
                 );
@@ -8360,6 +8482,7 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.cyanotype_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.cyanotype_params.amount, 0.0..=1.0)
                         .text("Strength"),
@@ -8393,6 +8516,7 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.night_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.night_params.amount, 0.0..=1.0).text("Strength"),
                 );

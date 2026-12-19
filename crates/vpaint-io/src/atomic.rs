@@ -23,6 +23,9 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             "target path has no file name component",
         )
     })?;
+    let target_permissions = fs::metadata(path)
+        .ok()
+        .map(|metadata| metadata.permissions());
 
     let mut last_collision = None;
     for _ in 0..16 {
@@ -34,12 +37,15 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             unique
         );
         let temp_path = parent.join(temp_name);
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
         {
-            Ok(file) => return finish(temp_path, path, file, bytes),
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&temp_path) {
+            Ok(file) => return finish(temp_path, path, file, bytes, target_permissions),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 last_collision = Some(error);
             }
@@ -54,9 +60,18 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }))
 }
 
-fn finish(temp_path: PathBuf, target: &Path, mut file: File, bytes: &[u8]) -> io::Result<()> {
+fn finish(
+    temp_path: PathBuf,
+    target: &Path,
+    mut file: File,
+    bytes: &[u8],
+    target_permissions: Option<fs::Permissions>,
+) -> io::Result<()> {
     let result = (|| {
         file.write_all(bytes)?;
+        if let Some(permissions) = target_permissions {
+            fs::set_permissions(&temp_path, permissions)?;
+        }
         file.sync_all()?;
         drop(file);
         fs::rename(&temp_path, target)
@@ -108,5 +123,24 @@ mod tests {
         let path = dir.path().join("nope").join("data.bin");
         let error = write_atomic(&path, b"x").expect_err("must fail");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserves_restrictive_permissions_and_creates_private_temp_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("atomic-permissions");
+        let path = dir.file("private.bin");
+        write_atomic(&path, b"first").expect("first");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod");
+        write_atomic(&path, b"second").expect("second");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 }

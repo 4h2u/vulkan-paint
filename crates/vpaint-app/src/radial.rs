@@ -101,11 +101,76 @@ pub(crate) fn ring_wheel(wheel: RadialWheel, ring: RadialRing, segments: usize) 
 
 /// Schrift fuer radiale Labels: immer regulaeres Lato/DejaVu, ganzzahlige
 /// Groesse, damit Text auch bei duennen UI-Fonts klar lesbar bleibt.
+fn radial_family() -> egui::FontFamily {
+    use std::sync::OnceLock;
+    static FAMILY: OnceLock<egui::FontFamily> = OnceLock::new();
+    FAMILY
+        .get_or_init(|| egui::FontFamily::Name("vpaint-radial".into()))
+        .clone()
+}
+
 pub(crate) fn radial_font(size: f32) -> egui::FontId {
-    egui::FontId::new(
-        size.round().max(9.0),
-        egui::FontFamily::Name("vpaint-radial".into()),
-    )
+    egui::FontId::new(size.round().max(9.0), radial_family())
+}
+
+pub(crate) struct ArcGlyph {
+    pub pos: egui::Pos2,
+    pub angle: f32,
+}
+
+/// Places already-measured glyphs on an arc. One measurement, no second layout.
+pub(crate) fn arc_glyph_layout(
+    center: egui::Pos2,
+    radius: f32,
+    center_angle: f32,
+    advances: &[f32],
+    heights: &[f32],
+    bottom: bool,
+    ppp: f32,
+) -> Vec<ArcGlyph> {
+    let total: f32 = advances.iter().copied().sum();
+    if total <= 0.0 || !total.is_finite() || !radius.is_finite() || radius <= 1.0 {
+        return Vec::new();
+    }
+    let span = total / radius;
+    let start = if bottom {
+        center_angle + span * 0.5
+    } else {
+        center_angle - span * 0.5
+    };
+    let ppp = if ppp.is_finite() && ppp > 0.0 { ppp } else { 1.0 };
+    let mut cursor = 0.0;
+    let mut placed = Vec::with_capacity(advances.len());
+    for (index, advance) in advances.iter().copied().enumerate() {
+        let height = heights.get(index).copied().unwrap_or(advance);
+        let mid = cursor + advance * 0.5;
+        let theta = if bottom {
+            start - mid / radius
+        } else {
+            start + mid / radius
+        };
+        let pos = center + egui::vec2(theta.cos(), theta.sin()) * radius;
+        let angle = if bottom {
+            theta - std::f32::consts::FRAC_PI_2
+        } else {
+            theta + std::f32::consts::FRAC_PI_2
+        };
+        let half = egui::vec2(advance * 0.5, height * 0.5);
+        let rotated = egui::vec2(
+            half.x * angle.cos() - half.y * angle.sin(),
+            half.x * angle.sin() + half.y * angle.cos(),
+        );
+        let text_pos = pos - rotated;
+        placed.push(ArcGlyph {
+            pos: egui::pos2(
+                (text_pos.x * ppp).round() / ppp,
+                (text_pos.y * ppp).round() / ppp,
+            ),
+            angle,
+        });
+        cursor += advance;
+    }
+    placed
 }
 
 /// Schreibt Text als Bogen entlang des Kreises. `bottom` dreht die
@@ -125,55 +190,25 @@ pub(crate) fn paint_arc_text(
         return;
     }
     let font = radial_font(font_size);
-    let total_width: f32 = text
+    let galleys: Vec<_> = text
         .chars()
-        .map(|ch| {
-            painter
-                .layout_no_wrap(ch.to_string(), font.clone(), color)
-                .size()
-                .x
-        })
-        .sum();
-    if total_width <= 0.0 || !total_width.is_finite() {
-        return;
-    }
-    let span = total_width / radius;
-    let start = if bottom {
-        center_angle + span * 0.5
-    } else {
-        center_angle - span * 0.5
-    };
-    let mut cursor = 0.0;
-    for ch in text.chars() {
-        let galley = painter.layout_no_wrap(ch.to_string(), font.clone(), color);
-        let advance = galley.size().x;
-        let mid = cursor + advance * 0.5;
-        let theta = if bottom {
-            start - mid / radius
-        } else {
-            start + mid / radius
-        };
-        let pos = center + egui::vec2(theta.cos(), theta.sin()) * radius;
-        let angle = if bottom {
-            theta - std::f32::consts::FRAC_PI_2
-        } else {
-            theta + std::f32::consts::FRAC_PI_2
-        };
-        let half = egui::vec2(galley.size().x * 0.5, galley.size().y * 0.5);
-        let rotated = egui::vec2(
-            half.x * angle.cos() - half.y * angle.sin(),
-            half.x * angle.sin() + half.y * angle.cos(),
-        );
-        let ppp = painter.ctx().pixels_per_point();
-        let text_pos = pos - rotated;
-        let text_pos = egui::pos2(
-            (text_pos.x * ppp).round() / ppp,
-            (text_pos.y * ppp).round() / ppp,
-        );
-        let mut shape = egui::epaint::TextShape::new(text_pos, galley, color);
-        shape.angle = angle;
+        .map(|ch| painter.layout_no_wrap(ch.to_string(), font.clone(), color))
+        .collect();
+    let advances: Vec<f32> = galleys.iter().map(|galley| galley.size().x).collect();
+    let heights: Vec<f32> = galleys.iter().map(|galley| galley.size().y).collect();
+    let placed = arc_glyph_layout(
+        center,
+        radius,
+        center_angle,
+        &advances,
+        &heights,
+        bottom,
+        painter.ctx().pixels_per_point(),
+    );
+    for (galley, glyph) in galleys.into_iter().zip(placed) {
+        let mut shape = egui::epaint::TextShape::new(glyph.pos, galley, color);
+        shape.angle = glyph.angle;
         painter.add(egui::Shape::Text(shape));
-        cursor += advance;
     }
 }
 
@@ -486,6 +521,21 @@ mod tests {
         }
         assert_eq!(visited, (0..Tool::COUNT).collect::<Vec<_>>());
         assert_eq!(page_bounds(3, 8, 1), (0, 3, 0));
+    }
+
+    #[test]
+    fn arc_glyphs_stay_on_the_circle_and_flip_when_bottom() {
+        let center = egui::pos2(100.0, 80.0);
+        let advances = [8.0, 10.0, 6.0];
+        let heights = [12.0, 12.0, 12.0];
+        let top = arc_glyph_layout(center, 40.0, -1.2, &advances, &heights, false, 1.0);
+        let bottom = arc_glyph_layout(center, 40.0, -1.2, &advances, &heights, true, 1.0);
+        assert_eq!(top.len(), 3);
+        assert_eq!(bottom.len(), 3);
+        assert!(top[0].angle < top[2].angle);
+        assert!(bottom[0].angle > bottom[2].angle);
+        assert!((top[1].pos.distance(center) - 40.0).abs() < 12.0);
+        assert_ne!(top[0].pos, bottom[0].pos);
     }
 
     #[test]

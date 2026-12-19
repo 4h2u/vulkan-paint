@@ -492,10 +492,13 @@ fn assign_fresh_ids(layer: &mut Layer, next_id: &mut LayerId) {
     }
 }
 
-/// Apply `transform` to every surface in the layer tree (groups included).
+/// Apply `transform` to every layer/mask surface in the tree (groups included).
 fn for_each_surface_mut(layers: &mut [Layer], transform: &mut impl FnMut(&mut Surface)) {
     for layer in layers {
         transform(&mut layer.surface);
+        if let Some(mask) = layer.mask.as_mut() {
+            transform(&mut mask.surface);
+        }
         for_each_surface_mut(&mut layer.children, transform);
     }
 }
@@ -507,6 +510,12 @@ fn crop_layers(layers: &mut [Layer], clip: Rect) -> bool {
             return false;
         };
         layer.surface = cropped;
+        if let Some(mask) = layer.mask.as_mut() {
+            let Some(cropped) = mask.surface.cropped(clip) else {
+                return false;
+            };
+            mask.surface = cropped;
+        }
         if !crop_layers(&mut layer.children, clip) {
             return false;
         }
@@ -519,6 +528,10 @@ fn layer_sizes_match(layers: &[Layer], width: u32, height: u32) -> bool {
     layers.iter().all(|layer| {
         layer.surface.width() == width
             && layer.surface.height() == height
+            && layer
+                .mask
+                .as_ref()
+                .is_none_or(|mask| mask.surface.width() == width && mask.surface.height() == height)
             && layer_sizes_match(&layer.children, width, height)
     })
 }
@@ -612,6 +625,13 @@ fn layer_bytes(layer: &Layer) -> u64 {
     LAYER_OVERHEAD_BYTES
         + layer.name.len() as u64
         + layer.surface.as_bytes().len() as u64
+        + layer
+            .mask
+            .as_ref()
+            .map_or(0, |mask| mask.surface.as_bytes().len() as u64)
+        + layer.adjustment.map_or(0, |spec| {
+            serde_json::to_vec(&spec).map_or(0, |bytes| bytes.len() as u64)
+        })
         + layer.children.iter().map(layer_bytes).sum::<u64>()
 }
 
@@ -847,7 +867,20 @@ fn decode_layer(reader: &mut SnapshotReader<'_>, depth: u32, version: u8) -> Opt
     let mask = if version >= 2 && reader.take_u8()? != 0 {
         let width = reader.take_u32()?;
         let height = reader.take_u32()?;
-        let bytes = reader.take((u64::from(width) * u64::from(height) * 4) as usize)?;
+        if !valid_snapshot_dimension(width)
+            || !valid_snapshot_dimension(height)
+            || width != surface_width
+            || height != surface_height
+        {
+            return None;
+        }
+        let byte_count = u64::from(width)
+            .checked_mul(u64::from(height))?
+            .checked_mul(4)?;
+        if byte_count > reader.remaining() as u64 {
+            return None;
+        }
+        let bytes = reader.take(byte_count as usize)?;
         let pixels = bytes
             .as_chunks::<4>()
             .0
@@ -1617,16 +1650,20 @@ impl Document {
             return false;
         }
         let upper = self.layers[index].clone();
-        let upper_surface = if upper.is_group() {
-            composite_layers(&upper.children, self.width, self.height)
-        } else {
-            upper.surface.clone()
+        let upper_surface = {
+            let mut rendered = upper.clone();
+            if rendered.is_group() {
+                rendered.surface = composite_layers(&rendered.children, self.width, self.height);
+            }
+            rendered.masked_surface()
         };
         let lower = &self.layers[index - 1];
-        let lower_surface = if lower.is_group() {
-            composite_layers(&lower.children, self.width, self.height)
-        } else {
-            lower.surface.clone()
+        let lower_surface = {
+            let mut rendered = lower.clone();
+            if rendered.is_group() {
+                rendered.surface = composite_layers(&rendered.children, self.width, self.height);
+            }
+            rendered.masked_surface()
         };
         let mut merged = Surface::transparent(self.width, self.height);
         for (position, slot) in merged.pixels_mut().iter_mut().enumerate() {
@@ -1641,6 +1678,7 @@ impl Document {
         }
         let lower = &mut self.layers[index - 1];
         lower.surface = merged;
+        lower.mask = None;
         lower.reduce_to_bitmap();
         lower.blend_mode = BlendMode::Normal;
         lower.opacity = 1.0;
@@ -1805,31 +1843,21 @@ impl Document {
         true
     }
 
-    /// Mutable surface of the active layer when it is a bitmap. Returns `None`
-    /// for a group (groups cannot be transformed as a single bitmap).
-    fn active_bitmap_surface_mut(&mut self) -> Option<&mut Surface> {
-        let top = self.active_path.first().copied().unwrap_or(0);
-        match self.active_path.get(1).copied() {
-            Some(child) => {
-                let group = self.layers.get_mut(top)?;
-                if !group.is_group() {
-                    return None;
-                }
-                let layer = group.children.get_mut(child)?;
-                if layer.is_group() {
-                    return None;
-                }
-                Some(&mut layer.surface)
-            }
-            None => {
-                let layer = self.layers.get_mut(top)?;
-                if layer.is_group() {
-                    None
-                } else {
-                    Some(&mut layer.surface)
-                }
-            }
+    fn transform_active_bitmap(&mut self, transform: impl Fn(&Surface) -> Surface) -> bool {
+        let layer = self.active_layer();
+        if layer.is_group() {
+            return false;
         }
+        let surface = transform(&layer.surface);
+        let transformed_mask = layer.mask.as_ref().map(|mask| transform(&mask.surface));
+        let layer = self.active_layer_mut();
+        layer.surface = surface;
+        if let Some(mask) = layer.mask.as_mut()
+            && let Some(transformed) = transformed_mask
+        {
+            mask.surface = transformed;
+        }
+        true
     }
 
     /// Rotate only the active **bitmap** layer clockwise around its centre while
@@ -1845,28 +1873,19 @@ impl Document {
         if degrees == 0.0 {
             return false;
         }
-        let Some(current) = self
-            .active_bitmap_surface_mut()
-            .map(|surface| surface.clone())
-        else {
-            return false;
-        };
         let width = self.width;
         let height = self.height;
-        let rotated = if degrees == 90.0 {
-            center_into(current.rotated_90_cw(), width, height)
-        } else if degrees == 180.0 {
-            center_into(current.rotated_90_cw().rotated_90_cw(), width, height)
-        } else if degrees == 270.0 {
-            center_into(current.rotated_90_ccw(), width, height)
-        } else {
-            rotate_surface_bilinear(&current, degrees, width, height)
-        };
-        let Some(target) = self.active_bitmap_surface_mut() else {
-            return false;
-        };
-        *target = rotated;
-        true
+        self.transform_active_bitmap(|current| {
+            if degrees == 90.0 {
+                center_into(current.rotated_90_cw(), width, height)
+            } else if degrees == 180.0 {
+                center_into(current.rotated_90_cw().rotated_90_cw(), width, height)
+            } else if degrees == 270.0 {
+                center_into(current.rotated_90_ccw(), width, height)
+            } else {
+                rotate_surface_bilinear(current, degrees, width, height)
+            }
+        })
     }
 
     /// Combined rotate + uniform scale of the active **bitmap** layer around its
@@ -1893,52 +1912,33 @@ impl Document {
         if angle == 0.0 && scale == 1.0 {
             return false;
         }
-        let Some(source) = self
-            .active_bitmap_surface_mut()
-            .map(|surface| surface.clone())
-        else {
-            return false;
-        };
-        if source.is_empty() {
+        if self.active_layer().is_group() || self.active_layer().surface.is_empty() {
             return false;
         }
         let width = self.width;
         let height = self.height;
-        let transformed = if scale == 1.0 {
-            match angle {
-                90.0 => center_into(source.rotated_90_cw(), width, height),
-                180.0 => center_into(source.rotated_90_cw().rotated_90_cw(), width, height),
-                270.0 => center_into(source.rotated_90_ccw(), width, height),
-                _ => transform_surface_bilinear(&source, angle, scale, width, height),
+        self.transform_active_bitmap(|source| {
+            if scale == 1.0 {
+                match angle {
+                    90.0 => center_into(source.rotated_90_cw(), width, height),
+                    180.0 => center_into(source.rotated_90_cw().rotated_90_cw(), width, height),
+                    270.0 => center_into(source.rotated_90_ccw(), width, height),
+                    _ => transform_surface_bilinear(source, angle, scale, width, height),
+                }
+            } else {
+                transform_surface_bilinear(source, angle, scale, width, height)
             }
-        } else {
-            transform_surface_bilinear(&source, angle, scale, width, height)
-        };
-        let Some(target) = self.active_bitmap_surface_mut() else {
-            return false;
-        };
-        *target = transformed;
-        true
+        })
     }
 
     /// Mirror only the active **bitmap** layer left/right. Groups return `false`.
     pub fn flip_active_layer_horizontal(&mut self) -> bool {
-        let Some(surface) = self.active_bitmap_surface_mut() else {
-            return false;
-        };
-        let flipped = surface.flipped_horizontal();
-        *surface = flipped;
-        true
+        self.transform_active_bitmap(|surface| surface.flipped_horizontal())
     }
 
     /// Mirror only the active **bitmap** layer top/bottom. Groups return `false`.
     pub fn flip_active_layer_vertical(&mut self) -> bool {
-        let Some(surface) = self.active_bitmap_surface_mut() else {
-            return false;
-        };
-        let flipped = surface.flipped_vertical();
-        *surface = flipped;
-        true
+        self.transform_active_bitmap(|surface| surface.flipped_vertical())
     }
 
     /// Resize the canvas of every layer. `anchor` is the position of the old
@@ -4542,5 +4542,134 @@ mod advanced_feature_tests {
             decoded.layers[0].adjustment,
             Some(crate::EffectSpec::Exposure { amount: 0.5 })
         );
+    }
+
+    fn masked_document() -> Document {
+        let mut doc = Document::new(4, 4);
+        let mut mask = LayerMask::from_selection(&Selection::full(4, 4));
+        for (index, pixel) in mask.surface.pixels_mut().iter_mut().enumerate() {
+            pixel.a = (index * 7 % 256) as u8;
+        }
+        doc.active_layer_mut().mask = Some(mask);
+        doc
+    }
+
+    #[test]
+    fn masks_follow_crop_canvas_and_active_layer_geometry() {
+        let original = masked_document();
+        let original_mask = original
+            .active_layer()
+            .mask
+            .as_ref()
+            .unwrap()
+            .surface
+            .clone();
+
+        let mut doc = original.clone();
+        assert!(doc.crop(Rect::new(1, 1, 2, 2)));
+        assert_eq!(
+            doc.active_layer().mask.as_ref().unwrap().surface,
+            original_mask.cropped(Rect::new(1, 1, 2, 2)).unwrap()
+        );
+
+        let mut doc = original.clone();
+        doc.rotate_90_cw();
+        assert_eq!(
+            doc.active_layer().mask.as_ref().unwrap().surface,
+            original_mask.rotated_90_cw()
+        );
+
+        let mut doc = original.clone();
+        doc.flip_horizontal();
+        assert_eq!(
+            doc.active_layer().mask.as_ref().unwrap().surface,
+            original_mask.flipped_horizontal()
+        );
+
+        let mut doc = original.clone();
+        doc.resize_image(2, 6, ResampleFilter::Nearest);
+        assert_eq!(
+            doc.active_layer().mask.as_ref().unwrap().surface,
+            original_mask.resampled(2, 6, ResampleFilter::Nearest)
+        );
+
+        let mut doc = original.clone();
+        doc.resize_canvas(6, 5, Point::new(1, 1));
+        let mut expected = Surface::transparent(6, 5);
+        expected.copy_from(&original_mask, Point::new(1, 1));
+        assert_eq!(doc.active_layer().mask.as_ref().unwrap().surface, expected);
+
+        let mut doc = original.clone();
+        assert!(doc.rotate_active_layer(90.0));
+        assert_eq!(
+            doc.active_layer().mask.as_ref().unwrap().surface,
+            center_into(original_mask.rotated_90_cw(), 4, 4)
+        );
+
+        let mut doc = original;
+        assert!(doc.flip_active_layer_vertical());
+        assert_eq!(
+            doc.active_layer().mask.as_ref().unwrap().surface,
+            original_mask.flipped_vertical()
+        );
+    }
+
+    #[test]
+    fn masks_recurse_into_groups_and_merge_bakes_them() {
+        let mut doc = masked_document();
+        let group = doc.add_group("Group");
+        let child = doc.add_layer_to_group(group, "Child").unwrap();
+        doc.layers_mut()[group].children_mut()[child].mask =
+            Some(LayerMask::from_selection(&Selection::full(4, 4)));
+        assert!(doc.crop(Rect::new(0, 0, 2, 3)));
+        assert_eq!(
+            (
+                doc.layers()[group].children()[child]
+                    .mask
+                    .as_ref()
+                    .unwrap()
+                    .surface
+                    .width(),
+                doc.layers()[group].children()[child]
+                    .mask
+                    .as_ref()
+                    .unwrap()
+                    .surface
+                    .height()
+            ),
+            (2, 3)
+        );
+
+        let mut doc = Document::new(2, 1);
+        doc.active_layer_mut().surface = Surface::new(2, 1, Rgba8::WHITE);
+        let upper = doc.add_layer("Upper");
+        doc.layers_mut()[upper].surface = Surface::new(2, 1, Rgba8::RED);
+        let mut selection = Selection::empty(2, 1);
+        selection.set_coverage(Point::ZERO, 255);
+        doc.layers_mut()[upper].mask = Some(LayerMask::from_selection(&selection));
+        assert!(doc.merge_down(1));
+        assert!(doc.active_layer().mask.is_none());
+        assert_eq!(
+            doc.active_layer().surface.pixels(),
+            &[Rgba8::RED, Rgba8::WHITE]
+        );
+    }
+
+    #[test]
+    fn snapshot_mask_validation_and_memory_accounting_are_safe() {
+        let plain = Document::new(1, 1);
+        let plain_bytes = snapshot_bytes(&plain.snapshot());
+        let mut doc = plain.clone();
+        doc.active_layer_mut().mask = Some(LayerMask::from_selection(&Selection::full(1, 1)));
+        let masked_bytes = snapshot_bytes(&doc.snapshot());
+        assert!(masked_bytes >= plain_bytes + 4);
+        doc.active_layer_mut().adjustment = Some(crate::EffectSpec::Exposure { amount: 1.0 });
+        assert!(snapshot_bytes(&doc.snapshot()) > masked_bytes);
+
+        let mut encoded = encode_snapshot(&doc.snapshot());
+        encoded[101..105].copy_from_slice(&u32::MAX.to_le_bytes());
+        encoded[105..109].copy_from_slice(&u32::MAX.to_le_bytes());
+        let decoded = std::panic::catch_unwind(|| decode_snapshot(&encoded));
+        assert!(matches!(decoded, Ok(None)));
     }
 }

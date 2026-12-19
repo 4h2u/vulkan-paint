@@ -215,24 +215,28 @@ impl EditorApp {
                 ui.set_min_width(440.0);
                 self.effect_preview_section(ui, self.xdog_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.xdog_params.sigma, 0.4..=6.0)
                         .text("Radius")
                         .step_by(0.05)
                         .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.xdog_params.tau, 0.8..=1.0)
                         .text("Sharpness")
                         .step_by(0.01)
                         .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.xdog_params.epsilon, -0.05..=0.1)
                         .text("Threshold")
                         .step_by(0.005)
                         .fixed_decimals(3),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.xdog_params.phi, 0.5..=20.0)
                         .text("Contrast")
@@ -282,12 +286,14 @@ impl EditorApp {
                 ui.set_min_width(420.0);
                 self.effect_preview_section(ui, self.sobel_line_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.sobel_line_params.strength, 0.0..=4.0)
                         .text("Strength")
                         .step_by(0.05)
                         .fixed_decimals(2),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.sobel_line_params.threshold, 0.0..=1.0)
                         .text("Threshold")
@@ -323,24 +329,28 @@ impl EditorApp {
                 ui.set_min_width(420.0);
                 self.effect_preview_section(ui, self.hatching_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.hatching_params.angle, -180.0..=180.0)
                         .text("Angle")
                         .step_by(1.0)
                         .fixed_decimals(0),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.hatching_params.spacing, 2.0..=16.0)
                         .text("Spacing")
                         .step_by(0.5)
                         .fixed_decimals(1),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.hatching_params.thickness, 1.0..=3.0)
                         .text("Thickness")
                         .step_by(0.1)
                         .fixed_decimals(1),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.hatching_params.density, 0.0..=1.0)
                         .text("Density")
@@ -382,11 +392,13 @@ impl EditorApp {
                 ui.set_min_width(400.0);
                 self.effect_preview_section(ui, self.contour_params.into_spec());
                 ui.separator();
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.contour_params.levels, 2..=12)
                         .text("Levels")
                         .step_by(1.0),
                 );
+                crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.contour_params.thickness, 1..=3)
                         .text("Thickness")
