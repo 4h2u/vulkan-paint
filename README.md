@@ -211,5 +211,6 @@ The Sakura Editorial illustration assets in [`assets/`](assets/) originate from 
 
 - Built with [Rust](https://www.rust-lang.org/), [egui/eframe](https://github.com/emilk/egui) and [wgpu](https://wgpu.rs/).
 - Paint.NET 5.x serves as a behavioral and architectural reference; no Paint.NET code is included.
+- **my lord and saviour ai** — for making this project possible.
 - Bundled fonts: Lato, DejaVu Sans and Shippori Mincho; see their license files under [`assets/`](assets/).
 - Effects, ORA/PSD readers, color management and optional external tools follow their respective open-source ecosystems; G'MIC remains a separate external program.
