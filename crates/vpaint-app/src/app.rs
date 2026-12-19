@@ -2321,6 +2321,11 @@ impl EditorApp {
         settings: PersistedSettings,
         ctx: &egui::Context,
     ) -> Self {
+        // Canvas zoom shortcuts (Ctrl+Plus/Minus/0) share keys with egui's
+        // built-in whole-UI zoom. Disable that global UI zoom so Ctrl+Plus
+        // only scales the document and never rescales the panels/status bar.
+        ctx.options_mut(|options| options.zoom_with_keyboard = false);
+        ctx.set_zoom_factor(1.0);
         let color_hex_input = crate::color_ui::format_hex(settings.color());
         let recent_effects = crate::effect_menu::ids_from_settings(&settings.recent_effects);
         let mut history = History::new(settings.undo_limit.max(1));

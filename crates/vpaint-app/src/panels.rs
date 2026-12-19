@@ -919,13 +919,13 @@ impl super::app::EditorApp {
         let frame = crate::theme::toolbar_frame(&ctx.style(), self.theme)
             .inner_margin(egui::Margin::same(6));
         let mut panel = egui::SidePanel::right("vpaint_side")
-            .show_separator_line(false)
+            .show_separator_line(true)
             .frame(frame);
         if fully_open {
             panel = panel
                 .resizable(true)
                 .default_width(self.side_open_width)
-                .width_range(260.0..=520.0);
+                .width_range(260.0..=800.0);
         } else {
             panel = panel.resizable(false).exact_width(width);
         }
@@ -967,7 +967,7 @@ impl super::app::EditorApp {
         });
         if fully_open {
             let measured = shown.response.rect.width();
-            if (260.0..=520.0).contains(&measured) {
+            if (260.0..=800.0).contains(&measured) {
                 self.side_open_width = measured;
             }
         }
