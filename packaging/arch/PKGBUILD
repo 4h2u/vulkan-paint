@@ -42,7 +42,7 @@ package() {
         "$pkgdir/usr/share/metainfo/org.vpaint.VulkanPaint.metainfo.xml"
 
     install -d "$pkgdir/usr/share/doc/vpaint"
-    for doc in HOTKEYS PACKAGING PORTABLE PLUGINS THUMBNAILER TABS EFFECTS API-CONTRACT; do
+    for doc in HOTKEYS PACKAGING PORTABLE PLUGINS THUMBNAILER TABS EFFECTS; do
         install -Dm644 "docs/$doc.md" "$pkgdir/usr/share/doc/vpaint/$doc.md"
     done
 

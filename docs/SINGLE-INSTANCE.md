@@ -1,28 +1,28 @@
-# Single-Instance & Crash-Log (v1.61)
+# Single Instance & Crash Log (v1.61)
 
-## Single-Instance
+## Single Instance
 
 - Socket: `$XDG_RUNTIME_DIR/vpaint.sock`
   - Fallback: `/tmp/vpaint-<uid>.sock`
-- Zweiter Start sendet Dateipfade **NUL-getrennt** an die laufende Instanz
-  und beendet sich mit Exit 0
-- Erste Instanz:
-  - bindet den Socket (Rechte 0600)
-  - Listener-Thread → `mpsc` → App
-  - öffnet übermittelte Pfade als **neue Tabs**
-- Stale Socket (Connection refused) wird entfernt und neu gebunden
-- Fehler blockieren den Start nicht (`Unavailable`)
+- A second start sends file paths **NUL-separated** to the running instance
+  and exits with exit 0
+- First instance:
+  - Binds the socket (permissions 0600)
+  - Listener thread → `mpsc` → app
+  - Opens submitted paths as **new tabs**
+- Stale socket (connection refused) is removed and rebound
+- Errors do not block startup (`Unavailable`)
 
-## Crash-Log
+## Crash Log
 
-- Panic-Hook schreibt
+- Panic hook writes
   `$XDG_STATE_HOME/vpaint/crash-<unix_ts>.log`
-  (Fallback `~/.local/state/vpaint`)
-- Inhalt: Zeit, Message, Location, Backtrace (falls verfügbar)
-- ruft den vorherigen Hook auf
-- Schreibfehler werden ignoriert
+  (fallback `~/.local/state/vpaint`)
+- Content: time, message, location, backtrace (if available)
+- Calls the previous hook
+- Write errors are ignored
 
 ## Tests
 
-- Socket-Pfad/Fallback, 0600, NUL-Handoff, stale-Rebind
-- Crash-Pfad/-Inhalt/Hook-Verkettung, unschreibbare Pfade ohne Panic
+- Socket path/fallback, 0600, NUL handoff, stale rebind
+- Crash path/content/hook chaining, unwritable paths without panic

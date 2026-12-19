@@ -1,8 +1,8 @@
-# ICC-Farbmanagement (v1.24)
+# ICC Color Management (v1.24)
 
 ## vpaint-color
 
-Neue Crate, dynamisches Laden von `liblcms2.so.2` (libloading, kein Link-Zwang):
+New crate, dynamic loading of `liblcms2.so.2` (libloading, no link requirement):
 
 ```rust
 convert_to_srgb(profile: &[u8], rgba: &mut [u8]) -> Result<(), ColorError>
@@ -10,21 +10,21 @@ srgb_profile_bytes() -> Option<Vec<u8>>
 available() -> bool
 ```
 
-- RGBA8 straight alpha, in-place; Alpha bleibt unverändert
-- sRGB→sRGB ≤1 LSB; Fehler/fehlende lib → `ColorError`, Buffer unverändert
-- Transform pro Aufruf → threadsicher; 8-Thread-Test
+- RGBA8 straight alpha, in-place; alpha remains unchanged
+- sRGB→sRGB ≤1 LSB; errors/missing lib → `ColorError`, buffer unchanged
+- Transform per call → thread-safe; 8-thread test
 
-## PNG-iCCP-Import
+## PNG iCCP Import
 
-- Chunk-Parser (Signature, Length/Type, CRC-Skip, bis IDAT/IEND)
-- iCCP: Keyword (1–79, NUL), Compression 0, zlib-Profil
-- Caps: 8 MiB komprimiert / 16 MiB dekomprimiert
-- Konvertierung nach sRGB in `load_image`; jeder Fehler → Originalpixel
-- andere Formate unverändert; Export ohne Embedded-Profile-Roundtrip
+- Chunk parser (signature, length/type, CRC skip, up to IDAT/IEND)
+- iCCP: keyword (1–79, NUL), compression 0, zlib profile
+- Caps: 8 MiB compressed / 16 MiB decompressed
+- Conversion to sRGB in `load_image`; every error → original pixels
+- Other formats unchanged; export without embedded-profile roundtrip
 
-## Verifikation
+## Verification
 
-- `vpaint-color` 8 Tests
-- IO 111 Tests (iCCP-Parser + Loader + Linear-RGB-Fixture)
-- QA `tests/icc_color.rs` 9 Tests
-- Gesamt: 628 Workspace + 549 QA, 45 Headless-Vulkan-Tests
+- `vpaint-color` 8 tests
+- IO 111 tests (iCCP parser + loader + linear RGB fixture)
+- QA `tests/icc_color.rs` 9 tests
+- Total: 628 workspace + 549 QA, 45 headless Vulkan tests

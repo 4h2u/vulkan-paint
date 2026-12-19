@@ -1,8 +1,8 @@
-# Blend-Modi (v1.25)
+# Blend Modes (v1.25)
 
-14 Modi (`BlendMode::ALL`), Shader-IDs 0–13:
+14 modes (`BlendMode::ALL`), shader IDs 0–13:
 
-| ID | Modus | Formel |
+| ID | Mode | Formula |
 |---|---|---|
 | 0 | Normal | `s` |
 | 1 | Multiply | `b·s` |
@@ -19,14 +19,14 @@
 | 12 | Negation | `1−|1−b−s|` |
 | 13 | Xor | `b+s−2bs` |
 
-- Source-over-Blending mit `(1−base.a)`-Backdrop-Term
-- Inputs/Ergebnis auf 0..1 geklemmt, NaN→0
-- GPU `blend.wgsl` exakt CPU: **0 LSB**, Alpha byte-exakt
-- UI-Dropdown nutzt `BlendMode::ALL`, Serde-Namen stabil, Projekt-Roundtrip
+- Source-over blending with `(1−base.a)` backdrop term
+- Inputs/result clamped to 0..1, NaN→0
+- GPU `blend.wgsl` exactly matches CPU: **0 LSB**, alpha byte-exact
+- UI dropdown uses `BlendMode::ALL`, serde names stable, project roundtrip
 
-## Verifikation
+## Verification
 
-- Core 326 Tests
-- GPU 46 Tests (14 Modi, Grenz-/Padding-Surfaces)
-- QA `tests/blend_modes_extra.rs` 7 Tests
-- Gesamt: 633 Workspace + 556 QA, 46 Headless-Vulkan-Tests
+- Core 326 tests
+- GPU 46 tests (14 modes, edge/padding surfaces)
+- QA `tests/blend_modes_extra.rs` 7 tests
+- Total: 633 workspace + 556 QA, 46 headless Vulkan tests

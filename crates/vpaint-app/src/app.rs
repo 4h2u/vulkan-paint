@@ -21,15 +21,15 @@ use crate::{
         BrightnessContrastParams, BulgeParams, ChromaticParams, CloudsParams, ColorBalanceParams,
         ColorizeParams, CurvesParams, CyanotypeParams, DentsParams, DesaturateParams,
         DropShadowParams, DuotoneParams, EdgeDetectParams, EmbossParams, ExposureParams,
-        FragmentBlurParams, FrostedParams, GlowParams, HalftoneParams, HighlightsShadowsParams,
-        HueSaturationParams, InkSketchParams, JuliaFractalParams, KaleidoscopeParams, LensParams,
-        LevelsParams, MandelbrotParams, MedianBlurParams, MirrorParams, MotionBlurParams,
-        NightParams, NoiseParams, OffsetParams, OilPaintParams, OutlineParams, PencilSketchParams,
-        PixelateParams, PolarInversionParams, PosterizeParams, RadialBlurParams, RedEyeParams,
-        ReduceNoiseParams, RippleParams, ScanlinesParams, SharpenParams, ShearParams, SliceParams,
-        SoftenParams, SolarizeParams, SplitToneParams, SurfaceBlurParams, TemperatureTintParams,
-        ThermalParams, ThresholdParams, TileParams, TwistParams, VibranceParams, VignetteParams,
-        WaveParams, ZoomBlurParams,
+        FragmentBlurParams, FrostedParams, GlowParams, GradientMapParams, HalftoneParams,
+        HighlightsShadowsParams, HueSaturationParams, InkSketchParams, JuliaFractalParams,
+        KaleidoscopeParams, LensParams, LevelsParams, MandelbrotParams, MedianBlurParams,
+        MirrorParams, MotionBlurParams, NightParams, NoiseParams, OffsetParams, OilPaintParams,
+        OklchTintParams, OutlineParams, PencilSketchParams, PixelateParams, PolarInversionParams,
+        PosterizeParams, RadialBlurParams, RedEyeParams, ReduceNoiseParams, RippleParams,
+        ScanlinesParams, SharpenParams, ShearParams, SliceParams, SoftenParams, SolarizeParams,
+        SplitToneParams, SurfaceBlurParams, TemperatureTintParams, ThermalParams, ThresholdParams,
+        TileParams, TwistParams, VibranceParams, VignetteParams, WaveParams, ZoomBlurParams,
     },
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
@@ -2131,6 +2131,10 @@ pub(crate) struct EditorApp {
     pub(crate) vibrance_params: VibranceParams,
     pub(crate) show_colorize_dialog: bool,
     pub(crate) colorize_params: ColorizeParams,
+    pub(crate) show_gradient_map_dialog: bool,
+    pub(crate) gradient_map_params: GradientMapParams,
+    pub(crate) show_oklch_tint_dialog: bool,
+    pub(crate) oklch_tint_params: OklchTintParams,
     pub(crate) show_scanlines_dialog: bool,
     pub(crate) scanlines_params: ScanlinesParams,
     pub(crate) show_chromatic_dialog: bool,
@@ -2603,6 +2607,10 @@ impl EditorApp {
             vibrance_params: VibranceParams::default(),
             show_colorize_dialog: false,
             colorize_params: ColorizeParams::default(),
+            show_gradient_map_dialog: false,
+            gradient_map_params: GradientMapParams::default(),
+            show_oklch_tint_dialog: false,
+            oklch_tint_params: OklchTintParams::default(),
             show_scanlines_dialog: false,
             scanlines_params: ScanlinesParams::default(),
             show_chromatic_dialog: false,
@@ -3426,6 +3434,8 @@ impl EditorApp {
             || self.show_solarize_dialog
             || self.show_vibrance_dialog
             || self.show_colorize_dialog
+            || self.show_gradient_map_dialog
+            || self.show_oklch_tint_dialog
             || self.show_scanlines_dialog
             || self.show_chromatic_dialog
             || self.show_frosted_dialog
@@ -3517,7 +3527,8 @@ impl EditorApp {
         if self.selection_preview.is_some() {
             self.cancel_selection_preview();
         }
-        let any = self.show_brightness_contrast
+        let any = self.any_effect_dialog_open()
+            || self.show_brightness_contrast
             || self.show_blur_dialog
             || self.show_resize_dialog
             || self.show_levels_dialog
@@ -3623,6 +3634,8 @@ impl EditorApp {
             self.show_solarize_dialog = false;
             self.show_vibrance_dialog = false;
             self.show_colorize_dialog = false;
+            self.show_gradient_map_dialog = false;
+            self.show_oklch_tint_dialog = false;
             self.show_scanlines_dialog = false;
             self.show_chromatic_dialog = false;
             self.show_frosted_dialog = false;

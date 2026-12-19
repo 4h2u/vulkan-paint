@@ -1,4 +1,4 @@
-# DPI / Auflösung (v1.23)
+# DPI / Resolution (v1.23)
 
 ## Core
 
@@ -7,28 +7,28 @@ Document::new_with_dpi(w, h, dpi_x, dpi_y)
 Document::dpi(), dpi_x(), dpi_y(), set_dpi(x, y)
 ```
 
-- Default 96×96; Clamp 1–1000, NaN→96, ±Inf saturiert
-- `DocumentSnapshot`/Undo inkl. DPI; Restore repariert ungültige Werte
-- alle Bild-/Layer-Operationen erhalten DPI
+- Default 96×96; clamp 1–1000, NaN→96, ±Inf saturates
+- `DocumentSnapshot`/undo include DPI; restore repairs invalid values
+- All image/layer operations preserve DPI
 
-## Projektformat
+## Project Format
 
-- `.vpaint` v2: optionale `dpi_x`/`dpi_y` (Default 96)
-- v1: 96; eingeschmuggelte DPI-Felder in v1 werden ignoriert
-- Custom-DPI erzwingt v2 (auch nur eine Achse)
-- Out-of-Range beim Laden geklemmt; Nicht-Float = Schemafehler
+- `.vpaint` v2: optional `dpi_x`/`dpi_y` (default 96)
+- v1: 96; smuggled DPI fields in v1 are ignored
+- Custom DPI forces v2 (even a single axis)
+- Out-of-range values clamped on load; non-float = schema error
 
 ## UI
 
-- **Datei → Neu…**: DPI X/Y
-- **Bild → Bild skalieren…**: DPI X/Y, Größe+DPI als ein Undo-Schritt
-- Statusbar: „96×96 DPI“ (Dezimalstellen bei Bedarf)
-- No-Op bei unveränderter Größe und DPI
+- **File → New…**: DPI X/Y
+- **Image → Scale Image…**: DPI X/Y, size+DPI as one undo step
+- Status bar: "96×96 DPI" (decimals when needed)
+- No-op when size and DPI are unchanged
 
-## Verifikation
+## Verification
 
-- Core 322 Tests (7 DPI)
-- IO 98 Tests (Projekt-DPI)
-- App 141 Tests (4 DPI)
-- QA `tests/dpi_contract.rs` 8 Tests
-- Gesamt: 607 Workspace + 540 QA, 45 Headless-Vulkan-Tests
+- Core 322 tests (7 DPI)
+- IO 98 tests (project DPI)
+- App 141 tests (4 DPI)
+- QA `tests/dpi_contract.rs` 8 tests
+- Total: 607 workspace + 540 QA, 45 headless Vulkan tests

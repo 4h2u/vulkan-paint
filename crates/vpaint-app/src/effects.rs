@@ -72,27 +72,27 @@ use vpaint_core::{
 
 use crate::app::EditorApp;
 use vpaint_core::effects::{
-    CHROMATIC_DEFAULT_OFFSET, CHROMATIC_MAX_OFFSET, COLORIZE_DEFAULT_AMOUNT, COLORIZE_DEFAULT_HUE,
-    COLORIZE_DEFAULT_SATURATION, DUOTONE_DEFAULT_AMOUNT, FROSTED_DEFAULT_RADIUS,
-    FROSTED_DEFAULT_SEED, FROSTED_MAX_RADIUS, HALFTONE_DEFAULT_CELL, HALFTONE_DEFAULT_STRENGTH,
-    HALFTONE_MAX_CELL, HALFTONE_MIN_CELL, KALEIDO_DEFAULT_AMOUNT, KALEIDO_DEFAULT_TILE,
-    KALEIDO_MAX_TILE, KALEIDO_MIN_TILE, SCANLINE_DEFAULT_SPACING, SCANLINE_DEFAULT_STRENGTH,
-    SCANLINE_MAX_SPACING, SCANLINE_MIN_SPACING, SLICE_DEFAULT_AMOUNT, SLICE_DEFAULT_BAND,
-    SLICE_DEFAULT_SEED, SLICE_MAX_AMOUNT, SLICE_MAX_BAND, SLICE_MIN_BAND, SOLARIZE_DEFAULT_THRESHOLD,
-    THERMAL_DEFAULT_AMOUNT, VIBRANCE_DEFAULT_AMOUNT, MIRROR_DEFAULT_AMOUNT, OFFSET_DEFAULT,
-    OFFSET_MAX, SHEAR_DEFAULT, SHEAR_MAX, RIPPLE_DEFAULT_WAVELENGTH, RIPPLE_DEFAULT_AMPLITUDE,
-    RIPPLE_MIN_WAVELENGTH, RIPPLE_MAX_WAVELENGTH, RIPPLE_MAX_AMPLITUDE, BAYER_DEFAULT_LEVELS,
-    BAYER_DEFAULT_AMOUNT, BAYER_MIN_LEVELS, BAYER_MAX_LEVELS, BLOCK_DEFAULT_CELL,
-    BLOCK_DEFAULT_AMOUNT, BLOCK_DEFAULT_SEED, BLOCK_MIN_CELL, BLOCK_MAX_CELL, BLOCK_MAX_AMOUNT,
-    SPLIT_TONE_DEFAULT_AMOUNT, BLEACH_DEFAULT_AMOUNT, CYANOTYPE_DEFAULT_AMOUNT,
-    NIGHT_DEFAULT_AMOUNT,
-    WAVE_DEFAULT_AMPLITUDE, WAVE_DEFAULT_WAVELENGTH, WAVE_MAX_AMPLITUDE, WAVE_MAX_WAVELENGTH,
-    WAVE_MIN_WAVELENGTH, blend_amount_byte, sanitize_chromatic_offset, sanitize_colorize_amount,
-    sanitize_colorize_hue, sanitize_colorize_saturation, sanitize_frosted_radius,
-    sanitize_halftone_cell, sanitize_kaleido_tile, sanitize_scanline_spacing,
-    sanitize_scanline_strength, sanitize_slice_amount, sanitize_slice_band,
-    sanitize_solarize_threshold, sanitize_vibrance_amount, sanitize_wave_amplitude,
-    sanitize_wave_wavelength,
+    BAYER_DEFAULT_AMOUNT, BAYER_DEFAULT_LEVELS, BAYER_MAX_LEVELS, BAYER_MIN_LEVELS,
+    BLEACH_DEFAULT_AMOUNT, BLOCK_DEFAULT_AMOUNT, BLOCK_DEFAULT_CELL, BLOCK_DEFAULT_SEED,
+    BLOCK_MAX_AMOUNT, BLOCK_MAX_CELL, BLOCK_MIN_CELL, CHROMATIC_DEFAULT_OFFSET,
+    CHROMATIC_MAX_OFFSET, COLORIZE_DEFAULT_AMOUNT, COLORIZE_DEFAULT_HUE,
+    COLORIZE_DEFAULT_SATURATION, CYANOTYPE_DEFAULT_AMOUNT, DUOTONE_DEFAULT_AMOUNT,
+    FROSTED_DEFAULT_RADIUS, FROSTED_DEFAULT_SEED, FROSTED_MAX_RADIUS, HALFTONE_DEFAULT_CELL,
+    HALFTONE_DEFAULT_STRENGTH, HALFTONE_MAX_CELL, HALFTONE_MIN_CELL, KALEIDO_DEFAULT_AMOUNT,
+    KALEIDO_DEFAULT_TILE, KALEIDO_MAX_TILE, KALEIDO_MIN_TILE, MIRROR_DEFAULT_AMOUNT,
+    NIGHT_DEFAULT_AMOUNT, OFFSET_DEFAULT, OFFSET_MAX, RIPPLE_DEFAULT_AMPLITUDE,
+    RIPPLE_DEFAULT_WAVELENGTH, RIPPLE_MAX_AMPLITUDE, RIPPLE_MAX_WAVELENGTH, RIPPLE_MIN_WAVELENGTH,
+    SCANLINE_DEFAULT_SPACING, SCANLINE_DEFAULT_STRENGTH, SCANLINE_MAX_SPACING,
+    SCANLINE_MIN_SPACING, SHEAR_DEFAULT, SHEAR_MAX, SLICE_DEFAULT_AMOUNT, SLICE_DEFAULT_BAND,
+    SLICE_DEFAULT_SEED, SLICE_MAX_AMOUNT, SLICE_MAX_BAND, SLICE_MIN_BAND,
+    SOLARIZE_DEFAULT_THRESHOLD, SPLIT_TONE_DEFAULT_AMOUNT, THERMAL_DEFAULT_AMOUNT,
+    VIBRANCE_DEFAULT_AMOUNT, WAVE_DEFAULT_AMPLITUDE, WAVE_DEFAULT_WAVELENGTH, WAVE_MAX_AMPLITUDE,
+    WAVE_MAX_WAVELENGTH, WAVE_MIN_WAVELENGTH, blend_amount_byte, sanitize_chromatic_offset,
+    sanitize_colorize_amount, sanitize_colorize_hue, sanitize_colorize_saturation,
+    sanitize_frosted_radius, sanitize_halftone_cell, sanitize_kaleido_tile,
+    sanitize_scanline_spacing, sanitize_scanline_strength, sanitize_slice_amount,
+    sanitize_slice_band, sanitize_solarize_threshold, sanitize_vibrance_amount,
+    sanitize_wave_amplitude, sanitize_wave_wavelength,
 };
 
 /// Erlaubter Bereich für den Helligkeits-Slider (0 = unverändert).
@@ -2006,6 +2006,100 @@ impl ColorizeParams {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GradientMapParams {
+    pub(crate) positions: [u8; 4],
+    pub(crate) colors: [Rgba8; 4],
+    pub(crate) amount: f32,
+}
+
+impl Default for GradientMapParams {
+    fn default() -> Self {
+        Self {
+            positions: vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_POSITIONS,
+            colors: vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_COLORS,
+            amount: 1.0,
+        }
+    }
+}
+
+impl GradientMapParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            positions: vpaint_core::recolor_effects::sanitize_gradient_positions(self.positions),
+            colors: self.colors.map(|color| color.with_alpha(255)),
+            amount: if self.amount.is_finite() {
+                self.amount.clamp(0.0, 1.0)
+            } else {
+                1.0
+            },
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        vpaint_core::effects::blend_amount_byte(self.sanitized().amount) == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::GradientMap {
+            positions: params.positions,
+            colors: params.colors,
+            amount: params.amount,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct OklchTintParams {
+    pub(crate) hue: f32,
+    pub(crate) chroma: f32,
+    pub(crate) neutral_threshold: f32,
+    pub(crate) strength: f32,
+    pub(crate) neutrals_only: bool,
+}
+
+impl Default for OklchTintParams {
+    fn default() -> Self {
+        Self {
+            hue: vpaint_core::recolor_effects::OKLCH_DEFAULT_HUE,
+            chroma: vpaint_core::recolor_effects::OKLCH_DEFAULT_CHROMA,
+            neutral_threshold: vpaint_core::recolor_effects::OKLCH_DEFAULT_NEUTRAL_THRESHOLD,
+            strength: vpaint_core::recolor_effects::OKLCH_DEFAULT_STRENGTH,
+            neutrals_only: false,
+        }
+    }
+}
+
+impl OklchTintParams {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            hue: vpaint_core::recolor_effects::sanitize_oklch_hue(self.hue),
+            chroma: vpaint_core::recolor_effects::sanitize_oklch_chroma(self.chroma),
+            neutral_threshold: vpaint_core::recolor_effects::sanitize_oklch_neutral_threshold(
+                self.neutral_threshold,
+            ),
+            strength: vpaint_core::recolor_effects::sanitize_oklch_strength(self.strength),
+            neutrals_only: self.neutrals_only,
+        }
+    }
+
+    pub(crate) fn is_noop(&self) -> bool {
+        self.sanitized().strength == 0.0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        let params = self.sanitized();
+        EffectSpec::OklchTint {
+            hue: params.hue,
+            chroma: params.chroma,
+            neutral_threshold: params.neutral_threshold,
+            strength: params.strength,
+            neutrals_only: params.neutrals_only,
+        }
+    }
+}
+
 /// Abtastzeilen. Stärke `0` ist die Identität.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScanlinesParams {
@@ -2455,7 +2549,9 @@ impl RippleParams {
 
     pub(crate) fn into_spec(self) -> EffectSpec {
         EffectSpec::Ripple {
-            wavelength: self.wavelength.clamp(RIPPLE_MIN_WAVELENGTH, RIPPLE_MAX_WAVELENGTH),
+            wavelength: self
+                .wavelength
+                .clamp(RIPPLE_MIN_WAVELENGTH, RIPPLE_MAX_WAVELENGTH),
             amplitude: self.amplitude.min(RIPPLE_MAX_AMPLITUDE),
         }
     }
@@ -3082,6 +3178,16 @@ impl EditorApp {
         self.show_colorize_dialog = true;
     }
 
+    pub(crate) fn open_gradient_map_dialog(&mut self) {
+        self.gradient_map_params = GradientMapParams::default();
+        self.show_gradient_map_dialog = true;
+    }
+
+    pub(crate) fn open_oklch_tint_dialog(&mut self) {
+        self.oklch_tint_params = OklchTintParams::default();
+        self.show_oklch_tint_dialog = true;
+    }
+
     pub(crate) fn open_scanlines_dialog(&mut self) {
         self.scanlines_params = ScanlinesParams::default();
         self.show_scanlines_dialog = true;
@@ -3321,6 +3427,12 @@ impl EditorApp {
         }
         if self.show_colorize_dialog {
             self.show_colorize_window(ctx);
+        }
+        if self.show_gradient_map_dialog {
+            self.show_gradient_map_window(ctx);
+        }
+        if self.show_oklch_tint_dialog {
+            self.show_oklch_tint_window(ctx);
         }
         if self.show_scanlines_dialog {
             self.show_scanlines_window(ctx);
@@ -4361,7 +4473,9 @@ impl EditorApp {
                         .fixed_decimals(2),
                 );
                 ui.label("Radius 0 or intensity 0 = no change (no undo step).");
-                ui.label("Gaussian blur of the RGB channels, then screen blend; alpha is preserved.");
+                ui.label(
+                    "Gaussian blur of the RGB channels, then screen blend; alpha is preserved.",
+                );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
@@ -4421,9 +4535,7 @@ impl EditorApp {
                     )
                     .text("Brush size"),
                 );
-                ui.label(
-                    "Kuwahara: quadrant mean with smallest variance; alpha is preserved.",
-                );
+                ui.label("Kuwahara: quadrant mean with smallest variance; alpha is preserved.");
                 ui.label("Larger brushes produce stronger oil paint (smaller = subtler).");
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -4619,20 +4731,14 @@ impl EditorApp {
                         .fixed_decimals(0),
                 );
                 ui.add(
-                    egui::Slider::new(
-                        &mut self.hue_saturation_params.saturation,
-                        SATURATION_RANGE,
-                    )
-                    .text("Saturation")
-                    .fixed_decimals(2),
+                    egui::Slider::new(&mut self.hue_saturation_params.saturation, SATURATION_RANGE)
+                        .text("Saturation")
+                        .fixed_decimals(2),
                 );
                 ui.add(
-                    egui::Slider::new(
-                        &mut self.hue_saturation_params.lightness,
-                        SATURATION_RANGE,
-                    )
-                    .text("Brightness")
-                    .fixed_decimals(2),
+                    egui::Slider::new(&mut self.hue_saturation_params.lightness, SATURATION_RANGE)
+                        .text("Brightness")
+                        .fixed_decimals(2),
                 );
                 ui.label(
                     "RGB→HSL: hue is rotated (wrap 360°), saturation/lightness added and clamped.",
@@ -5370,13 +5476,10 @@ impl EditorApp {
                 self.effect_preview_section(ui, self.zoom_blur_params.into_spec());
                 ui.separator();
                 ui.add(
-                    egui::Slider::new(
-                        &mut self.zoom_blur_params.amount,
-                        ZOOM_BLUR_AMOUNT_RANGE,
-                    )
-                    .text("Strength")
-                    .step_by(0.01)
-                    .fixed_decimals(2),
+                    egui::Slider::new(&mut self.zoom_blur_params.amount, ZOOM_BLUR_AMOUNT_RANGE)
+                        .text("Strength")
+                        .step_by(0.01)
+                        .fixed_decimals(2),
                 );
                 if self.zoom_blur_params.is_noop() {
                     ui.label("Strength 0 = no change (no undo step).");
@@ -6593,9 +6696,7 @@ impl EditorApp {
                 if self.soften_params.is_noop() {
                     ui.label("Strength 0 = no change (no undo step).");
                 } else {
-                    ui.label(
-                        "Gaussian blur with radius strength×8; alpha stays byte-identical.",
-                    );
+                    ui.label("Gaussian blur with radius strength×8; alpha stays byte-identical.");
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -6839,6 +6940,166 @@ impl EditorApp {
         }
     }
 
+    fn show_gradient_map_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) =
+            effect_dialog_frame(ctx, "Gradient Map", "vpaint_effect_gradient_map", |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.gradient_map_params.into_spec());
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    if crate::theme::small_button(ui, "Sepia").clicked() {
+                        self.gradient_map_params.colors = [
+                            Rgba8::BLACK,
+                            Rgba8::opaque(70, 45, 30),
+                            Rgba8::opaque(190, 140, 90),
+                            Rgba8::WHITE,
+                        ];
+                    }
+                    if crate::theme::small_button(ui, "Ocean").clicked() {
+                        self.gradient_map_params.colors = [
+                            Rgba8::BLACK,
+                            Rgba8::opaque(20, 50, 100),
+                            Rgba8::opaque(40, 180, 190),
+                            Rgba8::WHITE,
+                        ];
+                    }
+                    if crate::theme::small_button(ui, "Fire").clicked() {
+                        self.gradient_map_params.colors = [
+                            Rgba8::BLACK,
+                            Rgba8::opaque(100, 20, 50),
+                            Rgba8::opaque(240, 100, 30),
+                            Rgba8::WHITE,
+                        ];
+                    }
+                    if crate::theme::small_button(ui, "Default ramp").clicked() {
+                        self.gradient_map_params.colors =
+                            vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_COLORS;
+                        self.gradient_map_params.positions =
+                            vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_POSITIONS;
+                    }
+                });
+                for index in 0..4 {
+                    ui.horizontal(|ui| {
+                        ui.label(["Shadow", "Middle 1", "Middle 2", "Highlight"][index]);
+                        let color = self.gradient_map_params.colors[index];
+                        let mut rgb = [color.r, color.g, color.b];
+                        if ui.color_edit_button_srgb(&mut rgb).changed() {
+                            self.gradient_map_params.colors[index] =
+                                Rgba8::opaque(rgb[0], rgb[1], rgb[2]);
+                        }
+                        match index {
+                            0 => {
+                                ui.weak("Luma 0");
+                            }
+                            1 => {
+                                let maximum = self.gradient_map_params.positions[2];
+                                ui.add(
+                                    egui::Slider::new(
+                                        &mut self.gradient_map_params.positions[1],
+                                        0..=maximum,
+                                    )
+                                    .text("Position"),
+                                );
+                            }
+                            2 => {
+                                let minimum = self.gradient_map_params.positions[1];
+                                ui.add(
+                                    egui::Slider::new(
+                                        &mut self.gradient_map_params.positions[2],
+                                        minimum..=255,
+                                    )
+                                    .text("Position"),
+                                );
+                            }
+                            _ => {
+                                ui.weak("Luma 255");
+                            }
+                        }
+                    });
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.gradient_map_params.amount, 0.0..=1.0)
+                        .text("Strength"),
+                );
+                ui.label(if self.gradient_map_params.is_noop() {
+                "Strength 0 = no change (no undo step)."
+            } else {
+                "Maps Rec.601 luminance through four OkLab-interpolated stops. Alpha is preserved."
+            });
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.gradient_map_params = GradientMapParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            });
+        if apply {
+            self.show_gradient_map_dialog = false;
+            self.apply_effect_to_active_layer(self.gradient_map_params.into_spec());
+        } else if close {
+            self.show_gradient_map_dialog = false;
+        }
+    }
+
+    fn show_oklch_tint_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "OkLCh Tint",
+            "vpaint_effect_oklch_tint",
+            |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.oklch_tint_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.oklch_tint_params.hue, 0.0..=360.0)
+                        .text("Target hue")
+                        .suffix("°"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.oklch_tint_params.chroma, 0.0..=0.4)
+                        .text("Chroma")
+                        .fixed_decimals(3),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.oklch_tint_params.neutral_threshold, 0.0..=0.2)
+                        .text("Neutral threshold")
+                        .fixed_decimals(3),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.oklch_tint_params.strength, 0.0..=1.0)
+                        .text("Strength"),
+                );
+                ui.checkbox(
+                    &mut self.oklch_tint_params.neutrals_only,
+                    "Tint neutral/gray pixels only",
+                );
+                ui.label(if self.oklch_tint_params.is_noop() {
+                "Strength 0 = no change (no undo step)."
+            } else {
+                "Preserves OkLab L. Black/white stay neutral; out-of-gamut colors reduce chroma. Alpha is preserved."
+            });
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.oklch_tint_params = OklchTintParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            },
+        );
+        if apply {
+            self.show_oklch_tint_dialog = false;
+            self.apply_effect_to_active_layer(self.oklch_tint_params.into_spec());
+        } else if close {
+            self.show_oklch_tint_dialog = false;
+        }
+    }
+
     fn show_scanlines_window(&mut self, ctx: &egui::Context) {
         let (apply, close) =
             effect_dialog_frame(ctx, "Scanlines", "vpaint_effect_scanlines", |ui| {
@@ -6996,8 +7257,11 @@ impl EditorApp {
     }
 
     fn show_kaleidoscope_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) =
-            effect_dialog_frame(ctx, "Kaleidoskop", "vpaint_effect_kaleidoscope", |ui| {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "Kaleidoskop",
+            "vpaint_effect_kaleidoscope",
+            |ui| {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.kaleidoscope_params.into_spec());
                 ui.separator();
@@ -7026,7 +7290,8 @@ impl EditorApp {
                     EffectDialogClick::Cancel => (false, true),
                     EffectDialogClick::None => (false, false),
                 }
-            });
+            },
+        );
         if apply {
             self.show_kaleidoscope_dialog = false;
             self.apply_effect_to_active_layer(self.kaleidoscope_params.into_spec());
@@ -7049,7 +7314,8 @@ impl EditorApp {
                     .text("Zelle"),
                 );
                 ui.add(
-                    egui::Slider::new(&mut self.halftone_params.strength, 0.0..=1.0).text("Strength"),
+                    egui::Slider::new(&mut self.halftone_params.strength, 0.0..=1.0)
+                        .text("Strength"),
                 );
                 ui.label(if self.halftone_params.is_noop() {
                     "Strength 0 = no change (no undo step)."
@@ -7335,33 +7601,36 @@ impl EditorApp {
     }
 
     fn show_bayer_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) = effect_dialog_frame(ctx, "Ordered dither", "vpaint_effect_bayer", |ui| {
-            self.effect_layer_caption(ui);
-            self.effect_preview_section(ui, self.bayer_params.into_spec());
-            ui.separator();
-            ui.add(
-                egui::Slider::new(
-                    &mut self.bayer_params.levels,
-                    BAYER_MIN_LEVELS..=BAYER_MAX_LEVELS,
-                )
-                .text("Levels"),
-            );
-            ui.add(egui::Slider::new(&mut self.bayer_params.amount, 0.0..=1.0).text("Strength"));
-            ui.label(if self.bayer_params.is_noop() {
-                "Strength 0 = no change (no undo step)."
-            } else {
-                "4×4 Bayer dither onto the levels. Alpha stays on the destination pixel."
-            });
-            match effect_dialog_buttons(ui) {
-                EffectDialogClick::Reset => {
-                    self.bayer_params = BayerParams::default();
-                    (false, false)
+        let (apply, close) =
+            effect_dialog_frame(ctx, "Ordered dither", "vpaint_effect_bayer", |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.bayer_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.bayer_params.levels,
+                        BAYER_MIN_LEVELS..=BAYER_MAX_LEVELS,
+                    )
+                    .text("Levels"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.bayer_params.amount, 0.0..=1.0).text("Strength"),
+                );
+                ui.label(if self.bayer_params.is_noop() {
+                    "Strength 0 = no change (no undo step)."
+                } else {
+                    "4×4 Bayer dither onto the levels. Alpha stays on the destination pixel."
+                });
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.bayer_params = BayerParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
                 }
-                EffectDialogClick::Apply => (true, false),
-                EffectDialogClick::Cancel => (false, true),
-                EffectDialogClick::None => (false, false),
-            }
-        });
+            });
         if apply {
             self.show_bayer_dialog = false;
             self.apply_effect_to_active_layer(self.bayer_params.into_spec());
@@ -7412,8 +7681,11 @@ impl EditorApp {
     }
 
     fn show_split_tone_window(&mut self, ctx: &egui::Context) {
-        let (apply, close) =
-            effect_dialog_frame(ctx, "Split-Ton", "vpaint_effect_split_tone", |ui| {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "Split-Ton",
+            "vpaint_effect_split_tone",
+            |ui| {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.split_tone_params.into_spec());
                 ui.separator();
@@ -7444,7 +7716,8 @@ impl EditorApp {
                     }
                 });
                 ui.add(
-                    egui::Slider::new(&mut self.split_tone_params.amount, 0.0..=1.0).text("Strength"),
+                    egui::Slider::new(&mut self.split_tone_params.amount, 0.0..=1.0)
+                        .text("Strength"),
                 );
                 ui.label(if self.split_tone_params.is_noop() {
                     "Strength 0 = no change (no undo step)."
@@ -7460,7 +7733,8 @@ impl EditorApp {
                     EffectDialogClick::Cancel => (false, true),
                     EffectDialogClick::None => (false, false),
                 }
-            });
+            },
+        );
         if apply {
             self.show_split_tone_dialog = false;
             self.apply_effect_to_active_layer(self.split_tone_params.into_spec());
@@ -7505,7 +7779,8 @@ impl EditorApp {
                 self.effect_preview_section(ui, self.cyanotype_params.into_spec());
                 ui.separator();
                 ui.add(
-                    egui::Slider::new(&mut self.cyanotype_params.amount, 0.0..=1.0).text("Strength"),
+                    egui::Slider::new(&mut self.cyanotype_params.amount, 0.0..=1.0)
+                        .text("Strength"),
                 );
                 ui.label(if self.cyanotype_params.is_noop() {
                     "Strength 0 = no change (no undo step)."
@@ -7645,6 +7920,124 @@ mod tests {
                 .into_spec()
                 .is_identity()
         );
+    }
+
+    #[test]
+    fn recolor_effect_params_preview_mask_undo_and_dialogs() {
+        let gradient = GradientMapParams {
+            positions: [20, 220, 10, 0],
+            colors: [Rgba8::BLACK, Rgba8::BLUE, Rgba8::RED, Rgba8::WHITE],
+            amount: 2.0,
+        }
+        .sanitized();
+        assert_eq!(gradient.positions, [0, 10, 220, 255]);
+        assert_eq!(gradient.amount, 1.0);
+        let tint = OklchTintParams {
+            hue: -30.0,
+            chroma: 2.0,
+            neutral_threshold: -1.0,
+            strength: f32::NAN,
+            neutrals_only: true,
+        }
+        .sanitized();
+        assert_eq!(tint.hue, 330.0);
+        assert_eq!(tint.chroma, 0.4);
+        assert_eq!(tint.neutral_threshold, 0.0);
+        assert_eq!(tint.strength, 1.0);
+        assert!(
+            GradientMapParams {
+                amount: 0.0,
+                ..GradientMapParams::default()
+            }
+            .into_spec()
+            .is_identity()
+        );
+        assert!(
+            OklchTintParams {
+                strength: 0.0,
+                ..OklchTintParams::default()
+            }
+            .into_spec()
+            .is_identity()
+        );
+
+        let mut app = EditorApp::test_new(vpaint_core::Document::new(4, 1));
+        app.doc.active_layer_mut().surface = Surface::from_pixels(
+            4,
+            1,
+            vec![
+                Rgba8::new(0, 0, 0, 10),
+                Rgba8::new(80, 80, 80, 20),
+                Rgba8::new(160, 160, 160, 30),
+                Rgba8::new(255, 255, 255, 40),
+            ],
+        )
+        .expect("surface");
+        let original = app.doc.active_layer().surface.clone();
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                4,
+                1,
+                Rect::new(1, 0, 1, 1),
+            )));
+        let spec = GradientMapParams::default().into_spec();
+        assert_eq!(spec.mode_id(), 77);
+        assert_eq!(spec.label(), "Gradient Map");
+        assert!(spec.runs_on_cpu_only());
+        let preview =
+            crate::preview::build_preview(&original, app.doc.selection(), &spec).expect("preview");
+        let expected = vpaint_core::apply_masked(
+            &original,
+            &cpu_apply_effect(&original, &spec),
+            app.doc.selection(),
+        );
+        assert_eq!(preview, expected);
+        app.apply_effect_to_active_layer(spec);
+        assert_eq!(app.history.undo_len(), 1);
+        assert_eq!(
+            app.doc.active_layer().surface.pixels()[0],
+            original.pixels()[0]
+        );
+        assert_ne!(
+            app.doc.active_layer().surface.pixels()[1],
+            original.pixels()[1]
+        );
+        for (before, after) in original
+            .pixels()
+            .iter()
+            .zip(app.doc.active_layer().surface.pixels())
+        {
+            assert_eq!(before.a, after.a);
+        }
+        app.undo();
+        assert_eq!(app.doc.active_layer().surface, original);
+
+        let tint_spec = OklchTintParams::default().into_spec();
+        assert_eq!(tint_spec.mode_id(), 78);
+        assert_eq!(tint_spec.label(), "OkLCh Tint");
+        assert!(tint_spec.runs_on_cpu_only());
+        app.apply_effect_to_active_layer(tint_spec);
+        assert_eq!(app.history.undo_len(), 1);
+        app.undo();
+        app.apply_effect_to_active_layer(
+            OklchTintParams {
+                strength: 0.0,
+                ..OklchTintParams::default()
+            }
+            .into_spec(),
+        );
+        assert_eq!(app.history.undo_len(), 0);
+        assert_eq!(app.doc.active_layer().surface, original);
+
+        app.open_gradient_map_dialog();
+        assert!(app.show_gradient_map_dialog && app.any_effect_dialog_open());
+        app.close_transient_dialogs();
+        assert!(!app.show_gradient_map_dialog);
+        app.open_oklch_tint_dialog();
+        assert!(app.show_oklch_tint_dialog && app.any_effect_dialog_open());
+        app.close_transient_dialogs();
+        assert!(!app.show_oklch_tint_dialog);
+        assert_eq!(EffectSpec::COUNT, 79);
     }
 
     #[test]

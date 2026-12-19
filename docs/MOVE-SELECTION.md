@@ -1,27 +1,27 @@
 # Move Selected Pixels (v1.17)
 
-Move-Werkzeug (**M**) mit aktiver Bitmap-Ebene und nicht-leerer Auswahl:
+Move tool (**M**) with an active bitmap layer and a non-empty selection:
 
-1. **Lift:** ausgewählte Pixel werden in eine Floating-Surface kopiert
-   (`Alpha × Coverage`); die Quelle wird um `Coverage` reduziert.
-2. **Drag:** Base (bereinigte Ebene) + Floating am Offset werden neu komponiert;
-   die Selection wandert mit.
-3. **Release:** commit als **ein** Undo-Schritt „Auswahl verschieben“;
-   ohne Bewegung bleibt das Original exakt erhalten (kein History-Eintrag).
+1. **Lift:** selected pixels are copied into a floating surface
+   (`alpha × coverage`); the source is reduced by `coverage`.
+2. **Drag:** base (cleaned-up layer) + floating at offset are recomposited;
+   the selection moves with it.
+3. **Release:** commit as **one** undo step "Move Selection";
+   without movement the original remains exactly (no history entry).
 
-Ohne Auswahl oder bei leerer Auswahl verschiebt das Werkzeug wie bisher die
-ganze Ebene („Ebene: Verschieben“). Gruppen-Auswahl blockt.
+Without a selection or with an empty selection the tool moves the
+whole layer as before ("Layer: Move"). Group selection blocks.
 
-## Formeln
+## Formulas
 
-- floating α = `floor(α · cov / 255)`
-- base α = `floor(α · (255 − cov) / 255)`
-- Alpha-Split verliert ≤1 LSB
-- Offset 0 ⇒ byte-exaktes Original
-- Selection-Shift mit Canvas-Clipping
+- Floating α = `floor(α · cov / 255)`
+- Base α = `floor(α · (255 − cov) / 255)`
+- Alpha split loses ≤1 LSB
+- Offset 0 ⇒ byte-exact original
+- Selection shift with canvas clipping
 
-## Verifikation
+## Verification
 
-- App 127 Tests (7 Lift/Move-Tests, Gruppen-Guard, No-op-Historie)
-- QA `tests/move_selected_contract.rs` 8 Tests
-- Gesamt: 568 Workspace + 492 QA, 33 Headless-Vulkan-Tests
+- App 127 tests (7 lift/move tests, group guard, no-op history)
+- QA `tests/move_selected_contract.rs` 8 tests
+- Total: 568 workspace + 492 QA, 33 headless Vulkan tests

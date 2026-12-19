@@ -1,4 +1,4 @@
-# Bildformate (v1.1)
+# Image Formats (v1.1)
 
 | Format | Import | Export | Detection |
 |---|---|---|---|
@@ -6,34 +6,34 @@
 | JPEG | ✅ | ✅ | Magic |
 | WebP | ✅ | ✅ | Magic |
 | BMP | ✅ | ✅ | Magic |
-| TGA | ✅ | ✅ | nur Endung `.tga` (kein Magic) |
+| TGA | ✅ | ✅ | `.tga` extension only (no magic) |
 | TIFF | ✅ | ✅ | `II*\0` / `MM\0*` |
 | QOI | ✅ | ✅ | `qoif` |
 | DDS | ✅ (DXT + uncompressed BGRA) | ✅ (uncompressed BGRA) | `DDS ` |
 | AVIF | ✅ | ✅* | `ftypavif` |
-| JXL | ✅* | ✅* | Endung `.jxl` (kein Content-Sniff) |
-| PDN3 | ✅ (alle Layer/Metadaten) | ✅ | Magic `PDN3` (Endung `.pdn`) |
+| JXL | ✅* | ✅* | `.jxl` extension (no content sniff) |
+| PDN3 | ✅ (all layers/metadata) | ✅ | Magic `PDN3` (extension `.pdn`) |
 
-- Import: Content-Detection, Header-Limits 16384² / 512 MiB vor Dekodierung
-- Export: atomar (Temp + fsync + Rename)
-- AVIF-Decode über `avif-native` (libdav1d), Crate-Feature `avif` default an;
-  `--no-default-features` deaktiviert AVIF
-- DDS-Export: unkomprimiertes 32-bit-BGRA, 128-Byte-Header, keine Mips;
-  Import zusätzlich DXT/BC; schmaler Fallback-Reader für das eigene Layout
-- AVIF-Import über avif-native (dav1d); Export optional über `avifenc`
-  (`-q 90 --qalpha 100`, Alpha lossless), Fehler ohne Tool als IoError
-- JXL ist optional über libjxl-CLI (`djxl`/`cjxl`); fehlt das Tool, kommt eine
-  klare Fehlermeldung; Export q90, Alpha verlustfrei, temporäre Dateien werden
-  aufgeräumt
-- PDN3 über `jflib-img-pdn 0.2.2`: Import/Export aller Layer mit Name,
-  Opacity, Visible, Blend (14), DPI und ICC; Gruppen werden beim Export als
-  Bitmap-Layer gerendert; NRBF/MS-NRBF + XML/Thumbnail
-- `.vpaint` weiterhin eigenes JSON-v2-Projektformat
-- TGA braucht zwingend die Endung `.tga`
-- JPEG hat kein Alpha: transparente Pixel werden über Weiß komponiert
+- Import: content detection, header limits 16384² / 512 MiB before decoding
+- Export: atomic (temp + fsync + rename)
+- AVIF decode via `avif-native` (libdav1d), crate feature `avif` default on;
+  `--no-default-features` disables AVIF
+- DDS export: uncompressed 32-bit BGRA, 128-byte header, no mips;
+  import additionally DXT/BC; narrow fallback reader for its own layout
+- AVIF import via avif-native (dav1d); export optionally via `avifenc`
+  (`-q 90 --qalpha 100`, alpha lossless), error without the tool as IoError
+- JXL is optional via the libjxl CLI (`djxl`/`cjxl`); if the tool is missing,
+  a clear error message appears; export q90, alpha lossless, temporary files are
+  cleaned up
+- PDN3 via `jflib-img-pdn 0.2.2`: import/export of all layers with name,
+  opacity, visible, blend (14), DPI and ICC; groups are rendered as
+  bitmap layers on export; NRBF/MS-NRBF + XML/thumbnail
+- `.vpaint` remains its own JSON v2 project format
+- TGA strictly requires the `.tga` extension
+- JPEG has no alpha: transparent pixels are composited over white
 
-## Verifikation
+## Verification
 
-- IO 123 Tests + 1 Doctest
-- QA 17 Formattests (`tests/qa/tests/image_formats.rs`)
-- Gesamtstand: 677 Workspace + 592 QA, 49 Headless-Vulkan-Tests
+- IO 123 tests + 1 doctest
+- QA 17 format tests (`tests/qa/tests/image_formats.rs`)
+- Overall: 677 workspace + 592 QA, 49 headless Vulkan tests

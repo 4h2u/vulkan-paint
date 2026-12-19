@@ -1,8 +1,8 @@
-# Paint.NET-Hotkeys (v1.52, korrigiertes Mapping)
+# Paint.NET Hotkeys (v1.52, corrected mapping)
 
-## Werkzeuge
+## Tools
 
-| Taste | Werkzeug |
+| Key | Tool |
 |---|---|
 | B | Brush |
 | E | Eraser |
@@ -13,63 +13,63 @@
 | R | Recolor |
 | K | Color Picker |
 | T | Text |
-| Z | Zoom (Links rein, Rechts raus) |
+| Z | Zoom (left in, right out) |
 | H | Pan |
-| S (mehrfach) | Rectangle → Lasso → Ellipse → Magic Wand |
-| O (mehrfach) | Line → Rectangle → Ellipse → Freeform |
-| M (mehrfach) | Move → Move Selection |
+| S (repeated) | Rectangle → Lasso → Ellipse → Magic Wand |
+| O (repeated) | Line → Rectangle → Ellipse → Freeform |
+| M (repeated) | Move → Move Selection |
 
-`Shift` + Taste zykliert rückwärts; erneutes Drücken <1 s zykliert.
+`Shift` + key cycles backward; pressing again <1 s cycles.
 
-## Menü-Shortcuts (implementiert)
+## Menu Shortcuts (implemented)
 
-- **Datei:** Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, Ctrl+W, Ctrl+P (Drucken)
-- **Bearbeiten:** Ctrl+Z/Y, Ctrl+X/C/V, Ctrl+Shift+C, Delete (löschen),
-  Backspace (Auswahl mit Primärfarbe füllen), Ctrl+A/D/I,
-  Ctrl+Shift+X (zuschneiden), Ctrl+F (letzten Effekt wiederholen)
-- **Bild:** Ctrl+R (skalieren), Ctrl+Shift+R (Canvas), Ctrl+H (90° im
-  Uhrzeigersinn), Ctrl+G (90° gegen den Uhrzeigersinn),
-  Ctrl+Shift+F (auf Hintergrund reduzieren); Spiegeln nur im Menü
-- **Ansicht:** Ctrl+B (Zoom auf Fenster), Ctrl+Shift+B (Zoom auf Auswahl),
-  Ctrl+0, Ctrl+ +/-, Mausrad/Pan
-- **Ebene:** Ctrl+Shift+N (neu), Ctrl+Shift+D (duplizieren), Ctrl+M
-  (zusammenführen), Ctrl+Shift+Delete (löschen), F4 (Eigenschaften),
-  Ctrl+, (aktive Ebene sichtbar/unsichtbar), Alt+PgUp/PgDn (verschieben),
-  Ctrl+Alt+Shift+PgUp/PgDn (ganz nach oben/unten)
-- **Anpassungen:** Ctrl+L (Levels), Ctrl+Shift+L (Auto-Level),
-  Ctrl+Shift+G (Schwarzweiß), Ctrl+Shift+T (Helligkeit/Kontrast),
-  Ctrl+Shift+U (Farbton/Sättigung), Ctrl+Shift+M (Kurven),
+- **File:** Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, Ctrl+W, Ctrl+P (Print)
+- **Edit:** Ctrl+Z/Y, Ctrl+X/C/V, Ctrl+Shift+C, Delete (delete),
+  Backspace (fill selection with primary color), Ctrl+A/D/I,
+  Ctrl+Shift+X (crop), Ctrl+F (repeat last effect)
+- **Image:** Ctrl+R (scale), Ctrl+Shift+R (canvas), Ctrl+H (90° clockwise),
+  Ctrl+G (90° counterclockwise),
+  Ctrl+Shift+F (flatten to background); flip only in the menu
+- **View:** Ctrl+B (zoom to window), Ctrl+Shift+B (zoom to selection),
+  Ctrl+0, Ctrl+ +/-, mouse wheel/pan
+- **Layer:** Ctrl+Shift+N (new), Ctrl+Shift+D (duplicate), Ctrl+M
+  (merge), Ctrl+Shift+Delete (delete), F4 (properties),
+  Ctrl+, (toggle active layer visible), Alt+PgUp/PgDn (move),
+  Ctrl+Alt+Shift+PgUp/PgDn (all the way to top/bottom)
+- **Adjustments:** Ctrl+L (Levels), Ctrl+Shift+L (Auto Level),
+  Ctrl+Shift+G (Black and White), Ctrl+Shift+T (Brightness/Contrast),
+  Ctrl+Shift+U (Hue/Saturation), Ctrl+Shift+M (Curves),
   Ctrl+Shift+P (Posterize), Ctrl+Shift+E (Sepia),
-  Ctrl+Shift+I (Farben invertieren), Ctrl+Alt+I (Alpha invertieren)
-- **Farbe/Pinsel:** X (Primär/Sekundär tauschen), `[`/`]` Pinselbreite
-- **Einstellungen:** Alt+X
+  Ctrl+Shift+I (Invert Colors), Ctrl+Alt+I (Invert Alpha)
+- **Color/Brush:** X (swap primary/secondary), `[`/`]` brush width
+- **Settings:** Alt+X
 
-## Tabs / Dateien
+## Tabs / Files
 
-| Taste | Aktion |
+| Key | Action |
 |---|---|
-| Ctrl+Tab / Ctrl+PgDn | nächster Tab |
-| Ctrl+Shift+Tab / Ctrl+Shift+PgUp | vorheriger Tab |
-| Ctrl+1…8 | Tab 1…8 |
-| Ctrl+9 | letzter Tab |
-| Ctrl+Alt+S | Alle speichern |
-| Ctrl+W | Tab schließen |
-| Ctrl+Q | beenden |
+| Ctrl+Tab / Ctrl+PgDn | next tab |
+| Ctrl+Shift+Tab / Ctrl+Shift+PgUp | previous tab |
+| Ctrl+1…8 | tab 1…8 |
+| Ctrl+9 | last tab |
+| Ctrl+Alt+S | Save All |
+| Ctrl+W | close tab |
+| Ctrl+Q | quit |
 
 ## Panels (F5–F8)
 
-| Taste | Aktion |
+| Key | Action |
 |---|---|
-| F5 | Werkzeugleiste ein-/ausblenden |
-| F6 | Verlauf ein-/ausblenden |
-| F7 | Ebenen ein-/ausblenden |
-| F8 | Farben ein-/ausblenden |
-| Ctrl+Shift+F5..F8 | jeweiliges Panel sicher einblenden |
+| F5 | toggle the toolbar |
+| F6 | toggle History |
+| F7 | toggle Layers |
+| F8 | toggle Colors |
+| Ctrl+Shift+F5..F8 | reveal the respective panel |
 
-Die Sichtbarkeit wird in den Einstellungen gespeichert.
+Visibility is saved in the settings.
 
-## Noch nicht vorhanden
+## Not Yet Available
 
 - Tabs
-- Acquire/Scanner-Import
-- Alt-Menüzugriff (Alt+Unterstrich-Buchstaben der Menüs)
+- Acquire/Scanner import
+- Alt menu access (Alt+underlined letters of the menus)

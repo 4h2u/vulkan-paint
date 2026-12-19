@@ -1,55 +1,54 @@
-# Vulkan Paint — Architektur
+# Vulkan Paint — Architecture
 
-## Ziel
+## Goal
 
-Linux-native Paint.NET-Alternative in Rust. GPU über **wgpu mit Vulkan-Backend**
-(AMD RADV getestet). Keine Windows-/WPF-Abhängigkeit. UI mit egui/eframe auf
-wgpu; Bilddaten und Effekte laufen über Vulkan-Compute/Texture-Pipelines.
+Linux-native Paint.NET alternative in Rust. GPU via **wgpu with the Vulkan backend**
+(AMD RADV tested). No Windows/WPF dependency. UI with egui/eframe on
+wgpu; image data and effects run through Vulkan compute/texture pipelines.
 
 ## Crates
 
-| Crate | Verantwortung | Darf schreiben |
+| Crate | Responsibility | May write |
 |---|---|---|
-| `vpaint-core` | Document, Layer, Surface, Selection, History, Brush, Blend, Tools | `core-dev` |
-| `vpaint-gpu` | wgpu-Engine, Vulkan-Compositor, Layer-Texturen, Shader, GPU-Effekte | `gpu-dev` |
-| `vpaint-io` | Bildimport/-export, `.vpaint`-Projektformat | `io-dev` |
-| `vpaint-app` | eframe/egui-UI, Tools, Canvas, Layer-Panel, Undo-Integration | `ui-dev` |
-| `tests/`, `scripts/` | Integrationstests, Headless-GPU, Benchmarks | `qa-dev` |
-| `docs/FEATURE-MATRIX.md` | Paint.NET-Feature-Abgleich aus den RE-Reports | `grok` |
+| `vpaint-core` | Document, layers, surface, selection, history, brush, blend, tools | `core-dev` |
+| `vpaint-gpu` | wgpu engine, Vulkan compositor, layer textures, shaders, GPU effects | `gpu-dev` |
+| `vpaint-io` | Image import/export, `.vpaint` project format | `io-dev` |
+| `vpaint-app` | eframe/egui UI, tools, canvas, layer panel, undo integration | `ui-dev` |
+| `tests/`, `scripts/` | Integration tests, headless GPU, benchmarks | `qa-dev` |
 
-Der Lead schreibt nur Integrationsdateien, die nicht im Worker-Scope liegen
-(`Cargo.toml`-Workspace, `docs/ARCHITECTURE.md`, `docs/API-CONTRACT.md`, Root-README).
+The lead writes only integration files outside worker scope
+(`Cargo.toml` workspace, `docs/ARCHITECTURE.md`, root README).
 
-## Datenfluss
+## Data flow
 
 ```
-Bilddatei ──vpaint-io──▶ Document (vpaint-core)
+Image file ──vpaint-io──▶ Document (vpaint-core)
                               │
-                    Layer-Surfaces (RGBA8, sRGB)
+                    Layer surfaces (RGBA8, sRGB)
                               │
                     GpuEngine::composite(doc)
                               │ Vulkan compute (blend.wgsl)
                               ▼
-                    Display-Textur (Rgba8UnormSrgb)
+                    Display texture (Rgba8UnormSrgb)
                               │ egui_wgpu native texture
                               ▼
-                           egui-Canvas
+                           egui canvas
 ```
 
-Die CPU bleibt Source of Truth für das Dokument (Undo/Redo, Speichern).
-GPU ist der schnelle Pfad für Komposition, Brush-Stempel und Effekte. Später
-kann eine GPU-seitige Tile-Historie dazukommen; bis dahin werden Layer-Surfaces
-bei Änderung neu hochgeladen.
+The CPU remains the source of truth for the document (undo/redo, saving).
+The GPU is the fast path for compositing, brush stamping and effects. Later,
+a GPU-side tile history can be added; until then, layer surfaces are
+re-uploaded when changed.
 
 ## Threading
 
-- UI/Input auf dem Main-Thread.
-- wgpu-Gerät/Queue werden von eframe bereitgestellt; `GpuEngine` hält `Arc`.
-- Kein eigener Render-Thread in v0.1; `composite()` wird pro Dirty-Frame
-  synchron submitted. Später: dedizierter Compositor-Thread + Fences.
+- UI/input on the main thread.
+- The wgpu device/queue is provided by eframe; `GpuEngine` holds an `Arc`.
+- No separate render thread in v0.1; `composite()` is submitted
+  synchronously per dirty frame. Later: dedicated compositor thread + fences.
 
-## Sicherheit/Scope
+## Security/Scope
 
-- Kein Netzwerk, kein Plugin-Loading, keine Fremdcode-Ausführung in v0.1.
-- Bilddateien werden mit Bounds-/Größenprüfungen geladen; keine unbegrenzten
-  Allokationen (max. Dimension/Byte-Budget in `vpaint-io`).
+- No network, no plugin loading, no execution of foreign code in v0.1.
+- Image files are loaded with bounds/size checks; no unbounded
+  allocations (max dimension/byte budget in `vpaint-io`).

@@ -1,50 +1,50 @@
-# PDF-Export (v1.10)
+# PDF Export (v1.10)
 
-Ein-Seiten-PDF 1.4, ohne externe Tools.
+Single-page PDF 1.4, without external tools.
 
-## Struktur
+## Structure
 
-5 Objekte: Catalog, Pages, Page, Contents, Image-XObject; xref/Trailer;
-Content-Stream `q w 0 0 h x y cm /Im0 Do Q`; Bild als RGB8 mit
+5 objects: Catalog, Pages, Page, Contents, Image XObject; xref/trailer;
+content stream `q w 0 0 h x y cm /Im0 Do Q`; image as RGB8 with
 `FlateDecode` (zlib).
 
-## Seiten
+## Pages
 
-| Format | Maße |
+| Format | Dimensions |
 |---|---|
 | A4 | 595.28 × 841.89 pt |
 | Letter | 612 × 792 pt |
-| Bildgröße | Bildmaß in pt (1 px = 1 pt), Rand entfällt |
+| Image size | Image dimension in pt (1 px = 1 pt), no margin |
 
-- A4/Letter: Bild proportional in `Seite − 2·Rand` eingepasst und zentriert
-- Rand 0–144 pt (NaN→36), Bildgröße ignoriert den Rand
-- PDF-1.4-Koordinatenlimit 14.400 pt pro Seite
+- A4/Letter: image proportionally fit into `page − 2·margin` and centered
+- Margin 0–144 pt (NaN→36), image size ignores the margin
+- PDF 1.4 coordinate limit 14,400 pt per page
 
-## Pixel
+## Pixels
 
-- `doc.composite()` (sichtbare Ebenen/Gruppen)
-- Alpha über Weiß geflattet
-- zlib-Deflate, deterministische Bytes
+- `doc.composite()` (visible layers/groups)
+- Alpha flattened over white
+- zlib deflate, deterministic bytes
 
 ## UI
 
-**Datei → Als PDF exportieren…** → Pfad → Optionsdialog (A4/Letter/Bildgröße,
-Rand) → Export. Status/MRU, keine History-Änderung.
+**File → Export as PDF…** → path → options dialog (A4/Letter/Image size,
+margin) → Export. Status/MRU, no history change.
 
-## Verifikation
+## Verification
 
-- IO 75 Tests + 1 Doctest; 12 PDF-Tests
-- QA 10 Tests (`tests/qa/tests/pdf_export.rs`) inkl. unabhängigem xref-Parser
-  und FlateDecode-Payload == Composite-über-Weiß
-- Externe Dev-Validierung: `pdfinfo` (A4, 1 Seite), Ghostscript-Rendering
-- Gesamt: 522 Workspace + 437 QA, 33 Headless-Vulkan-Tests
+- IO 75 tests + 1 doctest; 12 PDF tests
+- QA 10 tests (`tests/qa/tests/pdf_export.rs`) including an independent xref parser
+  and FlateDecode payload == composite over white
+- External dev validation: `pdfinfo` (A4, 1 page), Ghostscript rendering
+- Total: 522 workspace + 437 QA, 33 headless Vulkan tests
 
-## Drucken (v1.56)
+## Printing (v1.56)
 
-- **Datei → Drucken… / Ctrl+P**
-- Seitenformat A4/Letter/Bildgröße, Rand 0–100 pt, Kopien 1–99
-- **Drucken** erzeugt ein temporäres PDF und ruft `lp -n <copies> <pdf>` auf
-  (getrennte Argumente, keine Shell); fehlt `lp`, kommt ein Hinweis auf den
-  PDF-Export
-- **PDF-Vorschau** öffnet das temporäre PDF mit `xdg-open`
-- Temp-PDF wird nach dem Drucken aufgeräumt; Vorschau behält die Datei
+- **File → Print… / Ctrl+P**
+- Paper format A4/Letter/Image size, margin 0–100 pt, copies 1–99
+- **Print** creates a temporary PDF and calls `lp -n <copies> <pdf>`
+  (separate arguments, no shell); if `lp` is missing, a hint about
+  PDF export appears
+- **PDF Preview** opens the temporary PDF with `xdg-open`
+- Temp PDF is cleaned up after printing; preview keeps the file

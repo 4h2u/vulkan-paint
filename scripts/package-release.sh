@@ -126,7 +126,7 @@ if [ -f "$REPO_ROOT/THIRD-PARTY.md" ]; then
     install -m 0644 "$REPO_ROOT/THIRD-PARTY.md" "$STAGE/THIRD-PARTY.md"
 fi
 
-SELECTED_DOCS="HOTKEYS PACKAGING PORTABLE PLUGINS THUMBNAILER TABS EFFECTS API-CONTRACT"
+SELECTED_DOCS="HOTKEYS PACKAGING PORTABLE PLUGINS THUMBNAILER TABS EFFECTS"
 for doc in $SELECTED_DOCS; do
     source_doc="$REPO_ROOT/docs/$doc.md"
     [ -f "$source_doc" ] || fail "Dokumentation fehlt: $source_doc"

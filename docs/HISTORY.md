@@ -1,68 +1,68 @@
-# Verlauf / History (v1.8)
+# Undo / History (v1.8)
 
 ## Core
 
-`History` speichert Snapshots mit Label:
+`History` stores snapshots with a label:
 
 ```rust
-record(before)                       // Default-Label "Änderung"
-record_labeled(before, "Pinselstrich")
+record(before)                       // Default label "Change"
+record_labeled(before, "Brush stroke")
 undo_label() / redo_label()
-undo_labels() / redo_labels()        // neueste zuerst
+undo_labels() / redo_labels()        // newest first
 ```
 
-- Label bleibt an der Aktion und wandert bei Undo/Redo zwischen den Stacks
-- Limit trimmt die ältesten Undo-Einträge; neue Aufzeichnung leert Redo
-- Pre-Mutation-Snapshot: Undo stellt den Zustand vor der Aktion wieder her
+- The label stays with the action and moves between the stacks on undo/redo
+- The limit trims the oldest undo entries; a new recording clears redo
+- Pre-mutation snapshot: undo restores the state before the action
 
 ## UI
 
-Rechtes Panel **„Verlauf“**:
+Right panel **"History"**:
 
-- Undo/Redo-Buttons mit Hover-Label
-- Undo-Liste (neueste zuerst) und Redo-Liste
-- Klick auf Eintrag springt mehrere Schritte bis zu diesem Zustand
-- Leere Stacks: „(kein Verlauf)“/„(leer)“
-- Statusmeldung nennt das rückgängig gemachte Label
+- Undo/Redo buttons with hover label
+- Undo list (newest first) and redo list
+- Clicking an entry jumps several steps to that state
+- Empty stacks: "(no history)"/"(empty)"
+- Status message names the undone label
 
-Labels u. a.: Pinselstrich, Radierer, Füllen, Form, Text, Farbverlauf,
-Kopierstempel, Effekt: <Name>, Auswahl: <Aktion>, Ebene: <Aktion>,
-Bild: <Aktion>, Einfügen, Import.
+Labels include: Brush stroke, Eraser, Fill, Shape, Text, Gradient,
+Clone Stamp, Effect: <name>, Selection: <action>, Layer: <action>,
+Image: <action>, Paste, Import.
 
-## Verifikation
+## Verification
 
-- Core 299 Tests (10 Label-Tests)
-- App 102 Tests (Labels + Navigation)
-- QA 12 Tests (`tests/qa/tests/history_labels.rs`)
-- Gesamt: 497 Workspace + 415 QA, 32 Headless-Vulkan-Tests
+- Core 299 tests (10 label tests)
+- App 102 tests (labels + navigation)
+- QA 12 tests (`tests/qa/tests/history_labels.rs`)
+- Total: 497 workspace + 415 QA, 32 headless Vulkan tests
 
-## Speicherlimit (v1.34)
+## Memory Limit (v1.34)
 
-- `History::set_memory_limit(bytes)`; 0 = unbegrenzt
-- `memory_usage()`/`snapshot_bytes()`: Schätzung rekursiv über Layer-Surfaces,
-  Selection-Maske, Namen/Pfade/Metadaten
-- `record` evictet älteste Undo-Einträge, bis Count- **und** Byte-Limit gehalten
-  sind; mindestens der neueste bleibt
-- Redo zählt in die Nutzung, wird aber erst durch neuen Record verworfen
-- Settings: **Undo-Speicher 64–8192 MiB** (Default 1024); Verlauf-Panel zeigt
-  „x.x MiB / y.y MiB“ bzw. „/ unbegrenzt“
+- `History::set_memory_limit(bytes)`; 0 = unlimited
+- `memory_usage()`/`snapshot_bytes()`: estimate recursively over layer surfaces,
+  selection mask, names/paths/metadata
+- `record` evicts the oldest undo entries until the count **and** byte limits are
+  satisfied; at least the newest remains
+- Redo counts toward usage, but is discarded only by a new record
+- Settings: **Undo memory 64–8192 MiB** (default 1024); history panel shows
+  "x.x MiB / y.y MiB" or "/ unlimited"
 
-## Kompression (v1.42)
+## Compression (v1.42)
 
-- Snapshot-Codec `VPSS` v1 (`encode_snapshot`/`decode_snapshot`): Layer-Baum inkl.
-  Gruppen, Surface-Bytes, Selection, Pfad, IDs, Name, DPI; streng/panikfrei
-- `History` speichert `Plain` oder `Compressed` (flate2 Level 1)
-- Unter Speicherdruck: **erst älteste Undo-Einträge komprimieren**, dann
-  evictieren; mindestens der neueste bleibt
-- `undo`/`redo` dekomprimieren transparent; Labels/Count unverändert
-- `memory_usage()` zählt komprimierte Bytes; `compressed_count()` für die UI
-- Verlauf-Panel zeigt „N komprimiert“
-- Messwerte: 1×1 286→83 B, 32×32 flat 4378→127 B, 64×64 Rauschen 16666→12967 B
+- Snapshot codec `VPSS` v1 (`encode_snapshot`/`decode_snapshot`): layer tree including
+  groups, surface bytes, selection, path, IDs, name, DPI; strict/panic-free
+- `History` stores `Plain` or `Compressed` (flate2 level 1)
+- Under memory pressure: **first compress the oldest undo entries**, then
+  evict; at least the newest remains
+- `undo`/`redo` decompress transparently; labels/count unchanged
+- `memory_usage()` counts compressed bytes; `compressed_count()` for the UI
+- History panel shows "N compressed"
+- Measurements: 1×1 286→83 B, 32×32 flat 4378→127 B, 64×64 noise 16666→12967 B
 
 ## Navigation (v1.47)
 
-- Undo-/Redo-Labels im Verlauf-Panel sind klickbar (neueste zuerst)
-- Klick auf Index `k` (0 = neuester) führt `k+1` Undo-/Redo-Schritte aus
-- Kein neuer History-Eintrag; Status „Verlauf: <Label>“
-- Restore inkl. `gpu_dirty`/`fit_pending`; No-op bei leer/Overshoot
-- funktioniert auch über komprimierte Einträge hinweg
+- Undo/redo labels in the history panel are clickable (newest first)
+- Clicking index `k` (0 = newest) performs `k+1` undo/redo steps
+- No new history entry; status "History: <Label>"
+- Restore including `gpu_dirty`/`fit_pending`; no-op on empty/overshoot
+- Works across compressed entries as well

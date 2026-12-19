@@ -101,6 +101,8 @@ pub(crate) enum EffectMenuId {
     Solarize,
     Vibrance,
     Colorize,
+    GradientMap,
+    OklchTint,
     Scanlines,
     ChromaticAberration,
     FrostedGlass,
@@ -127,7 +129,7 @@ pub(crate) enum EffectMenuId {
 }
 
 impl EffectMenuId {
-    pub(crate) const ALL: [Self; 75] = [
+    pub(crate) const ALL: [Self; 77] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast,
@@ -180,6 +182,8 @@ impl EffectMenuId {
         Self::Solarize,
         Self::Vibrance,
         Self::Colorize,
+        Self::GradientMap,
+        Self::OklchTint,
         Self::Scanlines,
         Self::ChromaticAberration,
         Self::FrostedGlass,
@@ -227,6 +231,8 @@ impl EffectMenuId {
             | Self::Solarize
             | Self::Vibrance
             | Self::Colorize
+            | Self::GradientMap
+            | Self::OklchTint
             | Self::Duotone
             | Self::Thermal
             | Self::SplitTone
@@ -337,6 +343,8 @@ impl EffectMenuId {
             Self::Solarize => "Solarize…",
             Self::Vibrance => "Vibrance…",
             Self::Colorize => "Colorize…",
+            Self::GradientMap => "Gradient Map…",
+            Self::OklchTint => "OkLCh Tint…",
             Self::Scanlines => "Scanlines…",
             Self::ChromaticAberration => "Chromatische Aberration…",
             Self::FrostedGlass => "Milchglas…",
@@ -417,6 +425,8 @@ impl EffectMenuId {
             Self::Solarize => "solarize",
             Self::Vibrance => "vibrance",
             Self::Colorize => "colorize",
+            Self::GradientMap => "gradient_map",
+            Self::OklchTint => "oklch_tint",
             Self::Scanlines => "scanlines",
             Self::ChromaticAberration => "chromatic_aberration",
             Self::FrostedGlass => "frosted_glass",
@@ -506,6 +516,8 @@ impl EffectMenuId {
             EffectSpec::Solarize { .. } => Self::Solarize,
             EffectSpec::Vibrance { .. } => Self::Vibrance,
             EffectSpec::Colorize { .. } => Self::Colorize,
+            EffectSpec::GradientMap { .. } => Self::GradientMap,
+            EffectSpec::OklchTint { .. } => Self::OklchTint,
             EffectSpec::Scanlines { .. } => Self::Scanlines,
             EffectSpec::ChromaticAberration { .. } => Self::ChromaticAberration,
             EffectSpec::FrostedGlass { .. } => Self::FrostedGlass,
@@ -566,7 +578,9 @@ pub(crate) fn sanitize_recent_ids(ids: Vec<String>) -> Vec<String> {
 }
 
 pub(crate) fn ids_from_settings(ids: &[String]) -> Vec<EffectMenuId> {
-    ids.iter().filter_map(|id| EffectMenuId::parse(id)).collect()
+    ids.iter()
+        .filter_map(|id| EffectMenuId::parse(id))
+        .collect()
 }
 
 impl EditorApp {
@@ -638,6 +652,8 @@ impl EditorApp {
             EffectMenuId::Solarize => self.open_solarize_dialog(),
             EffectMenuId::Vibrance => self.open_vibrance_dialog(),
             EffectMenuId::Colorize => self.open_colorize_dialog(),
+            EffectMenuId::GradientMap => self.open_gradient_map_dialog(),
+            EffectMenuId::OklchTint => self.open_oklch_tint_dialog(),
             EffectMenuId::Scanlines => self.open_scanlines_dialog(),
             EffectMenuId::ChromaticAberration => self.open_chromatic_dialog(),
             EffectMenuId::FrostedGlass => self.open_frosted_dialog(),
@@ -821,9 +837,6 @@ mod tests {
             "emboss".to_owned(),
             "noise".to_owned(),
         ]);
-        assert_eq!(
-            cleaned,
-            vec!["invert", "blur", "sepia", "clouds", "emboss"]
-        );
+        assert_eq!(cleaned, vec!["invert", "blur", "sepia", "clouds", "emboss"]);
     }
 }

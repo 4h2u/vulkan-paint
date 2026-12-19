@@ -24,6 +24,7 @@ pub mod layer;
 pub mod lineart;
 pub mod liquify;
 pub mod recolor;
+pub mod recolor_effects;
 pub mod selection;
 pub mod shapes;
 pub mod surface;
@@ -123,6 +124,7 @@ pub use history::{DEFAULT_HISTORY_LABEL, History};
 pub use layer::{Layer, LayerId, LayerMask, LayerMeta};
 pub use liquify::{LiquifyMode, LiquifyOptions, liquify_dab};
 pub use recolor::{recolor_line, recolor_matches, recolor_stamp};
+pub use recolor_effects::{gradient_map, gradient_map_lut, oklch_tint, rgb_to_oklab};
 pub use selection::{
     MagicWandOptions, SELECTION_TRANSFORM_DEFAULT_SCALE, SELECTION_TRANSFORM_MAX_SCALE,
     SELECTION_TRANSFORM_MIN_SCALE, Selection, SelectionCombineMode, magic_wand,
@@ -468,7 +470,7 @@ mod api_contract {
                 strength: 0.5
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(77), None);
+        assert_eq!(EffectSpec::from_mode_id(79), None);
         let _: fn(&Surface, f32, f32) -> Surface = crate::vignette;
         let _: fn(u32, u32, u32, u32, f32, f32) -> f32 = crate::vignette_factor;
         let _: fn(f32) -> f32 = crate::sanitize_vignette_amount;
@@ -785,7 +787,7 @@ mod api_contract {
                 strength: 0.5
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(77), None);
+        assert_eq!(EffectSpec::from_mode_id(79), None);
     }
 
     /// Compile-time check that every signature promised by
@@ -1095,7 +1097,7 @@ mod api_contract {
         // Enum contract
         assert_eq!(BlendMode::ALL.len(), 21);
         assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
-        assert_eq!(EffectSpec::COUNT, 77);
+        assert_eq!(EffectSpec::COUNT, 79);
         assert_eq!(EffectSpec::GaussianBlur { radius: 0.0 }.mode_id(), 4);
         assert_eq!(
             EffectSpec::Levels {

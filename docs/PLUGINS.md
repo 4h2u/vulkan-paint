@@ -1,39 +1,39 @@
 # Native Effect Plugins (ABI v1, v1.46)
 
-## Plugin laden
+## Loading Plugins
 
-- Verzeichnis: `$XDG_DATA_HOME/vpaint/plugins` bzw.
+- Directory: `$XDG_DATA_HOME/vpaint/plugins` or
   `~/.local/share/vpaint/plugins`
-- Dateien: `*.so`, laden beim Start via `libloading`
-- Ein Plugin exportiert:
+- Files: `*.so`, loaded at startup via `libloading`
+- A plugin exports:
   ```c
   const VpaintPlugin* vpaint_plugin_entry(void);
   ```
-- ABI v1 (`ABI_VERSION = 1`): `PluginDesc`, `EffectDesc`, bis zu 4
-  `ParamDesc` (Name, min/max, Default, Step), `apply(in,w,h,params,n,out)`
-  mit straight RGBA8 und Rückgabe 0 = OK
-- Host validiert ABI, NUL/UTF-8-Strings, Grenzen (`min<=max`, Default im
-  Bereich, `step>0`), Effekt-/Parameterzahl; Parameter werden auf
-  min/max geklemmt, NaN/Inf → Default
-- UI: Menü **Plugins** mit dynamischen Effekten, generischer Dialog mit bis zu
-  4 Slidern, Reset/Anwenden/Abbrechen/Esc; Anwendung auf aktive Bitmap-Ebene,
-  Selection maskiert, ein Undo-Schritt, GPU-Dirty
-- Kein EffectPreview für Plugin-Effekte (CPU)
-- In-Process-Risiko: fehlerhafte Plugins können den Prozess beeinflussen;
-  Loader validiert Deskriptoren, `apply`-Fehlercodes werden behandelt
+- ABI v1 (`ABI_VERSION = 1`): `PluginDesc`, `EffectDesc`, up to 4
+  `ParamDesc` (name, min/max, default, step), `apply(in,w,h,params,n,out)`
+  with straight RGBA8 and return 0 = OK
+- Host validates ABI, NUL/UTF-8 strings, bounds (`min<=max`, default in
+  range, `step>0`), effect/parameter count; parameters are clamped to
+  min/max, NaN/Inf → default
+- UI: **Plugins** menu with dynamic effects, generic dialog with up to
+  4 sliders, Reset/Apply/Cancel/Esc; applied to the active bitmap layer,
+  selection masks, one undo step, GPU dirty
+- No EffectPreview for plugin effects (CPU)
+- In-process risk: faulty plugins can affect the process;
+  loader validates descriptors, `apply` error codes are handled
 
 ## Sample
 
-`plugins/vpaint-plugin-sepia` (cdylib, „Sepia Sample“):
+`plugins/vpaint-plugin-sepia` (cdylib, "Sepia Sample"):
 
-- Effekt „Sepia“, Parameter „Amount“ 0–1
-- Sepia-Matrix, Alpha unverändert, in-place sicher
+- Effect "Sepia", parameter "Amount" 0–1
+- Sepia matrix, alpha unchanged, in-place safe
 - Build: `cargo build -p vpaint-plugin-sepia`
-- Artefakt: `target/debug/libvpaint_plugin_sepia.so`
+- Artifact: `target/debug/libvpaint_plugin_sepia.so`
 
 ## Test
 
-`tests/qa/tests/plugin_abi.rs` lädt das echte `.so`, prüft Deskriptoren,
-Sepia-Pixel/Amount/Alpha/In-Place, Fehlerfälle (ABI 99, fehlendes Symbol,
-Garbage) und Host-Clamping. `scripts/test-all.sh` baut das Sample als eigenen
-Schritt.
+`tests/qa/tests/plugin_abi.rs` loads the real `.so`, checks descriptors,
+sepia pixels/amount/alpha/in-place, error cases (ABI 99, missing symbol,
+garbage) and host clamping. `scripts/test-all.sh` builds the sample as its own
+step.

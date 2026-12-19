@@ -1,13 +1,13 @@
-# Auswahlwerkzeuge (v0.2)
+# Selection Tools (v0.2)
 
-## Formen und Combine
+## Shapes and Combine
 
-Rechteck, Ellipse und Lasso erzeugen weiche 8-Bit-Coverage-Masken
-(2×2-Supersampling bei Ellipse, Even-Odd-Scanline beim Lasso).
+Rectangle, ellipse and lasso produce soft 8-bit coverage masks
+(2×2 supersampling for ellipse, even-odd scanline for lasso).
 
 `SelectionCombineMode`:
 
-| Modus | Formel |
+| Mode | Formula |
 |---|---|
 | Replace | `b` |
 | Add | `max(a,b)` |
@@ -15,60 +15,60 @@ Rechteck, Ellipse und Lasso erzeugen weiche 8-Bit-Coverage-Masken
 | Intersect | `a·b/255` |
 | Xor | `a+b−2·(a·b/255)` |
 
-UI: ComboBox im Auswahl-Panel; Modifier **Shift=Add, Alt=Subtract,
-Shift+Alt=Intersect, Ctrl/Cmd=Xor**. Jede echte Änderung ist ein Undo-Schritt.
+UI: ComboBox in the selection panel; modifiers **Shift=Add, Alt=Subtract,
+Shift+Alt=Intersect, Ctrl/Cmd=Xor**. Every real change is an undo step.
 
 ## Feather
 
-`Selection::feather(radius)` (0–64): separabler Gauß auf der Maske,
-Edge-Repeat, f32-Zwischenpass, Ergebnis u8; Radius 0/NaN = exakte Kopie.
-UI: *Auswahl weichzeichnen…* mit Radius-Dialog.
+`Selection::feather(radius)` (0–64): separable Gaussian on the mask,
+edge repeat, f32 intermediate pass, result u8; radius 0/NaN = exact copy.
+UI: *Feather Selection…* with radius dialog.
 
 ## Magic Wand
 
 `magic_wand(surface, seed, tolerance: u8, options)`:
 
-- Referenzfarbe = Seed-Pixel; Treffer bei **max. Per-Kanal-Distanz inkl. Alpha**
-  ≤ Toleranz
-- `Contiguous`: 4-Nachbar-Floodfill; `Global`: alle Treffer der Surface
-- Seed außerhalb/leere Surface → leere Auswahl
-- UI: Tool **W**, Toleranz-Slider 0–255, Checkbox „Zusammenhängend“;
-  Klick erzeugt Auswahl (aktive Ebene) und kombiniert sie mit dem aktuellen
-  Combine-Modus/Modifiern; Rechtsklick hebt die Auswahl auf.
+- Reference color = seed pixel; match when **max per-channel distance including alpha**
+  ≤ tolerance
+- `Contiguous`: 4-neighbor flood fill; `Global`: all matches in the surface
+- Seed outside/empty surface → empty selection
+- UI: tool **W**, tolerance slider 0–255, checkbox "Contiguous";
+  click creates a selection (active layer) and combines it with the current
+  combine mode/modifiers; right-click clears the selection.
 
-## Verifikation
+## Verification
 
-- Core: `selection.rs`, `effects.rs` (169 Tests)
-- QA: `tests/feather_magic_wand.rs` (15 Tests), `blur_combine_cpu.rs`
-- GPU-Effekt-Maskierung: 19 Headless-Vulkan-Tests
-- Gesamtstand: 258 Workspace + 164 QA
+- Core: `selection.rs`, `effects.rs` (169 tests)
+- QA: `tests/feather_magic_wand.rs` (15 tests), `blur_combine_cpu.rs`
+- GPU effect masking: 19 headless Vulkan tests
+- Overall: 258 workspace + 164 QA
 
 ## Select All / Invert / Deselect (v1.6)
 
-- **Ctrl+A**: alles auswählen; bei bereits voller Auswahl kein Undo-Eintrag
-- **Ctrl+I**: Auswahl invertieren (`Selection::inverted`, `255 - coverage`,
-  weiche Kanten bleiben weich; ohne Auswahl → alles auswählen)
-- **Esc**: Auswahl aufheben
-- History/Undo nur bei echter Änderung; Statusmeldungen
+- **Ctrl+A**: select all; if the selection is already full, no undo entry
+- **Ctrl+I**: invert selection (`Selection::inverted`, `255 - coverage`,
+  soft edges remain soft; without a selection → select all)
+- **Esc**: clear selection
+- History/undo only on an actual change; status messages
 
-## Echte Auswahlkontur (v1.49)
+## Real Selection Outline (v1.49)
 
-- Canvas zeichnet nicht mehr `Selection::bounds()`, sondern die echte Kontur aus
-  `Selection::boundary_segments(128)` (Pixel-Ecken -> Screen).
-- Lasso, Ellipse, Magic Wand und weiche Masken zeigen damit ihre tatsächliche
-  Form; rechteckige Auswahlen bleiben rechteckig.
-- Segment-Semantik: Einheitskanten zwischen coverage>=threshold und
-  nicht-ausgewählt/Außenrand, jede Kante genau einmal.
+- Canvas no longer draws `Selection::bounds()`, but the real outline from
+  `Selection::boundary_segments(128)` (pixel corners -> screen).
+- Lasso, ellipse, Magic Wand and soft masks thus show their actual
+  shape; rectangular selections stay rectangular.
+- Segment semantics: unit edges between coverage>=threshold and
+  not-selected/outer edge, each edge exactly once.
 
-## Auswahl-Transformation (v1.69)
+## Selection Transform (v1.69)
 
-**Bearbeiten → Auswahl transformieren…**
+**Edit → Transform Selection…**
 
-- Skalierung X/Y 10–400 %
+- Scale X/Y 10–400 %
 - Rotation −180…180°
-- Transformation um das Dokumentzentrum
-- inverse Abbildung, nearest, Coverage exakt kopiert (weiche Kanten)
-- außerhalb → 0
-- **ein** History-Schritt „Auswahl transformieren“
-- Identity 100 %/100 %/0° oder leere Auswahl = No-op
-- Abbrechen/Esc ohne Änderung
+- Transformation around the document center
+- Inverse mapping, nearest, coverage copied exactly (soft edges)
+- Outside → 0
+- **one** history step "Transform Selection"
+- Identity 100 %/100 %/0° or empty selection = no-op
+- Cancel/Esc without change

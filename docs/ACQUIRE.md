@@ -1,47 +1,47 @@
-# Acquire: Screenshot & Zwischenablage (v1.58)
+# Acquire: Screenshot & Clipboard (v1.58)
 
-## Bildschirmfoto
+## Screenshot
 
-**Datei → Acquire → Bildschirmfoto…**
+**File → Acquire → Screenshot…**
 
-Verwendet das erste verfügbare Werkzeug:
+Uses the first available tool:
 
 1. `spectacle -b -n -o <tmp.png>`
 2. `gnome-screenshot -f <tmp.png>`
 3. `grim <tmp.png>`
 4. `scrot <tmp.png>`
 
-- Argumente getrennt, keine Shell
-- temporäres PNG im Temp-Verzeichnis
-- danach `load_image` und **neuer Tab**
-- fehlt ein Werkzeug oder liefert es kein Bild: Status-/Fehlermeldung mit
-  Installationshinweis, kein Panic
-- Temp-PNG wird aufgeräumt
+- Arguments separated, no shell
+- Temporary PNG in the temp directory
+- Then `load_image` and a **new tab**
+- If a tool is missing or returns no image: status/error message with an
+  installation hint, no panic
+- Temp PNG is cleaned up
 
-## Aus Zwischenablage
+## From Clipboard
 
-**Datei → Acquire → Aus Zwischenablage**
+**File → Acquire → From Clipboard**
 
-- arboard-Bild → straight RGBA
-- Surface/Dokument bauen → neuer Tab
-- ohne Bild/Clipboard-Zugriff sauberer Fehlerstatus
+- arboard image → straight RGBA
+- Build surface/document → new tab
+- Without an image or clipboard access, a clean error status
 
 ## Tests
 
-- Command-Resolver/Priorität/getrennte Argumente (keine Injection)
-- RGBA→Surface inkl. Alpha/Größen-/Bounds-Validierung
-- Temp-Pfad, Fehlerpfade, Clipboard-Fehler headless
+- Command resolver/priority/separate arguments (no injection)
+- RGBA→surface including alpha/size/bounds validation
+- Temp path, error paths, clipboard errors headless
 
-## SANE-Scanner (v1.75)
+## SANE Scanner (v1.75)
 
-**Datei → Acquire → Scanner…**
+**File → Acquire → Scanner…**
 
-- DPI: 75 / 150 / 300 / 600 (Default 300)
-- führt `scanimage` aus:
+- DPI: 75 / 150 / 300 / 600 (default 300)
+- Runs `scanimage`:
   `scanimage --format=png --output-file <tmp.png> --resolution <dpi>`
-  - getrennte Argumente, keine Shell
-- prüft Exit-Code und PNG-Signatur
-- Temp-PNG wird in jedem Fall entfernt
-- Erfolg → `load_image` + **neuer Tab**, Name „Scan“
-- fehlt `scanimage`: Hinweis auf **sane-utils**/Scanner-Einrichtung
-- Fehler ohne Panic
+  - Separate arguments, no shell
+- Checks exit code and PNG signature
+- Temp PNG is removed in every case
+- Success → `load_image` + **new tab**, name "Scan"
+- Missing `scanimage`: hint about **sane-utils**/scanner setup
+- Errors without panic

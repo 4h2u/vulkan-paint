@@ -6,14 +6,14 @@
 vpaint --thumbnail <input> <output.png> <size>
 ```
 
-- lädt Bild oder `.vpaint`/`.pdn`
-- komponiert sichtbare Layer
-- skaliert bilinear auf maximal `size` px (16…1024, Seitenverhältnis)
-- schreibt PNG atomar
-- Exit 0/1, keine GUI, kein Single-Instance-Socket
-- `--help` listet den Modus
+- Loads image or `.vpaint`/`.pdn`
+- Composites visible layers
+- Scales bilinear to max `size` px (16…1024, aspect ratio)
+- Writes PNG atomically
+- Exit 0/1, no GUI, no single-instance socket
+- `--help` lists the mode
 
-## Desktop-Integration
+## Desktop Integration
 
 `packaging/vpaint.thumbnailer` (GNOME/KDE Tumbler):
 
@@ -24,8 +24,8 @@ Exec=vpaint --thumbnail %i %o %s
 MimeType=image/png;...;application/x-vpaint;image/x-paintdotnet;
 ```
 
-`scripts/install-local.sh` installiert nach
+`scripts/install-local.sh` installs to
 `$PREFIX/share/thumbnailers/vpaint.thumbnailer` (0644);
-`scripts/uninstall-local.sh` entfernt die Datei wieder.
+`scripts/uninstall-local.sh` removes the file again.
 MimeTypes: PNG/JPEG/WebP/BMP/GIF/TIFF/TGA/QOI/DDS/AVIF/JXL,
 `.vpaint`, Paint.NET `.pdn`.

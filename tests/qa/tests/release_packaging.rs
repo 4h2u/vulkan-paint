@@ -202,7 +202,6 @@ fn tarball_layout_content_and_sha256() {
         "share/thumbnailers/vpaint.thumbnailer",
         "share/doc/vpaint/HOTKEYS.md",
         "share/doc/vpaint/PACKAGING.md",
-        "share/doc/vpaint/API-CONTRACT.md",
     ] {
         assert!(stage.join(relative).is_file(), "missing {relative}");
     }

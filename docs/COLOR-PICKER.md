@@ -1,24 +1,24 @@
-# Farbwahl HSV/Hex/Palette (v1.18)
+# Color Picker HSV/Hex/Palette (v1.18)
 
 ## Panel
 
-- Zielumschalter **Primär / Sekundär**
-- RGB-Color-Button + **HSV-Slider** (H 0–360°, S/V 0–100 %)
-- **Hex-Feld** (`#RRGGBB`, `RRGGBB`, `#RGB`/`RGB`, case-insensitiv)
-  - gültig → sofortige Anwendung, Alpha bleibt
-  - ungültig → rote Meldung, Farbe unverändert
-- separater Alpha-Slider je Ziel
-- **24-Farben-Palette**: Linksklick Primär, Rechtsklick/Strg/Shift Sekundär
-- Fußzeile mit Hex + RGBA
+- Target switch **Primary / Secondary**
+- RGB color button + **HSV sliders** (H 0–360°, S/V 0–100 %)
+- **Hex field** (`#RRGGBB`, `RRGGBB`, `#RGB`/`RGB`, case-insensitive)
+  - Valid → immediate application, alpha stays
+  - Invalid → red message, color unchanged
+- Separate alpha slider per target
+- **24-color palette**: left click primary, right click/Ctrl/Shift secondary
+- Footer with hex + RGBA
 
-## Helfer
+## Helpers
 
-- `rgb_to_hsv` / `hsv_to_rgb` (H 0–360 Wrap, S/V clamp, NaN-sicher, Grau H=0)
+- `rgb_to_hsv` / `hsv_to_rgb` (H 0–360 wrap, S/V clamp, NaN-safe, gray H=0)
 - `parse_hex` / `format_hex`
-- Palette deckend und eindeutig, inkl. Graurampe
+- Palette opaque and unique, including gray ramp
 
-## Verifikation
+## Verification
 
-- App 133 Tests (7 Farbwahl-Tests)
-- QA `tests/color_picker_contract.rs` 6 Tests (unabhängige Referenz, >400 RGB-Gitter)
-- Gesamt: 574 Workspace + 498 QA, 33 Headless-Vulkan-Tests
+- App 133 tests (7 color picker tests)
+- QA `tests/color_picker_contract.rs` 6 tests (independent reference, >400 RGB grid)
+- Total: 574 workspace + 498 QA, 33 headless Vulkan tests

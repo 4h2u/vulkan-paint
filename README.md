@@ -172,7 +172,7 @@ Image file ──vpaint-io──▶ Document (vpaint-core, CPU source of truth)
 | `vpaint-app` | eframe/egui editor, canvas, panels, dialogs, actions and radial menus |
 | `plugins/vpaint-plugin-sepia` | Example effect plugin |
 
-More details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/API-CONTRACT.md`](docs/API-CONTRACT.md).
+More details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Testing
 
@@ -197,15 +197,11 @@ These are deliberate, documented MVP boundaries — not hidden behavior:
 - PDN export bakes masks, adjustments and the new blend modes to a Normal composite.
 - G'MIC is an optional external GPL program; it is not linked or bundled.
 
-See [`docs/feature-mvp.md`](docs/feature-mvp.md) for the exact controls and limits of every newer feature area.
-
 ## Documentation
 
-- [Feature MVPs](docs/feature-mvp.md) — controls and limitations for masks, transforms, healing, blend modes, ORA/PSD, adjustment layers, Liquify, paths, batch, content fill, color, guides, animation and G'MIC
-- [Line Art category](docs/lineart-category-plan.md)
 - [Formats](docs/FORMATS.md) · [Effects](docs/EFFECTS.md) · [Blend modes](docs/BLEND-MODES.md) · [Hotkeys](docs/HOTKEYS.md)
 - [Selection tools](docs/SELECTION-TOOLS.md) · [Shapes and text](docs/SHAPES-TEXT.md) · [Layer groups](docs/LAYER-GROUPS.md) · [Layer properties](docs/LAYER-PROPERTIES.md)
-- [Color management](docs/COLOR-MANAGEMENT.md) · [Testing](docs/TESTING.md) · [Packaging](docs/PACKAGING.md) · [Plugins](docs/PLUGINS.md)
+- [Color management](docs/COLOR-MANAGEMENT.md) · [Packaging](docs/PACKAGING.md) · [Plugins](docs/PLUGINS.md)
 
 ## License
 

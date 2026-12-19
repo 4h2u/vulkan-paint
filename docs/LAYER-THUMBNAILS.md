@@ -1,15 +1,15 @@
-# Ebenen-Thumbnails (v1.14)
+# Layer Thumbnails (v1.14)
 
-- Jede Zeile im Ebenen-Panel zeigt ein Vorschaubild (40-px-Box)
-- Quelle: `Document::render_layers()` – Gruppen zeigen das Composite ihrer Kinder
-- Skalierung: bilinear, längere Kante ≤ 48 px, Aspect erhalten, min. 1 px
-- Cache pro `LayerId` (`egui::TextureHandle`), In-Place-Update
-- Refresh nur bei `gpu_dirty` (Dokumentänderung, Laden, Neues Dokument)
-- veraltete IDs werden entfernt; fehlende Texturen → grauer Platzhalter
-- Gruppen-Kinder werden auch bei eingeklappter Gruppe gecacht
+- Each row in the layers panel shows a preview image (40 px box)
+- Source: `Document::render_layers()` – groups show the composite of their children
+- Scaling: bilinear, longer edge ≤ 48 px, aspect preserved, min. 1 px
+- Cache per `LayerId` (`egui::TextureHandle`), in-place update
+- Refresh only on `gpu_dirty` (document change, load, new document)
+- Stale IDs are removed; missing textures → gray placeholder
+- Group children are also cached when the group is collapsed
 
-## Verifikation
+## Verification
 
-- App 114 Tests (5 Thumbnail-/Row-Tests)
-- QA `tests/layer_thumbnails_contract.rs` 9 Tests (Dimensionen, Cache, Tree)
-- Gesamt: 550 Workspace + 473 QA, 33 Headless-Vulkan-Tests
+- App 114 tests (5 thumbnail/row tests)
+- QA `tests/layer_thumbnails_contract.rs` 9 tests (dimensions, cache, tree)
+- Total: 550 workspace + 473 QA, 33 headless Vulkan tests

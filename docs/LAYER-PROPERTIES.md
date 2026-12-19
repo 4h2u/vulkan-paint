@@ -1,30 +1,30 @@
-# Ebenen-Eigenschaften und Bild-Informationen (v1.27)
+# Layer Properties and Image Information (v1.27)
 
-## Ebenen-Eigenschaften
+## Layer Properties
 
-**Ebene → Eigenschaften…** oder **Doppelklick auf den Ebenennamen**:
+**Layer → Properties…** or **double-click the layer name**:
 
-- Name: getrimmt, nicht leer, **max. 128 Zeichen** (Zeichen, nicht Bytes),
-  Live-Zähler/Validierung
-- Sichtbarkeit, Deckkraft 0–1 (NaN→1), Blend-Modus (alle 14)
-- **ein** History-Schritt „Ebene: Eigenschaften“; No-Op ohne Änderung
-- Abbrechen/Esc ohne Änderung
-- Gruppen: Metadaten am Gruppenknoten; Kind über Pfad editierbar
+- Name: trimmed, non-empty, **max. 128 characters** (characters, not bytes),
+  live counter/validation
+- Visibility, opacity 0–1 (NaN→1), blend mode (all 14)
+- **one** history step "Layer: Properties"; no-op without change
+- Cancel/Esc without change
+- Groups: metadata on the group node; child editable via path
 
-## Bild-Informationen
+## Image Information
 
-**Bild → Informationen…** (read-only):
+**Image → Information…** (read-only):
 
-- Breite × Höhe
-- DPI (Dezimale nur bei Bedarf)
-- Top-Level- und Gesamt-Ebenen (rekursiv)
-- aktiver Pfad („Ebene 2 / Kind 1“)
-- Auswahlstatus (`keine`, `leer`, `W×H bei (x,y)`)
-- GPU-Backend bzw. CPU-Fallback
-- mutiert das Dokument nicht
+- Width × height
+- DPI (decimals only when needed)
+- Top-level and total layers (recursive)
+- Active path ("Layer 2 / Child 1")
+- Selection status (`none`, `empty`, `W×H at (x,y)`)
+- GPU backend or CPU fallback
+- Does not mutate the document
 
-## Verifikation
+## Verification
 
-- App 143 Tests
-- QA `tests/layer_properties_info.rs` 8 Tests
-- Gesamt: 651 Workspace + 574 QA, 46 Headless-Vulkan-Tests
+- App 143 tests
+- QA `tests/layer_properties_info.rs` 8 tests
+- Total: 651 workspace + 574 QA, 46 headless Vulkan tests

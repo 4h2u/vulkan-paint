@@ -1,12 +1,11 @@
 # Releasing Vulkan Paint
 
-Dieses Dokument beschreibt den Release-Ablauf für Vulkan Paint. Es werden
-keine Dateien automatisch heruntergeladen; alle Werkzeuge müssen lokal
-vorhanden sein.
+This document describes the release process for Vulkan Paint. No files are
+downloaded automatically; all tools must be available locally.
 
-## 1. Versionsnummer setzen
+## 1. Set the Version Number
 
-Die Version steht einmal zentral in der Workspace-Datei:
+The version is defined once centrally in the workspace file:
 
 ```toml
 # Cargo.toml
@@ -14,14 +13,14 @@ Die Version steht einmal zentral in der Workspace-Datei:
 version = "0.1.0"
 ```
 
-Für ein Release die Version dort erhöhen (z. B. `0.1.1`), danach
-`cargo build -p vpaint-app` ausführen, damit `Cargo.lock` aktualisiert wird.
-Die Versionsnummer wird von `scripts/package-release.sh` automatisch aus
-`Cargo.toml` gelesen.
+For a release, raise the version there (e.g. `0.1.1`), then run
+`cargo build -p vpaint-app` so that `Cargo.lock` is updated.
+The version number is read automatically from `Cargo.toml` by
+`scripts/package-release.sh`.
 
-## 2. Qualitätssicherung
+## 2. Quality Assurance
 
-Vor jedem Release die komplette QA-Suite ausführen:
+Run the complete QA suite before every release:
 
 ```bash
 cargo fmt --all -- --check
@@ -32,24 +31,24 @@ cargo build -p vpaint-plugin-sepia
 cargo test --manifest-path tests/qa/Cargo.toml --no-fail-fast
 ```
 
-Optional (benötigt Vulkan-Treiber, läuft headless):
+Optional (requires a Vulkan driver, runs headless):
 
 ```bash
 scripts/headless-gpu-check.sh
 ```
 
-Bei CI (GitHub Actions, `.github/workflows/ci.yml`) laufen dieselben Schritte
-auf `ubuntu-latest` mit stable Rust; der Headless-GPU-Job ist als optional
-(`continue-on-error`) markiert.
+In CI (GitHub Actions, `.github/workflows/ci.yml`) the same steps run
+on `ubuntu-latest` with stable Rust; the headless GPU job is marked optional
+(`continue-on-error`).
 
-## 3. Release-Tarball bauen
+## 3. Build the Release Tarball
 
 ```bash
 scripts/package-release.sh
 ```
 
-Das Skript baut `target/release/vpaint` (außer `SKIP_BUILD=1` ist gesetzt) und
-erzeugt:
+The script builds `target/release/vpaint` (unless `SKIP_BUILD=1` is set) and
+produces:
 
 ```
 dist/vpaint-<version>-x86_64-linux/
@@ -64,19 +63,19 @@ dist/vpaint-<version>-x86_64-linux/
     ├── mime/packages/vpaint.xml
     ├── metainfo/org.vpaint.VulkanPaint.metainfo.xml
     ├── thumbnailers/vpaint.thumbnailer
-    └── doc/vpaint/{HOTKEYS,PACKAGING,PORTABLE,PLUGINS,THUMBNAILER,TABS,EFFECTS,API-CONTRACT}.md
+    └── doc/vpaint/{HOTKEYS,PACKAGING,PORTABLE,PLUGINS,THUMBNAILER,TABS,EFFECTS}.md
 ```
 
-Zusätzlich entstehen:
+Additionally produced:
 
 - `dist/vpaint-<version>-x86_64-linux.tar.gz`
 - `dist/vpaint-<version>-x86_64-linux.tar.gz.sha256`
 
-Optionen: `--help`, sowie `DIST=…`, `VERSION=…`, `CARGO=…`, `SKIP_BUILD=1`.
-Die Version muss aus Buchstaben, Ziffern und `. + _ -` bestehen (keine
-Shell-Injection).
+Options: `--help`, plus `DIST=…`, `VERSION=…`, `CARGO=…`, `SKIP_BUILD=1`.
+The version must consist of letters, digits and `. + _ -` (no
+shell injection).
 
-## 4. Checksumme und Inhalt prüfen
+## 4. Verify Checksum and Contents
 
 ```bash
 cd dist
@@ -84,21 +83,21 @@ sha256sum -c vpaint-<version>-x86_64-linux.tar.gz.sha256
 tar -tzf vpaint-<version>-x86_64-linux.tar.gz | head
 ```
 
-Der Tarball enthält das oben gezeigte Layout unter einem einzigen
-Verzeichnis `vpaint-<version>-x86_64-linux/`.
+The tarball contains the layout shown above under a single
+directory `vpaint-<version>-x86_64-linux/`.
 
-## 5. Weitere Paketformate
+## 5. Additional Package Formats
 
 - **AppImage**: `scripts/build-appimage.sh` → `dist/VulkanPaint-x86_64.AppImage`
-  (benötigt `linuxdeploy` und `appimagetool` lokal).
+  (requires `linuxdeploy` and `appimagetool` locally).
 - **Flatpak**: `scripts/build-flatpak.sh` → `dist/flatpak/repo`
-  (benötigt `flatpak-builder` und die Freedesktop-Runtimes 24.08).
-- **Lokale Installation**: `scripts/install-local.sh` (Default `~/.local`).
+  (requires `flatpak-builder` and the Freedesktop runtimes 24.08).
+- **Local installation**: `scripts/install-local.sh` (default `~/.local`).
 
-## 6. Lizenz
+## 6. License
 
-Der Quellbaum enthält die vollständige GPL-2.0-or-later-Lizenz in `LICENSE`.
-Das Release-Skript übernimmt `LICENSE` und `THIRD-PARTY.md` in den Tarball
-und legt die Drittanbieter-Lizenzen (`assets/LICENSES.txt`, u. a. DejaVu-Schriften)
-als `LICENSES-thirdparty.txt` bei. Das Projekt ist GPL-2.0-or-later; die
-Sakura-Assets stehen unter denselben Bedingungen.
+The source tree contains the full GPL-2.0-or-later license in `LICENSE`.
+The release script includes `LICENSE` and `THIRD-PARTY.md` in the tarball
+and adds the third-party licenses (`assets/LICENSES.txt`, including DejaVu fonts)
+as `LICENSES-thirdparty.txt`. The project is GPL-2.0-or-later; the
+Sakura assets are under the same terms.
