@@ -4207,7 +4207,6 @@ impl EffectSpec {
                 | Self::PaletteMap { .. }
                 | Self::ColorTransfer { .. }
                 | Self::HistogramMatch { .. }
-                | Self::CubeLut { .. }
                 | Self::SelectiveChroma { .. }
         )
     }

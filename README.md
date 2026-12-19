@@ -48,7 +48,7 @@ Vulkan Paint (`vpaint`) is a Paint.NET-inspired raster editor with a native egui
 
 ### Effects and Line Art
 
-- **84 effects** across Color, Blur, Photo, Stylize, **Line Art**, Distort and Render; 11 are currently CPU-only.
+- **84 effects** across Color, Blur, Photo, Stylize, **Line Art**, Distort and Render; 10 are currently CPU-only.
 - Dedicated **Line Art** category: XDoG Ink, Sobel Lines, Hatching, Contour, Pencil Sketch and Ink Sketch.
 - Effect dialogs with parameters, presets, live preview, selection masking and Undo.
 - Effects include curves, levels, color balance, highlights/shadows, Gaussian/motion/radial/zoom blur, median, surface blur, sharpen, vignette, drop shadow, glow, oil paint, noise, clouds, fractals and more.
@@ -193,10 +193,10 @@ These are deliberate, documented MVP boundaries — not hidden behavior:
 - PSD import is a basic composite reader, not an editable PSD layer importer. ORA import is read-only.
 - Free-transform perspective uses parameter controls rather than four independently draggable corner handles.
 - Healing and content-aware fill are deterministic pixel algorithms, not generative AI.
-- Adjustment layers use GPU pointwise/scratch/blend passes with CPU parity tests. ICC softproof remains a CPU color-conversion overlay. A GPU 3D LUT is future work.
+- Adjustment layers use GPU pointwise/scratch/blend passes with CPU parity tests. ICC softproof remains a CPU color-conversion overlay.
 - PDN export bakes masks, adjustments and the new blend modes to a Normal composite.
 - G'MIC is an optional external GPL program; it is not linked or bundled.
-- The `.cube` 3D LUT effect is CPU-only and limited to LUT sizes 2–4; it is not part of the GPU compositor or adjustment-layer path yet.
+- The `.cube` 3D LUT effect runs on the GPU effect path with trilinear lookup, preserves alpha and falls back to the CPU reference if the device is unavailable. Sizes stay 2–4; larger files are rejected.
 
 ## Documentation
 
