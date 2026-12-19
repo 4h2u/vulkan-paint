@@ -7,6 +7,7 @@
 //! Vorschau und Autovervollständigung (kein natives `rfd`).
 
 mod acquire;
+mod ai_colorize;
 mod actions;
 mod app;
 mod canvas;
@@ -25,6 +26,7 @@ mod plugins;
 mod portable;
 mod radial;
 mod preview;
+mod scribble_ui;
 mod selection_ui;
 mod settings;
 mod text;

@@ -26,6 +26,7 @@ pub mod lineart;
 pub mod liquify;
 pub mod recolor;
 pub mod recolor_effects;
+pub mod scribble;
 pub mod selection;
 pub mod shapes;
 pub mod surface;
