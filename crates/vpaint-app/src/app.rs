@@ -1996,6 +1996,21 @@ pub(crate) struct EditorApp {
     pub(crate) show_gmic_dialog: bool,
     pub(crate) gmic_path: String,
     pub(crate) gmic_command: String,
+    pub(crate) show_scribble_dialog: bool,
+    pub(crate) scribble_marks: Option<vpaint_core::Surface>,
+    pub(crate) scribble_preview: Option<vpaint_core::Surface>,
+    pub(crate) scribble_iterations: u32,
+    pub(crate) scribble_strength: f32,
+    pub(crate) scribble_sigma: f32,
+    pub(crate) scribble_guard: f32,
+    pub(crate) show_ai_colorize_dialog: bool,
+    pub(crate) ai_colorize_program: String,
+    pub(crate) ai_colorize_args: String,
+    pub(crate) ai_colorize_model: String,
+    pub(crate) ai_colorize_preset: crate::ai_colorize::AiPreset,
+    pub(crate) ai_colorize_status: String,
+    pub(crate) ai_colorize_dir: Option<std::path::PathBuf>,
+    pub(crate) ai_job: Option<crate::ai_colorize::AiJob>,
     pub(crate) pending: Option<PendingAction>,
     pub(crate) show_about: bool,
     pub(crate) show_shortcuts: bool,
@@ -2505,6 +2520,21 @@ impl EditorApp {
             show_gmic_dialog: false,
             gmic_path: settings.gmic_path.clone(),
             gmic_command: settings.gmic_command.clone(),
+            show_scribble_dialog: false,
+            scribble_marks: None,
+            scribble_preview: None,
+            scribble_iterations: 12,
+            scribble_strength: 1.0,
+            scribble_sigma: 0.08,
+            scribble_guard: 0.15,
+            show_ai_colorize_dialog: false,
+            ai_colorize_program: settings.ai_colorize_program.clone(),
+            ai_colorize_args: settings.ai_colorize_args.clone(),
+            ai_colorize_model: settings.ai_colorize_model.clone(),
+            ai_colorize_preset: settings.ai_colorize_preset,
+            ai_colorize_status: "Idle. No model is downloaded.".to_owned(),
+            ai_colorize_dir: None,
+            ai_job: None,
             pending: None,
             show_about: false,
             show_shortcuts: false,
@@ -2750,6 +2780,10 @@ impl EditorApp {
             rendering_intent: self.rendering_intent,
             gmic_path: self.gmic_path.clone(),
             gmic_command: self.gmic_command.clone(),
+            ai_colorize_program: self.ai_colorize_program.clone(),
+            ai_colorize_args: self.ai_colorize_args.clone(),
+            ai_colorize_model: self.ai_colorize_model.clone(),
+            ai_colorize_preset: self.ai_colorize_preset,
             show_guides: self.show_guides,
             snap_to_guides: self.snap_to_guides,
             guide_color: self.guide_color,
@@ -4662,6 +4696,7 @@ struct Shortcuts {
 
 impl eframe::App for EditorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_ai_colorize();
         self.tick_animation();
         self.apply_theme(ctx);
         self.drain_instance_messages();
@@ -4719,6 +4754,9 @@ impl eframe::App for EditorApp {
     }
 
     fn on_exit(&mut self) {
+        if let Some(job) = &self.ai_job {
+            job.cancel();
+        }
         self.audio.stop();
         crate::settings::save_in(&self.current_settings(), self.portable_root());
     }

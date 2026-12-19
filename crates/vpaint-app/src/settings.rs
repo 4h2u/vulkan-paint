@@ -417,6 +417,14 @@ pub(crate) struct PersistedSettings {
     pub(crate) rendering_intent: RenderingIntent,
     pub(crate) gmic_path: String,
     pub(crate) gmic_command: String,
+    #[serde(default)]
+    pub(crate) ai_colorize_program: String,
+    #[serde(default)]
+    pub(crate) ai_colorize_args: String,
+    #[serde(default)]
+    pub(crate) ai_colorize_model: String,
+    #[serde(default)]
+    pub(crate) ai_colorize_preset: crate::ai_colorize::AiPreset,
     /// Speicherlimit der History in MiB (64..=8192).
     pub(crate) undo_memory_mb: u32,
     /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
@@ -484,6 +492,10 @@ impl Default for PersistedSettings {
             rendering_intent: RenderingIntent::Perceptual,
             gmic_path: "gmic".to_owned(),
             gmic_command: String::new(),
+            ai_colorize_program: String::new(),
+            ai_colorize_args: "{input} {output}".to_owned(),
+            ai_colorize_model: String::new(),
+            ai_colorize_preset: crate::ai_colorize::AiPreset::Custom,
             undo_memory_mb: DEFAULT_UNDO_MEMORY_MB,
             recent_files: Vec::new(),
             recent_dirs: Vec::new(),

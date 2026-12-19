@@ -552,6 +552,21 @@ impl super::app::EditorApp {
                     });
 
                     ui.menu_button("Effects", |ui| {
+                        if crate::theme::button(ui, "Scribble Colorize…")
+                            .on_hover_text("Paint strokes, then propagate color. The layer changes only on Apply.")
+                            .clicked()
+                        {
+                            self.open_scribble_dialog();
+                            ui.close_menu();
+                        }
+                        if crate::theme::button(ui, "External AI Colorize…")
+                            .on_hover_text("Optional local command. No model download.")
+                            .clicked()
+                        {
+                            self.open_ai_colorize_dialog();
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         self.show_effects_menu(ui);
                     });
 
@@ -3831,6 +3846,8 @@ impl super::app::EditorApp {
         if self.show_settings_dialog {
             self.settings_dialog(ctx);
         }
+        self.show_scribble_dialog(ctx);
+        self.show_ai_colorize_dialog(ctx);
         if self.show_visualizer_dialog {
             self.visualizer_dialog(ctx);
         }
