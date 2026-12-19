@@ -22,7 +22,7 @@ Vulkan Paint (`vpaint`) is a Paint.NET-inspired raster editor with a native egui
 
 ## Why Vulkan Paint?
 
-- **GPU-first compositing** — layers, groups and 21 blend modes are composited on Vulkan through WGSL compute shaders. Adjustment layers currently use the CPU reference composite when a document contains them.
+- **GPU-first compositing** — layers, groups, 21 blend modes and adjustment layers are composited on Vulkan through WGSL compute shaders.
 - **A complete little workshop** — painting, retouching, selections, text, paths, masks, effects and Line Art in one editor.
 - **Paint.NET-style workflow** — multi-document tabs, clipboard semantics, undo history, effects with live previews and keyboard shortcuts.
 - **Designed for Linux desktops** — X11/Wayland, local install script, desktop integration, AppImage/Flatpak/Arch packaging scripts.
@@ -193,7 +193,7 @@ These are deliberate, documented MVP boundaries — not hidden behavior:
 - PSD import is a basic composite reader, not an editable PSD layer importer. ORA import is read-only.
 - Free-transform perspective uses parameter controls rather than four independently draggable corner handles.
 - Healing and content-aware fill are deterministic pixel algorithms, not generative AI.
-- Adjustment-layer display and softproof use the CPU reference path; the GPU compositor covers layers, groups and blend modes. A GPU adjustment path and GPU 3D LUT are future work.
+- Adjustment layers use GPU pointwise/scratch/blend passes with CPU parity tests. ICC softproof remains a CPU color-conversion overlay. A GPU 3D LUT is future work.
 - PDN export bakes masks, adjustments and the new blend modes to a Normal composite.
 - G'MIC is an optional external GPL program; it is not linked or bundled.
 - The `.cube` 3D LUT effect is CPU-only and limited to LUT sizes 2–4; it is not part of the GPU compositor or adjustment-layer path yet.

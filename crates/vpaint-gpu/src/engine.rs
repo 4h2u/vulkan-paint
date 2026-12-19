@@ -15,21 +15,24 @@ use std::task::{Context, Poll, Waker};
 use vpaint_core::{
     BLACK_AND_WHITE_DEFAULT_BLUE, BLACK_AND_WHITE_DEFAULT_GREEN, BLACK_AND_WHITE_DEFAULT_RED,
     Document, EffectSpec, Layer, LayerId, MAX_GAUSSIAN_RADIUS, Rect, Rgba8, Surface,
-    auto_level_channel_stats, curves_lut, gaussian_kernel, levels_lut, luma, posterize_lut,
-    sanitize_bevel_angle, sanitize_bevel_strength, sanitize_dents_depth, sanitize_dents_scale,
-    sanitize_fractal_zoom, sanitize_julia_angle, sanitize_julia_iterations, sanitize_lens_amount,
-    sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y,     sanitize_polar_inversion_amount,
-    sanitize_reduce_noise_radius, sanitize_reduce_noise_strength, sanitize_soften_amount,
-    sanitize_solarize_threshold, sanitize_vibrance_amount, sanitize_colorize_hue,
-    sanitize_colorize_saturation, sanitize_colorize_amount, sanitize_scanline_spacing,
-    sanitize_scanline_strength,     sanitize_chromatic_offset, sanitize_frosted_radius, sanitize_wave_wavelength,
-    sanitize_wave_amplitude, sanitize_kaleido_tile, sanitize_halftone_cell,
-    sanitize_slice_band, sanitize_slice_amount, blend_amount_byte,
-    sanitize_mirror_axis, sanitize_offset, sanitize_shear, sanitize_ripple_wavelength,
-    sanitize_ripple_amplitude, sanitize_bayer_levels, sanitize_block_cell, sanitize_block_amount,
+    auto_level_channel_stats, blend_amount_byte, curves_lut, gaussian_kernel, levels_lut, luma,
+    posterize_lut, sanitize_bayer_levels, sanitize_bevel_angle, sanitize_bevel_strength,
+    sanitize_block_amount, sanitize_block_cell, sanitize_chromatic_offset,
+    sanitize_colorize_amount, sanitize_colorize_hue, sanitize_colorize_saturation,
+    sanitize_dents_depth, sanitize_dents_scale, sanitize_fractal_zoom, sanitize_frosted_radius,
+    sanitize_halftone_cell, sanitize_julia_angle, sanitize_julia_iterations, sanitize_kaleido_tile,
+    sanitize_lens_amount, sanitize_mandelbrot_center_x, sanitize_mandelbrot_center_y,
+    sanitize_mirror_axis, sanitize_offset, sanitize_polar_inversion_amount,
+    sanitize_reduce_noise_radius, sanitize_reduce_noise_strength, sanitize_ripple_amplitude,
+    sanitize_ripple_wavelength, sanitize_scanline_spacing, sanitize_scanline_strength,
+    sanitize_shear, sanitize_slice_amount, sanitize_slice_band, sanitize_soften_amount,
+    sanitize_solarize_threshold, sanitize_vibrance_amount, sanitize_wave_amplitude,
+    sanitize_wave_wavelength,
 };
 
 use crate::error::GpuError;
+
+mod adjustments;
 
 /// Size of the `LayerParams` uniform struct (`u32`, `u32`, `u32`, `f32`).
 const PARAMS_SIZE: u64 = 16;
@@ -617,6 +620,8 @@ pub struct GpuEngine {
     uniform_buffer: wgpu::Buffer,
     uniform_capacity: usize,
     ping: Option<[GpuTexture; 2]>,
+    adjustment_scratch: Option<GpuTexture>,
+    last_adjustment_passes: usize,
     /// Layer textures keyed by layer id, with an FNV-1a signature of the
     /// uploaded surface bytes so unchanged layers are not re-uploaded.
     layer_cache: HashMap<u64, CachedLayerTexture>,
@@ -1272,6 +1277,8 @@ impl GpuEngine {
             uniform_buffer,
             uniform_capacity: 1,
             ping: None,
+            adjustment_scratch: None,
+            last_adjustment_passes: 0,
             layer_cache: HashMap::new(),
             last_layer_uploads: 0,
             last_upload_bytes: 0,
@@ -1333,6 +1340,10 @@ impl GpuEngine {
     /// layer texture was served from the cache).
     pub fn last_upload_bytes(&self) -> usize {
         self.last_upload_bytes
+    }
+
+    pub fn last_adjustment_passes(&self) -> usize {
+        self.last_adjustment_passes
     }
 
     /// Number of layer textures currently held by the cache (all layers of the
@@ -3052,6 +3063,11 @@ impl GpuEngine {
                     self.max_dimension
                 ),
             });
+        }
+
+        self.last_adjustment_passes = 0;
+        if doc.has_adjustments() {
+            return self.composite_adjustment_layers(doc);
         }
 
         // `render_layers()` returns the flat render list: layer groups are

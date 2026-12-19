@@ -6652,3 +6652,145 @@ fn reduce_noise_reference_values() {
         .expect("GPU reduce noise flat");
     assert_eq!(out.pixels(), flat.pixels(), "Flatbild byte-exakt");
 }
+
+fn adjustment_document() -> Document {
+    let mut doc = Document::new(6, 5);
+    for y in 0..5 {
+        for x in 0..6 {
+            doc.active_layer_mut().surface.set(
+                Point::new(x, y),
+                Rgba8::new((x * 35) as u8, (y * 45) as u8, (30 + x * 17) as u8, 255),
+            );
+        }
+    }
+    doc
+}
+
+fn add_adjustment(doc: &mut Document, spec: EffectSpec, opacity: f32) -> usize {
+    let index = doc.add_layer(spec.label());
+    doc.layers_mut()[index].adjustment = Some(spec);
+    doc.layers_mut()[index].opacity = opacity;
+    index
+}
+
+#[test]
+fn every_adjustment_type_matches_cpu_on_gpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    for spec in [
+        EffectSpec::BrightnessContrast {
+            brightness: 0.2,
+            contrast: -0.1,
+        },
+        EffectSpec::Levels {
+            black: 0.1,
+            white: 0.9,
+            gamma: 1.3,
+        },
+        EffectSpec::Threshold { level: 0.45 },
+        EffectSpec::HueSaturation {
+            hue: 45.0,
+            saturation: 0.2,
+            lightness: -0.1,
+        },
+        EffectSpec::Exposure { amount: 0.7 },
+        EffectSpec::Curves {
+            points: [0, 32, 140, 220, 255],
+        },
+    ] {
+        let mut doc = adjustment_document();
+        add_adjustment(&mut doc, spec, 1.0);
+        engine.composite(&doc);
+        assert_matches_cpu(&engine, &doc, 1, spec.label());
+        assert_eq!(engine.last_adjustment_passes(), 1);
+    }
+}
+
+#[test]
+fn stacked_grouped_masked_and_opacity_adjustments_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut stacked = adjustment_document();
+    add_adjustment(&mut stacked, EffectSpec::Exposure { amount: 0.5 }, 0.6);
+    add_adjustment(
+        &mut stacked,
+        EffectSpec::Curves {
+            points: [0, 20, 128, 235, 255],
+        },
+        1.0,
+    );
+    engine.composite(&stacked);
+    assert_matches_cpu(&engine, &stacked, 1, "stacked adjustments");
+    assert_eq!(engine.last_adjustment_passes(), 2);
+
+    let mut grouped = adjustment_document();
+    let group = grouped.add_group("Group");
+    let child = grouped
+        .add_layer_to_group(group, "Adjusted child")
+        .expect("child");
+    for y in 0..5 {
+        for x in 0..6 {
+            grouped.layers_mut()[group].children_mut()[child]
+                .surface
+                .set(
+                    Point::new(x, y),
+                    Rgba8::new((20 + x * 20) as u8, (30 + y * 25) as u8, 180, 220),
+                );
+        }
+    }
+    grouped.layers_mut()[group].children_mut()[child].adjustment =
+        Some(EffectSpec::Exposure { amount: 0.8 });
+    grouped.layers_mut()[group].opacity = 0.75;
+    grouped.layers_mut()[group].blend_mode = BlendMode::Overlay;
+    engine.composite(&grouped);
+    assert_matches_cpu(&engine, &grouped, 1, "adjustment inside group");
+
+    let mut masked = adjustment_document();
+    let mut selection = vpaint_core::Selection::empty(6, 5);
+    for y in 0..5 {
+        selection.set_coverage(Point::new(1, y), 200);
+    }
+    masked.active_layer_mut().mask = Some(vpaint_core::LayerMask::from_selection(&selection));
+    add_adjustment(&mut masked, EffectSpec::Threshold { level: 0.4 }, 1.0);
+    engine.composite(&masked);
+    assert_matches_cpu(&engine, &masked, 1, "masked layer below adjustment");
+}
+
+#[test]
+fn hidden_disabled_zero_opacity_and_empty_adjustments_match_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut doc = adjustment_document();
+    let hidden = add_adjustment(&mut doc, EffectSpec::Exposure { amount: 3.0 }, 1.0);
+    doc.layers_mut()[hidden].visible = false;
+    let disabled = add_adjustment(&mut doc, EffectSpec::Threshold { level: 0.5 }, 1.0);
+    doc.layers_mut()[disabled].adjustment_enabled = false;
+    let zero = add_adjustment(&mut doc, EffectSpec::Exposure { amount: 2.0 }, 0.0);
+    doc.layers_mut()[zero].opacity = 0.0;
+    engine.composite(&doc);
+    assert_matches_cpu(&engine, &doc, 0, "hidden/disabled/zero opacity");
+    assert_eq!(engine.last_adjustment_passes(), 0);
+
+    doc.active_layer_mut().surface.clear();
+    engine.composite(&doc);
+    assert_matches_cpu(&engine, &doc, 0, "transparent adjustment canvas");
+
+    let normal = parity_document(BlendMode::Normal);
+    doc.layers_mut()[hidden].visible = true;
+    engine.composite(&doc);
+    assert_eq!(
+        engine.last_adjustment_passes(),
+        1,
+        "sanity: active path ran"
+    );
+    engine.composite(&normal);
+    assert_eq!(
+        engine.last_adjustment_passes(),
+        0,
+        "no-adjustment fast path"
+    );
+    assert_matches_cpu(&engine, &normal, 0, "normal compositor unchanged");
+}

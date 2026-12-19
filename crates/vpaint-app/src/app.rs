@@ -4254,7 +4254,12 @@ impl EditorApp {
         );
         let id = egui::Id::new("vpaint_applied_theme");
         let unchanged = ctx.data(|data| {
-            data.get_temp::<(crate::settings::Theme, [u8; 3], crate::settings::UiFont, u64)>(id)
+            data.get_temp::<(
+                crate::settings::Theme,
+                [u8; 3],
+                crate::settings::UiFont,
+                u64,
+            )>(id)
         }) == Some(stamp);
         if !unchanged {
             let mut visuals = match self.theme {
@@ -4768,12 +4773,9 @@ impl eframe::App for EditorApp {
         let partial = self
             .take_partial_upload()
             .map(|(layer_id, rect)| vpaint_gpu::PartialUpload { layer_id, rect });
-        let display = if dirty && (self.softproof || self.doc.has_adjustments() || self.onion_skin)
-        {
+        let display = if dirty && (self.softproof || self.onion_skin) {
             if self.onion_skin && !self.softproof {
                 Some(self.animation_display())
-            } else if self.doc.has_adjustments() && !self.softproof {
-                Some(self.doc.composite())
             } else {
                 match self.softproof_composite() {
                     Ok(surface) => Some(surface),
