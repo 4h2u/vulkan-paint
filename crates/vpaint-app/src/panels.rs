@@ -1011,7 +1011,7 @@ impl super::app::EditorApp {
 
     fn settings_content(&mut self, ui: &mut egui::Ui) {
         if crate::theme::button(ui, "Audio Visualizer…")
-            .on_hover_text("Open the visualizer settings. Disabled until you enable it.")
+            .on_hover_text("Open the visualizer settings. Enabled by default.")
             .clicked()
         {
             self.show_visualizer_dialog = true;

@@ -1,7 +1,7 @@
 # Audio visualizer
 
-A CAVA-inspired strip sits directly above the status bar. It is off until you
-enable it. The microphone is never opened.
+A CAVA-inspired strip sits directly above the status bar. It is enabled by
+default and can be disabled in its settings; the microphone is never opened.
 
 ## Open it
 
@@ -13,7 +13,7 @@ enable it. The microphone is never opened.
 
 | Control | Range | Default | Effect |
 |---|---|---|---|
-| Enable / Start / Stop | on/off | off | Shows the strip and starts or stops `parec` |
+| Enable / Start / Stop | on/off | on | Shows the strip and starts or stops `parec` |
 | Bars | 24–48 | 32 | Log-spaced spectrum bands |
 | Height | 28–120 px | 52 | Strip height, above the status text |
 | Sensitivity | 0.2–4 | 1 | Gain applied when painting |
@@ -30,7 +30,7 @@ height. They apply to Bars, Wave and Filled. The legacy value `gradient` from
 older settings files is read as Horizontal gradient.
 
 Settings are stored in `settings.json` as `visualizer`. Missing keys keep the
-old file valid and start disabled.
+old file valid and start enabled. A saved `"enabled": false` still wins.
 
 ## Audio
 

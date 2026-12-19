@@ -122,7 +122,7 @@ pub(crate) struct VisualizerSettings {
 impl Default for VisualizerSettings {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             bars: DEFAULT_BARS,
             height: DEFAULT_HEIGHT,
             sensitivity: 1.0,
@@ -534,11 +534,11 @@ mod tests {
     }
 
     #[test]
-    fn settings_default_off_and_clamp() {
+    fn settings_default_on_and_clamp() {
         let defaults = VisualizerSettings::default().sanitized();
-        assert!(!defaults.enabled);
+        assert!(defaults.enabled);
         assert_eq!(defaults.bars, 32);
-        assert_eq!(defaults.strip_height(), 0.0);
+        assert_eq!(defaults.strip_height(), DEFAULT_HEIGHT);
         let wild = VisualizerSettings {
             enabled: true,
             bars: 1,
@@ -629,7 +629,7 @@ mod tests {
         let loaded: VisualizerSettings = serde_json::from_str(&json).expect("parse");
         assert_eq!(loaded.sanitized(), settings);
         let missing: VisualizerSettings = serde_json::from_str("{}").expect("defaults");
-        assert!(!missing.enabled);
+        assert!(missing.enabled);
         assert_eq!(missing.bars, DEFAULT_BARS);
     }
 }
