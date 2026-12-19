@@ -4303,6 +4303,7 @@ impl super::app::EditorApp {
         ui.label(
             egui::RichText::new("Recent folders")
                 .strong()
+                .size(14.0)
                 .color(ui.visuals().selection.stroke.color),
         );
         if dirs.is_empty() {
@@ -4310,6 +4311,7 @@ impl super::app::EditorApp {
             return None;
         }
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(10.0, 6.0);
             for dir in dirs {
                 let home = crate::app::home_dir();
                 let display = match dir.strip_prefix(&home) {
@@ -4319,7 +4321,7 @@ impl super::app::EditorApp {
                 };
                 let label = format!("📁 {}", crate::picker::truncate_name(&display, 48));
                 let response =
-                    crate::theme::small_button(ui, label).on_hover_text(dir.display().to_string());
+                    crate::theme::button(ui, label).on_hover_text(dir.display().to_string());
                 if response.clicked() {
                     picked = Some(dir.clone());
                 }

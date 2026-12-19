@@ -1042,6 +1042,10 @@ impl EditorApp {
                 ui.separator();
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.weak("Tab completes · ↑↓←→ select · Enter opens · Esc cancels");
+                    // In a bottom_up layout later widgets sit above earlier
+                    // ones; reserve breathing room so the shortcut hint never
+                    // touches the Open/Cancel row.
+                    ui.add_space(6.0);
                     let target = crate::app::browser_target_path(&dir, self.browser_filename.trim());
                     let confirm = if target.is_dir() {
                         "Open"
@@ -1062,6 +1066,7 @@ impl EditorApp {
                             cancel = true;
                         }
                     });
+                    ui.add_space(2.0);
                     if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                         cancel = true;
                     }
