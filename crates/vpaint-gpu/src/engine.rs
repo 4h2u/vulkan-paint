@@ -1850,6 +1850,39 @@ impl GpuEngine {
         // bit-identical to the CPU (GPU division can round one ULP off).
         let mut aux_data: Vec<f32> = Vec::new();
         match &sanitized {
+            EffectSpec::CubeLut {
+                size,
+                table,
+                domain_min,
+                domain_max,
+                strength,
+            } => {
+                params.p0 = domain_min[0];
+                params.p1 = domain_min[1];
+                params.p2 = domain_min[2];
+                params.p3 = domain_max[0];
+                params.m0 = domain_max[1];
+                params.m1 = domain_max[2];
+                params.seed = u32::from(*size);
+                let mut words = [0u32; EFFECT_LUT_ENTRIES];
+                let n = usize::from(*size);
+                if (2..=4).contains(&n) {
+                    for b in 0..n {
+                        for g in 0..n {
+                            for r in 0..n {
+                                let index = r + n * (g + n * b);
+                                let color = table[index];
+                                words[index] = u32::from(color.r)
+                                    | (u32::from(color.g) << 8)
+                                    | (u32::from(color.b) << 16);
+                            }
+                        }
+                    }
+                }
+                self.queue
+                    .write_buffer(&self.effect_lut_buffer, 0, bytemuck::bytes_of(&words));
+                aux_data = vec![*strength, 0.0, 0.0, 0.0];
+            }
             EffectSpec::JuliaFractal {
                 zoom,
                 angle_degrees,

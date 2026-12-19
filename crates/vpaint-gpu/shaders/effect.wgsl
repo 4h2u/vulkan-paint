@@ -163,6 +163,27 @@ fn noise_unit(x: u32, y: u32, seed: u32) -> f32 {
 // The CPU stores through `Rgba8::from_f32` = `round(clamp(v, 0, 1) * 255)`
 // (round half away from zero); doing that explicitly avoids the backend's
 // unorm-store tie handling.
+fn cube_sample(r: u32, g: u32, b: u32, n: u32) -> vec3<f32> {
+    let packed = lut[r + n * (g + n * b)];
+    return vec3<f32>(
+        f32(packed & 255u),
+        f32((packed >> 8u) & 255u),
+        f32((packed >> 16u) & 255u),
+    );
+}
+
+fn cube_coord(input: f32, domain_min: f32, domain_max: f32, n: f32) -> f32 {
+    let span = domain_max - domain_min;
+    if (span > 0.0) {
+        return clamp((input - domain_min) / span, 0.0, 1.0) * (n - 1.0);
+    }
+    return 0.0;
+}
+
+fn cube_mix(old: f32, value: f32, strength: f32) -> f32 {
+    return clamp(round_half_away(old + (value - old) * strength), 0.0, 255.0);
+}
+
 fn cpu_round(value: f32) -> f32 {
     let scaled = clamp(value, 0.0, 1.0) * 255.0;
     return floor(scaled + 0.5) / 255.0;
@@ -1020,6 +1041,53 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 f32(blend_byte(r, blend_byte(20u, 230u, luma), amount)) / 255.0,
                 f32(blend_byte(g, blend_byte(40u, 240u, luma), amount)) / 255.0,
                 f32(blend_byte(b, blend_byte(80u, 255u, luma), amount)) / 255.0,
+            );
+        }
+    } else if (params.mode == 82u) {
+        // 3D LUT (.cube), sizes 2–4. The 64 packed RGB entries and the strength
+        // live in the storage buffers so a LUT change cannot reuse a stale table.
+        let n = params.seed;
+        let strength = aux[0];
+        let src_r = exact_channel(c.r);
+        let src_g = exact_channel(c.g);
+        let src_b = exact_channel(c.b);
+        let byte_r = round_half_away(src_r * 255.0);
+        let byte_g = round_half_away(src_g * 255.0);
+        let byte_b = round_half_away(src_b * 255.0);
+        if (n < 2u || n > 4u || strength == 0.0) {
+            out = vec3<f32>(src_r, src_g, src_b);
+        } else {
+            let nf = f32(n);
+            let coord_r = cube_coord(src_r, params.p0, params.p3, nf);
+            let coord_g = cube_coord(src_g, params.p1, params.m0, nf);
+            let coord_b = cube_coord(src_b, params.p2, params.m1, nf);
+            let low_r = u32(floor(coord_r));
+            let low_g = u32(floor(coord_g));
+            let low_b = u32(floor(coord_b));
+            let high_r = min(low_r + 1u, n - 1u);
+            let high_g = min(low_g + 1u, n - 1u);
+            let high_b = min(low_b + 1u, n - 1u);
+            let frac_r = coord_r - f32(low_r);
+            let frac_g = coord_g - f32(low_g);
+            let frac_b = coord_b - f32(low_b);
+            var sampled = vec3<f32>(0.0, 0.0, 0.0);
+            for (var db = 0u; db < 2u; db++) {
+                for (var dg = 0u; dg < 2u; dg++) {
+                    for (var dr = 0u; dr < 2u; dr++) {
+                        let r = select(low_r, high_r, dr == 1u);
+                        let g = select(low_g, high_g, dg == 1u);
+                        let b = select(low_b, high_b, db == 1u);
+                        let weight = select(1.0 - frac_r, frac_r, dr == 1u)
+                            * select(1.0 - frac_g, frac_g, dg == 1u)
+                            * select(1.0 - frac_b, frac_b, db == 1u);
+                        sampled += cube_sample(r, g, b, n) * weight;
+                    }
+                }
+            }
+            out = vec3<f32>(
+                cube_mix(byte_r, sampled.x, strength) / 255.0,
+                cube_mix(byte_g, sampled.y, strength) / 255.0,
+                cube_mix(byte_b, sampled.z, strength) / 255.0,
             );
         }
     } else if (params.mode == 72u) {

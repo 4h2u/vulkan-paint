@@ -434,7 +434,7 @@ GPU: Noise in the pointwise pass (bit-exact), Sharpen/Emboss in the neighborhood
 - UI: "Mirror…", "Offset…", "Shear…", "Ripple…", "Bayer Dither…",
   "Block Shift…", "Split Tone…", "Bleach…", "Cyanotype…", "Night Vision…"
 
-## Advanced Recoloring (CPU-only)
+## Advanced Recoloring
 
 All effects in this group preserve alpha byte-identically, use the standard live
 preview and selection mask, and create one undo step on Apply. `EffectSpec::COUNT = 84`.
@@ -455,9 +455,12 @@ preview and selection mask, and create one undo step on Apply. `EffectSpec::COUN
   apply independent 1D quantile/optimal-transport matching on OkLab L/a/b, with
   optional luminance preservation and strength.
 - **3D LUT (.cube)** (82): standard `LUT_3D_SIZE`, `DOMAIN_MIN/MAX`, exact table
-  validation and trilinear interpolation. This compact implementation accepts
-  sizes 2–4 and rejects larger files clearly. It is CPU-only and not yet part of
-  the GPU compositor or adjustment-layer path. Strength 0 is identity.
+  validation and trilinear interpolation. Sizes 2–4 are accepted; larger files
+  are rejected. The same lookup runs on the GPU effect path (packed table in
+  the effect storage buffer, domain and strength in the effect uniforms) and
+  falls back to the CPU reference if the device is unavailable. Strength 0 is
+  identity. Alpha is preserved. The table is uploaded on every dispatch, so a
+  changed LUT cannot reuse a stale GPU cache.
 - **Selective Hue/Chroma** (83): source hue, soft circular hue width, target hue,
   chroma scale, neutral threshold and strength. Neutral gray is skipped; use
   OkLCh Tint when the goal is to add chroma to grayscale.

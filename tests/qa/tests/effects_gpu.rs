@@ -10,7 +10,9 @@
 mod common;
 
 use common::gpu::{assert_effect_parity, gradient_surface, headless_engine};
-use vpaint_core::{EffectSpec, Rect, Rgba8, Selection, Surface, apply_effect, apply_masked};
+use vpaint_core::{
+    EffectSpec, Rect, Rgba8, Selection, Surface, apply_effect, apply_masked, identity_cube_lut,
+};
 use vpaint_gpu::GpuError;
 
 /// GPU tolerance in LSB per RGB channel. Levels/Posterize/Threshold are driven
@@ -4331,4 +4333,66 @@ fn gpu_identity_brightness_contrast_is_a_no_op() {
         )
         .expect("identity effect");
     assert_effect_parity(&gpu, &surface, 2, "identity BrightnessContrast");
+}
+
+fn cube_spec(
+    lut: vpaint_core::cube_lut::ParsedCubeLut,
+    strength: f32,
+) -> EffectSpec {
+    EffectSpec::CubeLut {
+        size: lut.size,
+        table: lut.table,
+        domain_min: lut.domain_min,
+        domain_max: lut.domain_max,
+        strength,
+    }
+}
+
+#[test]
+fn gpu_cube_lut_matches_cpu_for_identity_shift_domain_strength_and_mask() {
+    let Some(mut engine) = headless_engine("cube-lut") else {
+        return;
+    };
+    let surface = gradient_surface(8, 6);
+    let identity = cube_spec(identity_cube_lut(4), 1.0);
+    let gpu = engine.apply_effect(&surface, &identity).expect("identity lut");
+    assert_effect_parity(&gpu, &apply_effect(&surface, &identity), 0, "identity cube");
+
+    let mut inverse = identity_cube_lut(2);
+    for color in &mut inverse.table[..8] {
+        *color = Rgba8::opaque(255 - color.r, 255 - color.g, 255 - color.b);
+    }
+    let shifted = cube_spec(inverse, 1.0);
+    let gpu = engine.apply_effect(&surface, &shifted).expect("inverse lut");
+    assert_effect_parity(&gpu, &apply_effect(&surface, &shifted), 0, "inverse cube");
+    for (before, after) in surface.pixels().iter().zip(gpu.pixels()) {
+        assert_eq!(before.a, after.a, "cube lut must keep alpha");
+    }
+
+    let mut domain = identity_cube_lut(3);
+    domain.domain_min = [0.25, 0.0, 0.1];
+    domain.domain_max = [0.75, 1.0, 0.9];
+    let domain_spec = cube_spec(domain, 1.0);
+    let gpu = engine.apply_effect(&surface, &domain_spec).expect("domain lut");
+    assert_effect_parity(&gpu, &apply_effect(&surface, &domain_spec), 0, "domain cube");
+
+    let half = cube_spec(inverse, 0.35);
+    let gpu = engine.apply_effect(&surface, &half).expect("strength lut");
+    assert_effect_parity(&gpu, &apply_effect(&surface, &half), 0, "strength cube");
+
+    let zero = cube_spec(inverse, 0.0);
+    let gpu = engine.apply_effect(&surface, &zero).expect("zero strength");
+    assert_eq!(gpu, surface, "zero strength is identity");
+
+    let selection = Selection::rectangle(surface.width(), surface.height(), Rect::new(1, 1, 3, 2));
+    let gpu_effect = engine.apply_effect(&surface, &shifted).expect("masked source");
+    let gpu_masked = apply_masked(&surface, &gpu_effect, Some(&selection));
+    let cpu_masked = apply_masked(&surface, &apply_effect(&surface, &shifted), Some(&selection));
+    assert_effect_parity(&gpu_masked, &cpu_masked, 0, "masked cube");
+
+    let mut other = inverse;
+    other.table[0] = Rgba8::opaque(1, 2, 3);
+    let first = engine.apply_effect(&surface, &cube_spec(inverse, 1.0)).expect("first");
+    let second = engine.apply_effect(&surface, &cube_spec(other, 1.0)).expect("second");
+    assert_ne!(first, second, "a changed LUT must not reuse the previous GPU table");
 }
