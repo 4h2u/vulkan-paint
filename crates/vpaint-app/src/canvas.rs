@@ -777,12 +777,19 @@ impl EditorApp {
             self.finish_released(ctx);
             return;
         };
-        let doc_point = self.screen_to_doc(pointer);
-        let doc_point = if self.snap_to_guides {
-            crate::ops::snap_point_to_guides(doc_point, &self.guides, self.zoom)
+        let pointer_doc_point = self.screen_to_doc(pointer);
+        let point_inside = crate::ops::document_contains_point(
+            pointer_doc_point,
+            self.doc.width(),
+            self.doc.height(),
+        );
+        let raw_doc_point = if self.snap_to_guides {
+            crate::ops::snap_point_to_guides(pointer_doc_point, &self.guides, self.zoom)
         } else {
-            doc_point
+            pointer_doc_point
         };
+        let doc_point =
+            crate::ops::clamp_point_to_document(raw_doc_point, self.doc.width(), self.doc.height());
         let selection_mode = self.current_selection_mode(ctx);
 
         let primary = egui::PointerButton::Primary;
@@ -792,7 +799,11 @@ impl EditorApp {
         if matches!(self.drag, Some(DragState::Guide { .. })) && response.dragged_by(primary) {
             let vertical = matches!(self.drag, Some(DragState::Guide { vertical: true }));
             if let Some(guide) = self.guides.last_mut() {
-                guide.position = if vertical { doc_point.x } else { doc_point.y } as f32;
+                guide.position = if vertical {
+                    raw_doc_point.x
+                } else {
+                    raw_doc_point.y
+                } as f32;
             }
             self.settings_dirty = true;
             return;
@@ -804,7 +815,11 @@ impl EditorApp {
             let vertical = pointer.x < rect.left() + ruler;
             self.add_guide(
                 vertical,
-                if vertical { doc_point.x } else { doc_point.y } as f32,
+                if vertical {
+                    raw_doc_point.x
+                } else {
+                    raw_doc_point.y
+                } as f32,
             );
             self.drag = Some(DragState::Guide { vertical });
             return;
@@ -818,27 +833,31 @@ impl EditorApp {
         };
         if let Some(kind) = brush_kind {
             let color = self.color;
-            if response.drag_started_by(primary) {
+            if point_inside && response.drag_started_by(primary) {
                 self.begin_paint(doc_point, kind, color);
             } else if response.dragged_by(primary) {
-                if self.stroke.is_none() {
+                if self.stroke.is_none() && point_inside {
                     self.begin_paint(doc_point, kind, color);
                 }
-                self.continue_paint(doc_point);
-            } else if response.clicked_by(primary) {
+                if self.stroke.is_some() {
+                    self.continue_paint(doc_point);
+                }
+            } else if point_inside && response.clicked_by(primary) {
                 self.begin_paint(doc_point, kind, color);
                 self.end_stroke();
             }
 
             if kind == BrushKind::Paint {
                 let secondary_color = self.color2;
-                if response.drag_started_by(secondary) {
+                if point_inside && response.drag_started_by(secondary) {
                     self.begin_paint(doc_point, BrushKind::Paint, secondary_color);
                 } else if response.dragged_by(secondary) {
-                    if self.stroke.is_none() {
+                    if self.stroke.is_none() && point_inside {
                         self.begin_paint(doc_point, BrushKind::Paint, secondary_color);
                     }
-                    self.continue_paint(doc_point);
+                    if self.stroke.is_some() {
+                        self.continue_paint(doc_point);
+                    }
                 }
             }
         }
@@ -894,7 +913,7 @@ impl EditorApp {
                 }
             }
             Tool::MagicWand => {
-                if response.clicked_by(primary) {
+                if point_inside && response.clicked_by(primary) {
                     self.apply_magic_wand(doc_point, selection_mode);
                 }
                 if response.clicked_by(secondary) {
@@ -902,7 +921,7 @@ impl EditorApp {
                 }
             }
             Tool::RectangleShape | Tool::EllipseShape | Tool::LineShape | Tool::CurveShape => {
-                if response.drag_started_by(primary) {
+                if point_inside && response.drag_started_by(primary) {
                     self.drag = Some(DragState::Shape {
                         start: doc_point,
                         current: doc_point,
@@ -920,11 +939,7 @@ impl EditorApp {
             }
             Tool::Text => {
                 if response.clicked_by(primary) {
-                    let inside = doc_point.x >= 0
-                        && doc_point.y >= 0
-                        && doc_point.x < self.doc.width() as i32
-                        && doc_point.y < self.doc.height() as i32;
-                    if inside {
+                    if point_inside {
                         self.open_text_dialog(doc_point);
                     } else {
                         self.status = "Text: click inside the canvas needed.".to_owned();
@@ -932,7 +947,7 @@ impl EditorApp {
                 }
             }
             Tool::Gradient => {
-                if response.drag_started_by(primary) {
+                if point_inside && response.drag_started_by(primary) {
                     self.drag = Some(DragState::Gradient {
                         start: doc_point,
                         current: doc_point,
@@ -944,35 +959,38 @@ impl EditorApp {
                 }
                 if response.drag_stopped_by(primary) {
                     self.commit_gradient();
-                } else if response.clicked_by(primary) {
+                } else if point_inside && response.clicked_by(primary) {
                     // Klick ohne Ziehen: Punkt-Füllung mit der Startfarbe.
                     self.paint_gradient_drag(doc_point, doc_point);
                 }
             }
             Tool::CloneStamp => {
                 let alt = ctx.input(|i| i.modifiers.alt);
-                if alt && (response.drag_started_by(primary) || response.clicked_by(primary)) {
+                if point_inside
+                    && alt
+                    && (response.drag_started_by(primary) || response.clicked_by(primary))
+                {
                     // Alt+Klick setzt nur die Quelle, es wird nicht gemalt.
                     self.set_clone_source(doc_point);
-                } else if response.drag_started_by(primary) {
+                } else if point_inside && response.drag_started_by(primary) {
                     self.begin_clone_stroke(doc_point);
                 } else if response.dragged_by(primary) {
                     self.continue_clone_stroke(doc_point);
                 }
                 if response.drag_stopped_by(primary) {
                     self.end_clone_stroke();
-                } else if response.clicked_by(primary) && !alt {
+                } else if point_inside && response.clicked_by(primary) && !alt {
                     // Klick ohne Ziehen = ein Stempel-Tupfer.
                     self.begin_clone_stroke(doc_point);
                     self.end_clone_stroke();
                 }
             }
             Tool::Recolor => {
-                if response.clicked_by(primary) {
+                if point_inside && response.clicked_by(primary) {
                     // Erster Klick sampelt die Ziel-Farbe.
                     self.sample_recolor_target(doc_point);
                 }
-                if response.drag_started_by(primary) {
+                if point_inside && response.drag_started_by(primary) {
                     self.begin_recolor_stroke(doc_point);
                 } else if response.dragged_by(primary) {
                     self.continue_recolor_stroke(doc_point);
@@ -982,7 +1000,7 @@ impl EditorApp {
                 }
             }
             Tool::Pencil => {
-                if response.drag_started_by(primary) {
+                if point_inside && response.drag_started_by(primary) {
                     self.begin_pencil(doc_point);
                 } else if response.dragged_by(primary) {
                     self.continue_pencil(doc_point);
@@ -992,10 +1010,10 @@ impl EditorApp {
                 }
             }
             Tool::FreeformShape => {
-                self.freeform_cursor = Some(doc_point);
-                if response.double_clicked_by(primary) {
+                self.freeform_cursor = point_inside.then_some(doc_point);
+                if point_inside && response.double_clicked_by(primary) {
                     self.close_freeform_shape();
-                } else if response.clicked_by(primary) {
+                } else if point_inside && response.clicked_by(primary) {
                     self.add_freeform_point(doc_point);
                 }
                 if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -1003,22 +1021,24 @@ impl EditorApp {
                 }
             }
             Tool::Move => {
-                if response.drag_started_by(primary) {
+                if point_inside && response.drag_started_by(primary) {
                     self.begin_move(doc_point);
                 } else if response.dragged_by(primary) {
-                    self.update_move(doc_point);
+                    self.update_move(raw_doc_point);
                 }
                 if response.drag_stopped_by(primary) {
                     self.end_move();
                 }
             }
             Tool::Fill => {
-                if response.clicked_by(primary) {
+                if point_inside && response.clicked_by(primary) {
                     self.flood_fill_at(doc_point);
                 }
             }
             Tool::Eyedropper => {
-                if response.clicked_by(primary) || response.drag_started_by(primary) {
+                if point_inside
+                    && (response.clicked_by(primary) || response.drag_started_by(primary))
+                {
                     self.pick_color_at(doc_point);
                 }
             }
@@ -1035,17 +1055,17 @@ impl EditorApp {
                 }
             }
             Tool::MoveSelection => {
-                if response.drag_started_by(primary) {
+                if point_inside && response.drag_started_by(primary) {
                     self.begin_move_selection(doc_point);
                 } else if response.dragged_by(primary) {
-                    self.update_move_selection(doc_point);
+                    self.update_move_selection(raw_doc_point);
                 }
                 if response.drag_stopped_by(primary) {
                     self.end_move_selection();
                 }
             }
             Tool::Smudge => {
-                if response.drag_started_by(primary) {
+                if point_inside && response.drag_started_by(primary) {
                     self.begin_smudge(doc_point);
                 } else if response.dragged_by(primary) {
                     self.continue_paint(doc_point);
@@ -1061,7 +1081,7 @@ impl EditorApp {
                     Tool::Burn => vpaint_core::brush::FilterBrush::Burn,
                     _ => vpaint_core::brush::FilterBrush::Blur,
                 };
-                if response.drag_started_by(primary) {
+                if point_inside && response.drag_started_by(primary) {
                     self.begin_filter(doc_point, filter);
                 } else if response.dragged_by(primary) {
                     self.continue_paint(doc_point);
@@ -1072,22 +1092,27 @@ impl EditorApp {
             }
             Tool::Measure => {
                 if response.drag_started_by(primary) {
-                    self.measurement = Some((doc_point, doc_point));
-                    self.drag = Some(DragState::Measure { start: doc_point });
+                    self.measurement = Some((raw_doc_point, raw_doc_point));
+                    self.drag = Some(DragState::Measure {
+                        start: raw_doc_point,
+                    });
                 } else if response.dragged_by(primary)
                     && let Some(DragState::Measure { start, .. }) = self.drag.as_ref()
                 {
                     let current =
-                        crate::ops::snap_measurement_angle(*start, doc_point, self.angle_snap);
+                        crate::ops::snap_measurement_angle(*start, raw_doc_point, self.angle_snap);
                     self.measurement = Some((*start, current));
                     self.drag = Some(DragState::Measure { start: *start });
                 }
             }
             Tool::Healing => {
-                if response.clicked_by(primary) && ctx.input(|input| input.modifiers.alt) {
+                if point_inside
+                    && response.clicked_by(primary)
+                    && ctx.input(|input| input.modifiers.alt)
+                {
                     self.clone_source_anchor = Some(doc_point);
                     self.status = "Healing source set".to_owned();
-                } else if response.drag_started_by(primary) {
+                } else if point_inside && response.drag_started_by(primary) {
                     self.begin_healing(doc_point);
                 } else if response.dragged_by(primary) {
                     self.continue_paint(doc_point);
@@ -1097,20 +1122,14 @@ impl EditorApp {
                 }
             }
             Tool::Path => {
-                if response.double_clicked_by(primary) {
+                if point_inside && response.double_clicked_by(primary) {
                     self.commit_path();
-                } else if response.clicked_by(primary) {
-                    if self
-                        .path_points
-                        .last()
-                        .is_none_or(|point| *point != doc_point)
-                    {
-                        self.path_points.push(doc_point);
-                    }
+                } else if point_inside && response.clicked_by(primary) {
+                    self.add_path_point(doc_point);
                 }
             }
             Tool::Liquify => {
-                if response.drag_started_by(primary) {
+                if point_inside && response.drag_started_by(primary) {
                     self.begin_liquify(doc_point);
                 } else if response.dragged_by(primary) {
                     self.continue_paint(doc_point);
@@ -1135,7 +1154,7 @@ impl EditorApp {
                 }
             }
             Tool::RoundedRect => {
-                if response.drag_started_by(primary) {
+                if point_inside && response.drag_started_by(primary) {
                     self.drag = Some(DragState::Shape {
                         start: doc_point,
                         current: doc_point,
@@ -1168,6 +1187,7 @@ impl EditorApp {
                     | Tool::MoveSelection
             )
             && response.clicked_by(secondary)
+            && point_inside
         {
             self.pick_color_at(doc_point);
         }

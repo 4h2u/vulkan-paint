@@ -471,6 +471,20 @@ pub(crate) fn translated_selection(selection: &Selection, dx: i32, dy: i32) -> S
     Selection::from_mask(width, height, mask).unwrap_or_else(|| Selection::empty(width, height))
 }
 
+pub(crate) fn document_contains_point(point: Point, width: u32, height: u32) -> bool {
+    point.x >= 0 && point.y >= 0 && (point.x as u32) < width && (point.y as u32) < height
+}
+
+pub(crate) fn clamp_point_to_document(point: Point, width: u32, height: u32) -> Point {
+    if width == 0 || height == 0 {
+        return Point::ZERO;
+    }
+    Point::new(
+        point.x.clamp(0, width as i32 - 1),
+        point.y.clamp(0, height as i32 - 1),
+    )
+}
+
 /// Distanz in der gewählten Einheit und Winkel im Uhrzeigersinn von +X.
 pub(crate) fn measure_line(
     start: Point,
@@ -621,6 +635,29 @@ mod tests {
             snap_point_to_guides(Point::new(2, 3), &guides, 1.0),
             Point::new(2, 3)
         );
+    }
+
+    #[test]
+    fn document_point_acceptance_and_clamping_cover_all_edges() {
+        assert!(document_contains_point(Point::ZERO, 4, 3));
+        assert!(document_contains_point(Point::new(3, 2), 4, 3));
+        for point in [
+            Point::new(-1, 0),
+            Point::new(0, -1),
+            Point::new(4, 0),
+            Point::new(0, 3),
+        ] {
+            assert!(!document_contains_point(point, 4, 3));
+        }
+        assert_eq!(
+            clamp_point_to_document(Point::new(-5, 9), 4, 3),
+            Point::new(0, 2)
+        );
+        assert_eq!(
+            clamp_point_to_document(Point::new(9, -5), 4, 3),
+            Point::new(3, 0)
+        );
+        assert_eq!(clamp_point_to_document(Point::new(9, 9), 0, 0), Point::ZERO);
     }
 
     #[test]

@@ -1220,11 +1220,34 @@ impl EditorApp {
     }
 
     /// Fügt dem Freiform-Polygon einen Klickpunkt hinzu (ohne Doppelte).
+    pub(crate) fn add_path_point(&mut self, point: Point) -> bool {
+        if !ops::document_contains_point(point, self.doc.width(), self.doc.height()) {
+            self.status = "Path: click inside the image.".to_owned();
+            return false;
+        }
+        if self.path_points.last().is_none_or(|last| *last != point) {
+            self.path_points.push(point);
+        }
+        true
+    }
+
     pub(crate) fn commit_path(&mut self) {
         if self.path_points.is_empty() || self.active_bitmap_layer_mut("Path").is_none() {
             return;
         }
-        let points = self.path_points.clone();
+        let points: Vec<Point> = self
+            .path_points
+            .iter()
+            .copied()
+            .filter(|point| {
+                ops::document_contains_point(*point, self.doc.width(), self.doc.height())
+            })
+            .collect();
+        if points.is_empty() {
+            self.path_points.clear();
+            self.status = "Path: no points inside the image.".to_owned();
+            return;
+        }
         let selection = self.doc.selection().cloned();
         let color = self.color;
         self.record_before_labeled("Path");
@@ -1292,6 +1315,10 @@ impl EditorApp {
     }
 
     pub(crate) fn add_freeform_point(&mut self, point: Point) {
+        if !ops::document_contains_point(point, self.doc.width(), self.doc.height()) {
+            self.status = "Freeform: click inside the image.".to_owned();
+            return;
+        }
         if self.active_bitmap_layer_mut("Freiform").is_none() {
             return;
         }
@@ -1318,7 +1345,16 @@ impl EditorApp {
             self.status = "Freeform: at least 3 points needed.".to_owned();
             return;
         }
-        let points = std::mem::take(&mut self.freeform_points);
+        let points: Vec<Point> = std::mem::take(&mut self.freeform_points)
+            .into_iter()
+            .filter(|point| {
+                ops::document_contains_point(*point, self.doc.width(), self.doc.height())
+            })
+            .collect();
+        if points.len() < 3 {
+            self.status = "Freeform: at least 3 points inside the image needed.".to_owned();
+            return;
+        }
         let color = self.color;
         let selection = self.doc.selection().cloned();
         let fill = crate::app::freeform_fill_enabled(self.shape_style);
@@ -2589,7 +2625,46 @@ impl EditorApp {
 
     // -------------------------------------------------- Werkzeug/Ansicht
 
-    /// Wechselt das Werkzeug inkl. Aufräumen (offenes Polygon/Bleistift).
+    /// Verwirft nur transiente Canvas-Vorschauen und laufende Interaktionen.
+    /// Bereits geschriebene Pixel und deren History bleiben unverändert.
+    pub(crate) fn cancel_canvas_transients(&mut self) -> bool {
+        let had_transient = !self.path_points.is_empty()
+            || !self.freeform_points.is_empty()
+            || self.freeform_cursor.is_some()
+            || self.measurement.is_some()
+            || self.drag.is_some()
+            || self.stroke.is_some()
+            || self.clone_stroke.is_some()
+            || self.recolor_stroke.is_some()
+            || self.pencil_last.is_some()
+            || self.paste_drag.is_some();
+        self.path_points.clear();
+        self.freeform_points.clear();
+        self.freeform_cursor = None;
+        self.measurement = None;
+        self.drag = None;
+        self.stroke = None;
+        self.clone_stroke = None;
+        self.recolor_stroke = None;
+        self.pencil_last = None;
+        self.paste_drag = None;
+        if had_transient {
+            self.status = "Transient tool preview cancelled".to_owned();
+        }
+        had_transient
+    }
+
+    pub(crate) fn cancel_magic_wand_live(&mut self) -> bool {
+        let Some(state) = self.magic_wand_live.take() else {
+            return false;
+        };
+        self.doc.set_selection(state.base_selection);
+        self.gpu_dirty = true;
+        self.status = "Magic Wand live preview cancelled".to_owned();
+        true
+    }
+
+    /// Wechselt das Werkzeug inkl. Aufräumen aller offenen Vorschauen.
     pub(crate) fn select_tool(&mut self, tool: Tool) {
         if tool == self.tool {
             return;
@@ -2605,16 +2680,7 @@ impl EditorApp {
         if self.pencil_last.is_some() {
             self.end_pencil();
         }
-        if !self.freeform_points.is_empty() && tool != Tool::FreeformShape {
-            self.discard_freeform_shape();
-        }
-        if tool != Tool::Measure && self.measurement.is_some() {
-            self.measurement = None;
-            if matches!(self.drag, Some(DragState::Measure { .. })) {
-                self.drag = None;
-            }
-            self.status = "Measurement cleared".to_owned();
-        }
+        self.cancel_canvas_transients();
         self.tool = tool;
         self.status = format!("Tool: {}", tool.label());
     }
@@ -4156,6 +4222,8 @@ impl EditorApp {
         if index >= self.animation_frames.len() || index == self.animation_index {
             return;
         }
+        self.commit_paste_transform();
+        self.cancel_canvas_transients();
         self.sync_animation_frame();
         self.animation_index = index;
         self.doc = self.animation_frames[index].document.clone();
@@ -4193,6 +4261,8 @@ impl EditorApp {
         if self.animation_frames.len() <= 1 {
             return;
         }
+        self.commit_paste_transform();
+        self.cancel_canvas_transients();
         self.animation_frames.remove(self.animation_index);
         self.animation_index = self.animation_index.min(self.animation_frames.len() - 1);
         self.doc = self.animation_frames[self.animation_index].document.clone();
@@ -4342,8 +4412,7 @@ impl EditorApp {
         if let Some(path) = &self.path {
             return next_copy_path(path);
         }
-        let base = crate::app::home_dir()
-            .join(format!("{}.png", sanitize_stem(&self.doc.name)));
+        let base = crate::app::home_dir().join(format!("{}.png", sanitize_stem(&self.doc.name)));
         next_copy_path(&base)
     }
 
@@ -5251,6 +5320,45 @@ mod tests {
         assert_eq!(app.history.undo_len(), 0);
         assert!(app.status.contains("at least 3"));
         assert_eq!(app.freeform_points.len(), 2);
+    }
+
+    #[test]
+    fn path_and_freeform_reject_outside_points_and_tool_switch_cancels() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 6));
+        app.tool = Tool::Path;
+        for point in [
+            Point::new(-1, 0),
+            Point::new(0, -1),
+            Point::new(8, 0),
+            Point::new(0, 6),
+        ] {
+            assert!(!app.add_path_point(point));
+        }
+        assert!(app.path_points.is_empty());
+        assert!(app.add_path_point(Point::new(2, 2)));
+        assert!(app.add_path_point(Point::new(6, 4)));
+        app.select_tool(Tool::Brush);
+        assert!(app.path_points.is_empty());
+        assert_eq!(app.history.undo_len(), 0);
+        assert!(!app.dirty);
+
+        app.tool = Tool::FreeformShape;
+        app.add_freeform_point(Point::new(-1, 2));
+        app.add_freeform_point(Point::new(8, 2));
+        assert!(app.freeform_points.is_empty());
+        app.add_freeform_point(Point::new(1, 1));
+        app.freeform_cursor = Some(Point::new(20, 20));
+        app.drag = Some(DragState::Lasso {
+            points: vec![Point::new(0, 0)],
+            current: Point::new(20, 20),
+        });
+        app.measurement = Some((Point::new(-2, -2), Point::new(20, 20)));
+        assert!(app.cancel_canvas_transients());
+        assert!(app.freeform_points.is_empty());
+        assert!(app.freeform_cursor.is_none());
+        assert!(app.drag.is_none());
+        assert!(app.measurement.is_none());
+        assert_eq!(app.history.undo_len(), 0);
     }
 
     #[test]

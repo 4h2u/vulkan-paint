@@ -3351,6 +3351,10 @@ impl EditorApp {
 
     /// Öffnet den Text-Dialog an einer Canvas-Position (Klick mit T).
     pub(crate) fn open_text_dialog(&mut self, position: Point) {
+        if !crate::ops::document_contains_point(position, self.doc.width(), self.doc.height()) {
+            self.status = "Text: click inside the canvas needed.".to_owned();
+            return;
+        }
         self.text_position = position;
         self.text_params = TextParams {
             color: self.color,
@@ -3826,19 +3830,10 @@ impl EditorApp {
                     _ if self.dialog.is_some() => self.dialog = None,
                     _ if self.pending.is_some() => self.pending = None,
                     _ if self.paste_transform.is_some() => self.cancel_paste_transform(),
-                    _ if !self.freeform_points.is_empty() => self.discard_freeform_shape(),
-                    _ if self.measurement.is_some() => {
-                        self.measurement = None;
-                        if matches!(self.drag, Some(DragState::Measure { .. })) {
-                            self.drag = None;
-                        }
-                        self.status = "Measurement cleared".to_owned();
-                    }
+                    _ if self.cancel_magic_wand_live() => {}
+                    _ if self.cancel_canvas_transients() => {}
                     _ if self.doc.selection().is_some() => self.deselect(),
-                    _ => {
-                        self.stroke = None;
-                        self.drag = None;
-                    }
+                    _ => {}
                 }
             }
         }
@@ -4221,10 +4216,11 @@ impl EditorApp {
         }
         self.gpu_dirty = true;
         self.clear_partial_upload();
-        self.stroke = None;
-        self.drag = None;
-        self.pencil_last = None;
-        self.recolor_stroke = None;
+        self.cancel_canvas_transients();
+        self.paste_transform = None;
+        self.paste_move_pending = false;
+        self.magic_wand_live = None;
+        self.selection_preview = None;
         self.error = None;
         self.status = format!("Tab {}: {}", self.active_session + 1, self.doc.name);
     }
@@ -4234,6 +4230,8 @@ impl EditorApp {
         if index == self.active_session || index >= self.sessions.len() {
             return;
         }
+        self.commit_paste_transform();
+        self.cancel_canvas_transients();
         self.discard_live_effect_preview();
         self.close_transient_dialogs();
         self.stash_active_session();
@@ -4289,6 +4287,8 @@ impl EditorApp {
         path: Option<PathBuf>,
         status: String,
     ) {
+        self.commit_paste_transform();
+        self.cancel_canvas_transients();
         self.discard_live_effect_preview();
         self.close_transient_dialogs();
         let name = path
@@ -4335,6 +4335,8 @@ impl EditorApp {
         self.discard_live_effect_preview();
         self.close_transient_dialogs();
         if index == self.active_session {
+            self.commit_paste_transform();
+            self.cancel_canvas_transients();
             self.sessions.remove(index);
             if self.sessions.is_empty() {
                 let mut doc = Document::new(1280, 800);
@@ -4741,6 +4743,37 @@ mod tests {
         assert!(!plain.copy && !plain.copy_merged);
         let plain = clipboard_shortcut_flags(&[egui::Event::Cut], egui::Modifiers::default());
         assert!(!plain.cut && !plain.crop);
+    }
+
+    #[test]
+    fn escape_and_document_switches_cancel_uncommitted_paths() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::EditorApp::test_new(Document::new(4, 4));
+        app.tool = Tool::Path;
+        assert!(app.add_path_point(Point::new(1, 1)));
+        assert!(app.add_path_point(Point::new(2, 2)));
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.handle_shortcuts(ctx));
+        assert!(app.path_points.is_empty());
+        assert_eq!(app.history.undo_len(), 0);
+        assert!(!app.dirty);
+
+        assert!(app.add_path_point(Point::new(1, 1)));
+        app.dirty = true; // ensure opening creates a second tab instead of replacing this one
+        app.new_empty_tab();
+        assert!(app.path_points.is_empty());
+        assert!(app.add_path_point(Point::new(1, 1)));
+        app.switch_session(0);
+        assert!(app.path_points.is_empty());
     }
 
     #[test]
