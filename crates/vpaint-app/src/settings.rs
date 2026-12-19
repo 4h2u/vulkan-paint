@@ -427,6 +427,9 @@ pub(crate) struct PersistedSettings {
     pub(crate) recent_effects: Vec<String>,
     /// Zuletzt geöffnete/gespeicherte Datei (informativ/MRU-Fallback).
     pub(crate) last_path: Option<PathBuf>,
+    /// CAVA-artiger Ausgabe-Visualizer. Aus, bis der Nutzer ihn einschaltet.
+    #[serde(default = "crate::visualizer::default_visualizer")]
+    pub(crate) visualizer: crate::visualizer::VisualizerSettings,
 }
 
 impl Default for PersistedSettings {
@@ -486,6 +489,7 @@ impl Default for PersistedSettings {
             recent_dirs: Vec::new(),
             recent_effects: Vec::new(),
             last_path: None,
+            visualizer: crate::visualizer::VisualizerSettings::default(),
         }
     }
 }
@@ -524,6 +528,7 @@ impl PersistedSettings {
         self.undo_memory_mb = self
             .undo_memory_mb
             .clamp(MIN_UNDO_MEMORY_MB, MAX_UNDO_MEMORY_MB);
+        self.visualizer = self.visualizer.sanitized();
         let geometry_defaults = default_panel_geometry();
         for (index, geometry) in self.panel_geometry.iter_mut().enumerate() {
             *geometry = geometry.sanitized(geometry_defaults[index]);

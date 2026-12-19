@@ -117,6 +117,12 @@ By default this installs under `~/.local`:
 
 Use a custom prefix with `PREFIX=/path ./scripts/install-local.sh`; uninstall with `./scripts/install-local.sh --uninstall`.
 
+## Linux-Installation
+
+`scripts/install-local.sh` installs into `$PREFIX` (default `~/.local`): binary `lib/vpaint/vpaint` with symlink `$PREFIX/bin/vpaint`, desktop file `share/applications/vpaint.desktop` (`Exec=vpaint %F`), and MIME package `share/mime/packages/vpaint.xml` (`application/x-vpaint`). Remove it with `scripts/install-local.sh --uninstall`.
+
+The audio visualizer is documented in [`docs/AUDIO-VISUALIZER.md`](docs/AUDIO-VISUALIZER.md).
+
 Packaging helpers live in [`scripts/`](scripts/): AppImage, Flatpak, Arch package and release tarball. See [`docs/PACKAGING.md`](docs/PACKAGING.md).
 
 ## Quick controls

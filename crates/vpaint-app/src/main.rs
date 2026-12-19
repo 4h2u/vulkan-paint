@@ -32,6 +32,7 @@ mod theme;
 mod tool_icon;
 mod thumbnail;
 mod thumbs;
+mod visualizer;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

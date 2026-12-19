@@ -617,6 +617,14 @@ impl super::app::EditorApp {
                             self.fit_pending = true;
                             ui.close_menu();
                         }
+                        ui.separator();
+                        if crate::theme::button(ui, "Audio Visualizer…")
+                            .on_hover_text("Spectrum above the status bar. Output monitor only.")
+                            .clicked()
+                        {
+                            self.show_visualizer_dialog = true;
+                            ui.close_menu();
+                        }
                         if crate::theme::button(ui, "Zoom to Selection    Ctrl+Shift+B").clicked() {
                             self.zoom_to_selection();
                             ui.close_menu();
@@ -1002,6 +1010,13 @@ impl super::app::EditorApp {
     }
 
     fn settings_content(&mut self, ui: &mut egui::Ui) {
+        if crate::theme::button(ui, "Audio Visualizer…")
+            .on_hover_text("Open the visualizer settings. Disabled until you enable it.")
+            .clicked()
+        {
+            self.show_visualizer_dialog = true;
+        }
+        ui.separator();
         self.theme_and_font_content(ui);
         ui.separator();
         self.radial_settings_section(ui, "sidebar");
@@ -3389,6 +3404,249 @@ impl super::app::EditorApp {
             });
     }
 
+    pub(crate) fn tick_visualizer(&mut self, ctx: &egui::Context) {
+        let bars = self.visualizer.sanitized().bars as usize;
+        self.audio.sync(self.visualizer.enabled, bars);
+        let raw = if self.audio.is_running() {
+            self.audio.raw_bands()
+        } else {
+            vec![0.0; bars]
+        };
+        self.visualizer_bands =
+            crate::visualizer::smooth_bands(&self.visualizer_bands, &raw, self.visualizer.smoothing);
+        if self.visualizer_bands.len() != bars {
+            self.visualizer_bands.resize(bars, 0.0);
+        }
+        self.visualizer_status = if !self.visualizer.enabled {
+            "Off".to_owned()
+        } else if let Some(device) = self.audio.device() {
+            format!("Listening: {device}")
+        } else if let Some(error) = self.audio.error() {
+            error.to_owned()
+        } else {
+            "Starting output monitor…".to_owned()
+        };
+        if self.visualizer.enabled {
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        }
+    }
+
+    pub(crate) fn visualizer_strip(&mut self, ctx: &egui::Context) {
+        let settings = self.visualizer.sanitized();
+        if settings.strip_height() == 0.0 {
+            return;
+        }
+        let accent = self.accent_color();
+        let theme = self.theme;
+        let bands = self.visualizer_bands.clone();
+        egui::TopBottomPanel::bottom("vpaint_visualizer")
+            .exact_height(settings.height)
+            .show_separator_line(false)
+            .frame(crate::theme::surface_frame(&ctx.style(), theme))
+            .show(ctx, |ui| {
+                let rect = ui.max_rect();
+                paint_visualizer(ui.painter(), rect, &settings, &bands, accent, theme);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::theme::small_button(ui, "Visualizer")
+                        .on_hover_text("Audio visualizer settings")
+                        .clicked()
+                    {
+                        self.show_visualizer_dialog = true;
+                    }
+                });
+            });
+    }
+
+    fn visualizer_dialog(&mut self, ctx: &egui::Context) {
+        let mut open = true;
+        let mut cancel = false;
+        egui::Window::new("Audio Visualizer")
+            .id(egui::Id::new("vpaint_visualizer_dialog"))
+            .collapsible(false)
+            .resizable(true)
+            .default_width(460.0)
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(420.0);
+                ui.label("Output monitor only. The microphone is never opened.");
+                let mut enabled = self.visualizer.enabled;
+                if ui
+                    .checkbox(&mut enabled, "Enable")
+                    .on_hover_text("Show the strip above the status bar and listen to the default output.")
+                    .changed()
+                {
+                    self.visualizer.enabled = enabled;
+                    if enabled {
+                        self.audio.retry_now();
+                    }
+                    self.settings_dirty = true;
+                }
+                ui.label(&self.visualizer_status);
+                ui.horizontal(|ui| {
+                    if crate::theme::button(ui, "Start")
+                        .on_hover_text("Enable and retry the output monitor.")
+                        .clicked()
+                    {
+                        self.visualizer.enabled = true;
+                        self.audio.retry_now();
+                        self.settings_dirty = true;
+                    }
+                    if crate::theme::button(ui, "Stop")
+                        .on_hover_text("Hide the strip and stop parec.")
+                        .clicked()
+                    {
+                        self.visualizer.enabled = false;
+                        self.audio.stop();
+                        self.settings_dirty = true;
+                    }
+                });
+                ui.separator();
+                let mut bars = self.visualizer.bars.clamp(24, 48);
+                if ui
+                    .add(egui::Slider::new(&mut bars, 24..=48).text("Bars"))
+                    .changed()
+                {
+                    self.visualizer.bars = bars;
+                    self.settings_dirty = true;
+                }
+                if ui
+                    .add(
+                        egui::Slider::new(&mut self.visualizer.height, 28.0..=120.0)
+                            .text("Height")
+                            .fixed_decimals(0),
+                    )
+                    .changed()
+                {
+                    self.settings_dirty = true;
+                }
+                if ui
+                    .add(
+                        egui::Slider::new(&mut self.visualizer.sensitivity, 0.2..=4.0)
+                            .text("Sensitivity")
+                            .fixed_decimals(2),
+                    )
+                    .changed()
+                {
+                    self.settings_dirty = true;
+                }
+                if ui
+                    .add(
+                        egui::Slider::new(&mut self.visualizer.smoothing, 0.0..=0.95)
+                            .text("Smoothing")
+                            .fixed_decimals(2),
+                    )
+                    .changed()
+                {
+                    self.settings_dirty = true;
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Style:");
+                    for style in crate::visualizer::VisualizerStyle::ALL {
+                        if crate::theme::selectable(
+                            ui,
+                            self.visualizer.style == style,
+                            style.label(),
+                        )
+                        .clicked()
+                        {
+                            self.visualizer.style = style;
+                            self.settings_dirty = true;
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Color:");
+                    for mode in crate::visualizer::VisualizerColorMode::ALL {
+                        if crate::theme::selectable(
+                            ui,
+                            self.visualizer.color_mode == mode,
+                            mode.label(),
+                        )
+                        .clicked()
+                        {
+                            self.visualizer.color_mode = mode;
+                            self.settings_dirty = true;
+                        }
+                    }
+                });
+                if self.visualizer.color_mode != crate::visualizer::VisualizerColorMode::Accent {
+                    ui.horizontal(|ui| {
+                        ui.label("Custom:");
+                        if ui
+                            .color_edit_button_srgb(&mut self.visualizer.custom_color)
+                            .changed()
+                        {
+                            self.settings_dirty = true;
+                        }
+                        if self.visualizer.color_mode
+                            == crate::visualizer::VisualizerColorMode::Gradient
+                        {
+                            ui.label("End:");
+                            if ui
+                                .color_edit_button_srgb(&mut self.visualizer.gradient_end)
+                                .changed()
+                            {
+                                self.settings_dirty = true;
+                            }
+                        }
+                    });
+                }
+                if ui.checkbox(&mut self.visualizer.mirror, "Mirror").changed() {
+                    self.settings_dirty = true;
+                }
+                if ui
+                    .add(
+                        egui::Slider::new(&mut self.visualizer.background, 0.0..=1.0)
+                            .text("Background")
+                            .fixed_decimals(2),
+                    )
+                    .on_hover_text("0 is transparent, 1 is the panel color.")
+                    .changed()
+                {
+                    self.settings_dirty = true;
+                }
+                ui.separator();
+                let preview = if self.audio.is_running() {
+                    self.visualizer_bands.clone()
+                } else {
+                    demo_bands(self.visualizer.bars as usize)
+                };
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 48.0),
+                    egui::Sense::hover(),
+                );
+                paint_visualizer(
+                    ui.painter(),
+                    rect,
+                    &self.visualizer.sanitized(),
+                    &preview,
+                    self.accent_color(),
+                    self.theme,
+                );
+                ui.label(if self.audio.is_running() {
+                    "Live preview"
+                } else {
+                    "Demo preview until audio starts"
+                });
+                if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    cancel = true;
+                }
+                if crate::theme::button(ui, "Reset")
+                    .on_hover_text("Restore defaults and stop listening.")
+                    .clicked()
+                {
+                    self.visualizer = crate::visualizer::VisualizerSettings::default();
+                    self.audio.stop();
+                    self.settings_dirty = true;
+                }
+            });
+        if cancel || !open {
+            self.show_visualizer_dialog = false;
+        }
+        self.visualizer = self.visualizer.sanitized();
+    }
+
     pub(crate) fn status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("vpaint_status")
             .show_separator_line(false)
@@ -3562,6 +3820,9 @@ impl super::app::EditorApp {
         }
         if self.show_settings_dialog {
             self.settings_dialog(ctx);
+        }
+        if self.show_visualizer_dialog {
+            self.visualizer_dialog(ctx);
         }
         if self.show_new_dialog {
             self.new_document_dialog(ctx);
@@ -3837,6 +4098,12 @@ impl super::app::EditorApp {
                         });
                         ui.separator();
                         self.window_design_selector(ui, "vpaint_window_design_dialog");
+                        if crate::theme::button(ui, "Audio Visualizer…")
+                            .on_hover_text("CAVA-style output monitor, above the status bar.")
+                            .clicked()
+                        {
+                            self.show_visualizer_dialog = true;
+                        }
                         ui.horizontal(|ui| {
                             ui.label("Theme:");
                             egui::ComboBox::from_id_salt("vpaint_theme")
@@ -5446,7 +5713,102 @@ fn custom_font_label(path: &std::path::Path) -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
-#[cfg(test)]
+fn demo_bands(bars: usize) -> Vec<f32> {
+    (0..bars)
+        .map(|index| 0.15 + 0.55 * (index as f32 / bars.max(1) as f32 * 6.0).sin().abs())
+        .collect()
+}
+
+fn paint_visualizer(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    settings: &crate::visualizer::VisualizerSettings,
+    bands: &[f32],
+    accent: egui::Color32,
+    theme: crate::settings::Theme,
+) {
+    let panel = match theme {
+        crate::settings::Theme::Dark => egui::Color32::from_rgb(24, 26, 32),
+        _ => egui::Color32::from_rgb(248, 244, 246),
+    };
+    let alpha = (settings.background.clamp(0.0, 1.0) * 255.0).round() as u8;
+    if alpha > 0 {
+        painter.rect_filled(rect, 0.0, panel.gamma_multiply(alpha as f32 / 255.0));
+    }
+    let bars = settings.bars.clamp(24, 48) as usize;
+    let count = bars.max(1);
+    let gap = 2.0;
+    let slot = (rect.width() / count as f32).max(1.0);
+    let color_at = |index: usize, level: f32| -> egui::Color32 {
+        let t = index as f32 / (count.saturating_sub(1).max(1) as f32);
+        let base = match settings.color_mode {
+            crate::visualizer::VisualizerColorMode::Accent => accent,
+            crate::visualizer::VisualizerColorMode::Custom => egui::Color32::from_rgb(
+                settings.custom_color[0],
+                settings.custom_color[1],
+                settings.custom_color[2],
+            ),
+            crate::visualizer::VisualizerColorMode::Gradient => {
+                let from = settings.custom_color;
+                let to = settings.gradient_end;
+                egui::Color32::from_rgb(
+                    (from[0] as f32 + (to[0] as f32 - from[0] as f32) * t) as u8,
+                    (from[1] as f32 + (to[1] as f32 - from[1] as f32) * t) as u8,
+                    (from[2] as f32 + (to[2] as f32 - from[2] as f32) * t) as u8,
+                )
+            }
+        };
+        base.gamma_multiply(0.45 + 0.55 * level)
+    };
+    match settings.style {
+        crate::visualizer::VisualizerStyle::Wave => {
+            let mut points = Vec::with_capacity(count);
+            for index in 0..count {
+                let level = crate::visualizer::scaled_level(
+                    bands.get(index).copied().unwrap_or(0.0),
+                    settings.sensitivity,
+                );
+                let x = rect.left() + slot * (index as f32 + 0.5);
+                let y = if settings.mirror {
+                    rect.center().y - level * rect.height() * 0.45
+                } else {
+                    rect.bottom() - 4.0 - level * (rect.height() - 8.0)
+                };
+                points.push(egui::pos2(x, y));
+            }
+            if points.len() >= 2 {
+                painter.add(egui::Shape::line(
+                    points,
+                    egui::Stroke::new(2.0_f32, color_at(0, 1.0)),
+                ));
+            }
+        }
+        crate::visualizer::VisualizerStyle::Bars => {
+            for index in 0..count {
+                let level = crate::visualizer::scaled_level(
+                    bands.get(index).copied().unwrap_or(0.0),
+                    settings.sensitivity,
+                );
+                let x = rect.left() + slot * index as f32 + gap * 0.5;
+                let width = (slot - gap).max(1.0);
+                let height = (level * (rect.height() - 6.0)).max(1.0);
+                let bar = if settings.mirror {
+                    egui::Rect::from_center_size(
+                        egui::pos2(x + width * 0.5, rect.center().y),
+                        egui::vec2(width, height),
+                    )
+                } else {
+                    egui::Rect::from_min_size(
+                        egui::pos2(x, rect.bottom() - 3.0 - height),
+                        egui::vec2(width, height),
+                    )
+                };
+                painter.rect_filled(bar, 1.5, color_at(index, level));
+            }
+        }
+    }
+}
+
 mod tests {
     use super::*;
     use crate::radial::RadialAction;

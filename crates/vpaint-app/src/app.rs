@@ -1795,6 +1795,11 @@ pub(crate) struct EditorApp {
     pub(crate) plugin_params: Vec<f32>,
     /// Einstellungen: Undo-Limit, Schachbrett und Dialog.
     pub(crate) show_settings_dialog: bool,
+    pub(crate) show_visualizer_dialog: bool,
+    pub(crate) visualizer: crate::visualizer::VisualizerSettings,
+    pub(crate) visualizer_status: String,
+    pub(crate) visualizer_bands: Vec<f32>,
+    pub(crate) audio: crate::visualizer::AudioSession,
     pub(crate) undo_limit: usize,
     pub(crate) checkerboard: bool,
     pub(crate) checker_size: u32,
@@ -2329,6 +2334,11 @@ impl EditorApp {
             plugin_dialog: None,
             plugin_params: Vec::new(),
             show_settings_dialog: false,
+            show_visualizer_dialog: false,
+            visualizer: settings.visualizer.clone(),
+            visualizer_status: "Off".to_owned(),
+            visualizer_bands: Vec::new(),
+            audio: crate::visualizer::AudioSession::idle(),
             undo_limit: settings.undo_limit,
             checkerboard: settings.checkerboard,
             checker_size: settings.checker_size,
@@ -2757,6 +2767,7 @@ impl EditorApp {
                 .map(|id| id.as_str().to_owned())
                 .collect(),
             last_path: self.path.clone(),
+            visualizer: self.visualizer.clone(),
         }
         .sanitized()
     }
@@ -4682,6 +4693,8 @@ impl eframe::App for EditorApp {
         self.side_panel(ctx);
         self.timeline(ctx);
         self.status_bar(ctx);
+        self.tick_visualizer(ctx);
+        self.visualizer_strip(ctx);
         self.canvas(ctx);
         self.side_ruler_extension(ctx);
         self.floating_panels(ctx);
@@ -4693,6 +4706,7 @@ impl eframe::App for EditorApp {
     }
 
     fn on_exit(&mut self) {
+        self.audio.stop();
         crate::settings::save_in(&self.current_settings(), self.portable_root());
     }
 }
