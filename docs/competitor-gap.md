@@ -1,6 +1,6 @@
 # vkpaint: Lücken zu Open-Source-Bildeditoren
 
-Stand: Arbeitsbaum `/home/fj/Schreibtisch/vulkan-paint`, nur gelesen, kein Commit.
+Stand: geprüfter Repo-Stand, nur gelesen, kein Commit.
 Vergleich gegen offizielle Doku, nicht gegen Marketing-Listen. Nicht-OSS ist als solches markiert.
 
 ## Quellen und Lizenzen

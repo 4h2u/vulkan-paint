@@ -16,7 +16,7 @@
 Ziel: priorisierte Paritätsplanung für den Rust/Vulkan-Editor auf Basis der statischen
 Paint.NET-RE-Endberichte. Keine Codeänderung; nur diese Matrix.
 
-**Stand:** 2026-12-13, Repo-Snapshot `/home/fj/Schreibtisch/vulkan-paint`.
+**Stand:** 2026-12-13, Repo-Snapshot (historischer Planungsstand).
 `vpaint-core` ist implementiert (1.251 LOC: Document/Layer/Surface/Blend/Selection/History/Brush/Tool),
 `vpaint-gpu`, `vpaint-io`, `vpaint-app` sind noch 1-Zeilen-Stubs (`pub fn placeholder() {}` bzw. `fn main() {}`).
 Andere Swarm-Worker arbeiten parallel an genau diesen Stubs — die Rust-Status-Spalte ist daher ein
@@ -24,7 +24,7 @@ bewusster Snapshot und keine Aussage über den Endstand des laufenden Swarms.
 
 **Quellen:** `05-architecture.md`, `10-core.md`, `20-rendering.md`, `30-filetypes-plugins.md`,
 `40-native-security.md`, `50-ui-data.md`, `PAINT.NET-REVERSE-SWARM.md` unter
-`/home/fj/Schreibtisch/re tools/reports/paintnet-reverse/`; `docs/ARCHITECTURE.md`,
+lokale Paint.NET-RE-Notizen (nicht Teil dieses Repos); `docs/ARCHITECTURE.md`,
 `docs/API-CONTRACT.md`; Rust-Quellen im Repo (gelesen, nicht ausgeführt).
 
 **Status-Legende** (Rust): `implementiert` = Code in v0.1 vorhanden · `MVP` = Zielumfang des

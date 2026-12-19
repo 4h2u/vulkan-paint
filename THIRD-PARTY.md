@@ -26,7 +26,13 @@ Bundled assets:
 
 - DejaVu Sans (Regular/Bold/Oblique/BoldOblique): Bitstream Vera + Arev
   license (see `assets/LICENSES.txt`)
-- Material-style SVG icon in `assets/vpaint.svg`: project asset
+- Sakura Editorial illustration assets (including `assets/vpaint.png` and
+  `assets/vpaint.svg`): from the author's ASCII Wake project
+  (https://github.com/4h2u/kwin-asciiwake), licensed GPL-2.0-or-later; see
+  `assets/LICENSES.txt` and `assets/Sakura-Editorial-GPL-2.0.txt`.
+- Lato (Thin/Light/Regular): SIL Open Font License 1.1 (`assets/Lato-OFL.txt`).
+- Shippori Mincho: SIL Open Font License 1.1
+  (`assets/ShipporiMincho-Regular.ttf.OFL.txt`).
 
 The authoritative license metadata for Rust dependencies is in `Cargo.lock`
 and each crate's `license` field. This file is an overview, not legal advice.

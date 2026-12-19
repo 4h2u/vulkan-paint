@@ -1,283 +1,215 @@
-# Vulkan Paint (`vpaint`)
+<p align="center">
+  <img src="assets/vpaint.png" width="132" alt="Vulkan Paint logo">
+</p>
 
-Linux-native Bildeditor in **Rust**, mit **wgpu/Vulkan**-GPU-Komposition. Der
-funktionale und architektonische Nachbau orientiert sich an Paint.NET 5.2.1;
-es wird **kein Paint.NET-Code** verwendet oder gelinkt. Die Paint.NET-Reports
-dienten ausschließlich als Verhaltens-/Architektur-Referenz.
+<h1 align="center">Vulkan Paint</h1>
 
-## Status
+<p align="center">
+  <strong>A native, GPU-accelerated image editor for Linux — built in Rust with Vulkan.</strong>
+</p>
 
-**v0.1 MVP läuft** (Stand 2026-12-18):
+<p align="center">
+  <a href="LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2f7d6d"></a>
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.98.1-orange">
+  <img alt="Backend" src="https://img.shields.io/badge/backend-wgpu%20%2F%20Vulkan-6d4aff">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Linux-2b3440">
+  <img alt="Status" src="https://img.shields.io/badge/status-v0.1%20MVP-4b5563">
+</p>
 
-- **Sakura-UI als Default** (Dark/Light bleiben wählbar), **englische Oberfläche**;
-  Theme- und Font-Selector direkt in der Seitenleiste; UI-Standardschrift **Lato Thin**
-  (Lato Light/Regular, DejaVu Sans, Shippori Mincho wählbar), inklusive
-  Shippori-Fallback für Japanisch; sichtbare Hintergrundsymbolik (Seigaiha,
-  Sakura-Zweig, Ensō/朝, Katze, Illustration) hinter den Panels und im
-  Canvas-Hintergrund; Washi-Rahmen und Sakura-Lineale
-- **Drag & Drop:** Bilder aus Dateimanager/Browser/Firefox; unter Linux startet
-  vpaint dafür über **X11/XWayland** (XDND), weil winit unter Wayland kein
-  Datei-DnD liefert; Drop von mehreren Dateien/`file://`-URIs und `Ctrl`-Drop
-  als Ebene werden unterstützt
-- Dokument-/Layer-Modell mit RGBA8-Surfaces, Sichtbarkeit, Opacity,
-  **14 Blend-Modi** (Normal … Xor)
-- **Layer-Gruppen** (eine Ebene): Baum-Panel, Gruppen-Opacity/Blend/Visibility,
-  Group/Ungroup, In-Gruppe-verschieben, GPU-Rendering über flache Renderliste
-- GPU-Compositor über **Vulkan** (AMD RADV getestet) mit WGSL-Compute,
-  Ping-Pong-Texturen und sRGB-Display-Textur für egui
-- Brush/Eraser mit Radius, Härte, Opacity, Spacing und Selection-Clipping
-- Rechteck-/Ellipse-/Lasso-Auswahl mit **Replace/Add/Subtract/Intersect/Xor**
-  (ComboBox + Shift/Alt/Ctrl-Modifier), **Feather**, **Magic Wand** (W),
-  Fill, Move, Eyedropper, Delete
-- **Bildoperationen:** Crop/Crop-to-Selection, Rotate 90° CW/CCW, freie Rotation,
-  Flip H/V, Resize (Nearest/Bilinear) mit Aspect-Lock, Canvas-Größe mit 3×3-Anker
-  und optionaler Füllfarbe
-- **Layer-Transformationen:** aktive Bitmap-Ebene 90°/180°/frei drehen,
-  **frei skalieren** (Rotate/Zoom-Dialog), horizontal/vertikal spiegeln
-  (Dokumentgröße bleibt, Undo)
-- **Bild als Ebene importieren** (Datei-Menü oder Ctrl+Drag&Drop), zentriert/geclippt
-- **Formen:** Rechteck (U), Ellipse (O), Linie (L), Filled/Outline + Konturbreite
-- **Farbverlauf (G):** Linear/Radial, Primär→Sekundärfarbe, Live-Vorschau, Selection
-- **Kopierstempel (S):** Alt+Klick Quelle, Snapshot ohne Feedback, Selection/Undo
-- **Bleistift (P)**, **Freiform-Form (K)** und **Kurve (O-Gruppe)**
-- **Farbe ersetzen (R):** Klick sampelt Ziel-Farbe, Ziehen ersetzt per Toleranz,
-  Alpha bleibt
-- **Move (M):** ganze Ebene oder – bei aktiver Auswahl – nur die ausgewählten
-  Pixel mit mitwandernder Selection
-- **Auswahl:** Select All (Ctrl+A), Invertieren (Ctrl+I), Deselect (Esc);
-  **Copy Merged** (Ctrl+Shift+C) aus dem Composite
-- **Text (T):** fontdue/DejaVu Sans, mehrzeilig, Wortumbruch, Größe/Farbe,
-  **Fett/Kursiv**, Ausrichtung links/zentriert/rechts, Selection-Clipping
-- Undo/Redo mit 64 Snapshots (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y) und
-  **Verlauf-Panel** mit Labels, Undo-/Redo-Listen und Sprung zu Zuständen
-- **GPU-Performance:** Layer-Textur-Cache (0 Uploads bei unveränderten Layern)
-  und **Dirty-Rect-Uploads** für Pinselstriche (nur geänderte Region, bis 4096×
-  weniger Upload-Bytes), bit-identisches Rendering
-- **GPU-Effekte:** Invert, Grayscale, Brightness/Contrast, Sepia, Gauß-Blur,
-  Levels, Posterize, Pixelate, Edge Detect, Threshold, Noise, Sharpen, Emboss,
-  Curves, Glow, Oil Paint, Motion Blur, Pencil Sketch, Hue/Saturation,
-  Exposure, Temperature/Tint, Desaturate, Invert Alpha, Auto Level, Vignette,
-  Ink Sketch, Clouds, Drop Shadow, Outline, Sharpen (Laplacian), Emboss
-  (Directional), Radial Blur, Zoom Blur, Bulge, Twist, Black & White,
-  Median Blur, Surface Blur, Red Eye Removal, Fragment Blur, Tile,
-  Color Balance, Highlights/Shadows, Julia-Fraktal und Mandelbrot über
-  Vulkan-Compute mit CPU-Referenz, Selection-Maskierung, Undo und
-  automatischem CPU-Fallback
-- **Effekt-Vorschau:** CPU-Thumbnail (max. 256 px, Selection-Maske, Cache) in
-  allen 13 Effekt-Dialogen, global zuschaltbar
-- Import: PNG/JPEG/WebP/BMP/GIF/TGA/TIFF/QOI/DDS/AVIF, **JXL** (optional via
-  libjxl-CLI), **PDN3** (Paint.NET-Projekt, alle Layer/Metadaten);
-  Export: PNG/JPEG/WebP/BMP/TGA/TIFF/QOI/DDS, **PDN3**,
-  **JXL**, **AVIF**, **PDF** (A4/Letter/Bildgröße); `.vpaint` v2 mit Layer-Baum
-- eframe/egui-Editor: Menü, Toolbar, Canvas mit Zoom/Pan, Layer-Baum mit
-  **Thumbnails**, Eigenschaften-Panel, Color-Picker, Brush-Settings, Drag&Drop
-- **Paint.NET-Hotkeys** (Werkzeuge, Gruppen-Cycle, Menü-/Anpassungs-
-  Shortcuts, Zoom/Pan/Move Selection)
-- **Multi-Dokument-Tabs** mit getrennter History, Dirty-Prompt, Tab-Navigation
-  (Ctrl+Tab/1–9), **Alle speichern** und Ctrl+W/Q
-- **Drucken / PDF-Vorschau** über CUPS (`lp`) bzw. `xdg-open`
-- **Acquire** aus Screenshot (spectacle/gnome-screenshot/grim/scrot),
-  Zwischenablage oder **SANE-Scanner** (`scanimage`) als neuer Tab
-- **Single-Instance** via Unix-Socket (Pfade an laufende Instanz) und
-  **Crash-Log** unter `~/.local/state/vpaint`
-- **Desktop-Thumbnailer** (`--thumbnail`) für Bild-/Projektdateien
-- **Portable-Modus** (`--portable`) mit Settings/Plugins/Crashes neben dem Binary
-- **AppImage-Paketierung** (`scripts/build-appimage.sh`), erweiterte
-  MIME-/Desktop-Zuordnungen inkl. `.pdn`
-- **Flatpak-Manifest + AppStream-Metadaten** (`scripts/build-flatpak.sh`)
-- **Release-Tarball** (`scripts/package-release.sh`) und **GitHub-Actions-CI**
-- **System-Schriftfamilien** fürs Text-Werkzeug (fontdb/fontconfig)
-- **Settings-Persistenz** (XDG JSON, atomar), **Einstellungen-Dialog**
-  (Undo-Limit, Undo-Speicher, Checkerboard, Grid/Lineale,
-  **Theme- und Font-Selector**), **MRU** (max. 10)
-- **Clipboard nach Paint.NET:** `Ctrl+C` kopiert die Auswahl (mit Maske/Ursprung)
-  oder die aktive Ebene; `Ctrl+X` schneidet aus und lässt die Auswahl bestehen;
-  `Ctrl+V` fügt sofort auf der aktiven Ebene an der Kopier-/Maskenposition ein
-  und startet eine MovePixels-Transaktion (Pixel sofort ausgewählt, kein
-  Enter/Esc-Commit); `Ctrl+Shift+V` fügt in eine neue Ebene darüber ein;
-  `Ctrl+Alt+V` öffnet ein neues Bild/Tab; `Ctrl+Shift+C` kopiert das Composite.
-  Externe Clipboard-Bilder bekommen eine Rechtecksmaske bei `(0,0)`.
-  Ist das Bild größer als der Canvas, fragt vpaint **Expand Canvas / Keep Canvas
-  (clip) / Cancel**; Expand wächst links/oben und erhält Pixel sowie Maskenursprung.
-  **Edit → Copy Selection** und **Edit → Paste Selection** unterstützen
-  Replace / Add (Union) / Subtract / Intersect / Xor für reine Auswahlgeometrie
-  (soft coverage, ein Selection-History-Schritt; App-intern, Pixel unverändert).
-- **Farbwahl** mit HSV-Slidern, Hex-Feld und 24-Farben-Palette für Primär/Sekundär
-- **Canvas-Overlays:** optionales Dokumentraster, Lineale mit Ticks/Labels und
-  Mauspositions-Marker
-- **DPI/Auflösung:** neue Dokumente und Bild-Skalierung mit DPI, Statusbar,
-  Projektformat v2
-- **Ebenen-Eigenschaften** (Name/Sichtbarkeit/Opacity/Blend, Doppelklick) und
-  **Bild-Informationen** (Maße, DPI, Ebenen, Auswahl, Backend)
-- **Native Effekt-Plugins** (ABI v1): `.so` aus
-  `~/.local/share/vpaint/plugins`, dynamisches Plugins-Menü, generische
-  Parameter-Dialoge, Sample-Plugin Sepia
-- **ICC-Farbmanagement:** PNG-iCCP-Import wird nach sRGB konvertiert
-  (`vpaint-color`, lcms2 zur Laufzeit, Fallback ohne Profil)
-- Automatisierte Tests: `cargo test --workspace` (App-Crate zuletzt 291 Tests), Clippy/Fmt clean
+Vulkan Paint (`vpaint`) is a Paint.NET-inspired raster editor with a native egui/eframe interface and a wgpu/Vulkan compositor. It is a from-scratch Rust project: no Paint.NET code is linked or redistributed. Paint.NET served as a behavioral and architectural reference only.
 
-**Bewusst noch offen** (Stand 2026-12-18, siehe auch
-`docs/FEATURE-MATRIX.md`):
+---
 
-- Effekt-**Breite** (Legacy-/Stylize-Effekte, Effect-Broadening), weitere
-  Paint.NET-Detaildialoge.
-- Selection-only Clipboard ist App-intern (kein OS-Clipboard-Roundtrip, keine
-  eigenen Hotkeys); Bild-Clipboard/Browser-Paste bleibt unverändert.
-- Einige UI-/Doku-Texte außerhalb der bereits englischen Oberfläche.
+## Why Vulkan Paint?
 
-## Voraussetzungen
+- **GPU-first compositing** — layers, groups, blend modes and adjustment layers are composited on Vulkan through WGSL compute shaders.
+- **A complete little workshop** — painting, retouching, selections, text, paths, masks, effects and Line Art in one editor.
+- **Paint.NET-style workflow** — multi-document tabs, clipboard semantics, undo history, effects with live previews and keyboard shortcuts.
+- **Designed for Linux desktops** — X11/Wayland, local install script, desktop integration, AppImage/Flatpak/Arch packaging scripts.
+- **Extensible by design** — a native effect-plugin ABI, portable mode, and optional external tools such as `img2webp` and G'MIC.
 
-- Linux x86_64, Rust **1.98.1** (`rust-toolchain.toml`)
-- Vulkan-Loader + ICD (getestet: Vulkan 1.4.363, AMD Radeon 780M, RADV/Mesa 26.3.1)
-- Für die UI: X11 oder Wayland; kein Windows/WPF nötig. Für Datei-Drag&Drop
-  unter KDE startet vpaint über X11/XWayland (XDND), da winit/Wayland keine
-  Datei-Drops liefert.
+## Highlights
 
-## Bauen und starten
+### Paint and retouch
+
+- **33 tools**, including Brush, Eraser, Pencil, Fill, Gradient, Clone Stamp, Recolor, **Healing**, **Liquify**, Smudge, Blur/Sharpen, Dodge/Burn, Eyedropper, text, shapes, Crop, Zoom/Pan and Move.
+- Brush presets with radius, hardness, opacity, spacing, flow, airbrush and velocity-based dynamics.
+- Selection tools: rectangle, ellipse, lasso, Magic Wand, transform, feather, combine modes and selection masks.
+- Path tool and **Text on Path**, rasterized with stroke and text controls.
+- Guides and a measurement tool with snapping, angle snap and pixel/centimetre units.
+
+### Layers, masks and compositing
+
+- Layer groups, visibility, opacity and **21 blend modes** with CPU/GPU parity tests.
+- **Layer masks**: mask from selection, enable/invert/delete, density, feather and brush/eraser mask editing.
+- **Non-destructive adjustment layers**: Brightness/Contrast, Levels, Threshold, Hue/Saturation, Exposure and Curves.
+- Free transform with move/scale/rotate handles, shear, perspective, interpolation and pixel snapping.
+- Image operations: crop, rotate/flip, resize, canvas size, layer transforms and flatten/merge.
+
+### Effects and Line Art
+
+- **77 effects** across Color, Blur, Photo, Stylize, **Line Art**, Distort and Render.
+- Dedicated **Line Art** category: XDoG Ink, Sobel Lines, Hatching, Contour, Pencil Sketch and Ink Sketch.
+- Effect dialogs with parameters, presets, live preview, selection masking and Undo.
+- Effects include curves, levels, color balance, highlights/shadows, Gaussian/motion/radial/zoom blur, median, surface blur, sharpen, vignette, drop shadow, glow, oil paint, noise, clouds, fractals and more.
+
+### Workflow
+
+- Multi-document tabs, separate histories, dirty prompts and **Save under new name** (`name(1).png`).
+- Undo/Redo with labels, jump-to-state history and memory limits.
+- Paint.NET-style clipboard: Cut/Copy/Paste, Paste into new layer/image, Copy Merged and selection clipboard.
+- **Batch processing** for folders, **animation timeline** frames with GIF export (animated WebP via optional `img2webp`).
+- **Color management**: ICC/display profile settings, softproof target, rendering intents and PNG ICC embedding.
+- **ORA/PSD import**: ORA layers (read-only), PSD basic composite (Raw/PackBits).
+- **Image formats**: PNG/JPEG/WebP/AVIF/JXL/DDS/TIFF/TGA/QOI/PDN3, PDF print/export and `.vpaint` project files.
+- Print, screenshot/clipboard acquisition, SANE scanner acquisition and a desktop thumbnailer.
+- Optional external **G'MIC** command integration; never linked or bundled.
+- Portable mode, single-instance socket, crash logs and local installation.
+
+### Interface
+
+- Sakura, Dark and Light themes with a configurable accent color, UI font selector and custom TTF/OTF fonts.
+- **Docked**, **Floating** and **Radial (experimental)** window designs.
+- Radial tool, history, colors, layers and settings menus with curved labels, hotkeys and drag-to-move/resize panels.
+- Configurable toolbars, panels and settings; keyboard shortcuts documented in-app.
+
+## Screenshots
+
+The project icon is included at [`assets/vpaint.png`](assets/vpaint.png). More screenshots and the complete feature matrix are maintained in [`docs/`](docs/).
+
+## Install
+
+### Requirements
+
+- Linux x86_64
+- Rust **1.98.1** (pinned in `rust-toolchain.toml`)
+- Vulkan loader and a working Vulkan ICD (tested with AMD RADV; wgpu backend is Vulkan)
+- X11 or Wayland session
+- Optional: `libjxl` CLI (`cjxl`/`djxl`), `avifenc`, `img2webp`, G'MIC, CUPS (`lp`), `scanimage`, screenshot tools
+
+### Build and run
 
 ```bash
-cd '/home/fj/Schreibtisch/vulkan-paint'
 cargo build --release -p vpaint-app
-./target/release/vpaint                      # neue Datei
-./target/release/vpaint bild.png             # Bild/Projekt öffnen
+./target/release/vpaint
+./target/release/vpaint image.png
 ./target/release/vpaint --version
 ```
 
-Die App nutzt **ausschließlich den Vulkan-Backend** (`wgpu::Backends::VULKAN`);
-ohne Vulkan-Adapter startet sie mit einer klaren Fehlermeldung und ohne
-stillen GL-/CPU-Fallback der Anzeige.
+The editor uses the Vulkan backend explicitly. If no Vulkan adapter is available it reports the problem instead of silently switching to a different display backend.
 
-## Linux-Installation (lokal, ohne Root)
+### Install for the current user
 
-Für Startmenü, Icon und die Zuordnung von `*.vpaint`-Dateien gibt es ein
-lokales Installationsskript. Standardpräfix ist `~/.local`:
+No root access or `/usr` changes are required:
 
 ```bash
-scripts/install-local.sh
+./scripts/install-local.sh
 ```
 
-Das Skript baut bei Bedarf `target/release/vpaint` (`cargo build --release -p
-vpaint-app`) und installiert:
+By default this installs under `~/.local`:
 
-| Inhalt | Ziel unter `$PREFIX` (Default `~/.local`) |
+| Item | Location |
 |---|---|
-| Binary | `lib/vpaint/vpaint` mit Symlink `bin/vpaint` |
-| Icon (SVG) | `share/icons/hicolor/scalable/apps/vpaint.svg` |
-| Desktop-Datei | `share/applications/vpaint.desktop` (`Exec=vpaint %F`, Icon `vpaint`, `application/x-vpaint` + Bildformate) |
-| MIME-Typ | `share/mime/packages/vpaint.xml` (`*.vpaint` = `application/x-vpaint`) |
+| Binary | `~/.local/lib/vpaint/vpaint` + symlink `~/.local/bin/vpaint` |
+| Icon | `~/.local/share/icons/hicolor/scalable/apps/vpaint.svg` |
+| Desktop entry | `~/.local/share/applications/vpaint.desktop` |
+| MIME type | `~/.local/share/mime/packages/vpaint.xml` |
 
-`update-desktop-database`, `update-mime-database`, `gtk-update-icon-cache` und
-`xdg-mime` werden **best effort** ausgeführt; fehlende Werkzeuge brechen die
-Installation nicht ab. Ein anderes (schreibbares) Präfix lässt sich über die
-Umgebungsvariable `PREFIX` wählen:
+Use a custom prefix with `PREFIX=/path ./scripts/install-local.sh`; uninstall with `./scripts/install-local.sh --uninstall`.
 
-```bash
-PREFIX="$HOME/.local" scripts/install-local.sh   # Standard
-PREFIX=/tmp/vpaint-test scripts/install-local.sh # z. B. zum Testen
-```
+Packaging helpers live in [`scripts/`](scripts/): AppImage, Flatpak, Arch package and release tarball. See [`docs/PACKAGING.md`](docs/PACKAGING.md).
 
-Deinstallieren entfernt ausschließlich die eigenen Dateien (fremde Inhalte in
-den Zielverzeichnissen bleiben unangetastet):
+## Quick controls
 
-```bash
-scripts/install-local.sh --uninstall
-# alternativ: PREFIX=/tmp/vpaint-test scripts/uninstall-local.sh
-```
-
-Damit `vpaint` direkt im Terminal startet, muss `$PREFIX/bin` im `PATH` liegen
-(z. B. `export PATH="$HOME/.local/bin:$PATH"`). Aufruf: `vpaint [DATEI]`.
-
-## Steuerung
-
-| Eingabe | Wirkung |
+| Input | Action |
 |---|---|
-| `B`, `E`, `M`, `F`, `I` | Brush, Eraser, Move, Fill, Eyedropper |
-| Rechteck-/Ellipse-/Lasso-Tool | Auswahl aufziehen |
-| `Ctrl+Z`, `Ctrl+Shift+Z` / `Ctrl+Y` | Undo/Redo |
-| `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+O`, `Ctrl+N` | Speichern/Speichern unter/Öffnen/Neu |
-| Mausrad / Mittelmaustaste | Pan |
-| `Ctrl+Mausrad` | Zoom (Cursoranker) |
-| `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Auswahl/Ebene kopieren, ausschneiden, nach Paint.NET einfügen (sofort ausgewählt, Move) |
-| `Ctrl+Shift+V`, `Ctrl+Alt+V`, `Ctrl+Shift+C` | In neue Ebene einfügen, neues Bild/Tab, Composite kopieren |
-| `Entf` | Auswahl löschen / Layer leeren |
-| Rechtsklick | Farbe aufnehmen (Pipette) |
-| Drag&Drop | Bild/Projekt öffnen |
-| Theme/Font | Direkt in der rechten Seitenleiste wählbar |
+| **B** / **E** / **M** / **F** / **I** | Brush / Eraser / Move / Fill / Eyedropper |
+| **S** | Clone Stamp (or shortcut group) |
+| **T** | Text |
+| **G** | Gradient |
+| **W** | Magic Wand |
+| **U** / **O** / **L** | Shape tools |
+| **Ctrl+Z** / **Ctrl+Shift+Z** / **Ctrl+Y** | Undo / Redo |
+| **Ctrl+S**, **Ctrl+Shift+S**, **Ctrl+O**, **Ctrl+N** | Save / Save As / Open / New |
+| **Ctrl+C**, **Ctrl+X**, **Ctrl+V** | Copy, Cut, Paste |
+| **Ctrl+Shift+V**, **Ctrl+Alt+V**, **Ctrl+Shift+C** | Paste into new layer, new image, Copy Merged |
+| **Ctrl+Tab**, **Ctrl+1…9** | Switch tabs / tab by number |
+| **F5–F9** | Toggle Tools, History, Layers, Colors, Settings |
+| **Ctrl+Mouse wheel** | Zoom at cursor |
+| **Middle drag** / wheel | Pan |
+| **Esc** | Cancel in-progress paths, selections, measurement, dialogs and strokes |
 
-## Architektur
+The full shortcut reference is in [`docs/HOTKEYS.md`](docs/HOTKEYS.md).
+
+## Architecture
 
 ```
-Bilddatei ──vpaint-io──▶ Document (vpaint-core, CPU Source of Truth)
-                              │  Layer-Surfaces (RGBA8)
+Image file ──vpaint-io──▶ Document (vpaint-core, CPU source of truth)
+                              │  layers, masks, groups, adjustments
                               ▼
                     GpuEngine::composite(doc)
-                              │  WGSL-Compute, Vulkan
+                              │  WGSL compute, Vulkan
                               ▼
-                    Rgba8UnormSrgb Display-Textur
+                    Rgba8UnormSrgb display texture
                               │  egui_wgpu native texture
                               ▼
-                         egui-Canvas
+                         egui canvas
 ```
 
-Crates:
-
-| Crate | Inhalt |
+| Crate | Responsibility |
 |---|---|
-| `vpaint-core` | Document, Layer, Surface, Selection, History, Brush, Blend, Tool |
-| `vpaint-gpu` | wgpu/Vulkan-Compositor, Layer-Upload, Ping-Pong, Shader, Resize |
-| `vpaint-io` | Bildimport/-export, `.vpaint`-Projektformat, Limits/Atomarität |
-| `vpaint-app` | eframe/egui-Editor, Canvas, Panels, Aktionen, GPU-Bridge |
+| `vpaint-core` | Document, layers, masks, selections, history, brushes, blend modes, tools, effects, Line Art algorithms |
+| `vpaint-gpu` | wgpu/Vulkan compositor, uploads, ping-pong buffers, WGSL shaders |
+| `vpaint-io` | Image/project I/O, ORA/PSD import, animation frames, color data, limits and atomic writes |
+| `vpaint-color` | ICC/color conversion |
+| `vpaint-plugin` | Native effect plugin ABI |
+| `vpaint-app` | eframe/egui editor, canvas, panels, dialogs, actions and radial menus |
+| `plugins/vpaint-plugin-sepia` | Example effect plugin |
 
-Details: `docs/ARCHITECTURE.md`, `docs/API-CONTRACT.md`, `docs/TESTING.md`,
-`docs/FEATURE-MATRIX.md` (Paint.NET-Paritätsplan), `docs/IMAGE-OPS.md`, `docs/SELECTION-TOOLS.md`, `docs/SHAPES-TEXT.md`, `docs/LAYER-GROUPS.md`, `docs/SETTINGS-CLIPBOARD.md`.
+More details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/API-CONTRACT.md`](docs/API-CONTRACT.md).
 
-## Tests
+## Testing
 
 ```bash
+cargo test -p vpaint-app
 cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all -- --check
-bash scripts/headless-gpu-check.sh
-bash scripts/test-all.sh --clippy --with-gpu
+cargo test --manifest-path tests/qa/Cargo.toml
 ```
 
-Automatisierte Tests: `cargo test --workspace` (App-Crate zuletzt **291 Tests**;
-Workspace-/QA-Suiten laufen mit). Headless-Vulkan-Checks über
-`scripts/headless-gpu-check.sh`; Adapter zuletzt `AMD Radeon 780M (RADV PHOENIX)`.
+Current verification includes **335 passing app tests**, green workspace tests, QA tests, and release/install checks. Headless GPU checks are available through `scripts/headless-gpu-check.sh` and `scripts/test-all.sh`.
 
-## Reverse-Engineering-Grundlage
+## Known limitations (v0.1 MVP)
 
-Die Paint.NET-5.2.1-Analyse (Architektur, Core, Rendering, FileTypes/Plugins,
-Native/Trust, UI) liegt unter:
+These are deliberate, documented MVP boundaries — not hidden behavior:
 
-```text
-/home/fj/Schreibtisch/re tools/reports/paintnet-reverse/
-```
+- Batch processing is synchronous with one effect per run; there is no mid-run cancel or chain editor yet.
+- Animation frames are session-only and not stored in `.vpaint`; animated WebP export requires external `img2webp`.
+- PSD import is a basic composite reader, not an editable PSD layer importer. ORA import is read-only.
+- Free-transform perspective uses parameter controls rather than four independently draggable corner handles.
+- Healing and content-aware fill are deterministic pixel algorithms, not generative AI.
+- Adjustment-layer display and softproof use the CPU reference path in some configurations.
+- PDN export bakes masks, adjustments and the new blend modes to a Normal composite.
+- G'MIC is an optional external GPL program; it is not linked or bundled.
 
-Speziell Clipboard/Selection/Paste: `60-clipboard-selection.md` (zword, MethodDef-/Artefakt-IDs).
+See [`docs/feature-mvp.md`](docs/feature-mvp.md) for the exact controls and limits of every newer feature area.
 
-Die dort dokumentierten Tokens/Artefakte sind Referenz, nicht kopierter Code.
+## Documentation
 
-## Bekannte Grenzen
+- [Feature MVPs](docs/feature-mvp.md) — controls and limitations for masks, transforms, healing, blend modes, ORA/PSD, adjustment layers, Liquify, paths, batch, content fill, color, guides, animation and G'MIC
+- [Line Art category](docs/lineart-category-plan.md)
+- [Formats](docs/FORMATS.md) · [Effects](docs/EFFECTS.md) · [Blend modes](docs/BLEND-MODES.md) · [Hotkeys](docs/HOTKEYS.md)
+- [Selection tools](docs/SELECTION-TOOLS.md) · [Shapes and text](docs/SHAPES-TEXT.md) · [Layer groups](docs/LAYER-GROUPS.md) · [Layer properties](docs/LAYER-PROPERTIES.md)
+- [Color management](docs/COLOR-MANAGEMENT.md) · [Testing](docs/TESTING.md) · [Packaging](docs/PACKAGING.md) · [Plugins](docs/PLUGINS.md)
 
-- Selection-only Clipboard ist App-intern (kein OS-Clipboard, keine Hotkeys).
-- Effektpalette und einige Paint.NET-Detaildialoge sind noch nicht vollständig.
-- Datei-Drag&Drop benötigt unter Linux den X11/XWayland-Pfad; Wayland-only
-  Umgebungen ohne XWayland können keine Datei-Drops empfangen.
-- Der X11-Start wird nur erzwungen, wenn `DISPLAY` und `XAUTHORITY` (oder
-  `~/.Xauthority`) vorhanden sind; sonst bleibt Wayland aktiv.
+## License
 
-## Nächste Schritte (Priorität)
+Vulkan Paint is licensed under **MIT OR Apache-2.0**. See [`LICENSE-MIT`](LICENSE-MIT) and [`LICENSE-APACHE`](LICENSE-APACHE).
 
-1. Effekt- und Dialog-Breite weiter an Paint.NET annähern.
-2. Optional: Selection-Clipboard über das OS-Clipboard + eigene Hotkeys.
-3. Weitere UI-/Doku-Texte auf Englisch vereinheitlichen.
-4. Performance und Speicherverbrauch bei großen Dokumenten/Layerstapeln prüfen.
+The Sakura Editorial illustration assets in [`assets/`](assets/) originate from the author's ASCII Wake project and are licensed **GPL-2.0-or-later**; see [`assets/LICENSES.txt`](assets/LICENSES.txt) and [`assets/Sakura-Editorial-GPL-2.0.txt`](assets/Sakura-Editorial-GPL-2.0.txt). Third-party dependencies and font assets are listed in [`THIRD-PARTY.md`](THIRD-PARTY.md).
 
-## Lizenz
+## Credits
 
-Vulkan Paint ist **MIT OR Apache-2.0** lizenziert:
-
-- [LICENSE-MIT](LICENSE-MIT)
-- [LICENSE-APACHE](LICENSE-APACHE)
-- [THIRD-PARTY.md](THIRD-PARTY.md) — Übersicht der Dependencies und Assets
+- Built with [Rust](https://www.rust-lang.org/), [egui/eframe](https://github.com/emilk/egui) and [wgpu](https://wgpu.rs/).
+- Paint.NET 5.x serves as a behavioral and architectural reference; no Paint.NET code is included.
+- Bundled fonts: Lato, DejaVu Sans and Shippori Mincho; see their license files under [`assets/`](assets/).
+- Effects, ORA/PSD readers, color management and optional external tools follow their respective open-source ecosystems; G'MIC remains a separate external program.

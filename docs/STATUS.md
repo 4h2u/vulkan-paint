@@ -47,4 +47,4 @@
 - `docs/LAYER-PROPERTIES.md` (Eigenschaften, Bild-Info)
 - `docs/RECOLOR.md` (Farbe-ersetzen-Werkzeug)
 - `target/qa/*.log` (QA-Logs)
-- Paint.NET-RE-Reports: `/home/fj/Schreibtisch/re tools/reports/paintnet-reverse/`
+- Paint.NET-RE-Reports: lokale Notizen (nicht Teil dieses Repos)

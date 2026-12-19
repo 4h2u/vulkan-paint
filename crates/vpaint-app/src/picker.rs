@@ -1503,11 +1503,11 @@ mod tests {
 
     #[test]
     fn xdg_user_dir_expands_home() {
-        let home = Path::new("/home/fj");
+        let home = Path::new("/home/user");
         let text = "XDG_PICTURES_DIR=\"$HOME/Bilder\"\n# XDG_DESKTOP_DIR=\"$HOME/no\"\n";
         assert_eq!(
             parse_xdg_user_dir(text, "XDG_PICTURES_DIR", home),
-            Some(PathBuf::from("/home/fj/Bilder"))
+            Some(PathBuf::from("/home/user/Bilder"))
         );
         assert!(parse_xdg_user_dir(text, "XDG_DESKTOP_DIR", home).is_none());
     }
