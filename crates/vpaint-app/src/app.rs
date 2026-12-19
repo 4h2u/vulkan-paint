@@ -2325,7 +2325,10 @@ impl EditorApp {
         // built-in whole-UI zoom. Disable that global UI zoom so Ctrl+Plus
         // only scales the document and never rescales the panels/status bar.
         ctx.options_mut(|options| options.zoom_with_keyboard = false);
-        ctx.set_zoom_factor(1.0);
+        // The editor's intended compact UI scale. This equals the previous
+        // Ctrl+- three times (1.0 -> 0.7) and avoids the canvas-zoom shortcut
+        // colliding with egui's global UI zoom.
+        ctx.set_zoom_factor(0.7);
         let color_hex_input = crate::color_ui::format_hex(settings.color());
         let recent_effects = crate::effect_menu::ids_from_settings(&settings.recent_effects);
         let mut history = History::new(settings.undo_limit.max(1));
