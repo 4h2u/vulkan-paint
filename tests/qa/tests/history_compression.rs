@@ -263,7 +263,8 @@ fn compressed_count_semantics_without_limit_after_raising_and_tiny_limits() {
         history.record(doc.snapshot());
     }
     assert_eq!(history.compressed_count(), 0);
-    assert_eq!(history.memory_usage(), 3 * 286);
+    // COW snapshots share the identical 1x1 allocation; only fixed metadata repeats.
+    assert_eq!(history.memory_usage(), 3 * 286 - 2 * 4);
     // A tiny limit compresses the (single surviving) entry: 1x1 compressed 84 B.
     history.set_memory_limit(1);
     assert_eq!(history.undo_len(), 1);

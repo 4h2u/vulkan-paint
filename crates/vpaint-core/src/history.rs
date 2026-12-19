@@ -1,10 +1,17 @@
+use std::collections::HashMap;
 use std::io::{Read, Write};
 
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 
 use crate::document::{
-    Document, DocumentSnapshot, decode_snapshot, encode_snapshot, snapshot_bytes,
+    Document, DocumentSnapshot, LAYER_OVERHEAD_BYTES, SNAPSHOT_OVERHEAD_BYTES, decode_snapshot,
+    encode_snapshot,
 };
+use crate::{Layer, Surface};
+
+mod delta;
+
+use delta::{DeltaDirection, DocumentDelta};
 
 /// Default label for [`History::record`] entries.
 pub const DEFAULT_HISTORY_LABEL: &str = "Change";
@@ -14,6 +21,10 @@ pub const DEFAULT_HISTORY_LABEL: &str = "Change";
 enum EntryData {
     /// Uncompressed snapshot (the original form).
     Plain(DocumentSnapshot),
+    /// Before-state awaiting its matching after-state at the next transition.
+    Pending(DocumentSnapshot),
+    /// Explicit changed layer/metadata before+after payload.
+    Delta(DocumentDelta),
     /// Deflate level-1 compressed binary snapshot.
     Compressed { data: Vec<u8> },
 }
@@ -32,17 +43,22 @@ impl Entry {
         }
     }
 
-    fn is_compressed(&self) -> bool {
-        matches!(self.data, EntryData::Compressed { .. })
+    fn pending(snapshot: DocumentSnapshot, label: String) -> Self {
+        Self {
+            data: EntryData::Pending(snapshot),
+            label,
+        }
     }
 
-    /// Estimated bytes this entry occupies; compressed entries count their
-    /// actual deflate payload (which already includes the codec framing).
-    fn byte_len(&self) -> u64 {
-        match &self.data {
-            EntryData::Plain(snapshot) => snapshot_bytes(snapshot),
-            EntryData::Compressed { data } => data.len() as u64,
+    fn delta(delta: DocumentDelta, label: impl Into<String>) -> Self {
+        Self {
+            data: EntryData::Delta(delta),
+            label: label.into(),
         }
+    }
+
+    fn is_compressed(&self) -> bool {
+        matches!(self.data, EntryData::Compressed { .. })
     }
 
     /// Compress the entry in place. Returns `false` when it is already
@@ -60,9 +76,25 @@ impl Entry {
 
     fn snapshot(&self) -> Option<DocumentSnapshot> {
         match &self.data {
-            EntryData::Plain(snapshot) => Some(snapshot.clone()),
+            EntryData::Plain(snapshot) | EntryData::Pending(snapshot) => Some(snapshot.clone()),
+            EntryData::Delta(_) => None,
             EntryData::Compressed { data } => decompress_snapshot(data),
         }
+    }
+
+    fn apply(
+        &self,
+        current: DocumentSnapshot,
+        direction: DeltaDirection,
+    ) -> Option<DocumentSnapshot> {
+        match &self.data {
+            EntryData::Delta(delta) => delta.apply(current, direction),
+            _ => self.snapshot(),
+        }
+    }
+
+    fn can_compress(&self) -> bool {
+        matches!(self.data, EntryData::Plain(_))
     }
 }
 
@@ -82,8 +114,63 @@ fn decompress_snapshot(data: &[u8]) -> Option<DocumentSnapshot> {
     decode_snapshot(&decoded)
 }
 
-/// Undo/redo stack of full document snapshots with human-readable labels.
+#[derive(Default)]
+struct MemoryAccount {
+    bytes: u64,
+    surfaces: HashMap<u64, u64>,
+}
+
+impl MemoryAccount {
+    fn surface(&mut self, surface: &Surface) {
+        let revision = surface.revision();
+        self.surfaces
+            .entry(revision.identity)
+            .or_insert_with(|| surface.as_bytes().len() as u64);
+    }
+
+    fn layer(&mut self, layer: &Layer) {
+        self.bytes += LAYER_OVERHEAD_BYTES + layer.name.len() as u64;
+        self.bytes += layer.adjustment.map_or(0, |spec| {
+            serde_json::to_vec(&spec).map_or(0, |bytes| bytes.len() as u64)
+        });
+        self.surface(&layer.surface);
+        if let Some(mask) = &layer.mask {
+            self.surface(&mask.surface);
+        }
+        for child in &layer.children {
+            self.layer(child);
+        }
+    }
+
+    fn snapshot(&mut self, snapshot: &DocumentSnapshot) {
+        self.bytes += SNAPSHOT_OVERHEAD_BYTES
+            + snapshot.name.len() as u64
+            + snapshot.active_path.len() as u64 * 8;
+        if let Some(selection) = &snapshot.selection {
+            self.bytes += crate::SELECTION_OVERHEAD_BYTES + selection.mask().len() as u64;
+        }
+        for layer in &snapshot.layers {
+            self.layer(layer);
+        }
+    }
+
+    fn delta(&mut self, delta: &DocumentDelta) {
+        self.bytes += delta.fixed_bytes();
+        delta.visit_layers(|layer| self.layer(layer));
+    }
+
+    fn finish(mut self) -> u64 {
+        self.bytes += self.surfaces.values().sum::<u64>();
+        self.bytes
+    }
+}
+
+/// Undo/redo stack with legacy COW snapshots and explicit before/after deltas.
 ///
+/// `record_transition_labeled` stores changed layers/metadata immediately.
+/// `begin_transition_labeled` supports existing before-only actions and turns
+/// the pending state into a delta at the next transition or undo. Legacy
+/// `record`/`record_labeled` preserve the original public behavior.
 /// Call [`History::record`] / [`History::record_labeled`] with the snapshot taken
 /// *before* a mutation. Every state pushed onto one stack is also pushed onto the
 /// other during undo/redo, so duplicate states are preserved and redo always
@@ -125,9 +212,49 @@ impl History {
         self.record_labeled(before, DEFAULT_HISTORY_LABEL);
     }
 
+    /// Record an explicit before/after transition as a changed-layer delta.
+    pub fn record_transition_labeled(
+        &mut self,
+        before: DocumentSnapshot,
+        after: DocumentSnapshot,
+        label: impl Into<String>,
+    ) {
+        self.materialize_pending(before.clone());
+        self.undo.push(Entry::delta(
+            DocumentDelta::between(&before, &after),
+            label.into(),
+        ));
+        self.redo.clear();
+        self.trim_undo();
+    }
+
+    /// Start a transition for existing call sites that record before mutation.
+    /// The next transition or undo/redo supplies the matching after-state.
+    pub fn begin_transition_labeled(&mut self, before: DocumentSnapshot, label: impl Into<String>) {
+        self.materialize_pending(before.clone());
+        self.undo.push(Entry::pending(before, label.into()));
+        self.redo.clear();
+        self.trim_undo();
+    }
+
+    /// Complete the currently pending transition with an explicit after-state.
+    pub fn finish_transition(&mut self, after: DocumentSnapshot) {
+        self.materialize_pending(after);
+        self.trim_undo();
+    }
+
+    fn materialize_pending(&mut self, after: DocumentSnapshot) {
+        if let Some(entry) = self.undo.last_mut()
+            && let EntryData::Pending(before) = &entry.data
+        {
+            entry.data = EntryData::Delta(DocumentDelta::between(before, &after));
+        }
+    }
+
     /// Record the pre-mutation snapshot with a custom label (for example
     /// `"Brush stroke"` or `"Effekt: Glow"`).
     pub fn record_labeled(&mut self, before: DocumentSnapshot, label: impl Into<String>) {
+        self.materialize_pending(before.clone());
         self.undo.push(Entry::plain(before, label.into()));
         self.redo.clear();
         self.trim_undo();
@@ -137,10 +264,18 @@ impl History {
     /// document's current state (with the same label) for redo. Compressed
     /// entries are decompressed transparently; corrupt data yields `None`.
     pub fn undo(&mut self, current: &Document) -> Option<DocumentSnapshot> {
-        let snapshot = self.undo.last()?.snapshot()?;
+        self.materialize_pending(current.snapshot());
+        let snapshot = self
+            .undo
+            .last()?
+            .apply(current.snapshot(), DeltaDirection::Before)?;
         let entry = self.undo.pop()?;
-        self.redo
-            .push(Entry::plain(current.snapshot(), entry.label));
+        if matches!(entry.data, EntryData::Delta(_)) {
+            self.redo.push(entry);
+        } else {
+            self.redo
+                .push(Entry::plain(current.snapshot(), entry.label));
+        }
         self.trim_undo();
         Some(snapshot)
     }
@@ -148,10 +283,18 @@ impl History {
     /// Step forward one state. Returns the snapshot to restore and stores the
     /// document's current state (with the same label) for undo.
     pub fn redo(&mut self, current: &Document) -> Option<DocumentSnapshot> {
-        let snapshot = self.redo.last()?.snapshot()?;
+        self.materialize_pending(current.snapshot());
+        let snapshot = self
+            .redo
+            .last()?
+            .apply(current.snapshot(), DeltaDirection::After)?;
         let entry = self.redo.pop()?;
-        self.undo
-            .push(Entry::plain(current.snapshot(), entry.label));
+        if matches!(entry.data, EntryData::Delta(_)) {
+            self.undo.push(entry);
+        } else {
+            self.undo
+                .push(Entry::plain(current.snapshot(), entry.label));
+        }
         self.trim_undo();
         Some(snapshot)
     }
@@ -202,11 +345,17 @@ impl History {
     /// Current estimated byte usage of both stacks (`0` for an empty history).
     /// Compressed entries count their compressed payload.
     pub fn memory_usage(&self) -> u64 {
-        self.undo
-            .iter()
-            .chain(self.redo.iter())
-            .map(Entry::byte_len)
-            .sum()
+        let mut account = MemoryAccount::default();
+        for entry in self.undo.iter().chain(self.redo.iter()) {
+            match &entry.data {
+                EntryData::Plain(snapshot) | EntryData::Pending(snapshot) => {
+                    account.snapshot(snapshot)
+                }
+                EntryData::Delta(delta) => account.delta(delta),
+                EntryData::Compressed { data } => account.bytes += data.len() as u64,
+            }
+        }
+        account.finish()
     }
 
     /// Recompute the byte usage of all stored snapshots (diagnostic only; same
@@ -259,7 +408,7 @@ impl History {
             .undo
             .iter()
             .enumerate()
-            .filter(|(_, entry)| !entry.is_compressed())
+            .filter(|(_, entry)| entry.can_compress())
             .map(|(index, _)| index)
             .collect();
         for index in positions {
@@ -273,7 +422,7 @@ impl History {
             .redo
             .iter()
             .enumerate()
-            .filter(|(_, entry)| !entry.is_compressed())
+            .filter(|(_, entry)| entry.can_compress())
             .map(|(index, _)| index)
             .collect();
         for index in positions {
@@ -292,6 +441,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::snapshot_bytes;
     use crate::{Document, color::Rgba8, geom::Point, selection::Selection, surface::Surface};
 
     fn solid(doc: &mut Document, color: Rgba8) {
@@ -961,5 +1111,152 @@ mod tests {
         );
         doc.restore(history.redo(&doc).expect("redo"));
         assert_eq!(doc.composite(), changed);
+    }
+
+    #[test]
+    fn explicit_delta_stores_one_changed_layer_and_roundtrips() {
+        let mut doc = Document::new(4, 3);
+        doc.add_layer("untouched");
+        let before = doc.snapshot();
+        doc.layers_mut()[1].surface.set(Point::ZERO, Rgba8::RED);
+        doc.layers_mut()[1].name = "changed".to_owned();
+        doc.layers_mut()[1].adjustment = Some(crate::EffectSpec::Exposure { amount: 0.5 });
+        doc.set_active_index(0);
+        let after = doc.snapshot();
+        let mut history = History::new(4);
+        history.record_transition_labeled(before.clone(), after.clone(), "delta");
+        assert!(matches!(history.undo[0].data, EntryData::Delta(_)));
+        let EntryData::Delta(delta) = &history.undo[0].data else {
+            unreachable!()
+        };
+        assert_eq!(
+            delta.layers.len(),
+            1,
+            "ids={:?}",
+            delta
+                .layers
+                .iter()
+                .map(|layer| layer.id)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(delta.layers[0].id, before.layers[1].id);
+        assert!(delta.structure.is_none());
+
+        doc.restore(history.undo(&doc).expect("undo delta"));
+        assert_eq!(doc.snapshot(), before);
+        doc.restore(history.redo(&doc).expect("redo delta"));
+        assert_eq!(doc.snapshot(), after);
+    }
+
+    #[test]
+    fn delta_roundtrips_groups_masks_layer_structure_and_selection() {
+        let mut doc = Document::new(3, 2);
+        let group = doc.add_group("Group");
+        let child = doc.add_layer_to_group(group, "Child").expect("child");
+        doc.layers_mut()[group].children_mut()[child]
+            .surface
+            .fill(Rgba8::RED);
+        doc.layers_mut()[group].children_mut()[child].mask =
+            Some(crate::LayerMask::from_selection(&Selection::full(3, 2)));
+        doc.layers_mut()[group].mask =
+            Some(crate::LayerMask::from_selection(&Selection::full(3, 2)));
+        let before = doc.snapshot();
+
+        doc.layers_mut()[group].children_mut()[child]
+            .surface
+            .fill(Rgba8::BLUE);
+        doc.layers_mut()[group].children_mut()[child]
+            .mask
+            .as_mut()
+            .unwrap()
+            .density = 0.4;
+        doc.layers_mut()[group].mask.as_mut().unwrap().density = 0.7;
+        doc.add_layer("Top");
+        assert!(doc.move_layer(2, 0));
+        doc.set_active_index(1);
+        doc.set_selection(Some(Selection::full(3, 2)));
+        let after = doc.snapshot();
+
+        let mut history = History::new(4);
+        history.record_transition_labeled(before.clone(), after.clone(), "structure");
+        doc.restore(history.undo(&doc).expect("undo structure"));
+        assert_eq!(doc.snapshot(), before);
+        doc.restore(history.redo(&doc).expect("redo structure"));
+        assert_eq!(doc.snapshot(), after);
+    }
+
+    #[test]
+    fn pending_transition_materializes_at_next_record_and_undo() {
+        let mut doc = Document::new(2, 1);
+        let before = doc.snapshot();
+        let mut history = History::new(4);
+        history.begin_transition_labeled(before.clone(), "lazy");
+        assert!(matches!(history.undo[0].data, EntryData::Pending(_)));
+        doc.active_layer_mut().surface.fill(Rgba8::BLUE);
+        let after = doc.snapshot();
+        history.finish_transition(after.clone());
+        assert!(matches!(history.undo[0].data, EntryData::Delta(_)));
+        doc.restore(history.undo(&doc).expect("undo lazy"));
+        assert_eq!(doc.snapshot(), before);
+        doc.restore(history.redo(&doc).expect("redo lazy"));
+        assert_eq!(doc.snapshot(), after);
+    }
+
+    #[test]
+    fn delta_limit_and_corrupt_structure_are_safe() {
+        let mut doc = Document::new(2, 1);
+        let mut history = History::new(3);
+        for value in [10, 20, 30] {
+            let before = doc.snapshot();
+            doc.active_layer_mut()
+                .surface
+                .fill(Rgba8::opaque(value, value, value));
+            history.record_transition_labeled(before, doc.snapshot(), "step");
+        }
+        history.set_limit(2);
+        assert_eq!(history.undo_len(), 2);
+        doc.restore(history.undo(&doc).expect("undo newest"));
+        assert_eq!(doc.active_layer().surface.pixels()[0].r, 20);
+        doc.restore(history.undo(&doc).expect("undo oldest"));
+        assert_eq!(doc.active_layer().surface.pixels()[0].r, 10);
+
+        let before_layer = Layer::new(99, "known", Surface::new(1, 1, Rgba8::WHITE));
+        let before = Document::from_layers(1, 1, "known", vec![before_layer])
+            .expect("before")
+            .snapshot();
+        let mut after_doc = Document::new(1, 1);
+        after_doc.restore(before.clone());
+        after_doc.active_layer_mut().surface.fill(Rgba8::RED);
+        let corrupt = DocumentDelta::between(&before, &after_doc.snapshot());
+        let mut broken = History::new(2);
+        broken.undo.push(Entry::delta(corrupt, "broken"));
+        let unrelated = Document::new(1, 1);
+        assert!(broken.undo(&unrelated).is_none());
+        assert_eq!(broken.undo_len(), 1);
+    }
+
+    #[test]
+    fn delta_4k_memory_and_transition_time_evidence() {
+        let mut doc = Document::new(3840, 2160);
+        for index in 0..7 {
+            doc.add_layer(format!("Layer {index}"));
+        }
+        let before = doc.snapshot();
+        let full_bytes = snapshot_bytes(&before);
+        let start = std::time::Instant::now();
+        doc.active_layer_mut().surface.set(Point::ZERO, Rgba8::RED);
+        let after = doc.snapshot();
+        let mut history = History::new(2);
+        history.record_transition_labeled(before, after, "one pixel");
+        let elapsed = start.elapsed();
+        let delta_bytes = history.memory_usage();
+        eprintln!(
+            "PERF history delta 3840x2160 8 layers: full={full_bytes} bytes, delta={delta_bytes} bytes, transition={elapsed:?}"
+        );
+        assert!(
+            delta_bytes < full_bytes / 2,
+            "delta={delta_bytes} full={full_bytes}"
+        );
+        assert_eq!(history.undo_len(), 1);
     }
 }

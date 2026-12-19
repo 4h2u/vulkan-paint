@@ -154,7 +154,7 @@ pub(crate) fn apply_selection_change_with_history(
 ) -> bool {
     let before = doc.snapshot();
     if change(doc) {
-        history.record_labeled(before, label);
+        history.record_transition_labeled(before, doc.snapshot(), label);
         true
     } else {
         false
@@ -243,7 +243,8 @@ impl EditorApp {
         self.paste_transform = None;
         self.paste_drag = None;
         self.paste_move_pending = false;
-        self.history.record_labeled(self.doc.snapshot(), label);
+        self.history
+            .begin_transition_labeled(self.doc.snapshot(), label);
         self.dirty = true;
         self.gpu_dirty = true;
         // Jede Nicht-Pinsel-Mutation invalidert den Partial-Upload.
@@ -1373,7 +1374,8 @@ impl EditorApp {
         };
         match rect {
             Some(_) => {
-                self.history.record_labeled(before, "Shape: freeform");
+                self.history
+                    .begin_transition_labeled(before, "Shape: freeform");
                 self.dirty = true;
                 self.gpu_dirty = true;
                 self.status = format!(
@@ -1434,7 +1436,7 @@ impl EditorApp {
             )
         };
         if painted {
-            self.history.record_labeled(snapshot, "Text");
+            self.history.begin_transition_labeled(snapshot, "Text");
             self.dirty = true;
             self.gpu_dirty = true;
             self.error = None;
@@ -1545,7 +1547,7 @@ impl EditorApp {
             )
         };
         let pending_before = if rect.is_some() {
-            self.history.record_labeled(before, "Clone stamp");
+            self.history.begin_transition_labeled(before, "Clone stamp");
             self.dirty = true;
             self.gpu_dirty = true;
             None
@@ -1602,7 +1604,7 @@ impl EditorApp {
                 .as_mut()
                 .and_then(|clone| clone.before.take());
             if let Some(before) = pending {
-                self.history.record_labeled(before, "Clone stamp");
+                self.history.begin_transition_labeled(before, "Clone stamp");
             }
             self.dirty = true;
             self.gpu_dirty = true;
@@ -1683,7 +1685,8 @@ impl EditorApp {
             )
         };
         let pending_before = if rect.is_some() {
-            self.history.record_labeled(before, "Replace color");
+            self.history
+                .begin_transition_labeled(before, "Replace color");
             self.dirty = true;
             self.gpu_dirty = true;
             None
@@ -1754,7 +1757,8 @@ impl EditorApp {
                 .as_mut()
                 .and_then(|stroke| stroke.before.take());
             if let Some(before) = pending {
-                self.history.record_labeled(before, "Replace color");
+                self.history
+                    .begin_transition_labeled(before, "Replace color");
             }
             self.dirty = true;
             self.gpu_dirty = true;
@@ -2168,7 +2172,8 @@ impl EditorApp {
         // (Identity -> false, z. B. Winkel 0 und Skalierung 1).
         let before = self.doc.snapshot();
         if self.doc.transform_active_layer(angle, scale) {
-            self.history.record_labeled(before, "Layer: rotate/scale");
+            self.history
+                .begin_transition_labeled(before, "Layer: rotate/scale");
             self.dirty = true;
             self.gpu_dirty = true;
             self.status = format!("Layer transformed (angle {angle:.1}°, scale {scale:.2})");
@@ -2473,7 +2478,8 @@ impl EditorApp {
             return;
         }
         self.doc.set_dpi(dpi_x, dpi_y);
-        self.history.record_labeled(before, "Image: resize");
+        self.history
+            .begin_transition_labeled(before, "Image: resize");
         self.fit_pending = !size_same;
         self.dirty = true;
         self.gpu_dirty = true;
@@ -2510,7 +2516,8 @@ impl EditorApp {
             .doc
             .resize_canvas_anchored_with_fill(width, height, anchor, fill)
         {
-            self.history.record_labeled(before, "Image: canvas size");
+            self.history
+                .begin_transition_labeled(before, "Image: canvas size");
             self.dirty = true;
             self.gpu_dirty = true;
             self.fit_pending = true;
@@ -2541,7 +2548,8 @@ impl EditorApp {
         let old_size = (self.doc.width(), self.doc.height());
         let before = self.doc.snapshot();
         if self.doc.rotate(degrees) {
-            self.history.record_labeled(before, "Image: rotate");
+            self.history
+                .begin_transition_labeled(before, "Image: rotate");
             self.dirty = true;
             self.gpu_dirty = true;
             let new_size = (self.doc.width(), self.doc.height());
@@ -2806,7 +2814,8 @@ impl EditorApp {
             return;
         };
         if moved {
-            self.history.record_labeled(before, "Move selection");
+            self.history
+                .begin_transition_labeled(before, "Move selection");
             self.status = "Selection moved".to_owned();
         }
     }
@@ -2881,7 +2890,8 @@ impl EditorApp {
             } else {
                 "Layer: move"
             };
-            self.history.record_labeled(self.doc.snapshot(), label);
+            self.history
+                .begin_transition_labeled(self.doc.snapshot(), label);
             self.dirty = true;
         }
         let surface = match lifted.as_ref() {

@@ -141,7 +141,7 @@ fn history_memory_usage_sums_snapshots_and_defaults_to_unlimited() {
     history.record(doc.snapshot());
     assert_eq!(history.memory_usage(), 286);
     history.record(doc.snapshot());
-    assert_eq!(history.memory_usage(), 572);
+    assert_eq!(history.memory_usage(), 2 * 286 - 4, "shared COW pixels count once");
     assert_eq!(history.snapshot_bytes(), history.memory_usage());
 
     // `memory_usage` equals the sum of the individual snapshot estimates.
@@ -214,7 +214,7 @@ fn set_memory_limit_compresses_immediately_and_raising_it_restores_nothing() {
         history.record_labeled(doc.snapshot(), label);
     }
     assert_eq!(history.compressed_count(), 0, "no limit -> plain entries");
-    assert_eq!(history.memory_usage(), 3 * 286);
+    assert_eq!(history.memory_usage(), 3 * 286 - 2 * 4);
     history.set_memory_limit(200);
     let len_after_trim = history.undo_len();
     assert!((1..=3).contains(&len_after_trim));
@@ -249,7 +249,7 @@ fn set_memory_limit_compresses_immediately_and_raising_it_restores_nothing() {
         fresh.record(doc.snapshot());
     }
     assert_eq!(fresh.compressed_count(), 0);
-    assert_eq!(fresh.memory_usage(), 3 * 286);
+    assert_eq!(fresh.memory_usage(), 3 * 286 - 2 * 4);
 }
 
 #[test]
@@ -263,7 +263,7 @@ fn count_and_byte_limits_are_independent_and_combined() {
     assert_eq!(history.undo_len(), 2);
     assert_eq!(labels(&history), ["C", "B"]);
     assert_eq!(history.compressed_count(), 0);
-    assert_eq!(history.memory_usage(), 2 * 286);
+    assert_eq!(history.memory_usage(), 2 * 286 - 4);
     // Byte limit alone, generous count limit: compression kicks in first.
     let mut history = History::new(10);
     history.set_memory_limit(200);
@@ -312,7 +312,7 @@ fn redo_entries_count_towards_usage_but_are_only_dropped_by_new_records() {
     history.undo(&doc).expect("undo A");
     assert_eq!(history.undo_len(), 0);
     assert_eq!(history.redo_len(), 2);
-    assert_eq!(history.memory_usage(), 2 * 286);
+    assert_eq!(history.memory_usage(), 2 * 286 - 4, "redo COW pixels count once");
     // A tight limit compresses the redo entries (there is no undo entry to
     // evict) and keeps them usable.
     history.set_memory_limit(10);
