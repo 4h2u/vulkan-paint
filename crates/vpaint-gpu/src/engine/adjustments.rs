@@ -3,9 +3,9 @@
 
 use vpaint_core::{BlendMode, Document, EffectSpec, Layer};
 
+use super::effect_lut;
 use super::{ACCUMULATOR_USAGE, LAYER_USAGE, PARAMS_SIZE, WORKGROUP_SIZE};
 use super::{CachedLayerTexture, EffectParams, GpuEngine, GpuError, GpuTexture, LayerParams};
-use super::{effect_lut, layer_signature};
 
 impl GpuEngine {
     pub(super) fn composite_adjustment_layers(&mut self, doc: &Document) -> Result<(), GpuError> {
@@ -30,7 +30,9 @@ impl GpuEngine {
         self.ensure_resources(width, height, 1);
         self.ensure_adjustment_scratch(width, height);
         self.last_adjustment_passes = 0;
-        let src = self.render_adjustment_layers(doc.layers(), width, height)?;
+        self.last_layer_uploads = 0;
+        self.last_upload_bytes = 0;
+        let src = self.render_adjustment_layers(doc.layers(), width, height, true)?;
         let ping = self
             .ping
             .as_ref()
@@ -77,12 +79,19 @@ impl GpuEngine {
         layers: &[Layer],
         width: u32,
         height: u32,
+        track_uploads: bool,
     ) -> Result<usize, GpuError> {
         // Groups are prepared before the parent accumulator starts, so recursion
         // can reuse the same ping-pong textures without destroying parent pixels.
         for layer in layers.iter().filter(|layer| {
             layer.is_group() && (layer.adjustment.is_none() || !layer.adjustment_enabled)
         }) {
+            let revision = layer.render_revision();
+            if self.layer_cache.get(&layer.id).is_some_and(|cached| {
+                cached.revision == revision && cached.width == width && cached.height == height
+            }) {
+                continue;
+            }
             let texture = GpuTexture::new(
                 &self.device,
                 "vpaint adjustment group",
@@ -91,7 +100,7 @@ impl GpuEngine {
                 wgpu::TextureFormat::Rgba8Unorm,
                 LAYER_USAGE,
             );
-            let src = self.render_adjustment_layers(&layer.children, width, height)?;
+            let src = self.render_adjustment_layers(&layer.children, width, height, false)?;
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -114,16 +123,35 @@ impl GpuEngine {
             self.layer_cache.insert(
                 layer.id,
                 CachedLayerTexture {
-                    signature: 0,
+                    revision,
                     width,
                     height,
                     texture,
                 },
             );
+            fn remove_children(
+                layers: &[Layer],
+                cache: &mut std::collections::HashMap<u64, CachedLayerTexture>,
+            ) {
+                for layer in layers {
+                    cache.remove(&layer.id);
+                    remove_children(&layer.children, cache);
+                }
+            }
+            remove_children(&layer.children, &mut self.layer_cache);
+            if track_uploads {
+                self.last_layer_uploads += 1;
+                self.last_upload_bytes += width as usize * height as usize * 4;
+            }
         }
 
-        let (mut src, mut dst) = (0usize, 1usize);
-        let mut first = true;
+        let ping = self
+            .ping
+            .as_ref()
+            .ok_or_else(|| GpuError::Resource("adjustment ping-pong missing".to_owned()))?;
+        self.clear_adjustment_view(&ping[0].view, &ping[1].view);
+        let (mut src, mut dst) = (1usize, 0usize);
+        let first = false;
         for layer in layers {
             if !layer.visible || !layer.opacity.is_finite() {
                 continue;
@@ -145,21 +173,20 @@ impl GpuEngine {
                     &ping[src].view,
                     &scratch.view,
                     &ping[dst].view,
+                    BlendMode::Normal,
                     layer.opacity,
                     first,
                 );
-                first = false;
                 std::mem::swap(&mut src, &mut dst);
                 continue;
             }
             if !layer.contributes() || layer.opacity <= 0.0 {
                 continue;
             }
-            let surface = layer.masked_surface();
-            if surface.width() != width || surface.height() != height {
+            if layer.surface.width() != width || layer.surface.height() != height {
                 continue;
             }
-            self.cache_adjustment_bitmap(layer.id, &surface, width, height);
+            self.cache_adjustment_bitmap(layer, width, height, track_uploads);
             let ping = self
                 .ping
                 .as_ref()
@@ -172,37 +199,31 @@ impl GpuEngine {
                 &ping[src].view,
                 &cached.texture.view,
                 &ping[dst].view,
+                layer.blend_mode,
                 layer.opacity,
                 first,
             );
-            first = false;
             std::mem::swap(&mut src, &mut dst);
-        }
-        if first {
-            let ping = self
-                .ping
-                .as_ref()
-                .ok_or_else(|| GpuError::Resource("adjustment ping-pong missing".to_owned()))?;
-            self.clear_adjustment_view(&ping[0].view, &ping[1].view);
-            src = 1;
         }
         Ok(src)
     }
 
     fn cache_adjustment_bitmap(
         &mut self,
-        id: u64,
-        surface: &vpaint_core::Surface,
+        layer: &Layer,
         width: u32,
         height: u32,
+        track_uploads: bool,
     ) {
-        let signature = layer_signature(surface);
+        let id = layer.id;
+        let revision = layer.render_revision();
         let matches = self.layer_cache.get(&id).is_some_and(|cached| {
-            cached.signature == signature && cached.width == width && cached.height == height
+            cached.revision == revision && cached.width == width && cached.height == height
         });
         if matches {
             return;
         }
+        let surface = layer.masked_surface();
         let texture = GpuTexture::new(
             &self.device,
             "vpaint adjustment bitmap layer",
@@ -228,12 +249,16 @@ impl GpuEngine {
         self.layer_cache.insert(
             id,
             CachedLayerTexture {
-                signature,
+                revision,
                 width,
                 height,
                 texture,
             },
         );
+        if track_uploads {
+            self.last_layer_uploads += 1;
+            self.last_upload_bytes += width as usize * height as usize * 4;
+        }
     }
 
     fn run_adjustment_effect(
@@ -305,11 +330,12 @@ impl GpuEngine {
         base: &wgpu::TextureView,
         adjusted: &wgpu::TextureView,
         output: &wgpu::TextureView,
+        blend_mode: BlendMode,
         opacity: f32,
         first: bool,
     ) {
         let params = LayerParams {
-            mode: BlendMode::Normal.shader_id(),
+            mode: blend_mode.shader_id(),
             first: u32::from(first),
             has_layer: 1,
             opacity: opacity.clamp(0.0, 1.0),

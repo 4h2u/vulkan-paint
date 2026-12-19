@@ -76,8 +76,12 @@ impl VisualizerColorMode {
         match self {
             Self::Accent => "Uses the active theme accent color.",
             Self::Custom => "One fixed color for the whole visualizer.",
-            Self::GradientHorizontal => "Blends the Start color on the left into the End color on the right.",
-            Self::GradientVertical => "Blends the Start color at the top into the End color at the bottom.",
+            Self::GradientHorizontal => {
+                "Blends the Start color on the left into the End color on the right."
+            }
+            Self::GradientVertical => {
+                "Blends the Start color at the top into the End color at the bottom."
+            }
         }
     }
 
@@ -184,6 +188,66 @@ pub(crate) fn log_band_edges(bars: usize, sample_rate: f32) -> Vec<f32> {
         .collect()
 }
 
+fn direct_magnitudes(samples: &[f32]) -> Vec<f32> {
+    let n = samples.len();
+    (0..=n / 2)
+        .map(|bin| {
+            let angle = -std::f32::consts::TAU * bin as f32 / n as f32;
+            let (mut re, mut im) = (0.0_f32, 0.0_f32);
+            for (index, sample) in samples.iter().enumerate() {
+                let phase = angle * index as f32;
+                re += sample * phase.cos();
+                im += sample * phase.sin();
+            }
+            (re * re + im * im).sqrt() / n as f32
+        })
+        .collect()
+}
+
+fn fft_magnitudes(samples: &[f32]) -> Vec<f32> {
+    let n = samples.len();
+    if !n.is_power_of_two() {
+        return direct_magnitudes(samples);
+    }
+    let mut re = samples.to_vec();
+    let mut im = vec![0.0_f32; n];
+    let mut reversed = 0usize;
+    for index in 1..n {
+        let mut bit = n >> 1;
+        while reversed & bit != 0 {
+            reversed ^= bit;
+            bit >>= 1;
+        }
+        reversed ^= bit;
+        if index < reversed {
+            re.swap(index, reversed);
+        }
+    }
+    let mut len = 2;
+    while len <= n {
+        let angle = -std::f32::consts::TAU / len as f32;
+        let (step_sin, step_cos) = angle.sin_cos();
+        for start in (0..n).step_by(len) {
+            let (mut wr, mut wi) = (1.0_f32, 0.0_f32);
+            for offset in 0..len / 2 {
+                let even = start + offset;
+                let odd = even + len / 2;
+                let tr = re[odd] * wr - im[odd] * wi;
+                let ti = re[odd] * wi + im[odd] * wr;
+                re[odd] = re[even] - tr;
+                im[odd] = im[even] - ti;
+                re[even] += tr;
+                im[even] += ti;
+                (wr, wi) = (wr * step_cos - wi * step_sin, wr * step_sin + wi * step_cos);
+            }
+        }
+        len *= 2;
+    }
+    (0..=n / 2)
+        .map(|bin| (re[bin] * re[bin] + im[bin] * im[bin]).sqrt() / n as f32)
+        .collect()
+}
+
 /// Average windowed magnitudes into log bands. Empty or tiny input is silence.
 pub(crate) fn spectrum_bands(samples: &[f32], bars: usize, sample_rate: f32) -> Vec<f32> {
     let bars = bars.clamp(1, MAX_BARS as usize);
@@ -202,6 +266,7 @@ pub(crate) fn spectrum_bands(samples: &[f32], bars: usize, sample_rate: f32) -> 
         .collect();
     let edges = log_band_edges(bars, sample_rate);
     let mut bands = vec![0.0_f32; bars];
+    let magnitudes = fft_magnitudes(&windowed);
     for band in 0..bars {
         let lo = edges[band];
         let hi = edges[band + 1];
@@ -212,14 +277,7 @@ pub(crate) fn spectrum_bands(samples: &[f32], bars: usize, sample_rate: f32) -> 
         let mut sum = 0.0_f32;
         let mut count = 0_u32;
         for bin in first..=last {
-            let angle = -std::f32::consts::TAU * bin as f32 / n as f32;
-            let (mut re, mut im) = (0.0_f32, 0.0_f32);
-            for (index, sample) in windowed.iter().enumerate() {
-                let phase = angle * index as f32;
-                re += sample * phase.cos();
-                im += sample * phase.sin();
-            }
-            sum += (re * re + im * im).sqrt() / n as f32;
+            sum += magnitudes[bin];
             count += 1;
         }
         bands[band] = if count == 0 { 0.0 } else { sum / count as f32 };
@@ -549,13 +607,28 @@ mod tests {
         let silence = spectrum_bands(&[0.0; 256], 24, 44_100.0);
         assert_eq!(silence.len(), 24);
         assert!(silence.iter().all(|value| *value == 0.0));
-        let tone: Vec<f32> = (0..1024)
-            .map(|index| (index as f32 * 0.2).sin())
-            .collect();
+        let tone: Vec<f32> = (0..1024).map(|index| (index as f32 * 0.2).sin()).collect();
         let bands = spectrum_bands(&tone, 24, 44_100.0);
         assert_eq!(bands.len(), 24);
         assert!(bands.iter().any(|value| *value > 0.0));
         assert!(bands.iter().all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn fft_matches_direct_dft_for_power_two_and_fallback_lengths() {
+        for n in [32, 100, 256, 1024] {
+            let samples: Vec<f32> = (0..n)
+                .map(|index| (index as f32 * 0.037).sin() + 0.2 * (index as f32 * 0.131).cos())
+                .collect();
+            let fast = fft_magnitudes(&samples);
+            let reference = direct_magnitudes(&samples);
+            for (bin, (actual, expected)) in fast.iter().zip(reference).enumerate() {
+                assert!(
+                    (actual - expected).abs() < 1e-4,
+                    "n={n} bin={bin}: {actual} vs {expected}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -627,7 +700,11 @@ mod tests {
         let json = serde_json::to_string(&settings).expect("json");
         let loaded: VisualizerSettings = serde_json::from_str(&json).expect("parse");
         assert_eq!(loaded.style, VisualizerStyle::Filled);
-        assert!(VisualizerStyle::ALL.iter().any(|style| *style == VisualizerStyle::Filled));
+        assert!(
+            VisualizerStyle::ALL
+                .iter()
+                .any(|style| *style == VisualizerStyle::Filled)
+        );
     }
 
     #[test]
@@ -635,9 +712,18 @@ mod tests {
         assert_eq!(VisualizerColorMode::ALL.len(), 4);
         assert!(VisualizerColorMode::GradientHorizontal.is_gradient());
         assert!(VisualizerColorMode::GradientVertical.is_gradient());
-        assert!(VisualizerColorMode::GradientHorizontal.description().contains("left"));
-        assert!(VisualizerColorMode::GradientVertical.description().contains("top"));
-        let legacy: VisualizerSettings = serde_json::from_str(r#"{"color_mode":"gradient"}"#).expect("legacy gradient");
+        assert!(
+            VisualizerColorMode::GradientHorizontal
+                .description()
+                .contains("left")
+        );
+        assert!(
+            VisualizerColorMode::GradientVertical
+                .description()
+                .contains("top")
+        );
+        let legacy: VisualizerSettings =
+            serde_json::from_str(r#"{"color_mode":"gradient"}"#).expect("legacy gradient");
         assert_eq!(legacy.color_mode, VisualizerColorMode::GradientHorizontal);
         let vertical = VisualizerSettings {
             color_mode: VisualizerColorMode::GradientVertical,

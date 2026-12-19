@@ -43,8 +43,9 @@ pub use content_fill::{ContentFillOptions, content_aware_fill};
 pub use cube_lut::{apply_cube_lut, identity_cube_lut, parse_cube_lut};
 pub use document::{
     CanvasAnchor, DPI_DEFAULT, DPI_MAX, DPI_MIN, Document, DocumentSnapshot, LAYER_OVERHEAD_BYTES,
-    MAX_IMAGE_DIMENSION, SELECTION_OVERHEAD_BYTES, SNAPSHOT_CODEC_VERSION, SNAPSHOT_OVERHEAD_BYTES,
-    decode_snapshot, encode_snapshot, rotated_canvas_size, sanitize_dpi, snapshot_bytes,
+    MAX_IMAGE_DIMENSION, RenderLayerRef, SELECTION_OVERHEAD_BYTES, SNAPSHOT_CODEC_VERSION,
+    SNAPSHOT_OVERHEAD_BYTES, decode_snapshot, encode_snapshot, rotated_canvas_size, sanitize_dpi,
+    snapshot_bytes,
 };
 pub use effects::{
     AUTO_LEVEL_MIN_SPAN, BEVEL_ANGLE_MAX, BEVEL_DEFAULT_ANGLE, BEVEL_DEFAULT_STRENGTH,
@@ -124,7 +125,9 @@ pub use geom::{Point, Rect, Size};
 pub use gradient::{GradientKind, GradientOptions, paint_gradient};
 pub use healing::{healing_line, healing_stamp};
 pub use history::{DEFAULT_HISTORY_LABEL, History};
-pub use layer::{Layer, LayerId, LayerMask, LayerMeta};
+pub use layer::{
+    AdjustmentRevision, Layer, LayerId, LayerMask, LayerMaskRevision, LayerMeta, LayerRevision,
+};
 pub use liquify::{LiquifyMode, LiquifyOptions, liquify_dab};
 pub use recolor::{recolor_line, recolor_matches, recolor_stamp};
 pub use recolor_effects::{
@@ -142,7 +145,7 @@ pub use shapes::{
     paint_polygon_shape, paint_rect, paint_rounded_rect, sanitize_corner_radius,
     sanitize_curve_bend, sanitize_stroke_width,
 };
-pub use surface::{ResampleFilter, Surface};
+pub use surface::{ResampleFilter, Surface, SurfaceRevision};
 pub use tool::Tool;
 
 #[cfg(test)]

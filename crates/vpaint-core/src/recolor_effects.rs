@@ -1,6 +1,7 @@
 //! Luminance ramps and OkLCh recoloring. Alpha is always copied byte-exactly.
 
 use crate::{Rgba8, Surface};
+use std::sync::OnceLock;
 
 pub const GRADIENT_MAP_DEFAULT_POSITIONS: [u8; 4] = [0, 85, 170, 255];
 pub const GRADIENT_MAP_DEFAULT_COLORS: [Rgba8; 4] = [
@@ -69,11 +70,13 @@ fn linear_to_srgb(value: f32) -> f32 {
     }
 }
 
-/// Linear-light sRGB to OkLab `(L, a, b)`.
-pub fn rgb_to_oklab(r: f32, g: f32, b: f32) -> [f32; 3] {
-    let r = srgb_to_linear(r.clamp(0.0, 1.0));
-    let g = srgb_to_linear(g.clamp(0.0, 1.0));
-    let b = srgb_to_linear(b.clamp(0.0, 1.0));
+fn srgb8_lut() -> &'static [f32; 256] {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| std::array::from_fn(|index| srgb_to_linear(index as f32 / 255.0)))
+}
+
+fn linear_rgb_to_oklab(rgb: [f32; 3]) -> [f32; 3] {
+    let [r, g, b] = rgb;
     let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
     let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
     let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
@@ -82,6 +85,24 @@ pub fn rgb_to_oklab(r: f32, g: f32, b: f32) -> [f32; 3] {
         1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
         0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
     ]
+}
+
+/// Linear-light sRGB to OkLab `(L, a, b)`.
+pub fn rgb_to_oklab(r: f32, g: f32, b: f32) -> [f32; 3] {
+    let r = srgb_to_linear(r.clamp(0.0, 1.0));
+    let g = srgb_to_linear(g.clamp(0.0, 1.0));
+    let b = srgb_to_linear(b.clamp(0.0, 1.0));
+    linear_rgb_to_oklab([r, g, b])
+}
+
+/// Exact 8-bit sRGB input path; only the 256-entry conversion is tabulated.
+pub fn rgba_to_oklab(pixel: Rgba8) -> [f32; 3] {
+    let lut = srgb8_lut();
+    linear_rgb_to_oklab([
+        lut[pixel.r as usize],
+        lut[pixel.g as usize],
+        lut[pixel.b as usize],
+    ])
 }
 
 fn oklab_to_linear_rgb(lab: [f32; 3]) -> [f32; 3] {
@@ -122,11 +143,7 @@ pub(crate) fn oklab_to_rgba_gamut(lab: [f32; 3]) -> Rgba8 {
 }
 
 fn color_oklab(color: Rgba8) -> [f32; 3] {
-    rgb_to_oklab(
-        color.r as f32 / 255.0,
-        color.g as f32 / 255.0,
-        color.b as f32 / 255.0,
-    )
+    rgba_to_oklab(color)
 }
 
 /// Build the 256-entry luminance LUT once per effect invocation.
@@ -784,5 +801,18 @@ mod tests {
             selective_chroma(&surface, red_hue, 60.0, 240.0, 1.0, 0.02, 0.0),
             surface
         );
+    }
+
+    #[test]
+    fn srgb8_lut_matches_scalar_reference_bit_exactly() {
+        for value in 0..=u8::MAX {
+            let pixel = Rgba8::opaque(value, 255 - value, value / 2);
+            let reference = rgb_to_oklab(
+                pixel.r as f32 / 255.0,
+                pixel.g as f32 / 255.0,
+                pixel.b as f32 / 255.0,
+            );
+            assert_eq!(rgba_to_oklab(pixel), reference);
+        }
     }
 }

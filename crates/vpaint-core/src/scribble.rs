@@ -5,8 +5,9 @@
 //! are copied. This is an original bidirectional diffusion iteration, not paper code.
 
 use crate::color::Rgba8;
-use crate::recolor_effects::rgb_to_oklab;
+use crate::recolor_effects::rgba_to_oklab;
 use crate::surface::Surface;
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScribbleParams {
@@ -41,6 +42,21 @@ impl ScribbleParams {
 
 fn finite_or(value: f32, fallback: f32) -> f32 {
     if value.is_finite() { value } else { fallback }
+}
+
+fn diffusion_weight(delta: f32, sigma2: f32) -> f32 {
+    const STEPS: usize = 1024;
+    const CUTOFF: f32 = 8.0;
+    static WEIGHTS: OnceLock<[f32; STEPS + 1]> = OnceLock::new();
+    let exponent = delta * delta / sigma2;
+    if exponent >= CUTOFF {
+        return 0.0;
+    }
+    let weights = WEIGHTS.get_or_init(|| {
+        std::array::from_fn(|index| (-(index as f32) * CUTOFF / STEPS as f32).exp())
+    });
+    let index = (exponent * STEPS as f32 / CUTOFF).round() as usize;
+    weights[index]
 }
 
 fn linear_to_srgb(value: f32) -> f32 {
@@ -109,11 +125,7 @@ pub fn propagate(
     let mut confidence = vec![0.0_f32; count];
     let mut marked = 0_usize;
     for (index, pixel) in source.pixels().iter().enumerate() {
-        let lab = rgb_to_oklab(
-            f32::from(pixel.r) / 255.0,
-            f32::from(pixel.g) / 255.0,
-            f32::from(pixel.b) / 255.0,
-        );
+        let lab = rgba_to_oklab(*pixel);
         luminance[index] = lab[0];
         original_a[index] = lab[1];
         original_b[index] = lab[2];
@@ -123,11 +135,7 @@ pub fn propagate(
             .copied()
             .unwrap_or(Rgba8::TRANSPARENT);
         if mark.a > 0 {
-            let stroke = rgb_to_oklab(
-                f32::from(mark.r) / 255.0,
-                f32::from(mark.g) / 255.0,
-                f32::from(mark.b) / 255.0,
-            );
+            let stroke = rgba_to_oklab(mark);
             chroma_a[index] = stroke[1];
             chroma_b[index] = stroke[2];
             fixed[index] = true;
@@ -164,7 +172,7 @@ pub fn propagate(
                         continue;
                     }
                     let delta = luminance[index] - luminance[neighbor];
-                    let weight = (-delta * delta / sigma2).exp();
+                    let weight = diffusion_weight(delta, sigma2);
                     weight_sum += weight;
                     acc_a += weight * chroma_a[neighbor];
                     acc_b += weight * chroma_b[neighbor];
@@ -232,6 +240,7 @@ pub fn stamp_mark(marks: &mut Surface, x: i32, y: i32, radius: i32, color: Rgba8
 mod tests {
     use super::*;
     use crate::geom::Point;
+    use crate::recolor_effects::rgb_to_oklab;
 
     fn gray(width: u32, height: u32, value: u8) -> Surface {
         Surface::new(width, height, Rgba8::opaque(value, value, value))
@@ -330,5 +339,15 @@ mod tests {
 
         let masked = propagate(&source, &marks, Some(&[255]), ScribbleParams::default());
         assert_eq!(masked, source);
+    }
+
+    #[test]
+    fn diffusion_weight_table_tracks_exponential_reference() {
+        let sigma2 = 0.08_f32 * 0.08 * 2.0;
+        for step in 0..=100 {
+            let delta = step as f32 * 0.01;
+            let expected = (-delta * delta / sigma2).exp();
+            assert!((diffusion_weight(delta, sigma2) - expected).abs() < 0.004);
+        }
     }
 }

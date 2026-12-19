@@ -6794,3 +6794,70 @@ fn hidden_disabled_zero_opacity_and_empty_adjustments_match_cpu() {
     );
     assert_matches_cpu(&engine, &normal, 0, "normal compositor unchanged");
 }
+
+#[test]
+fn revision_cache_tracks_undo_redo_masks_transforms_and_reload() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut doc = parity_document(BlendMode::Overlay);
+    let mut history = vpaint_core::History::default();
+    history.record_labeled(doc.snapshot(), "before");
+    engine.composite(&doc);
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 0);
+
+    doc.layers_mut()[0].surface.set(Point::ZERO, Rgba8::BLUE);
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 1);
+    assert_matches_cpu(&engine, &doc, 0, "mutated revision");
+
+    doc.restore(history.undo(&doc).expect("undo"));
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 1);
+    assert_matches_cpu(&engine, &doc, 0, "undo revision");
+    doc.restore(history.redo(&doc).expect("redo"));
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 1);
+    assert_matches_cpu(&engine, &doc, 0, "redo revision");
+
+    doc.layers_mut()[0].mask = Some(vpaint_core::LayerMask::from_selection(
+        &vpaint_core::Selection::full(6, 5),
+    ));
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 1);
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 0, "unchanged mask revision");
+    doc.layers_mut()[0]
+        .mask
+        .as_mut()
+        .unwrap()
+        .surface
+        .pixels_mut()[0]
+        .a = 0;
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 1);
+    assert_matches_cpu(&engine, &doc, 0, "mask mutation");
+
+    assert!(doc.flip_active_layer_horizontal());
+    engine.composite(&doc);
+    assert_eq!(engine.last_layer_uploads(), 1);
+    assert_matches_cpu(&engine, &doc, 0, "transform replacement");
+
+    let reloaded = Document::from_layers(
+        6,
+        5,
+        "reload",
+        vec![Layer::new(
+            0,
+            "replacement",
+            Surface::new(6, 5, Rgba8::GREEN),
+        )],
+    )
+    .expect("reload");
+    engine.composite(&reloaded);
+    assert_eq!(engine.last_layer_uploads(), 1);
+    assert_matches_cpu(&engine, &reloaded, 0, "new surface identity");
+    engine.composite(&reloaded);
+    assert_eq!(engine.last_layer_uploads(), 0);
+}

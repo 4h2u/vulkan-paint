@@ -57,6 +57,33 @@ impl LayerMask {
 
 pub type LayerId = u64;
 
+/// Structural, allocation-free cache revision for ordinary bitmap layers.
+/// Groups allocate only the small child-revision vector, never pixel data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LayerRevision {
+    Bitmap {
+        surface: crate::surface::SurfaceRevision,
+        mask: Option<LayerMaskRevision>,
+        adjustment: Option<AdjustmentRevision>,
+    },
+    Group(Vec<LayerRevision>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayerMaskRevision {
+    pub surface: crate::surface::SurfaceRevision,
+    pub density: u32,
+    pub feather: u32,
+    pub invert: bool,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdjustmentRevision {
+    pub encoded: Vec<u8>,
+    pub enabled: bool,
+}
+
 /// One layer: either a bitmap (pixels with `opacity`/`blend_mode` applied by the
 /// compositor) or a group of bitmap children (one nesting level in v0.4).
 ///
@@ -83,6 +110,28 @@ pub struct Layer {
 }
 
 impl Layer {
+    pub fn render_revision(&self) -> LayerRevision {
+        if self.is_group() {
+            return LayerRevision::Group(
+                self.children.iter().map(Layer::render_revision).collect(),
+            );
+        }
+        LayerRevision::Bitmap {
+            surface: self.surface.revision(),
+            mask: self.mask.as_ref().map(|mask| LayerMaskRevision {
+                surface: mask.surface.revision(),
+                density: mask.density.to_bits(),
+                feather: mask.feather.to_bits(),
+                invert: mask.invert,
+                enabled: mask.enabled,
+            }),
+            adjustment: self.adjustment.as_ref().map(|spec| AdjustmentRevision {
+                encoded: serde_json::to_vec(spec).unwrap_or_default(),
+                enabled: self.adjustment_enabled,
+            }),
+        }
+    }
+
     /// Create a bitmap layer.
     pub fn new(id: LayerId, name: impl Into<String>, surface: Surface) -> Self {
         Self {

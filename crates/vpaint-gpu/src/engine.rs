@@ -14,7 +14,7 @@ use std::task::{Context, Poll, Waker};
 
 use vpaint_core::{
     BLACK_AND_WHITE_DEFAULT_BLUE, BLACK_AND_WHITE_DEFAULT_GREEN, BLACK_AND_WHITE_DEFAULT_RED,
-    Document, EffectSpec, Layer, LayerId, MAX_GAUSSIAN_RADIUS, Rect, Rgba8, Surface,
+    Document, EffectSpec, LayerId, LayerRevision, MAX_GAUSSIAN_RADIUS, Rect, Rgba8, Surface,
     auto_level_channel_stats, blend_amount_byte, curves_lut, gaussian_kernel, levels_lut, luma,
     posterize_lut, sanitize_bayer_levels, sanitize_bevel_angle, sanitize_bevel_strength,
     sanitize_block_amount, sanitize_block_cell, sanitize_chromatic_offset,
@@ -511,8 +511,8 @@ impl GpuTexture {
 
 /// Cached GPU texture of one layer surface.
 struct CachedLayerTexture {
-    /// FNV-1a signature of the uploaded `Surface` bytes.
-    signature: u64,
+    /// Structural surface/mask/group revision; no full-surface byte hashing.
+    revision: LayerRevision,
     width: u32,
     height: u32,
     texture: GpuTexture,
@@ -524,19 +524,6 @@ struct CachedLayerTexture {
 pub struct PartialUpload {
     pub layer_id: LayerId,
     pub rect: Rect,
-}
-
-/// FNV-1a (64 bit) over the raw RGBA8 surface bytes; used to detect whether a
-/// layer texture needs to be re-uploaded.
-fn layer_signature(surface: &Surface) -> u64 {
-    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let mut hash = FNV_OFFSET_BASIS;
-    for byte in surface.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    hash
 }
 
 /// Clamps a dirty rect to a `width x height` surface; `None` when nothing
@@ -622,8 +609,8 @@ pub struct GpuEngine {
     ping: Option<[GpuTexture; 2]>,
     adjustment_scratch: Option<GpuTexture>,
     last_adjustment_passes: usize,
-    /// Layer textures keyed by layer id, with an FNV-1a signature of the
-    /// uploaded surface bytes so unchanged layers are not re-uploaded.
+    /// Layer textures keyed by layer id, with structural revisions so unchanged
+    /// layers are not re-uploaded or scanned pixel by pixel.
     layer_cache: HashMap<u64, CachedLayerTexture>,
     /// Number of layer textures uploaded during the last `composite` call.
     last_layer_uploads: usize,
@@ -3099,7 +3086,7 @@ impl GpuEngine {
         }
 
         self.last_adjustment_passes = 0;
-        if doc.has_adjustments() {
+        if doc.has_adjustments() || doc.has_groups() {
             return self.composite_adjustment_layers(doc);
         }
 
@@ -3112,13 +3099,13 @@ impl GpuEngine {
         // Layers that are not visible, are fully transparent or do not match
         // the document size are skipped (the CPU reference skips invisible and
         // zero-opacity layers as well).
-        let render_layers = doc.render_layers();
-        let visible: Vec<&Layer> = render_layers
+        let render_layers = doc.render_layers_ref();
+        let visible: Vec<_> = render_layers
             .iter()
             .filter(|layer| {
-                layer.visible
-                    && layer.opacity.is_finite()
-                    && layer.opacity > 0.0
+                layer.visible()
+                    && layer.opacity().is_finite()
+                    && layer.opacity() > 0.0
                     && layer.surface.width() == width
                     && layer.surface.height() == height
             })
@@ -3143,18 +3130,18 @@ impl GpuEngine {
         // Upload only changed layer surfaces as raw RGBA8 bytes: the layer
         // textures use `Rgba8Unorm` (not `*Srgb`) so the shader receives the
         // stored encoded values exactly like the CPU reference does. The FNV-1a
-        // signature over the surface bytes skips unchanged layers entirely.
+        // Structural revisions skip unchanged layers without reading pixels.
         self.last_layer_uploads = 0;
         self.last_upload_bytes = 0;
         for layer in &visible {
-            let signature = layer_signature(&layer.surface);
+            let revision = layer.revision();
             let cached_matches_size = self
                 .layer_cache
-                .get(&layer.id)
+                .get(&layer.id())
                 .is_some_and(|cached| cached.width == width && cached.height == height);
 
             if let Some(upload) = partial
-                && upload.layer_id == layer.id
+                && upload.layer_id == layer.id()
                 && cached_matches_size
                 && let Some(rect) = clip_rect_to_surface(upload.rect, width, height)
             {
@@ -3164,8 +3151,8 @@ impl GpuEngine {
                 let row_bytes = width * 4;
                 let offset = (rect.y as usize * width as usize + rect.x as usize) * 4;
                 let data = &layer.surface.as_bytes()[offset..];
-                let cached = self.layer_cache.get(&layer.id).ok_or_else(|| {
-                    GpuError::Resource(format!("Layer-Textur {} fehlt im Cache", layer.id))
+                let cached = self.layer_cache.get(&layer.id()).ok_or_else(|| {
+                    GpuError::Resource(format!("Layer-Textur {} fehlt im Cache", layer.id()))
                 })?;
                 self.queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
@@ -3190,8 +3177,8 @@ impl GpuEngine {
                         depth_or_array_layers: 1,
                     },
                 );
-                if let Some(cached) = self.layer_cache.get_mut(&layer.id) {
-                    cached.signature = signature;
+                if let Some(cached) = self.layer_cache.get_mut(&layer.id()) {
+                    cached.revision = revision;
                 }
                 self.last_layer_uploads += 1;
                 self.last_upload_bytes += (rect.width as usize) * (rect.height as usize) * 4;
@@ -3199,11 +3186,9 @@ impl GpuEngine {
             }
             // Empty/clipped-away rect falls through to a full upload.
 
-            let needs_upload = match self.layer_cache.get(&layer.id) {
+            let needs_upload = match self.layer_cache.get(&layer.id()) {
                 Some(cached) => {
-                    cached.signature != signature
-                        || cached.width != width
-                        || cached.height != height
+                    cached.revision != revision || cached.width != width || cached.height != height
                 }
                 None => true,
             };
@@ -3233,9 +3218,9 @@ impl GpuEngine {
                 },
             );
             self.layer_cache.insert(
-                layer.id,
+                layer.id(),
                 CachedLayerTexture {
-                    signature,
+                    revision,
                     width,
                     height,
                     texture,
@@ -3247,7 +3232,7 @@ impl GpuEngine {
 
         // Prune layers that no longer exist in the document. Hidden layers stay
         // cached so toggling visibility does not force a re-upload.
-        let current_ids: HashSet<u64> = render_layers.iter().map(|layer| layer.id).collect();
+        let current_ids: HashSet<u64> = render_layers.iter().map(|layer| layer.id()).collect();
         self.layer_cache.retain(|id, _| current_ids.contains(id));
 
         let ping = self
@@ -3261,10 +3246,10 @@ impl GpuEngine {
         let mut uniform_bytes = vec![0u8; pass_count * stride];
         for (slot, layer) in visible.iter().enumerate() {
             let params = LayerParams {
-                mode: layer.blend_mode.shader_id(),
+                mode: layer.blend_mode().shader_id(),
                 first: u32::from(slot == 0),
                 has_layer: 1,
-                opacity: layer.opacity.clamp(0.0, 1.0),
+                opacity: layer.opacity().clamp(0.0, 1.0),
             };
             let start = slot * stride;
             uniform_bytes[start..start + PARAMS_SIZE as usize]
@@ -3291,8 +3276,11 @@ impl GpuEngine {
         let mut dst = 1usize;
         for slot in 0..pass_count {
             let layer_view = if slot < visible.len() {
-                let cached = self.layer_cache.get(&visible[slot].id).ok_or_else(|| {
-                    GpuError::Resource(format!("Layer-Textur {} fehlt im Cache", visible[slot].id))
+                let cached = self.layer_cache.get(&visible[slot].id()).ok_or_else(|| {
+                    GpuError::Resource(format!(
+                        "Layer-Textur {} fehlt im Cache",
+                        visible[slot].id()
+                    ))
                 })?;
                 &cached.texture.view
             } else {

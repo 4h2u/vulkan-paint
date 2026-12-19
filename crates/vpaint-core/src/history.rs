@@ -932,4 +932,34 @@ mod tests {
         assert!(history.redo(&doc).is_none());
         assert_eq!(history.redo_len(), 1);
     }
+
+    #[test]
+    fn history_cow_shares_unchanged_layers_and_preserves_undo_redo() {
+        let mut doc = Document::new(2, 1);
+        doc.add_layer("Top");
+        let mut history = History::new(4);
+        history.record_labeled(doc.snapshot(), "base");
+        assert!(
+            history.undo[0].snapshot().unwrap().layers[0]
+                .surface
+                .shares_pixels_with(&doc.layers()[0].surface)
+        );
+        doc.layers_mut()[1]
+            .surface
+            .set(crate::Point::ZERO, crate::Rgba8::RED);
+        assert!(
+            history.undo[0].snapshot().unwrap().layers[0]
+                .surface
+                .shares_pixels_with(&doc.layers()[0].surface)
+        );
+        let changed = doc.composite();
+
+        doc.restore(history.undo(&doc).expect("undo"));
+        assert_eq!(
+            doc.layers()[1].surface.pixels()[0],
+            crate::Rgba8::TRANSPARENT
+        );
+        doc.restore(history.redo(&doc).expect("redo"));
+        assert_eq!(doc.composite(), changed);
+    }
 }

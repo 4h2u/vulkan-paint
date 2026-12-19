@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
     blend::{BlendMode, blend_over},
@@ -37,17 +39,37 @@ impl std::fmt::Display for ResampleFilter {
     }
 }
 
+static NEXT_SURFACE_IDENTITY: AtomicU64 = AtomicU64::new(1);
+
+/// Exact cache revision for one pixel state: identity catches surface
+/// replacement/reload; generation catches every public mutable pixel access.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SurfaceRevision {
+    pub identity: u64,
+    pub generation: u64,
+}
+
 /// A CPU RGBA8 pixel buffer with straight-alpha sRGB colors.
 ///
 /// Zero-sized surfaces are valid (they simply contain no pixels) and every
 /// operation is bounds-checked or clipped, so callers never have to special-case
 /// degenerate documents.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Surface {
     width: u32,
     height: u32,
-    pixels: Vec<Rgba8>,
+    pixels: Arc<Vec<Rgba8>>,
+    identity: u64,
+    generation: u64,
 }
+
+impl PartialEq for Surface {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width && self.height == other.height && self.pixels == other.pixels
+    }
+}
+
+impl Eq for Surface {}
 
 impl Surface {
     pub fn new(width: u32, height: u32, fill: Rgba8) -> Self {
@@ -55,7 +77,9 @@ impl Surface {
         Self {
             width,
             height,
-            pixels: vec![fill; len],
+            pixels: Arc::new(vec![fill; len]),
+            identity: NEXT_SURFACE_IDENTITY.fetch_add(1, Ordering::Relaxed),
+            generation: 0,
         }
     }
 
@@ -71,7 +95,9 @@ impl Surface {
         Some(Self {
             width,
             height,
-            pixels,
+            pixels: Arc::new(pixels),
+            identity: NEXT_SURFACE_IDENTITY.fetch_add(1, Ordering::Relaxed),
+            generation: 0,
         })
     }
 
@@ -99,12 +125,36 @@ impl Surface {
         self.pixels.len()
     }
 
+    pub fn revision(&self) -> SurfaceRevision {
+        SurfaceRevision {
+            identity: self.identity,
+            generation: self.generation,
+        }
+    }
+
+    fn mark_mutated(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn pixels_for_mutation(&mut self) -> &mut Vec<Rgba8> {
+        if Arc::strong_count(&self.pixels) > 1 {
+            self.identity = NEXT_SURFACE_IDENTITY.fetch_add(1, Ordering::Relaxed);
+        }
+        Arc::make_mut(&mut self.pixels)
+    }
+
+    pub fn shares_pixels_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.pixels, &other.pixels)
+    }
+
     pub fn pixels(&self) -> &[Rgba8] {
         &self.pixels
     }
 
     pub fn pixels_mut(&mut self) -> &mut [Rgba8] {
-        &mut self.pixels
+        self.pixels_for_mutation();
+        self.mark_mutated();
+        Arc::make_mut(&mut self.pixels).as_mut_slice()
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -113,9 +163,10 @@ impl Surface {
     }
 
     pub fn as_bytes_mut(&mut self) -> &mut [u8] {
-        unsafe {
-            std::slice::from_raw_parts_mut(self.pixels.as_mut_ptr().cast(), self.pixels.len() * 4)
-        }
+        let len = self.pixels.len();
+        let pointer = self.pixels_for_mutation().as_mut_ptr();
+        self.mark_mutated();
+        unsafe { std::slice::from_raw_parts_mut(pointer.cast(), len * 4) }
     }
 
     pub fn index(&self, p: Point) -> Option<usize> {
@@ -133,31 +184,36 @@ impl Surface {
         let Some(i) = self.index(p) else {
             return false;
         };
-        self.pixels[i] = color;
+        self.pixels_for_mutation()[i] = color;
+        self.mark_mutated();
         true
     }
 
     /// Replace every pixel (also clears a zero-sized surface to nothing).
     pub fn fill(&mut self, color: Rgba8) {
-        self.pixels.fill(color);
+        self.pixels_for_mutation().fill(color);
+        self.mark_mutated();
     }
 
     /// Clear to transparent.
     pub fn clear(&mut self) {
-        self.pixels.fill(Rgba8::TRANSPARENT);
+        self.pixels_for_mutation().fill(Rgba8::TRANSPARENT);
+        self.mark_mutated();
     }
 
     pub fn fill_rect(&mut self, rect: Rect, color: Rgba8) {
         let Some(r) = rect.intersect(self.bounds()) else {
             return;
         };
+        self.pixels_for_mutation();
         for y in r.y..r.bottom() {
             for x in r.x..r.right() {
                 if let Some(i) = self.index(Point::new(x, y)) {
-                    self.pixels[i] = color;
+                    Arc::make_mut(&mut self.pixels)[i] = color;
                 }
             }
         }
+        self.mark_mutated();
     }
 
     /// Source-over fill of `rect` with a blend mode and opacity, clipped to the
@@ -177,7 +233,9 @@ impl Surface {
         let Some(i) = self.index(p) else {
             return false;
         };
-        self.pixels[i] = blend_over(self.pixels[i], src, mode, opacity);
+        let old = self.pixels[i];
+        self.pixels_for_mutation()[i] = blend_over(old, src, mode, opacity);
+        self.mark_mutated();
         true
     }
 
@@ -186,14 +244,16 @@ impl Surface {
     /// Returns the clipped destination rectangle, or `None` if nothing overlaps.
     pub fn copy_from(&mut self, src: &Surface, at: Point) -> Option<Rect> {
         let clip = Self::clip_destination(src, at, self.bounds())?;
+        self.pixels_for_mutation();
         for y in clip.y..clip.bottom() {
             for x in clip.x..clip.right() {
                 let src_p = Point::new(x.wrapping_sub(at.x), y.wrapping_sub(at.y));
                 if let (Some(si), Some(di)) = (src.index(src_p), self.index(Point::new(x, y))) {
-                    self.pixels[di] = src.pixels[si];
+                    Arc::make_mut(&mut self.pixels)[di] = src.pixels[si];
                 }
             }
         }
+        self.mark_mutated();
         Some(clip)
     }
 
@@ -215,6 +275,7 @@ impl Surface {
                 }
             }
         }
+        self.mark_mutated();
         Some(clip)
     }
 
@@ -238,7 +299,7 @@ impl Surface {
                 if let Some(i) = self.index(src_p) {
                     // Safe: index math is in bounds for the clipped rect.
                     if let Some(o) = out.index(Point::new(x as i32, y as i32)) {
-                        out.pixels[o] = self.pixels[i];
+                        Arc::make_mut(&mut out.pixels)[o] = self.pixels[i];
                     }
                 }
             }
@@ -261,7 +322,7 @@ impl Surface {
                     .min(u64::from(self.width - 1)) as u32;
                 let si = sy as usize * self.width as usize + sx as usize;
                 let di = y as usize * width as usize + x as usize;
-                out.pixels[di] = self.pixels[si];
+                Arc::make_mut(&mut out.pixels)[di] = self.pixels[si];
             }
         }
         out
@@ -307,7 +368,7 @@ impl Surface {
                             (((f64::from(x) + 0.5) * scale_x).floor() as u32).min(self.width - 1);
                         let si = sy as usize * self.width as usize + sx as usize;
                         let di = y as usize * width as usize + x as usize;
-                        out.pixels[di] = self.pixels[si];
+                        Arc::make_mut(&mut out.pixels)[di] = self.pixels[si];
                     }
                 }
             }
@@ -327,7 +388,7 @@ impl Surface {
                             *slot = top + (bottom - top) * ty;
                         }
                         let di = y as usize * width as usize + x as usize;
-                        out.pixels[di] = Rgba8::from_premultiplied(mixed);
+                        Arc::make_mut(&mut out.pixels)[di] = Rgba8::from_premultiplied(mixed);
                     }
                 }
             }
@@ -347,7 +408,8 @@ impl Surface {
         for nx in 0..self.height {
             for ny in 0..self.width {
                 let si = (self.height - 1 - nx) as usize * self.width as usize + ny as usize;
-                out.pixels[ny as usize * self.height as usize + nx as usize] = self.pixels[si];
+                Arc::make_mut(&mut out.pixels)[ny as usize * self.height as usize + nx as usize] =
+                    self.pixels[si];
             }
         }
         out
@@ -359,7 +421,8 @@ impl Surface {
         for nx in 0..self.height {
             for ny in 0..self.width {
                 let si = nx as usize * self.width as usize + (self.width - 1 - ny) as usize;
-                out.pixels[ny as usize * self.height as usize + nx as usize] = self.pixels[si];
+                Arc::make_mut(&mut out.pixels)[ny as usize * self.height as usize + nx as usize] =
+                    self.pixels[si];
             }
         }
         out
@@ -371,7 +434,8 @@ impl Surface {
         for y in 0..self.height {
             for x in 0..self.width {
                 let si = y as usize * self.width as usize + (self.width - 1 - x) as usize;
-                out.pixels[y as usize * self.width as usize + x as usize] = self.pixels[si];
+                Arc::make_mut(&mut out.pixels)[y as usize * self.width as usize + x as usize] =
+                    self.pixels[si];
             }
         }
         out
@@ -383,7 +447,8 @@ impl Surface {
         for y in 0..self.height {
             for x in 0..self.width {
                 let si = (self.height - 1 - y) as usize * self.width as usize + x as usize;
-                out.pixels[y as usize * self.width as usize + x as usize] = self.pixels[si];
+                Arc::make_mut(&mut out.pixels)[y as usize * self.width as usize + x as usize] =
+                    self.pixels[si];
             }
         }
         out
@@ -419,6 +484,29 @@ mod tests {
         s.set(Point::new(0, 1), Rgba8::BLUE);
         s.set(Point::new(1, 1), Rgba8::WHITE);
         s
+    }
+
+    #[test]
+    fn revisions_track_mutation_and_replacement_without_value_equality_changes() {
+        let mut surface = Surface::new(1, 1, Rgba8::RED);
+        let original = surface.revision();
+        assert_eq!(surface, Surface::new(1, 1, Rgba8::RED));
+        assert_eq!(surface.pixels()[0], Rgba8::RED);
+        assert_eq!(surface.revision(), original);
+        assert_eq!(surface.clone().revision(), original);
+        surface.pixels_mut()[0] = Rgba8::BLUE;
+        assert_eq!(surface.revision().identity, original.identity);
+        assert_ne!(surface.revision().generation, original.generation);
+        let replaced = Surface::new(1, 1, Rgba8::BLUE);
+        assert_eq!(replaced, surface);
+        assert_ne!(replaced.revision().identity, surface.revision().identity);
+        let mut cow = Surface::new(1, 1, Rgba8::RED);
+        let snapshot = cow.clone();
+        assert!(cow.shares_pixels_with(&snapshot));
+        cow.set(Point::ZERO, Rgba8::BLUE);
+        assert!(!cow.shares_pixels_with(&snapshot));
+        assert_eq!(snapshot.pixels()[0], Rgba8::RED);
+        assert_ne!(cow.revision().identity, snapshot.revision().identity);
     }
 
     #[test]

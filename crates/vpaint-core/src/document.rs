@@ -549,6 +549,58 @@ fn layer_meta_of(layer: &Layer) -> LayerMeta {
     }
 }
 
+/// One borrowed entry in the flattened render list. Metadata stays borrowed;
+/// only mask/group surfaces use owned storage when compositing requires it.
+#[derive(Clone, Debug)]
+pub struct RenderLayerRef<'a> {
+    layer: &'a Layer,
+    pub surface: Cow<'a, Surface>,
+}
+
+impl<'a> RenderLayerRef<'a> {
+    pub fn id(&self) -> LayerId {
+        self.layer.id
+    }
+
+    pub fn name(&self) -> &'a str {
+        &self.layer.name
+    }
+
+    pub fn visible(&self) -> bool {
+        self.layer.visible
+    }
+
+    pub fn opacity(&self) -> f32 {
+        self.layer.opacity
+    }
+
+    pub fn blend_mode(&self) -> BlendMode {
+        self.layer.blend_mode
+    }
+
+    pub fn revision(&self) -> crate::layer::LayerRevision {
+        self.layer.render_revision()
+    }
+
+    pub fn into_owned(self) -> Layer {
+        if self.layer.is_group() {
+            let mut layer = Layer::new(
+                self.layer.id,
+                self.layer.name.clone(),
+                self.surface.into_owned(),
+            );
+            layer.visible = self.layer.visible;
+            layer.opacity = self.layer.opacity;
+            layer.blend_mode = self.layer.blend_mode;
+            layer
+        } else {
+            let mut layer = self.layer.clone();
+            layer.surface = self.surface.into_owned();
+            layer
+        }
+    }
+}
+
 /// A layered image document. The CPU copy is the source of truth for undo/redo
 /// and saving; the GPU compositor only consumes it.
 ///
@@ -1440,9 +1492,32 @@ impl Document {
 
     // ------------------------------------------------------------ compositing
 
+    /// Borrowed GPU/UI render entry. Ordinary unmasked bitmap layers borrow
+    /// their source pixels; masks and group composites allocate only when their
+    /// representation genuinely requires new pixels.
+    pub fn render_layers_ref(&self) -> Vec<RenderLayerRef<'_>> {
+        self.layers
+            .iter()
+            .map(|layer| {
+                let surface = if layer.is_group() {
+                    Cow::Owned(composite_layers(&layer.children, self.width, self.height))
+                } else if layer.mask.as_ref().is_some_and(|mask| mask.enabled) {
+                    Cow::Owned(layer.masked_surface())
+                } else {
+                    Cow::Borrowed(&layer.surface)
+                };
+                RenderLayerRef { layer, surface }
+            })
+            .collect()
+    }
+
     /// Composite all visible layers (groups recursively) into a fresh surface.
     pub fn composite(&self) -> Surface {
         composite_layers(&self.layers, self.width, self.height)
+    }
+
+    pub fn has_groups(&self) -> bool {
+        self.layers.iter().any(Layer::is_group)
     }
 
     pub fn has_adjustments(&self) -> bool {
@@ -1459,22 +1534,10 @@ impl Document {
     /// children; the group's own `visible`/`opacity`/`blend_mode` metadata is
     /// preserved on the synthetic layer.
     pub fn render_layers(&self) -> Vec<Layer> {
-        let mut out = Vec::with_capacity(self.layers.len());
-        for layer in &self.layers {
-            if layer.is_group() {
-                let surface = composite_layers(&layer.children, self.width, self.height);
-                let mut synthetic = Layer::new(layer.id, layer.name.clone(), surface);
-                synthetic.visible = layer.visible;
-                synthetic.opacity = layer.opacity;
-                synthetic.blend_mode = layer.blend_mode;
-                out.push(synthetic);
-            } else {
-                let mut masked = layer.clone();
-                masked.surface = layer.masked_surface();
-                out.push(masked);
-            }
-        }
-        out
+        self.render_layers_ref()
+            .into_iter()
+            .map(RenderLayerRef::into_owned)
+            .collect()
     }
 
     /// Replace all layers with a single flattened background layer.
@@ -4672,4 +4735,24 @@ mod advanced_feature_tests {
         let decoded = std::panic::catch_unwind(|| decode_snapshot(&encoded));
         assert!(matches!(decoded, Ok(None)));
     }
+
+    #[test]
+    fn borrowed_render_list_borrows_plain_layers_and_allocates_only_composites() {
+        let mut doc = Document::new(2, 2);
+        let source = doc.active_layer().surface.as_bytes().as_ptr();
+        let rendered = doc.render_layers_ref();
+        assert!(matches!(rendered[0].surface, Cow::Borrowed(_)));
+        assert_eq!(rendered[0].surface.as_bytes().as_ptr(), source);
+
+        doc.active_layer_mut().mask = Some(LayerMask::from_selection(&Selection::full(2, 2)));
+        let masked = doc.render_layers_ref();
+        assert!(matches!(masked[0].surface, Cow::Owned(_)));
+
+        let mut grouped = Document::new(2, 2);
+        grouped.add_group("Group");
+        let rendered = grouped.render_layers_ref();
+        assert!(matches!(rendered[1].surface, Cow::Owned(_)));
+        assert_eq!(rendered[1].name(), "Group");
+    }
 }
+use std::borrow::Cow;
