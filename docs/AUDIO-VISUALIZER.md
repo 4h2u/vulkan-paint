@@ -18,7 +18,7 @@ enable it. The microphone is never opened.
 | Height | 28–120 px | 52 | Strip height, above the status text |
 | Sensitivity | 0.2–4 | 1 | Gain applied when painting |
 | Smoothing | 0–0.95 | 0.72 | Fast attack, slow decay |
-| Style | Bars / Wave | Bars | |
+| Style | Bars / Wave / Filled / Filled | Bars | |
 | Color | Theme accent / Custom / Gradient | Theme accent | Uses the theme accent unless overridden |
 | Mirror | on/off | off | Bars grow from the centre |
 | Background | 0–1 | 0.55 | 0 is transparent |

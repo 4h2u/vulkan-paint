@@ -27,15 +27,17 @@ pub(crate) enum VisualizerStyle {
     #[default]
     Bars,
     Wave,
+    Filled,
 }
 
 impl VisualizerStyle {
-    pub(crate) const ALL: [Self; 2] = [Self::Bars, Self::Wave];
+    pub(crate) const ALL: [Self; 3] = [Self::Bars, Self::Wave, Self::Filled];
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Bars => "Bars",
             Self::Wave => "Wave",
+            Self::Filled => "Filled",
         }
     }
 }
@@ -540,6 +542,18 @@ mod tests {
         session.sync(false, 32);
         assert!(session.error().is_none());
         assert!(!session.is_running());
+    }
+
+    #[test]
+    fn filled_style_roundtrips() {
+        let settings = VisualizerSettings {
+            style: VisualizerStyle::Filled,
+            ..VisualizerSettings::default()
+        };
+        let json = serde_json::to_string(&settings).expect("json");
+        let loaded: VisualizerSettings = serde_json::from_str(&json).expect("parse");
+        assert_eq!(loaded.style, VisualizerStyle::Filled);
+        assert!(VisualizerStyle::ALL.iter().any(|style| *style == VisualizerStyle::Filled));
     }
 
     #[test]

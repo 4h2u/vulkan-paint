@@ -5806,6 +5806,64 @@ fn paint_visualizer(
                 painter.rect_filled(bar, 1.5, color_at(index, level));
             }
         }
+        crate::visualizer::VisualizerStyle::Filled => {
+            // Filled area silhouette: sample the spectrum across the full
+            // width and triangulate the region down to the baseline.
+            let samples = count.saturating_mul(4).max(2);
+            let level_at = |position: f32| -> f32 {
+                let scaled = position.clamp(0.0, 1.0) * (count.saturating_sub(1)) as f32;
+                let left = scaled.floor() as usize;
+                let right = (left + 1).min(count.saturating_sub(1));
+                let blend = scaled - left as f32;
+                let a = crate::visualizer::scaled_level(
+                    bands.get(left).copied().unwrap_or(0.0),
+                    settings.sensitivity,
+                );
+                let b = crate::visualizer::scaled_level(
+                    bands.get(right).copied().unwrap_or(0.0),
+                    settings.sensitivity,
+                );
+                a + (b - a) * blend
+            };
+            let fill_half = |top: bool| {
+                let mut mesh = egui::Mesh::default();
+                let baseline = if settings.mirror {
+                    rect.center().y
+                } else {
+                    rect.bottom() - 3.0
+                };
+                let amplitude = (rect.height() - 6.0) * if settings.mirror { 0.45 } else { 1.0 };
+                for step in 0..=samples {
+                    let position = step as f32 / samples as f32;
+                    let level = level_at(position);
+                    let x = rect.left() + rect.width() * position;
+                    let offset = level * amplitude;
+                    let edge_y = if top { baseline - offset } else { baseline + offset };
+                    let baseline_y = baseline;
+                    let color = color_at(
+                        (position * (count.saturating_sub(1)) as f32).round() as usize,
+                        level,
+                    );
+                    mesh.colored_vertex(egui::pos2(x, edge_y), color);
+                    mesh.colored_vertex(egui::pos2(x, baseline_y), color);
+                }
+                for step in 0..samples {
+                    let base = (step * 2) as u32;
+                    if top {
+                        mesh.add_triangle(base, base + 1, base + 2);
+                        mesh.add_triangle(base + 2, base + 1, base + 3);
+                    } else {
+                        mesh.add_triangle(base, base + 2, base + 1);
+                        mesh.add_triangle(base + 2, base + 3, base + 1);
+                    }
+                }
+                painter.add(egui::Shape::mesh(mesh));
+            };
+            fill_half(true);
+            if settings.mirror {
+                fill_half(false);
+            }
+        }
     }
 }
 
