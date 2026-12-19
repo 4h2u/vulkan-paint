@@ -1,7 +1,6 @@
 # Third-Party Components
 
-Vulkan Paint is licensed under **MIT OR Apache-2.0** (see `LICENSE-MIT` and
-`LICENSE-APACHE`).
+Vulkan Paint is licensed under **GPL-2.0-or-later** (see `LICENSE`).
 
 Direct dependencies and their licenses:
 
@@ -29,7 +28,7 @@ Bundled assets:
 - Sakura Editorial illustration assets (including `assets/vpaint.png` and
   `assets/vpaint.svg`): from the author's ASCII Wake project
   (https://github.com/4h2u/kwin-asciiwake), licensed GPL-2.0-or-later; see
-  `assets/LICENSES.txt` and `assets/Sakura-Editorial-GPL-2.0.txt`.
+  `assets/LICENSES.txt` and the root `LICENSE`.
 - Lato (Thin/Light/Regular): SIL Open Font License 1.1 (`assets/Lato-OFL.txt`).
 - Shippori Mincho: SIL Open Font License 1.1
   (`assets/ShipporiMincho-Regular.ttf.OFL.txt`).

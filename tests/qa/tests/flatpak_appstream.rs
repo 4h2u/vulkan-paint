@@ -177,7 +177,7 @@ fn appstream_metainfo_and_flatpak_desktop_are_consistent() {
     assert!(metainfo.contains("<summary>Linux-native image editor"));
     assert!(metainfo.contains("<summary xml:lang=\"de\">"));
     assert!(metainfo.contains("<metadata_license>CC0-1.0</metadata_license>"));
-    assert!(metainfo.contains("<project_license>MIT OR Apache-2.0</project_license>"));
+    assert!(metainfo.contains("<project_license>GPL-2.0-or-later</project_license>"));
     assert!(metainfo.contains("<developer id=\"org.vpaint\">"));
     assert!(metainfo.contains(&format!(
         "<launchable type=\"desktop-id\">{APP_ID}.desktop</launchable>"

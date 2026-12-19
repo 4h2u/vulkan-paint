@@ -5,7 +5,7 @@
   <summary>Linux-native image editor with Vulkan GPU compositing</summary>
   <summary xml:lang="de">Linux-nativer Bildeditor mit Vulkan-GPU-Komposition</summary>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>MIT OR Apache-2.0</project_license>
+  <project_license>GPL-2.0-or-later</project_license>
   <developer id="org.vpaint">
     <name>Vulkan Paint contributors</name>
   </developer>

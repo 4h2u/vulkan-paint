@@ -2,7 +2,7 @@
 name = "vpaint-qa"
 version = "0.1.0"
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license = "GPL-2.0-or-later"
 publish = false
 description = "Cross-crate integration tests for the Vulkan Paint workspace (QA)"
 

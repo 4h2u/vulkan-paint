@@ -4,7 +4,7 @@ pkgver=0.1.0
 pkgrel=1
 pkgdesc="Linux-native image editor with Vulkan GPU compositing (Paint.NET alternative)"
 arch=('x86_64')
-license=('MIT' 'Apache')
+license=('GPL-2.0-or-later')
 depends=(
     'gcc-libs'
     'vulkan-icd-loader'
@@ -52,13 +52,10 @@ package() {
         install -Dm644 LICENSE "$pkgdir/usr/share/licenses/vpaint/LICENSE"
     elif [ -f LICENSE.md ]; then
         install -Dm644 LICENSE.md "$pkgdir/usr/share/licenses/vpaint/LICENSE"
-    elif [ -f LICENSE-MIT ]; then
-        install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/vpaint/LICENSE"
     else
         cat > "$pkgdir/usr/share/licenses/vpaint/LICENSE" <<'LICENSE_TEXT'
-Vulkan Paint is dual-licensed under the MIT License OR the Apache License,
-Version 2.0 (SPDX: MIT OR Apache-2.0). Third-party components and their
-licenses are listed in LICENSES-thirdparty.txt.
+Vulkan Paint is free software licensed under GPL-2.0-or-later.
+Third-party components and their licenses are listed in LICENSES-thirdparty.txt.
 LICENSE_TEXT
         chmod 0644 "$pkgdir/usr/share/licenses/vpaint/LICENSE"
     fi

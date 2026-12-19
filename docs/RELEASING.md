@@ -97,10 +97,8 @@ Verzeichnis `vpaint-<version>-x86_64-linux/`.
 
 ## 6. Lizenz
 
-Der Quellbaum enthält derzeit keine vollständigen Lizenztexte. Das Release-
-Skript übernimmt eine vorhandene `LICENSE`/`LICENSE-MIT`/`LICENSE-APACHE`
-Datei; fehlt sie, wird eine kurze Dual-Lizenz-Notiz (`MIT OR Apache-2.0`)
-erzeugt und die Drittanbieter-Lizenzen (`assets/LICENSES.txt`, u. a.
-DejaVu-Schriften) als `LICENSES-thirdparty.txt` beigelegt. Vor einem
-öffentlichen Release sollten vollständige `LICENSE`-Dateien im Repository
-ergänzt werden.
+Der Quellbaum enthält die vollständige GPL-2.0-or-later-Lizenz in `LICENSE`.
+Das Release-Skript übernimmt `LICENSE` und `THIRD-PARTY.md` in den Tarball
+und legt die Drittanbieter-Lizenzen (`assets/LICENSES.txt`, u. a. DejaVu-Schriften)
+als `LICENSES-thirdparty.txt` bei. Das Projekt ist GPL-2.0-or-later; die
+Sakura-Assets stehen unter denselben Bedingungen.

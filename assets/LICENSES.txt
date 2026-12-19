@@ -9,7 +9,7 @@ wallpaper/org.fj.asciiwake/contents/ui/ and licensed GPL-2.0-or-later:
 - sakura-cat.png: first frame of sakura-cat.webp, extracted with ImageMagick.
 - sakura-seigaiha.png, sakura-illustration.png: Sakura Editorial artwork.
 - vpaint.png / vpaint.svg: app icon and motif derived from the same artwork.
-See Sakura-Editorial-GPL-2.0.txt for the full GPL-2.0 license text.
+See the repository root LICENSE for the full GPL-2.0 license text.
 
 ShipporiMincho-Regular.ttf — Shippori Mincho Project Authors, SIL OFL 1.1.
 See ShipporiMincho-Regular.ttf.OFL.txt and https://github.com/fontdasu/ShipporiMincho

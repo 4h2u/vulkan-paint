@@ -116,27 +116,14 @@ install -m 0644 "$REPO_ROOT/packaging/vpaint.thumbnailer" \
 install -m 0644 "$REPO_ROOT/packaging/flatpak/org.vpaint.VulkanPaint.metainfo.xml" \
     "$STAGE/share/metainfo/org.vpaint.VulkanPaint.metainfo.xml"
 
-# Projekt-Lizenz: MIT- und Apache-Texte sowie THIRD-PARTY.md übernehmen.
-LICENSE_COPIED=0
-for license in LICENSE-MIT LICENSE-APACHE; do
-    if [ -f "$REPO_ROOT/$license" ]; then
-        install -m 0644 "$REPO_ROOT/$license" "$STAGE/$license"
-        LICENSE_COPIED=1
-    fi
-done
+# Projekt-Lizenz: GPL-2.0-or-later sowie THIRD-PARTY.md übernehmen.
+if [ -f "$REPO_ROOT/LICENSE" ]; then
+    install -m 0644 "$REPO_ROOT/LICENSE" "$STAGE/LICENSE"
+else
+    fail "LICENSE fehlt im Repository"
+fi
 if [ -f "$REPO_ROOT/THIRD-PARTY.md" ]; then
     install -m 0644 "$REPO_ROOT/THIRD-PARTY.md" "$STAGE/THIRD-PARTY.md"
-fi
-if [ "$LICENSE_COPIED" = "0" ]; then
-    cat > "$STAGE/LICENSE" <<'LICENSE_TEXT'
-Vulkan Paint is dual-licensed under the terms of the MIT License OR the
-Apache License, Version 2.0 (SPDX: MIT OR Apache-2.0), at your option.
-
-The MIT and Apache-2.0 license texts are not bundled in this source tree yet.
-Third-party components (DejaVu fonts, Rust crates) are listed with their
-licenses in LICENSES-thirdparty.txt.
-LICENSE_TEXT
-    chmod 0644 "$STAGE/LICENSE"
 fi
 
 SELECTED_DOCS="HOTKEYS PACKAGING PORTABLE PLUGINS THUMBNAILER TABS EFFECTS API-CONTRACT"

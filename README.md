@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2f7d6d"></a>
+  <a href="LICENSE"><img alt="License: GPL-2.0-or-later" src="https://img.shields.io/badge/license-GPL--2.0--or--later-2f7d6d"></a>
   <img alt="Rust" src="https://img.shields.io/badge/rust-1.98.1-orange">
   <img alt="Backend" src="https://img.shields.io/badge/backend-wgpu%20%2F%20Vulkan-6d4aff">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Linux-2b3440">
@@ -203,9 +203,9 @@ See [`docs/feature-mvp.md`](docs/feature-mvp.md) for the exact controls and limi
 
 ## License
 
-Vulkan Paint is licensed under **MIT OR Apache-2.0**. See [`LICENSE-MIT`](LICENSE-MIT) and [`LICENSE-APACHE`](LICENSE-APACHE).
+Vulkan Paint is free software licensed under the **GNU General Public License v2.0 or later (GPL-2.0-or-later)**. See [`LICENSE`](LICENSE) for the full license text.
 
-The Sakura Editorial illustration assets in [`assets/`](assets/) originate from the author's ASCII Wake project and are licensed **GPL-2.0-or-later**; see [`assets/LICENSES.txt`](assets/LICENSES.txt) and [`assets/Sakura-Editorial-GPL-2.0.txt`](assets/Sakura-Editorial-GPL-2.0.txt). Third-party dependencies and font assets are listed in [`THIRD-PARTY.md`](THIRD-PARTY.md).
+The Sakura Editorial illustration assets in [`assets/`](assets/) originate from the author's ASCII Wake project and are covered by the same GPL-2.0-or-later terms; see [`assets/LICENSES.txt`](assets/LICENSES.txt). Third-party dependencies and font assets are listed in [`THIRD-PARTY.md`](THIRD-PARTY.md).
 
 ## Credits
 

@@ -1317,14 +1317,14 @@ Zwei Effekte (Mode 48/49, `COUNT = 50`):
 
 ## Lizenz-/Release-Hygiene (v1.73)
 
-- `LICENSE-MIT` (MIT-Text) und `LICENSE-APACHE` (Apache-2.0-Text) im Repo.
+- `LICENSE` (vollständiger GPL-2.0-or-later-Text) im Repo.
 - `THIRD-PARTY.md`: Übersicht der wichtigsten Dependencies + Lizenzen
   (egui/eframe MIT/Apache, wgpu MIT/Apache, image MIT/Apache, jflib MIT/Apache,
   fontdue MIT, fontdb MIT, arboard MIT/Apache, flate2 MIT/Apache, DejaVu-Fonts).
-- `scripts/package-release.sh` kopiert beide Lizenztexte + THIRD-PARTY.md in
+- `scripts/package-release.sh` kopiert `LICENSE` + THIRD-PARTY.md in
   den Tarball; `LICENSES-thirdparty.txt` bleibt als Sammelhinweis.
-- README-Lizenzabschnitt verlinkt die Dateien; `cargo metadata` Lizenz bleibt
-  `MIT OR Apache-2.0`.
+- README-Lizenzabschnitt verlinkt die Dateien; `cargo metadata` Lizenz ist
+  `GPL-2.0-or-later`.
 - Tests: Dateien vorhanden/Header, Paket enthält sie, README-Links, keine
   Widersprüche zur Cargo-Lizenz.
 
