@@ -50,7 +50,7 @@ Vulkan Paint (`vpaint`) is a Paint.NET-inspired raster editor with a native egui
 
 ### Effects and Line Art
 
-- **95 effects** across Color, Blur, Photo, Stylize, **Line Art**, Distort and Render; 12 are currently CPU-only.
+- **95 effects** across Color, Tone, Blur, Photo, Stylize, **Glitch**, **Line Art**, Distort and Render; 12 are currently CPU-only.
 - Dedicated **Line Art** category: XDoG Ink, Sobel Lines, Hatching, Contour, Pencil Sketch and Ink Sketch.
 - Effect dialogs with parameters, presets, live preview, selection masking and Undo.
 - Effects include curves, levels, color balance, highlights/shadows, Gaussian/motion/radial/zoom blur, median, surface blur, sharpen, vignette, drop shadow, glow, oil paint, noise, clouds, fractals and more.

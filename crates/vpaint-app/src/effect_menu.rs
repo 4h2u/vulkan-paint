@@ -18,18 +18,20 @@ pub(crate) enum EffectCategory {
     Blur,
     Photo,
     Stylize,
+    Glitch,
     LineArt,
     Distort,
     Render,
 }
 
 impl EffectCategory {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::Color,
         Self::Tone,
         Self::Blur,
         Self::Photo,
         Self::Stylize,
+        Self::Glitch,
         Self::LineArt,
         Self::Distort,
         Self::Render,
@@ -42,6 +44,7 @@ impl EffectCategory {
             Self::Blur => "Blur",
             Self::Photo => "Photo",
             Self::Stylize => "Stylize",
+            Self::Glitch => "Glitch",
             Self::LineArt => "Line Art",
             Self::Distort => "Distort",
             Self::Render => "Render",
@@ -289,7 +292,6 @@ impl EffectMenuId {
             Self::RedEye
             | Self::ReduceNoise
             | Self::Sharpen
-            | Self::ChromaticAberration
             | Self::BleachBypass => EffectCategory::Photo,
             Self::Glow
             | Self::OilPaint
@@ -301,13 +303,14 @@ impl EffectMenuId {
             | Self::Emboss
             | Self::EdgeDetect
             | Self::Noise
-            | Self::Scanlines
             | Self::FrostedGlass
             | Self::Halftone
-            | Self::Slice
             | Self::Bayer
+            | Self::Neonfy => EffectCategory::Stylize,
+            Self::Scanlines
+            | Self::Slice
             | Self::BlockShift
-            | Self::Neonfy
+            | Self::ChromaticAberration
             | Self::HighlightStreak
             | Self::PixelSort
             | Self::TrackingTear
@@ -317,7 +320,7 @@ impl EffectMenuId {
             | Self::EdgeDisplace
             | Self::MacroblockCopy
             | Self::BitCrush
-            | Self::SignalDropout => EffectCategory::Stylize,
+            | Self::SignalDropout => EffectCategory::Glitch,
             Self::PencilSketch
             | Self::InkSketch
             | Self::XdogInk
