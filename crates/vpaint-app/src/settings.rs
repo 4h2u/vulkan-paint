@@ -39,6 +39,13 @@ pub(crate) const MAX_GRID_SIZE: u32 = 256;
 pub(crate) const DEFAULT_SHOW_RULERS: bool = true;
 /// Standard-Akzentfarbe: Sakura-Rosé.
 pub(crate) const DEFAULT_THEME_ACCENT: [u8; 3] = [0xe7, 0xa3, 0xb4];
+/// Default transparency of the selected-area tint (percent).
+pub(crate) const DEFAULT_SELECTION_FILL_TRANSPARENCY: u8 = 75;
+
+fn default_selection_fill_transparency() -> u8 {
+    DEFAULT_SELECTION_FILL_TRANSPARENCY
+}
+
 
 /// Maximale Anzahl gespeicherter Custom-Font-Dateien.
 pub(crate) const MAX_CUSTOM_FONTS: usize = 16;
@@ -382,6 +389,9 @@ pub(crate) struct PersistedSettings {
     /// Manuell gewählte Theme-Akzentfarbe (Default: Sakura-Rosé).
     #[serde(default = "default_theme_accent")]
     pub(crate) theme_accent: [u8; 3],
+    /// Transparency of the selected-area tint in percent (0 = opaque, 100 = invisible).
+    #[serde(default = "default_selection_fill_transparency")]
+    pub(crate) selection_fill_transparency: u8,
     /// Panel-Sichtbarkeit (F5/F6/F7/F8).
     pub(crate) show_tools_panel: bool,
     pub(crate) show_history_panel: bool,
@@ -463,6 +473,7 @@ impl Default for PersistedSettings {
             custom_fonts: Vec::new(),
             custom_font: None,
             theme_accent: DEFAULT_THEME_ACCENT,
+            selection_fill_transparency: DEFAULT_SELECTION_FILL_TRANSPARENCY,
             show_tools_panel: DEFAULT_SHOW_TOOLS_PANEL,
             show_history_panel: DEFAULT_SHOW_HISTORY_PANEL,
             show_layers_panel: DEFAULT_SHOW_LAYERS_PANEL,
@@ -540,6 +551,7 @@ impl PersistedSettings {
         self.undo_memory_mb = self
             .undo_memory_mb
             .clamp(MIN_UNDO_MEMORY_MB, MAX_UNDO_MEMORY_MB);
+        self.selection_fill_transparency = self.selection_fill_transparency.min(100);
         self.visualizer = self.visualizer.sanitized();
         let geometry_defaults = default_panel_geometry();
         for (index, geometry) in self.panel_geometry.iter_mut().enumerate() {
@@ -1264,6 +1276,29 @@ mod tests {
         assert_eq!(parsed.gradient_kind, GradientKind::Radial);
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn selection_fill_transparency_defaults_roundtrips_and_clamps() {
+        let defaults = PersistedSettings::default();
+        assert_eq!(defaults.selection_fill_transparency, 75);
+
+        let dir = temp_dir("selection-transparency");
+        let path = dir.join("settings.json");
+        let settings = PersistedSettings {
+            selection_fill_transparency: 42,
+            ..PersistedSettings::default()
+        };
+        save_to(&path, &settings).expect("save");
+        assert_eq!(load_from(&path).selection_fill_transparency, 42);
+
+        let too_large = PersistedSettings {
+            selection_fill_transparency: 255,
+            ..PersistedSettings::default()
+        }
+        .sanitized();
+        assert_eq!(too_large.selection_fill_transparency, 100);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn portable_settings_path_and_roundtrip() {
         let dir = temp_dir("portable");

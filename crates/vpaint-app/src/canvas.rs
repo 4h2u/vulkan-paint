@@ -187,7 +187,7 @@ impl EditorApp {
                     accent.r(),
                     accent.g(),
                     accent.b(),
-                    crate::selection_fill::SELECTION_FILL_ALPHA,
+                    crate::selection_fill::selection_fill_alpha(self.selection_fill_transparency),
                 );
                 if let Some(mesh) = crate::selection_fill::mesh_for_view(
                     &self.selection_fill_cache,

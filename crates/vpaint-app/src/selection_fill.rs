@@ -19,6 +19,13 @@ use vpaint_core::Selection;
 /// Auswahl klarer lesbar bleibt, das Bild aber durchscheint.
 pub(crate) const SELECTION_FILL_ALPHA: u8 = 64;
 
+/// Convert a user-facing transparency percentage (0 = opaque, 100 = invisible)
+/// into the alpha byte used by the selection fill overlay.
+pub(crate) fn selection_fill_alpha(transparency: u8) -> u8 {
+    let transparency = u16::from(transparency.min(100));
+    (255 - ((transparency * 255 + 50) / 100)) as u8
+}
+
 /// Gleicher Schwellwert wie [`crate::app::SELECTION_OUTLINE_THRESHOLD`].
 /// Ein Test koppelt die beiden Konstanten.
 const FILL_THRESHOLD: u8 = 128;
@@ -786,6 +793,13 @@ mod tests {
         assert!((48..=64).contains(&SELECTION_FILL_ALPHA));
         assert_eq!(FILL_THRESHOLD, crate::app::SELECTION_OUTLINE_THRESHOLD);
         assert_eq!(SELECTION_FILL_ALPHA, 64);
+        assert_eq!(
+            selection_fill_alpha(crate::settings::DEFAULT_SELECTION_FILL_TRANSPARENCY),
+            SELECTION_FILL_ALPHA
+        );
+        assert_eq!(selection_fill_alpha(0), 255);
+        assert_eq!(selection_fill_alpha(100), 0);
+        assert_eq!(selection_fill_alpha(250), 0);
     }
 
     #[test]

@@ -1039,6 +1039,21 @@ impl super::app::EditorApp {
         });
     }
 
+    fn selection_fill_transparency_slider(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Selection marker transparency:");
+            crate::theme::note_slider(ui.ctx());
+            let mut transparency = self.selection_fill_transparency.min(100);
+            if ui
+                .add(egui::Slider::new(&mut transparency, 0..=100).suffix("%"))
+                .on_hover_text("Transparency of the filled selection marker (0% opaque, 100% invisible).")
+                .changed()
+            {
+                self.selection_fill_transparency = transparency;
+            }
+        });
+    }
+
     fn theme_and_font_content(&mut self, ui: &mut egui::Ui) {
         self.window_design_selector(ui, "vpaint_window_design_sidebar");
         ui.horizontal(|ui| {
@@ -1067,6 +1082,7 @@ impl super::app::EditorApp {
             }
         });
         self.font_selector(ui, "vpaint_font_sidebar");
+        self.selection_fill_transparency_slider(ui);
     }
 
     fn settings_content(&mut self, ui: &mut egui::Ui) {
@@ -4294,6 +4310,7 @@ impl super::app::EditorApp {
                             }
                         });
                         self.font_selector(ui, "vpaint_font");
+                        self.selection_fill_transparency_slider(ui);
                         ui.separator();
                         self.radial_settings_section(ui, "dialog");
                         ui.separator();
@@ -4344,6 +4361,8 @@ impl super::app::EditorApp {
                                 ) = crate::app::reset_settings_values();
                                 self.theme = crate::settings::Theme::Sakura;
                                 self.theme_accent = crate::settings::DEFAULT_THEME_ACCENT;
+                                self.selection_fill_transparency =
+                                    crate::settings::DEFAULT_SELECTION_FILL_TRANSPARENCY;
                                 self.undo_limit = limit;
                                 self.checkerboard = checkerboard;
                                 self.checker_size = checker_size;

@@ -2065,6 +2065,8 @@ pub(crate) struct EditorApp {
     /// Gecachte Dokument-Rechtecke der Auswahlfläche. Ungültig, sobald sich
     /// die Maskenbytes ändern (Checksumme in `selection_fill`).
     pub(crate) selection_fill_cache: crate::selection_fill::SelectionFillCache,
+    /// Transparency of the selected-area tint in percent (0..=100).
+    pub(crate) selection_fill_transparency: u8,
     pub(crate) fit_pending: bool,
     /// Re-run the initial fit for a few frames: window/title-bar geometry is
     /// not final on the very first pass.
@@ -2639,6 +2641,7 @@ impl EditorApp {
                 egui::vec2(900.0, 700.0),
             ),
             selection_fill_cache: crate::selection_fill::SelectionFillCache::default(),
+            selection_fill_transparency: settings.selection_fill_transparency,
             fit_pending: true,
             fit_retry_frames: 4,
             dirty: false,
@@ -2964,6 +2967,7 @@ impl EditorApp {
             custom_fonts: self.custom_fonts.clone(),
             custom_font: self.custom_font.clone(),
             theme_accent: self.theme_accent,
+            selection_fill_transparency: self.selection_fill_transparency,
             show_tools_panel: self.show_tools_panel,
             show_history_panel: self.show_history_panel,
             show_layers_panel: self.show_layers_panel,
