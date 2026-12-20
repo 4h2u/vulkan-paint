@@ -282,7 +282,7 @@ fn translate_opaque_content(surface: &mut Surface, base: &Surface, old: Rect, ne
         (old_y + old_visible.height as usize).min(rect.bottom() as usize)
     });
     let base_pixels = base.pixels();
-    for y in old_y..old_y + old.height as usize {
+    for y in old_y..old_y + old_visible.height as usize {
         let spans = if y >= overlap_y0 && y < overlap_y1 && overlap_x0 < overlap_x1 {
             [(old_x, overlap_x0), (overlap_x1, old_x + span)]
         } else {
@@ -6340,6 +6340,24 @@ mod tests {
             );
             app.commit_paste_transform();
         }
+    }
+
+    #[test]
+    fn opaque_move_translation_handles_clipped_old_bounds() {
+        // A pasted image can be larger than the document. Moving it must
+        // restore only the visible (clipped) old bounds, not index past the
+        // surface height.
+        let mut surface =
+            Surface::from_pixels(2, 2, vec![Rgba8::BLUE; 4]).expect("surface");
+        let base =
+            Surface::from_pixels(2, 2, vec![Rgba8::RED; 4]).expect("base");
+        assert!(translate_opaque_content(
+            &mut surface,
+            &base,
+            Rect::new(0, 0, 4, 4),
+            Rect::new(0, 0, 4, 4),
+        ));
+        assert!(surface.pixels().iter().all(|pixel| pixel.a == 255));
     }
 
     #[test]
