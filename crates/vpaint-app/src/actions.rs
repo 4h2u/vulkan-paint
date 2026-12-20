@@ -247,6 +247,10 @@ fn translate_opaque_content(surface: &mut Surface, base: &Surface, old: Rect, ne
     let source_visible = new_visible.and_then(|visible| {
         let x = visible.x as i64 - dx;
         let y = visible.y as i64 - dy;
+        if x < i32::MIN as i64 || x > i32::MAX as i64 || y < i32::MIN as i64 || y > i32::MAX as i64
+        {
+            return None;
+        }
         let source = Rect::new(x as i32, y as i32, visible.width, visible.height);
         old_visible.filter(|old| old.intersect(source) == Some(source))
     });
@@ -259,6 +263,7 @@ fn translate_opaque_content(surface: &mut Surface, base: &Surface, old: Rect, ne
     let old_x = old_visible.x as usize;
     let old_y = old_visible.y as usize;
     let span = old_visible.width as usize;
+    let height = surface.height() as i64;
     let pixels = surface.pixels_mut();
     if let (Some(source), Some(destination)) = (source_visible, new_visible) {
         let span = destination.width as usize;
@@ -271,8 +276,16 @@ fn translate_opaque_content(surface: &mut Surface, base: &Surface, old: Rect, ne
             };
             let destination_row = source_row as i64 + dy;
             let source_start = source_row * width + source.x as usize;
+            if destination_row < 0 || destination_row >= height {
+                return false;
+            }
             let destination_start = destination_row as usize * width + destination.x as usize;
-            pixels.copy_within(source_start..source_start + span, destination_start);
+            let source_end = source_start + span;
+            let destination_end = destination_start + span;
+            if source_end > pixels.len() || destination_end > pixels.len() {
+                return false;
+            }
+            pixels.copy_within(source_start..source_end, destination_start);
         }
     }
     let overlap_x0 = new_visible.map_or(old_x, |rect| old_x.max(rect.x as usize));
@@ -3727,14 +3740,21 @@ impl EditorApp {
                 let clip = previous
                     .intersect(surface.bounds())
                     .and_then(|rect| rect.intersect(state.layer_base.bounds()));
-                if let Some(clip) = clip {
+                if surface.width() != state.layer_base.width()
+                    || surface.height() != state.layer_base.height()
+                {
+                    surface = state.layer_base.clone();
+                } else if let Some(clip) = clip {
                     let base = state.layer_base.pixels();
                     let surface_width = surface.width() as usize;
+                    let base_width = state.layer_base.width() as usize;
                     let destination = surface.pixels_mut();
                     for y in clip.y..clip.bottom() {
                         let start = y as usize * surface_width + clip.x as usize;
+                        let base_start = y as usize * base_width + clip.x as usize;
                         let end = start + clip.width as usize;
-                        destination[start..end].copy_from_slice(&base[start..end]);
+                        destination[start..end]
+                            .copy_from_slice(&base[base_start..base_start + clip.width as usize]);
                     }
                 }
             }
@@ -6347,10 +6367,8 @@ mod tests {
         // A pasted image can be larger than the document. Moving it must
         // restore only the visible (clipped) old bounds, not index past the
         // surface height.
-        let mut surface =
-            Surface::from_pixels(2, 2, vec![Rgba8::BLUE; 4]).expect("surface");
-        let base =
-            Surface::from_pixels(2, 2, vec![Rgba8::RED; 4]).expect("base");
+        let mut surface = Surface::from_pixels(2, 2, vec![Rgba8::BLUE; 4]).expect("surface");
+        let base = Surface::from_pixels(2, 2, vec![Rgba8::RED; 4]).expect("base");
         assert!(translate_opaque_content(
             &mut surface,
             &base,
@@ -6404,6 +6422,74 @@ mod tests {
             Rect::new(1, 0, 2, 1),
             Rect::new(0, 0, 2, 1)
         ));
+    }
+
+    #[test]
+    fn translate_extreme_and_clipped_rects_match_safe_reference() {
+        for (width, height) in [(0, 0), (1, 1), (3, 2), (7, 5)] {
+            for (x, y) in [
+                (-3, -2),
+                (0, 0),
+                (1, 1),
+                (4, 2),
+                (i32::MIN, i32::MAX),
+                (i32::MAX, i32::MIN),
+            ] {
+                for (w, h) in [(0, 0), (1, 1), (2, 3), (8, 5)] {
+                    let old = Rect::new(x, y, w, h);
+                    for (dx, dy) in [(-4, -3), (0, 0), (1, 2), (5, -1)] {
+                        let new = Rect::new(x.saturating_add(dx), y.saturating_add(dy), w, h);
+                        let base = Surface::new(width, height, Rgba8::GREEN);
+                        let content = Surface::new(w, h, Rgba8::opaque(200, 40, 80));
+                        let mut actual = base.clone();
+                        actual.copy_from(&content, Point::new(old.x, old.y));
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            translate_opaque_content(&mut actual, &base, old, new)
+                        }));
+                        assert!(
+                            result.is_ok(),
+                            "panic at old={old:?} new={new:?} surface={width}x{height}"
+                        );
+                        if result.unwrap() {
+                            let mut expected = base.clone();
+                            expected.copy_from(&content, Point::new(new.x, new.y));
+                            assert_eq!(
+                                actual, expected,
+                                "old={old:?} new={new:?} surface={width}x{height}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn real_paste_keep_canvas_move_transform_commit_and_cancel_are_panic_free() {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let image = colored_clipboard_image(8, 5);
+            let mask = Selection::rectangle(8, 5, Rect::new(1, 1, 6, 3));
+            let copied =
+                crate::clipboard::ClipboardCopy::new(image.clone(), Some(mask)).expect("copy");
+            let mut app = crate::app::EditorApp::test_new(Document::new(3, 2));
+            app.paste_clipboard_image(&image, Some(copied), false);
+            assert!(app.pending_paste.is_some());
+            app.resolve_paste_canvas(crate::app::PasteCanvasChoice::Keep);
+            assert!(app.paste_transform.is_some());
+            for (dx, dy) in [(-4.0, -3.0), (2.0, 1.0), (-1.0, 4.0), (5.0, -2.0)] {
+                app.move_paste_by(dx, dy);
+            }
+            app.set_freeform_options(0.25, -0.2, 0.3, false, true);
+            app.move_paste_by(-2.0, 1.0);
+            app.commit_paste_transform();
+            assert!(app.paste_transform.is_none());
+            app.start_free_transform();
+            app.move_paste_by(-5.0, 3.0);
+            app.set_freeform_options(-0.3, 0.2, -0.2, true, false);
+            app.cancel_paste_transform();
+            assert!(app.paste_transform.is_none());
+        }));
+        assert!(result.is_ok());
     }
 
     #[test]
