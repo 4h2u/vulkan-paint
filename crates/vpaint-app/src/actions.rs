@@ -3608,7 +3608,12 @@ impl EditorApp {
         let Some(state) = self.paste_transform.as_ref() else {
             return;
         };
-        let (content, mask) = if state.angle == 0.0 && state.scale == 1.0 {
+        let (content, mask) = if state.angle == 0.0
+            && state.scale == 1.0
+            && state.shear_x == 0.0
+            && state.shear_y == 0.0
+            && state.perspective == 0.0
+        {
             (state.content.clone(), state.mask.clone())
         } else {
             match (
@@ -6528,6 +6533,23 @@ mod tests {
         app.start_free_transform();
         app.set_freeform_options(1.0, 0.25, 0.2, false, true);
         app.scale_paste_by(1.5);
+        app.commit_paste_transform();
+        assert_ne!(app.doc.active_layer().surface, original);
+        app.undo();
+        assert_eq!(app.doc.active_layer().surface, original);
+    }
+
+    #[test]
+    fn shear_and_perspective_preview_change_pixels_without_rotation_or_scale() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        app.doc.active_layer_mut().surface = Surface::new(8, 8, Rgba8::RED);
+        let original = app.doc.active_layer().surface.clone();
+        app.start_free_transform();
+        // Angle 0 / scale 1: the old fast path incorrectly skipped the
+        // freeform transform and left the image untouched while the outline
+        // already changed.
+        app.set_freeform_options(1.0, 0.75, 0.35, false, true);
+        assert_ne!(app.doc.active_layer().surface, original);
         app.commit_paste_transform();
         assert_ne!(app.doc.active_layer().surface, original);
         app.undo();
