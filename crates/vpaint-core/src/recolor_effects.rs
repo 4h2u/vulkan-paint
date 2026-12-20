@@ -188,16 +188,23 @@ pub fn gradient_map(
         return out;
     }
     let lut = gradient_map_lut(positions, colors);
-    for pixel in out.pixels_mut() {
-        let original = *pixel;
-        let luma = super::effects::luma_byte(pixel.r, pixel.g, pixel.b) as usize;
-        let mapped = lut[luma];
-        *pixel = Rgba8::new(
-            super::effects::blend_byte(original.r, mapped.r, amount),
-            super::effects::blend_byte(original.g, mapped.g, amount),
-            super::effects::blend_byte(original.b, mapped.b, amount),
-            original.a,
-        );
+    if amount == 255 {
+        for pixel in out.pixels_mut() {
+            let mapped = lut[super::effects::luma_byte(pixel.r, pixel.g, pixel.b) as usize];
+            *pixel = mapped.with_alpha(pixel.a);
+        }
+    } else {
+        for pixel in out.pixels_mut() {
+            let original = *pixel;
+            let luma = super::effects::luma_byte(pixel.r, pixel.g, pixel.b) as usize;
+            let mapped = lut[luma];
+            *pixel = Rgba8::new(
+                super::effects::blend_byte(original.r, mapped.r, amount),
+                super::effects::blend_byte(original.g, mapped.g, amount),
+                super::effects::blend_byte(original.b, mapped.b, amount),
+                original.a,
+            );
+        }
     }
     out
 }
@@ -221,17 +228,17 @@ pub fn oklch_tint(
     let chroma = sanitize_oklch_chroma(chroma);
     let threshold = sanitize_oklch_neutral_threshold(neutral_threshold);
     let strength = sanitize_oklch_strength(strength);
+    let (hue_sin, hue_cos) = hue.sin_cos();
+    const CACHE_SIZE: usize = 4096;
+    let mut cache_keys = vec![u32::MAX; CACHE_SIZE];
+    let mut cache_values = vec![Rgba8::BLACK; CACHE_SIZE];
     let mut out = input.clone();
     if strength == 0.0 || input.is_empty() {
         return out;
     }
     for pixel in out.pixels_mut() {
         let original = *pixel;
-        let lab = rgb_to_oklab(
-            pixel.r as f32 / 255.0,
-            pixel.g as f32 / 255.0,
-            pixel.b as f32 / 255.0,
-        );
+        let lab = rgba_to_oklab(original);
         let original_chroma = lab[1].hypot(lab[2]);
         let neutral = original_chroma <= threshold;
         if neutrals_only && !neutral {
@@ -243,11 +250,20 @@ pub fn oklch_tint(
         } else {
             original_chroma * (chroma / OKLCH_DEFAULT_CHROMA)
         };
-        let target_a = target_chroma * hue.cos();
-        let target_b = target_chroma * hue.sin();
+        let target_a = target_chroma * hue_cos;
+        let target_b = target_chroma * hue_sin;
         let a = lab[1] + (target_a - lab[1]) * strength;
         let b = lab[2] + (target_b - lab[2]) * strength;
-        let mapped = oklab_to_rgba_gamut([lab[0], a, b]);
+        let key = (original.r as u32) << 16 | (original.g as u32) << 8 | original.b as u32;
+        let slot = (key.wrapping_mul(0x9E37_79B1) as usize >> 16) & (CACHE_SIZE - 1);
+        let mapped = if cache_keys[slot] == key {
+            cache_values[slot]
+        } else {
+            let mapped = oklab_to_rgba_gamut([lab[0], a, b]);
+            cache_keys[slot] = key;
+            cache_values[slot] = mapped;
+            mapped
+        };
         *pixel = mapped.with_alpha(original.a);
     }
     out
@@ -821,6 +837,52 @@ mod tests {
                 pixel.b as f32 / 255.0,
             );
             assert_eq!(rgba_to_oklab(pixel), reference);
+        }
+    }
+
+    #[test]
+    fn oklch_tint_lut_and_cache_match_uncached_scalar_reference() {
+        let mut input = Surface::transparent(64, 8);
+        for (index, pixel) in input.pixels_mut().iter_mut().enumerate() {
+            *pixel = Rgba8::new(
+                (index * 37) as u8,
+                (index * 61) as u8,
+                (index * 97) as u8,
+                (index * 19) as u8,
+            );
+        }
+        for (hue, chroma, threshold, strength, neutrals_only) in [
+            (25.0, 0.15, 0.02, 1.0, true),
+            (180.0, 0.25, 0.1, 0.6, false),
+        ] {
+            let actual = oklch_tint(&input, hue, chroma, threshold, strength, neutrals_only);
+            let mut expected = input.clone();
+            let hue = sanitize_oklch_hue(hue).to_radians();
+            let chroma = sanitize_oklch_chroma(chroma);
+            let threshold = sanitize_oklch_neutral_threshold(threshold);
+            let strength = sanitize_oklch_strength(strength);
+            for pixel in expected.pixels_mut() {
+                let original = *pixel;
+                let lab = rgb_to_oklab(
+                    pixel.r as f32 / 255.0,
+                    pixel.g as f32 / 255.0,
+                    pixel.b as f32 / 255.0,
+                );
+                let original_chroma = lab[1].hypot(lab[2]);
+                let neutral = original_chroma <= threshold;
+                if neutrals_only && !neutral {
+                    continue;
+                }
+                let target_chroma = if neutral {
+                    smoothstep01(lab[0] / 0.04) * smoothstep01((1.0 - lab[0]) / 0.04) * chroma
+                } else {
+                    original_chroma * (chroma / OKLCH_DEFAULT_CHROMA)
+                };
+                let a = lab[1] + (target_chroma * hue.cos() - lab[1]) * strength;
+                let b = lab[2] + (target_chroma * hue.sin() - lab[2]) * strength;
+                *pixel = oklab_to_rgba_gamut([lab[0], a, b]).with_alpha(original.a);
+            }
+            assert_eq!(actual, expected);
         }
     }
 }
