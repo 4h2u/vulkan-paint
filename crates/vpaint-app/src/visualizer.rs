@@ -394,6 +394,11 @@ pub(crate) struct AudioSession {
     next_try: Option<Instant>,
     capture_bars: usize,
     probe: Option<JoinHandle<Result<String, String>>>,
+    /// Periodic default-sink check while capture is running. If the user
+    /// switches from e.g. speakers to Bluetooth after startup, parec must be
+    /// restarted on the new default monitor.
+    device_check: Option<JoinHandle<Result<String, String>>>,
+    last_device_check: Option<Instant>,
 }
 
 impl Default for AudioSession {
@@ -415,6 +420,8 @@ impl AudioSession {
             next_try: None,
             capture_bars: 0,
             probe: None,
+            device_check: None,
+            last_device_check: None,
         }
     }
 
@@ -453,6 +460,11 @@ impl AudioSession {
         self.running = false;
         self.device = None;
         self.capture_bars = 0;
+        self.probe = None;
+        self.device_check = None;
+        self.last_device_check = None;
+        self.next_try = None;
+        self.error = None;
     }
 
     /// Start only when enabled. A failed probe is remembered for two seconds.
@@ -468,18 +480,39 @@ impl AudioSession {
             self.stop();
         }
         if self.running {
-            let exited = self
-                .child
-                .as_mut()
-                .and_then(|child| child.try_wait().ok())
-                .flatten()
-                .is_some();
-            if exited {
-                self.stop();
-                self.error = Some("parec exited.".to_owned());
-                self.next_try = Some(Instant::now() + Duration::from_secs(2));
-            } else {
-                return;
+            // A background probe checks whether the default sink/monitor
+            // changed since capture started. This is common when a Bluetooth
+            // headset connects a moment after vkpaint starts.
+            if self.device_check.as_ref().is_some_and(|handle| handle.is_finished()) {
+                let handle = self.device_check.take().expect("finished check");
+                if let Ok(Ok(device)) = handle.join()
+                    && self.device.as_deref() != Some(device.as_str())
+                {
+                    self.stop();
+                }
+            }
+            if self.running {
+                let exited = self
+                    .child
+                    .as_mut()
+                    .and_then(|child| child.try_wait().ok())
+                    .flatten()
+                    .is_some();
+                if exited {
+                    self.stop();
+                    self.error = Some("parec exited.".to_owned());
+                    self.next_try = Some(Instant::now() + Duration::from_secs(2));
+                } else {
+                    let should_check = self.device_check.is_none()
+                        && self
+                            .last_device_check
+                            .is_none_or(|last| last.elapsed() >= Duration::from_secs(3));
+                    if should_check {
+                        self.last_device_check = Some(Instant::now());
+                        self.device_check = Some(std::thread::spawn(probe_monitor));
+                    }
+                    return;
+                }
             }
         }
         if let Some(handle) = self.probe.take() {
@@ -677,6 +710,21 @@ mod tests {
         assert!(select_monitor("alsa_output.pci.analog-stereo", only_mic).is_err());
         assert!(parec_args("alsa_input.usb-mic").is_err());
         assert!(parec_args(&device).is_ok());
+    }
+
+    #[test]
+    fn stop_clears_pending_retry_and_error_state() {
+        let mut session = AudioSession::idle();
+        session.error = Some("default sink not ready".to_owned());
+        session.next_try = Some(Instant::now() + Duration::from_secs(30));
+        session.stop();
+        assert!(session.error().is_none());
+        assert!(session.next_try.is_none());
+        session.error = Some("temporary".to_owned());
+        session.next_try = Some(Instant::now() + Duration::from_secs(30));
+        session.retry_now();
+        assert!(session.error().is_none());
+        assert!(session.next_try.is_none());
     }
 
     #[test]

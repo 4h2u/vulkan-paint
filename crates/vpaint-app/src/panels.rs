@@ -3784,6 +3784,7 @@ impl super::app::EditorApp {
                 {
                     self.visualizer = crate::visualizer::VisualizerSettings::default();
                     self.audio.stop();
+                    self.audio.retry_now();
                     self.settings_dirty = true;
                 }
             });
