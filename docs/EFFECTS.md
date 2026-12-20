@@ -476,3 +476,14 @@ preview and selection mask, and create one undo step on Apply. `EffectSpec::COUN
 - CPU-only: the GPU engine explicitly falls back to the CPU implementation;
   there is no identity or fake GPU shader. Live preview, selection masking,
   batch/apply and one-step Undo use the standard effect path.
+
+## Glitch effects
+
+Still-image glitch effects, modes 85–94. Pixel Sort (86) is CPU-only, like
+Neonfy. The other nine are integer GPU/CPU parity effects. Alpha stays on the
+destination pixel.
+
+- **Highlight Streak** (85), **Tracking Tear** (87), **RGB Split** (88),
+  **Chroma Bleed** (89), **Echo Trail** (90), **Edge Displace** (91),
+  **Macroblock Copy** (92), **Bit Crush** (93), **Signal Dropout** (94).
+- **Pixel Sort** (86): stable luma-run sort. Not dispatched to `effect.wgsl`.

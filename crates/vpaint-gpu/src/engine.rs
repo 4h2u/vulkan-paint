@@ -377,6 +377,118 @@ impl EffectParams {
             | EffectSpec::NightVision { amount } => {
                 params.seed = u32::from(blend_amount_byte(amount));
             }
+            EffectSpec::HighlightStreak {
+                length,
+                threshold,
+                decay,
+                axis,
+            } => {
+                params.p0 = vpaint_core::glitch_effects::sanitize_highlight_length(length) as f32;
+                params.p1 = f32::from(threshold);
+                params.p2 = f32::from(decay);
+                params.p3 = vpaint_core::glitch_effects::sanitize_highlight_axis(axis) as f32;
+            }
+            EffectSpec::TrackingTear {
+                band,
+                chance,
+                amount,
+                bar,
+                skew,
+                wrap,
+                seed,
+            } => {
+                params.p0 = vpaint_core::glitch_effects::sanitize_tracking_band(band) as f32;
+                params.p1 = vpaint_core::glitch_effects::sanitize_tracking_amount(amount) as f32;
+                params.p2 = f32::from(chance);
+                params.p3 = f32::from(vpaint_core::glitch_effects::sanitize_tracking_bar(bar));
+                params.m0 = f32::from(vpaint_core::glitch_effects::sanitize_tracking_skew(skew));
+                params.m1 = f32::from(vpaint_core::glitch_effects::sanitize_tracking_wrap(wrap));
+                params.seed = seed;
+            }
+            EffectSpec::RgbSplit {
+                rx,
+                ry,
+                gx,
+                gy,
+                bx,
+                by,
+            } => {
+                params.p0 = vpaint_core::glitch_effects::sanitize_rgb_split(rx) as f32;
+                params.p1 = vpaint_core::glitch_effects::sanitize_rgb_split(ry) as f32;
+                params.p2 = vpaint_core::glitch_effects::sanitize_rgb_split(gx) as f32;
+                params.p3 = vpaint_core::glitch_effects::sanitize_rgb_split(gy) as f32;
+                params.m0 = vpaint_core::glitch_effects::sanitize_rgb_split(bx) as f32;
+                params.m1 = vpaint_core::glitch_effects::sanitize_rgb_split(by) as f32;
+            }
+            EffectSpec::ChromaBleed { radius, subsample } => {
+                params.p0 = vpaint_core::glitch_effects::sanitize_chroma_radius(radius) as f32;
+                params.p1 = f32::from(vpaint_core::glitch_effects::sanitize_chroma_subsample(
+                    subsample,
+                ));
+            }
+            EffectSpec::EchoTrail {
+                dx,
+                dy,
+                count,
+                decay,
+            } => {
+                params.p0 = vpaint_core::glitch_effects::sanitize_echo_offset(dx) as f32;
+                params.p1 = vpaint_core::glitch_effects::sanitize_echo_offset(dy) as f32;
+                params.p2 = vpaint_core::glitch_effects::sanitize_echo_count(count) as f32;
+                params.p3 = f32::from(decay);
+            }
+            EffectSpec::EdgeDisplace {
+                amount,
+                threshold,
+                max_shift,
+                axis,
+            } => {
+                params.p0 = vpaint_core::glitch_effects::sanitize_edge_amount(amount) as f32;
+                params.p1 = f32::from(threshold);
+                params.p2 = vpaint_core::glitch_effects::sanitize_edge_shift(max_shift) as f32;
+                params.p3 = vpaint_core::glitch_effects::sanitize_edge_axis(axis) as f32;
+            }
+            EffectSpec::MacroblockCopy {
+                cell,
+                chance,
+                amount,
+                seed,
+            } => {
+                params.p0 = vpaint_core::glitch_effects::sanitize_macro_cell(cell) as f32;
+                params.p1 = f32::from(chance);
+                params.p2 = vpaint_core::glitch_effects::sanitize_macro_amount(amount) as f32;
+                params.seed = seed;
+            }
+            EffectSpec::BitCrush {
+                shift_r,
+                shift_g,
+                shift_b,
+                mask,
+                xor_x,
+                xor_y,
+                amount,
+            } => {
+                params.p0 = f32::from(vpaint_core::glitch_effects::sanitize_bit_shift(shift_r));
+                params.p1 = f32::from(vpaint_core::glitch_effects::sanitize_bit_shift(shift_g));
+                params.p2 = f32::from(vpaint_core::glitch_effects::sanitize_bit_shift(shift_b));
+                params.p3 = f32::from(mask);
+                params.m0 = f32::from(xor_x);
+                params.m1 = f32::from(xor_y);
+                params.seed = u32::from(blend_amount_byte(amount));
+            }
+            EffectSpec::SignalDropout {
+                chance,
+                max_bars,
+                max_width,
+                mode,
+                seed,
+            } => {
+                params.p0 = f32::from(chance);
+                params.p1 = f32::from(vpaint_core::glitch_effects::sanitize_dropout_bars(max_bars));
+                params.p2 = vpaint_core::glitch_effects::sanitize_dropout_width(max_width) as f32;
+                params.p3 = vpaint_core::glitch_effects::sanitize_dropout_mode(mode) as f32;
+                params.seed = seed;
+            }
             _ => {}
         };
         params
@@ -1360,9 +1472,10 @@ impl GpuEngine {
     ///
     /// The call is synchronous (upload -> compute dispatch -> copy into a
     /// padded readback buffer -> map) because the CPU document stays the source
-    /// of truth and the UI applies the result as one action. There is no CPU
-    /// fallback in this path: shader, readback and size failures are reported as
-    /// [`GpuError`].
+    /// of truth and the UI applies the result as one action. Shader, readback and
+    /// size failures are reported as [`GpuError`]. Specs marked
+    /// `runs_on_cpu_only` (Neonfy, PixelSort, line art, recolor) are delegated
+    /// to the CPU reference so they cannot be hidden by the identity fallback.
     ///
     /// The output has the same dimensions as `input`; the effect never changes
     /// alpha (matching `vpaint_core::effects::apply_effect`).
@@ -1371,6 +1484,9 @@ impl GpuEngine {
         input: &Surface,
         spec: &EffectSpec,
     ) -> Result<Surface, GpuError> {
+        if spec.runs_on_cpu_only() {
+            return Ok(vpaint_core::apply_effect(input, spec));
+        }
         let (width, height) = (input.width(), input.height());
         if width == 0 || height == 0 {
             return Err(GpuError::InvalidSize {

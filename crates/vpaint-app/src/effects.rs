@@ -3809,6 +3809,7 @@ impl EditorApp {
         if self.show_neonfy_dialog {
             self.show_neonfy_window(ctx);
         }
+        self.show_glitch_dialogs(ctx);
         self.show_lineart_dialogs(ctx);
         if self.pending_direct_effect.is_some() {
             self.show_direct_effect_window(ctx);
@@ -7187,7 +7188,7 @@ impl EditorApp {
     }
 }
 
-fn effect_dialog_frame(
+pub(crate) fn effect_dialog_frame(
     ctx: &egui::Context,
     title: &str,
     id: &'static str,
@@ -8645,7 +8646,7 @@ impl EditorApp {
         }
     }
 
-    fn effect_layer_caption(&self, ui: &mut egui::Ui) {
+    pub(crate) fn effect_layer_caption(&self, ui: &mut egui::Ui) {
         ui.label(format!(
             "Target: active layer {} of {}",
             self.doc.active_index() + 1,
@@ -8659,14 +8660,14 @@ impl EditorApp {
     }
 }
 
-enum EffectDialogClick {
+pub(crate) enum EffectDialogClick {
     None,
     Reset,
     Apply,
     Cancel,
 }
 
-fn effect_dialog_buttons(ui: &mut egui::Ui) -> EffectDialogClick {
+pub(crate) fn effect_dialog_buttons(ui: &mut egui::Ui) -> EffectDialogClick {
     let mut click = EffectDialogClick::None;
     ui.horizontal(|ui| {
         if crate::theme::button(ui, "Reset").clicked() {
@@ -8852,7 +8853,7 @@ mod tests {
         assert!(app.show_neonfy_dialog && app.any_effect_dialog_open());
         app.close_transient_dialogs();
         assert!(!app.show_neonfy_dialog);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
     }
 
     #[test]

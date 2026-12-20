@@ -38,7 +38,7 @@ fn channel_close(actual: u8, expected: f32, tolerance: f32, context: &str) {
 fn effect_spec_identity_and_metadata_are_stable() {
     // Keep this pin additively safe: the enum invariants are checked against
     // ALL/COUNT, and every variant is listed explicitly by label below.
-    assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
     assert_eq!(EffectSpec::ALL.len(), EffectSpec::COUNT);
 
     let labels: Vec<&str> = EffectSpec::ALL.iter().map(EffectSpec::label).collect();
@@ -130,6 +130,16 @@ fn effect_spec_identity_and_metadata_are_stable() {
             "3D LUT (.cube)",
             "Selective Hue/Chroma",
             "Neonfy",
+            "Highlight Streak",
+            "Pixel Sort",
+            "Tracking Tear",
+            "RGB Split",
+            "Chroma Bleed",
+            "Echo Trail",
+            "Edge Displace",
+            "Macroblock Copy",
+            "Bit Crush",
+            "Signal Dropout",
         ]
     );
     assert_eq!(labels.len(), EffectSpec::COUNT);

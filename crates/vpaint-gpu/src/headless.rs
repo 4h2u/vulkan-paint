@@ -804,6 +804,22 @@ fn assert_effect_matches_cpu(
 }
 
 #[test]
+fn cpu_only_neonfy_and_pixel_sort_match_the_cpu_reference() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let surface = effect_test_surface();
+    let neonfy = EffectSpec::from_mode_id(84).expect("Neonfy");
+    let pixel_sort = EffectSpec::from_mode_id(86).expect("PixelSort");
+    assert!(neonfy.runs_on_cpu_only());
+    assert!(pixel_sort.runs_on_cpu_only());
+    assert!(matches!(neonfy, EffectSpec::Neonfy { .. }));
+    assert!(matches!(pixel_sort, EffectSpec::PixelSort { .. }));
+    assert_effect_matches_cpu(&mut engine, &surface, &neonfy, 0);
+    assert_effect_matches_cpu(&mut engine, &surface, &pixel_sort, 0);
+}
+
+#[test]
 fn all_fifty_one_effect_specs_gpu_match_cpu_on_padding_sizes() {
     let Some(mut engine) = headless_engine() else {
         return;
@@ -828,7 +844,16 @@ fn all_fifty_one_effect_specs_gpu_match_cpu_on_padding_sizes() {
                 | EffectSpec::Curves { .. }
                 | EffectSpec::Glow { .. }
                 | EffectSpec::MotionBlur { .. }
-                | EffectSpec::PencilSketch { .. } => 0,
+                | EffectSpec::PencilSketch { .. }
+                | EffectSpec::HighlightStreak { .. }
+                | EffectSpec::TrackingTear { .. }
+                | EffectSpec::RgbSplit { .. }
+                | EffectSpec::ChromaBleed { .. }
+                | EffectSpec::EchoTrail { .. }
+                | EffectSpec::EdgeDisplace { .. }
+                | EffectSpec::MacroblockCopy { .. }
+                | EffectSpec::BitCrush { .. }
+                | EffectSpec::SignalDropout { .. } => 0,
                 EffectSpec::HueSaturation { .. } => 1,
                 _ => 2,
             };

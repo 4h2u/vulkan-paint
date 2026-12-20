@@ -155,6 +155,41 @@ fn blend_byte(src: u32, other: u32, amount: u32) -> u32 {
     return (src * (255u - amount) + other * amount) / 255u;
 }
 
+fn sample_rgb_bytes(x: i32, y: i32) -> vec3<u32> {
+    let s = sample_exact(x, y);
+    return vec3<u32>(
+        u32(round(s.r * 255.0)),
+        u32(round(s.g * 255.0)),
+        u32(round(s.b * 255.0)),
+    );
+}
+
+fn luma3(rgb: vec3<u32>) -> u32 {
+    return (299u * rgb.x + 587u * rgb.y + 114u * rgb.z) / 1000u;
+}
+
+fn screen_byte(base: u32, sample: u32, weight: u32) -> u32 {
+    let scaled = sample * weight / 255u;
+    return 255u - (255u - base) * (255u - scaled) / 255u;
+}
+
+fn next_weight(weight: u32, decay: u32) -> u32 {
+    return weight * decay / 255u;
+}
+
+fn bytes_out(rgb: vec3<u32>) -> vec3<f32> {
+    return vec3<f32>(f32(rgb.x) / 255.0, f32(rgb.y) / 255.0, f32(rgb.z) / 255.0);
+}
+
+fn restore_luma(src: vec3<u32>, blurred: vec3<u32>) -> vec3<u32> {
+    let delta = i32(luma3(src)) - i32(luma3(blurred));
+    return vec3<u32>(
+        u32(clamp(i32(blurred.x) + delta, 0, 255)),
+        u32(clamp(i32(blurred.y) + delta, 0, 255)),
+        u32(clamp(i32(blurred.z) + delta, 0, 255)),
+    );
+}
+
 /// Normalized noise value in [0, 1) from the top 24 bits of the hash.
 fn noise_unit(x: u32, y: u32, seed: u32) -> f32 {
     return f32(noise_hash(x, y, seed) >> 8u) / 16777216.0;
@@ -375,6 +410,272 @@ fn hsl_to_rgb(hue: f32, saturation: f32, lightness: f32) -> vec3<f32> {
         hsl_channel(p, q, h),
         hsl_channel(p, q, h - 1.0 / 3.0),
     );
+}
+
+fn sample_wrap_bytes(x: i32, y: i32) -> vec3<u32> {
+    let dims = textureDimensions(src_tex);
+    return sample_rgb_bytes(wrap_coord(x, i32(dims.x)), wrap_coord(y, i32(dims.y)));
+}
+
+fn streak_walk(
+    start: vec3<u32>,
+    x: i32,
+    y: i32,
+    step_x: i32,
+    step_y: i32,
+    length: u32,
+    threshold: u32,
+    decay: u32,
+) -> vec3<u32> {
+    var acc = start;
+    var weight = 255u;
+    for (var step = 1u; step <= 48u; step++) {
+        if (step > length) {
+            break;
+        }
+        weight = next_weight(weight, decay);
+        let sample = sample_rgb_bytes(x + step_x * i32(step), y + step_y * i32(step));
+        if (luma3(sample) < threshold) {
+            break;
+        }
+        acc = vec3<u32>(
+            screen_byte(acc.x, sample.x, weight),
+            screen_byte(acc.y, sample.y, weight),
+            screen_byte(acc.z, sample.z, weight),
+        );
+    }
+    return acc;
+}
+
+fn tracking_sample(x: i32, y: i32, wrap: bool) -> vec3<u32> {
+    if (wrap) {
+        return sample_wrap_bytes(x, y);
+    }
+    return sample_rgb_bytes(x, y);
+}
+
+fn tracking_tear_rgb(x: i32, y: i32) -> vec3<f32> {
+    let src_rgb = sample_rgb_bytes(x, y);
+    let chance = u32(params.p2);
+    if (chance == 0u) {
+        return bytes_out(src_rgb);
+    }
+    let band = max(u32(params.p0), 1u);
+    let amount = u32(params.p1);
+    let bar = u32(params.p3);
+    let skew = i32(params.m0);
+    let wrap = u32(params.m1) != 0u;
+    let band_index = u32(y) / band;
+    let gate = noise_hash(band_index, 0u, params.seed);
+    if ((gate % 256u) >= chance) {
+        return bytes_out(src_rgb);
+    }
+    let span = amount * 2u + 1u;
+    let shift = i32(noise_hash(band_index, 1u, params.seed) % span) - i32(amount);
+    let dims = textureDimensions(src_tex);
+    let hold_x = i32(noise_hash(band_index, 2u, params.seed) % max(dims.x, 1u));
+    let invert_bar = (noise_hash(band_index, 3u, params.seed) % 2u) == 1u;
+    let local = u32(y) % band;
+    let is_bar = bar > 0u && local >= band - bar;
+    let shifted = x + shift;
+    if (is_bar) {
+        if (invert_bar) {
+            let sample = tracking_sample(shifted, y, wrap);
+            return bytes_out(vec3<u32>(255u - sample.x, 255u - sample.y, 255u - sample.z));
+        }
+        let sample = tracking_sample(hold_x, y, wrap);
+        return bytes_out(sample);
+    }
+    let green = tracking_sample(shifted, y, wrap);
+    let red = tracking_sample(shifted - skew, y, wrap);
+    let blue = tracking_sample(shifted + skew, y, wrap);
+    return bytes_out(vec3<u32>(red.x, green.y, blue.z));
+}
+
+fn chroma_bleed_rgb(x: i32, y: i32) -> vec3<f32> {
+    let radius = min(u32(params.p0), 8u);
+    let subsample = u32(params.p1);
+    let src_rgb = sample_rgb_bytes(x, y);
+    if (radius == 0u && subsample == 0u) {
+        return bytes_out(src_rgb);
+    }
+    var blurred = src_rgb;
+    if (subsample != 0u) {
+        let dims = textureDimensions(src_tex);
+        let x0 = u32(x) & ~1u;
+        var x1 = x0;
+        if (x0 + 1u < dims.x) {
+            x1 = x0 + 1u;
+        }
+        let left = sample_rgb_bytes(i32(x0), y);
+        if (x0 == x1) {
+            blurred = left;
+        } else {
+            let right = sample_rgb_bytes(i32(x1), y);
+            blurred = vec3<u32>((left.x + right.x) / 2u, (left.y + right.y) / 2u, (left.z + right.z) / 2u);
+        }
+    } else {
+        var sum = vec3<u32>(0u, 0u, 0u);
+        let span = i32(radius);
+        for (var dx = -8; dx <= 8; dx++) {
+            if (dx < -span || dx > span) {
+                continue;
+            }
+            sum += sample_rgb_bytes(x + dx, y);
+        }
+        let count = radius * 2u + 1u;
+        blurred = sum / count;
+    }
+    return bytes_out(restore_luma(src_rgb, blurred));
+}
+
+fn echo_trail_rgb(x: i32, y: i32) -> vec3<f32> {
+    let dx = i32(params.p0);
+    let dy = i32(params.p1);
+    let count = min(u32(params.p2), 6u);
+    let decay = u32(params.p3);
+    let src_rgb = sample_rgb_bytes(x, y);
+    if (count == 0u || decay == 0u || (dx == 0 && dy == 0)) {
+        return bytes_out(src_rgb);
+    }
+    var acc = src_rgb;
+    var weight = 255u;
+    for (var step = 1u; step <= 6u; step++) {
+        if (step > count) {
+            break;
+        }
+        weight = next_weight(weight, decay);
+        let sample = sample_rgb_bytes(x + dx * i32(step), y + dy * i32(step));
+        acc = vec3<u32>(
+            blend_byte(acc.x, sample.x, weight),
+            blend_byte(acc.y, sample.y, weight),
+            blend_byte(acc.z, sample.z, weight),
+        );
+    }
+    return bytes_out(acc);
+}
+
+fn luma_at(x: i32, y: i32) -> i32 {
+    return i32(luma3(sample_rgb_bytes(x, y)));
+}
+
+fn edge_displace_rgb(x: i32, y: i32) -> vec3<f32> {
+    let amount = min(u32(params.p0), 16u);
+    let threshold = u32(params.p1);
+    let max_shift = min(u32(params.p2), 16u);
+    let axis = u32(params.p3);
+    let src_rgb = sample_rgb_bytes(x, y);
+    if (amount == 0u || max_shift == 0u) {
+        return bytes_out(src_rgb);
+    }
+    let l00 = luma_at(x - 1, y - 1);
+    let l10 = luma_at(x, y - 1);
+    let l20 = luma_at(x + 1, y - 1);
+    let l01 = luma_at(x - 1, y);
+    let l21 = luma_at(x + 1, y);
+    let l02 = luma_at(x - 1, y + 1);
+    let l12 = luma_at(x, y + 1);
+    let l22 = luma_at(x + 1, y + 1);
+    let gx = (l20 + 2 * l21 + l22) - (l00 + 2 * l01 + l02);
+    let gy = (l02 + 2 * l12 + l22) - (l00 + 2 * l10 + l20);
+    if (abs(gx) + abs(gy) < i32(threshold) * 4) {
+        return bytes_out(src_rgb);
+    }
+    var dx = clamp((gx * i32(amount)) / 255, -i32(max_shift), i32(max_shift));
+    var dy = clamp((gy * i32(amount)) / 255, -i32(max_shift), i32(max_shift));
+    if (axis == 1u) {
+        dy = 0;
+    } else if (axis == 2u) {
+        dx = 0;
+    }
+    return bytes_out(sample_rgb_bytes(x + dx, y + dy));
+}
+
+fn macroblock_rgb(x: i32, y: i32) -> vec3<f32> {
+    let cell = max(u32(params.p0), 1u);
+    let chance = u32(params.p1);
+    let amount = u32(params.p2);
+    let src_rgb = sample_rgb_bytes(x, y);
+    if (chance == 0u || amount == 0u) {
+        return bytes_out(src_rgb);
+    }
+    let hash = noise_hash(u32(x) / cell, u32(y) / cell, params.seed);
+    if ((hash % 256u) >= chance) {
+        return bytes_out(src_rgb);
+    }
+    let span = amount * 2u + 1u;
+    let dx = i32(hash % span) - i32(amount);
+    let dy = i32((hash / span) % span) - i32(amount);
+    if (dx == 0 && dy == 0) {
+        return bytes_out(src_rgb);
+    }
+    return bytes_out(sample_rgb_bytes(x + dx * i32(cell), y + dy * i32(cell)));
+}
+
+fn bit_crush_rgb(x: i32, y: i32) -> vec3<f32> {
+    let amount = params.seed;
+    let src_rgb = sample_rgb_bytes(x, y);
+    if (amount == 0u) {
+        return bytes_out(src_rgb);
+    }
+    let shift_r = min(u32(params.p0), 6u);
+    let shift_g = min(u32(params.p1), 6u);
+    let shift_b = min(u32(params.p2), 6u);
+    let mask = u32(params.p3);
+    let pattern = (u32(x) * u32(params.m0) + u32(y) * u32(params.m1)) & mask;
+    let bent = vec3<u32>(
+        ((src_rgb.x >> shift_r) << shift_r) ^ pattern,
+        ((src_rgb.y >> shift_g) << shift_g) ^ pattern,
+        ((src_rgb.z >> shift_b) << shift_b) ^ pattern,
+    );
+    return bytes_out(vec3<u32>(
+        blend_byte(src_rgb.x, bent.x, amount),
+        blend_byte(src_rgb.y, bent.y, amount),
+        blend_byte(src_rgb.z, bent.z, amount),
+    ));
+}
+
+fn signal_dropout_rgb(x: i32, y: i32) -> vec3<f32> {
+    let chance = u32(params.p0);
+    let src_rgb = sample_rgb_bytes(x, y);
+    if (chance == 0u) {
+        return bytes_out(src_rgb);
+    }
+    let dims = textureDimensions(src_tex);
+    if ((noise_hash(0u, u32(y), params.seed) % 256u) >= chance) {
+        return bytes_out(src_rgb);
+    }
+    let max_bars = max(u32(params.p1), 1u);
+    let max_width = max(u32(params.p2), 1u);
+    let mode = u32(params.p3);
+    let bars = 1u + noise_hash(1u, u32(y), params.seed) % max_bars;
+    var hit = false;
+    var start = 0u;
+    for (var bar = 0u; bar < 3u; bar++) {
+        if (bar >= bars) {
+            break;
+        }
+        let bar_start = noise_hash(2u + bar, u32(y), params.seed) % max(dims.x, 1u);
+        let span = 1u + noise_hash(8u + bar, u32(y), params.seed) % max_width;
+        if (u32(x) >= bar_start && u32(x) < bar_start + span && u32(x) < dims.x) {
+            hit = true;
+            start = bar_start;
+            break;
+        }
+    }
+    if (!hit) {
+        return bytes_out(src_rgb);
+    }
+    if (mode == 0u) {
+        return bytes_out(vec3<u32>(0u, 0u, 0u));
+    }
+    if (mode == 1u) {
+        return bytes_out(vec3<u32>(255u, 255u, 255u));
+    }
+    if (mode == 2u) {
+        return bytes_out(vec3<u32>(255u - src_rgb.x, 255u - src_rgb.y, 255u - src_rgb.z));
+    }
+    return bytes_out(sample_rgb_bytes(i32(start), y));
 }
 
 @compute @workgroup_size(8, 8)
@@ -1109,10 +1410,52 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 f32(blend_byte(b, luma / 8u, amount)) / 255.0,
             );
         }
+    } else if (params.mode == 85u) {
+        let length = min(u32(params.p0), 48u);
+        let threshold = u32(params.p1);
+        let decay = u32(params.p2);
+        let axis = u32(params.p3);
+        let src_rgb = sample_rgb_bytes(coord.x, coord.y);
+        if (length == 0u || decay == 0u) {
+            out = bytes_out(src_rgb);
+        } else {
+            var acc = src_rgb;
+            if (axis == 0u || axis == 2u) {
+                acc = streak_walk(acc, coord.x, coord.y, 0, 1, length, threshold, decay);
+            }
+            if (axis == 1u || axis == 2u) {
+                acc = streak_walk(acc, coord.x, coord.y, 0, -1, length, threshold, decay);
+            }
+            if (axis == 3u) {
+                acc = streak_walk(acc, coord.x, coord.y, 1, 0, length, threshold, decay);
+                acc = streak_walk(acc, coord.x, coord.y, -1, 0, length, threshold, decay);
+            }
+            out = bytes_out(acc);
+        }
+    } else if (params.mode == 87u) {
+        out = tracking_tear_rgb(coord.x, coord.y);
+    } else if (params.mode == 88u) {
+        let red = sample_rgb_bytes(coord.x + i32(params.p0), coord.y + i32(params.p1));
+        let green = sample_rgb_bytes(coord.x + i32(params.p2), coord.y + i32(params.p3));
+        let blue = sample_rgb_bytes(coord.x + i32(params.m0), coord.y + i32(params.m1));
+        out = bytes_out(vec3<u32>(red.x, green.y, blue.z));
+    } else if (params.mode == 89u) {
+        out = chroma_bleed_rgb(coord.x, coord.y);
+    } else if (params.mode == 90u) {
+        out = echo_trail_rgb(coord.x, coord.y);
+    } else if (params.mode == 91u) {
+        out = edge_displace_rgb(coord.x, coord.y);
+    } else if (params.mode == 92u) {
+        out = macroblock_rgb(coord.x, coord.y);
+    } else if (params.mode == 93u) {
+        out = bit_crush_rgb(coord.x, coord.y);
+    } else if (params.mode == 94u) {
+        out = signal_dropout_rgb(coord.x, coord.y);
     } else {
         // GaussianBlur (mode 4) goes through blur.wgsl and Pixelate/EdgeDetect
-        // (modes 7/8) through neighborhood.wgsl; keep this as a safe identity so
-        // a stale mode id cannot corrupt pixels.
+        // (modes 7/8) through neighborhood.wgsl. Modes 84 (Neonfy) and 86 (PixelSort)
+        // are CPU-only and must not be dispatched here.
+        // Unknown ids stay identity so a stale mode cannot corrupt pixels.
         out = c;
     }
 

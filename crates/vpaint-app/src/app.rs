@@ -33,6 +33,7 @@ use crate::{
         ThermalParams, ThresholdParams, TileParams, TwistParams, VibranceParams, VignetteParams,
         WaveParams, ZoomBlurParams,
     },
+    glitch_ui::GlitchDialogs,
     gpu::GpuBridge,
     selection_ui::DEFAULT_FEATHER_RADIUS,
     settings::PersistedSettings,
@@ -2355,6 +2356,7 @@ pub(crate) struct EditorApp {
     pub(crate) duotone_params: DuotoneParams,
     pub(crate) show_slice_dialog: bool,
     pub(crate) slice_params: SliceParams,
+    pub(crate) glitch_dialogs: GlitchDialogs,
     pub(crate) show_thermal_dialog: bool,
     pub(crate) thermal_params: ThermalParams,
     pub(crate) show_mirror_dialog: bool,
@@ -2873,6 +2875,7 @@ impl EditorApp {
             duotone_params: DuotoneParams::default(),
             show_slice_dialog: false,
             slice_params: SliceParams::default(),
+            glitch_dialogs: GlitchDialogs::default(),
             show_thermal_dialog: false,
             thermal_params: ThermalParams::default(),
             show_mirror_dialog: false,
@@ -3702,6 +3705,7 @@ impl EditorApp {
             || self.show_halftone_dialog
             || self.show_duotone_dialog
             || self.show_slice_dialog
+            || self.glitch_dialogs.any_open()
             || self.show_thermal_dialog
             || self.show_mirror_dialog
             || self.show_offset_dialog
@@ -3913,6 +3917,7 @@ impl EditorApp {
             self.show_halftone_dialog = false;
             self.show_duotone_dialog = false;
             self.show_slice_dialog = false;
+            self.glitch_dialogs.close_all();
             self.show_thermal_dialog = false;
             self.show_mirror_dialog = false;
             self.show_offset_dialog = false;

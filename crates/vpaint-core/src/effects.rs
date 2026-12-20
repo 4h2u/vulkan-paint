@@ -3795,6 +3795,89 @@ pub enum EffectSpec {
         cool_tint: f32,
         glow: f32,
     },
+    /// Screen samples at or above `threshold` along `axis`. `length == 0` or
+    /// `decay == 0` is the identity. Alpha stays on the destination pixel.
+    HighlightStreak {
+        length: u32,
+        threshold: u8,
+        decay: u8,
+        axis: u32,
+    },
+    /// Sort luma runs. `amount == 0` is the identity. CPU-only.
+    PixelSort {
+        lo: u8,
+        hi: u8,
+        direction: u32,
+        mode: u32,
+        amount: f32,
+    },
+    /// Sparse hash-gated horizontal tears. `chance == 0` is the identity.
+    TrackingTear {
+        band: u32,
+        chance: u8,
+        amount: u32,
+        bar: u8,
+        skew: u8,
+        wrap: u8,
+        seed: u32,
+    },
+    /// Independent per-channel offsets. All zeros is the identity.
+    RgbSplit {
+        rx: i32,
+        ry: i32,
+        gx: i32,
+        gy: i32,
+        bx: i32,
+        by: i32,
+    },
+    /// Horizontal chroma smear with luma restored. `radius == 0` and
+    /// `subsample == 0` is the identity, with no colour roundtrip.
+    ChromaBleed {
+        radius: u32,
+        subsample: u8,
+    },
+    /// Directional ghosts. Zero count, decay, or offset is the identity.
+    EchoTrail {
+        dx: i32,
+        dy: i32,
+        count: u32,
+        decay: u8,
+    },
+    /// Shift along the integer Sobel gradient. `amount == 0` or `max_shift == 0`
+    /// is the identity.
+    EdgeDisplace {
+        amount: u32,
+        threshold: u8,
+        max_shift: u32,
+        axis: u32,
+    },
+    /// Copy sparse blocks from a hash neighbour. `chance == 0` or `amount == 0`
+    /// is the identity.
+    MacroblockCopy {
+        cell: u32,
+        chance: u8,
+        amount: u32,
+        seed: u32,
+    },
+    /// Bit shift plus a coordinate XOR, blended by `amount`. `amount == 0` is
+    /// the identity.
+    BitCrush {
+        shift_r: u8,
+        shift_g: u8,
+        shift_b: u8,
+        mask: u8,
+        xor_x: u8,
+        xor_y: u8,
+        amount: f32,
+    },
+    /// Sparse partial-width bars. `chance == 0` is the identity.
+    SignalDropout {
+        chance: u8,
+        max_bars: u8,
+        max_width: u32,
+        mode: u32,
+        seed: u32,
+    },
 }
 
 impl Default for EffectSpec {
@@ -3811,7 +3894,7 @@ impl Default for EffectSpec {
 impl EffectSpec {
     /// All variants with neutral parameters. Handy for GPU/CPU parity tests and
     /// UI menus that iterate the available effects.
-    pub const ALL: [Self; 85] = [
+    pub const ALL: [Self; 95] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast {
@@ -4143,6 +4226,74 @@ impl EffectSpec {
             cool_tint: NEONFY_DEFAULT_COOL_TINT,
             glow: NEONFY_DEFAULT_GLOW,
         },
+        Self::HighlightStreak {
+            length: crate::glitch_effects::HIGHLIGHT_STREAK_DEFAULT_LENGTH,
+            threshold: crate::glitch_effects::HIGHLIGHT_STREAK_DEFAULT_THRESHOLD,
+            decay: crate::glitch_effects::HIGHLIGHT_STREAK_DEFAULT_DECAY,
+            axis: crate::glitch_effects::HIGHLIGHT_STREAK_DEFAULT_AXIS,
+        },
+        Self::PixelSort {
+            lo: crate::glitch_effects::PIXEL_SORT_DEFAULT_LO,
+            hi: crate::glitch_effects::PIXEL_SORT_DEFAULT_HI,
+            direction: crate::glitch_effects::PIXEL_SORT_DEFAULT_DIRECTION,
+            mode: crate::glitch_effects::PIXEL_SORT_DEFAULT_MODE,
+            amount: crate::glitch_effects::PIXEL_SORT_DEFAULT_AMOUNT,
+        },
+        Self::TrackingTear {
+            band: crate::glitch_effects::TRACKING_DEFAULT_BAND,
+            chance: crate::glitch_effects::TRACKING_DEFAULT_CHANCE,
+            amount: crate::glitch_effects::TRACKING_DEFAULT_AMOUNT,
+            bar: crate::glitch_effects::TRACKING_DEFAULT_BAR,
+            skew: crate::glitch_effects::TRACKING_DEFAULT_SKEW,
+            wrap: crate::glitch_effects::TRACKING_DEFAULT_WRAP,
+            seed: crate::glitch_effects::TRACKING_DEFAULT_SEED,
+        },
+        Self::RgbSplit {
+            rx: crate::glitch_effects::RGB_SPLIT_DEFAULT_RX,
+            ry: crate::glitch_effects::RGB_SPLIT_DEFAULT_RY,
+            gx: crate::glitch_effects::RGB_SPLIT_DEFAULT_GX,
+            gy: crate::glitch_effects::RGB_SPLIT_DEFAULT_GY,
+            bx: crate::glitch_effects::RGB_SPLIT_DEFAULT_BX,
+            by: crate::glitch_effects::RGB_SPLIT_DEFAULT_BY,
+        },
+        Self::ChromaBleed {
+            radius: crate::glitch_effects::CHROMA_BLEED_DEFAULT_RADIUS,
+            subsample: crate::glitch_effects::CHROMA_BLEED_DEFAULT_SUBSAMPLE,
+        },
+        Self::EchoTrail {
+            dx: crate::glitch_effects::ECHO_DEFAULT_DX,
+            dy: crate::glitch_effects::ECHO_DEFAULT_DY,
+            count: crate::glitch_effects::ECHO_DEFAULT_COUNT,
+            decay: crate::glitch_effects::ECHO_DEFAULT_DECAY,
+        },
+        Self::EdgeDisplace {
+            amount: crate::glitch_effects::EDGE_DISPLACE_DEFAULT_AMOUNT,
+            threshold: crate::glitch_effects::EDGE_DISPLACE_DEFAULT_THRESHOLD,
+            max_shift: crate::glitch_effects::EDGE_DISPLACE_DEFAULT_SHIFT,
+            axis: crate::glitch_effects::EDGE_DISPLACE_DEFAULT_AXIS,
+        },
+        Self::MacroblockCopy {
+            cell: crate::glitch_effects::MACROBLOCK_DEFAULT_CELL,
+            chance: crate::glitch_effects::MACROBLOCK_DEFAULT_CHANCE,
+            amount: crate::glitch_effects::MACROBLOCK_DEFAULT_AMOUNT,
+            seed: crate::glitch_effects::MACROBLOCK_DEFAULT_SEED,
+        },
+        Self::BitCrush {
+            shift_r: crate::glitch_effects::BITCRUSH_DEFAULT_SHIFT_R,
+            shift_g: crate::glitch_effects::BITCRUSH_DEFAULT_SHIFT_G,
+            shift_b: crate::glitch_effects::BITCRUSH_DEFAULT_SHIFT_B,
+            mask: crate::glitch_effects::BITCRUSH_DEFAULT_MASK,
+            xor_x: crate::glitch_effects::BITCRUSH_DEFAULT_XOR_X,
+            xor_y: crate::glitch_effects::BITCRUSH_DEFAULT_XOR_Y,
+            amount: crate::glitch_effects::BITCRUSH_DEFAULT_AMOUNT,
+        },
+        Self::SignalDropout {
+            chance: crate::glitch_effects::DROPOUT_DEFAULT_CHANCE,
+            max_bars: crate::glitch_effects::DROPOUT_DEFAULT_BARS,
+            max_width: crate::glitch_effects::DROPOUT_DEFAULT_WIDTH,
+            mode: crate::glitch_effects::DROPOUT_DEFAULT_MODE,
+            seed: crate::glitch_effects::DROPOUT_DEFAULT_SEED,
+        },
     ];
 
     pub const COUNT: usize = Self::ALL.len();
@@ -4166,7 +4317,10 @@ impl EffectSpec {
     /// 69 SplitTone, 70 BleachBypass, 71 Cyanotype, 72 NightVision,
     /// 73 XdogInk, 74 SobelLines, 75 Hatching, 76 Contour,
     /// 77 GradientMap, 78 OklchTint, 79 PaletteMap, 80 ColorTransfer,
-    /// 81 HistogramMatch, 82 CubeLut, 83 SelectiveChroma, 84 Neonfy.
+    /// 81 HistogramMatch, 82 CubeLut, 83 SelectiveChroma, 84 Neonfy,
+    /// 85 HighlightStreak, 86 PixelSort, 87 TrackingTear, 88 RgbSplit,
+    /// 89 ChromaBleed, 90 EchoTrail, 91 EdgeDisplace, 92 MacroblockCopy,
+    /// 93 BitCrush, 94 SignalDropout.
     pub const fn mode_id(&self) -> u32 {
         match self {
             Self::Invert => 0,
@@ -4254,6 +4408,16 @@ impl EffectSpec {
             Self::CubeLut { .. } => 82,
             Self::SelectiveChroma { .. } => 83,
             Self::Neonfy { .. } => 84,
+            Self::HighlightStreak { .. } => 85,
+            Self::PixelSort { .. } => 86,
+            Self::TrackingTear { .. } => 87,
+            Self::RgbSplit { .. } => 88,
+            Self::ChromaBleed { .. } => 89,
+            Self::EchoTrail { .. } => 90,
+            Self::EdgeDisplace { .. } => 91,
+            Self::MacroblockCopy { .. } => 92,
+            Self::BitCrush { .. } => 93,
+            Self::SignalDropout { .. } => 94,
         }
     }
 
@@ -4273,6 +4437,7 @@ impl EffectSpec {
                 | Self::HistogramMatch { .. }
                 | Self::SelectiveChroma { .. }
                 | Self::Neonfy { .. }
+                | Self::PixelSort { .. }
         )
     }
 
@@ -4610,6 +4775,74 @@ impl EffectSpec {
                 cool_tint: NEONFY_DEFAULT_COOL_TINT,
                 glow: NEONFY_DEFAULT_GLOW,
             }),
+            85 => Some(Self::HighlightStreak {
+                length: crate::glitch_effects::HIGHLIGHT_STREAK_DEFAULT_LENGTH,
+                threshold: crate::glitch_effects::HIGHLIGHT_STREAK_DEFAULT_THRESHOLD,
+                decay: crate::glitch_effects::HIGHLIGHT_STREAK_DEFAULT_DECAY,
+                axis: crate::glitch_effects::HIGHLIGHT_STREAK_DEFAULT_AXIS,
+            }),
+            86 => Some(Self::PixelSort {
+                lo: crate::glitch_effects::PIXEL_SORT_DEFAULT_LO,
+                hi: crate::glitch_effects::PIXEL_SORT_DEFAULT_HI,
+                direction: crate::glitch_effects::PIXEL_SORT_DEFAULT_DIRECTION,
+                mode: crate::glitch_effects::PIXEL_SORT_DEFAULT_MODE,
+                amount: crate::glitch_effects::PIXEL_SORT_DEFAULT_AMOUNT,
+            }),
+            87 => Some(Self::TrackingTear {
+                band: crate::glitch_effects::TRACKING_DEFAULT_BAND,
+                chance: crate::glitch_effects::TRACKING_DEFAULT_CHANCE,
+                amount: crate::glitch_effects::TRACKING_DEFAULT_AMOUNT,
+                bar: crate::glitch_effects::TRACKING_DEFAULT_BAR,
+                skew: crate::glitch_effects::TRACKING_DEFAULT_SKEW,
+                wrap: crate::glitch_effects::TRACKING_DEFAULT_WRAP,
+                seed: crate::glitch_effects::TRACKING_DEFAULT_SEED,
+            }),
+            88 => Some(Self::RgbSplit {
+                rx: crate::glitch_effects::RGB_SPLIT_DEFAULT_RX,
+                ry: crate::glitch_effects::RGB_SPLIT_DEFAULT_RY,
+                gx: crate::glitch_effects::RGB_SPLIT_DEFAULT_GX,
+                gy: crate::glitch_effects::RGB_SPLIT_DEFAULT_GY,
+                bx: crate::glitch_effects::RGB_SPLIT_DEFAULT_BX,
+                by: crate::glitch_effects::RGB_SPLIT_DEFAULT_BY,
+            }),
+            89 => Some(Self::ChromaBleed {
+                radius: crate::glitch_effects::CHROMA_BLEED_DEFAULT_RADIUS,
+                subsample: crate::glitch_effects::CHROMA_BLEED_DEFAULT_SUBSAMPLE,
+            }),
+            90 => Some(Self::EchoTrail {
+                dx: crate::glitch_effects::ECHO_DEFAULT_DX,
+                dy: crate::glitch_effects::ECHO_DEFAULT_DY,
+                count: crate::glitch_effects::ECHO_DEFAULT_COUNT,
+                decay: crate::glitch_effects::ECHO_DEFAULT_DECAY,
+            }),
+            91 => Some(Self::EdgeDisplace {
+                amount: crate::glitch_effects::EDGE_DISPLACE_DEFAULT_AMOUNT,
+                threshold: crate::glitch_effects::EDGE_DISPLACE_DEFAULT_THRESHOLD,
+                max_shift: crate::glitch_effects::EDGE_DISPLACE_DEFAULT_SHIFT,
+                axis: crate::glitch_effects::EDGE_DISPLACE_DEFAULT_AXIS,
+            }),
+            92 => Some(Self::MacroblockCopy {
+                cell: crate::glitch_effects::MACROBLOCK_DEFAULT_CELL,
+                chance: crate::glitch_effects::MACROBLOCK_DEFAULT_CHANCE,
+                amount: crate::glitch_effects::MACROBLOCK_DEFAULT_AMOUNT,
+                seed: crate::glitch_effects::MACROBLOCK_DEFAULT_SEED,
+            }),
+            93 => Some(Self::BitCrush {
+                shift_r: crate::glitch_effects::BITCRUSH_DEFAULT_SHIFT_R,
+                shift_g: crate::glitch_effects::BITCRUSH_DEFAULT_SHIFT_G,
+                shift_b: crate::glitch_effects::BITCRUSH_DEFAULT_SHIFT_B,
+                mask: crate::glitch_effects::BITCRUSH_DEFAULT_MASK,
+                xor_x: crate::glitch_effects::BITCRUSH_DEFAULT_XOR_X,
+                xor_y: crate::glitch_effects::BITCRUSH_DEFAULT_XOR_Y,
+                amount: crate::glitch_effects::BITCRUSH_DEFAULT_AMOUNT,
+            }),
+            94 => Some(Self::SignalDropout {
+                chance: crate::glitch_effects::DROPOUT_DEFAULT_CHANCE,
+                max_bars: crate::glitch_effects::DROPOUT_DEFAULT_BARS,
+                max_width: crate::glitch_effects::DROPOUT_DEFAULT_WIDTH,
+                mode: crate::glitch_effects::DROPOUT_DEFAULT_MODE,
+                seed: crate::glitch_effects::DROPOUT_DEFAULT_SEED,
+            }),
             _ => None,
         }
     }
@@ -4701,6 +4934,16 @@ impl EffectSpec {
             Self::CubeLut { .. } => "3D LUT (.cube)",
             Self::SelectiveChroma { .. } => "Selective Hue/Chroma",
             Self::Neonfy { .. } => "Neonfy",
+            Self::HighlightStreak { .. } => "Highlight Streak",
+            Self::PixelSort { .. } => "Pixel Sort",
+            Self::TrackingTear { .. } => "Tracking Tear",
+            Self::RgbSplit { .. } => "RGB Split",
+            Self::ChromaBleed { .. } => "Chroma Bleed",
+            Self::EchoTrail { .. } => "Echo Trail",
+            Self::EdgeDisplace { .. } => "Edge Displace",
+            Self::MacroblockCopy { .. } => "Macroblock Copy",
+            Self::BitCrush { .. } => "Bit Crush",
+            Self::SignalDropout { .. } => "Signal Dropout",
         }
     }
 
@@ -5156,6 +5399,132 @@ impl EffectSpec {
                 neonization: sanitize_blend_amount(neonization),
                 cool_tint: sanitize_blend_amount(cool_tint),
                 glow: sanitize_blend_amount(glow),
+            },
+            Self::HighlightStreak {
+                length,
+                threshold,
+                decay,
+                axis,
+            } => Self::HighlightStreak {
+                length: crate::glitch_effects::sanitize_highlight_length(length),
+                threshold,
+                decay,
+                axis: crate::glitch_effects::sanitize_highlight_axis(axis),
+            },
+            Self::PixelSort {
+                lo,
+                hi,
+                direction,
+                mode,
+                amount,
+            } => {
+                let (lo, hi) = crate::glitch_effects::sanitize_pixel_sort_window(lo, hi);
+                Self::PixelSort {
+                    lo,
+                    hi,
+                    direction: crate::glitch_effects::sanitize_pixel_sort_direction(direction),
+                    mode: crate::glitch_effects::sanitize_pixel_sort_mode(mode),
+                    amount: sanitize_blend_amount(amount),
+                }
+            }
+            Self::TrackingTear {
+                band,
+                chance,
+                amount,
+                bar,
+                skew,
+                wrap,
+                seed,
+            } => Self::TrackingTear {
+                band: crate::glitch_effects::sanitize_tracking_band(band),
+                chance,
+                amount: crate::glitch_effects::sanitize_tracking_amount(amount),
+                bar: crate::glitch_effects::sanitize_tracking_bar(bar),
+                skew: crate::glitch_effects::sanitize_tracking_skew(skew),
+                wrap: crate::glitch_effects::sanitize_tracking_wrap(wrap),
+                seed,
+            },
+            Self::RgbSplit {
+                rx,
+                ry,
+                gx,
+                gy,
+                bx,
+                by,
+            } => Self::RgbSplit {
+                rx: crate::glitch_effects::sanitize_rgb_split(rx),
+                ry: crate::glitch_effects::sanitize_rgb_split(ry),
+                gx: crate::glitch_effects::sanitize_rgb_split(gx),
+                gy: crate::glitch_effects::sanitize_rgb_split(gy),
+                bx: crate::glitch_effects::sanitize_rgb_split(bx),
+                by: crate::glitch_effects::sanitize_rgb_split(by),
+            },
+            Self::ChromaBleed { radius, subsample } => Self::ChromaBleed {
+                radius: crate::glitch_effects::sanitize_chroma_radius(radius),
+                subsample: crate::glitch_effects::sanitize_chroma_subsample(subsample),
+            },
+            Self::EchoTrail {
+                dx,
+                dy,
+                count,
+                decay,
+            } => Self::EchoTrail {
+                dx: crate::glitch_effects::sanitize_echo_offset(dx),
+                dy: crate::glitch_effects::sanitize_echo_offset(dy),
+                count: crate::glitch_effects::sanitize_echo_count(count),
+                decay,
+            },
+            Self::EdgeDisplace {
+                amount,
+                threshold,
+                max_shift,
+                axis,
+            } => Self::EdgeDisplace {
+                amount: crate::glitch_effects::sanitize_edge_amount(amount),
+                threshold,
+                max_shift: crate::glitch_effects::sanitize_edge_shift(max_shift),
+                axis: crate::glitch_effects::sanitize_edge_axis(axis),
+            },
+            Self::MacroblockCopy {
+                cell,
+                chance,
+                amount,
+                seed,
+            } => Self::MacroblockCopy {
+                cell: crate::glitch_effects::sanitize_macro_cell(cell),
+                chance,
+                amount: crate::glitch_effects::sanitize_macro_amount(amount),
+                seed,
+            },
+            Self::BitCrush {
+                shift_r,
+                shift_g,
+                shift_b,
+                mask,
+                xor_x,
+                xor_y,
+                amount,
+            } => Self::BitCrush {
+                shift_r: crate::glitch_effects::sanitize_bit_shift(shift_r),
+                shift_g: crate::glitch_effects::sanitize_bit_shift(shift_g),
+                shift_b: crate::glitch_effects::sanitize_bit_shift(shift_b),
+                mask,
+                xor_x,
+                xor_y,
+                amount: sanitize_blend_amount(amount),
+            },
+            Self::SignalDropout {
+                chance,
+                max_bars,
+                max_width,
+                mode,
+                seed,
+            } => Self::SignalDropout {
+                chance,
+                max_bars: crate::glitch_effects::sanitize_dropout_bars(max_bars),
+                max_width: crate::glitch_effects::sanitize_dropout_width(max_width),
+                mode: crate::glitch_effects::sanitize_dropout_mode(mode),
+                seed,
             },
             Self::Levels {
                 black,
@@ -5644,7 +6013,17 @@ fn apply_effect_pixel_sanitized(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
         | EffectSpec::HistogramMatch { .. }
         | EffectSpec::CubeLut { .. }
         | EffectSpec::SelectiveChroma { .. }
-        | EffectSpec::Neonfy { .. } => (r, g, b),
+        | EffectSpec::Neonfy { .. }
+        | EffectSpec::HighlightStreak { .. }
+        | EffectSpec::PixelSort { .. }
+        | EffectSpec::TrackingTear { .. }
+        | EffectSpec::RgbSplit { .. }
+        | EffectSpec::ChromaBleed { .. }
+        | EffectSpec::EchoTrail { .. }
+        | EffectSpec::EdgeDisplace { .. }
+        | EffectSpec::MacroblockCopy { .. }
+        | EffectSpec::BitCrush { .. }
+        | EffectSpec::SignalDropout { .. } => (r, g, b),
         EffectSpec::ColorBalance {
             cyan_red,
             magenta_green,
@@ -6971,6 +7350,97 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
             cool_tint,
             glow,
         } => return neonfy(input, strength, whiteness, neonization, cool_tint, glow),
+        EffectSpec::HighlightStreak {
+            length,
+            threshold,
+            decay,
+            axis,
+        } => {
+            return crate::glitch_effects::highlight_streak(input, length, threshold, decay, axis);
+        }
+        EffectSpec::PixelSort {
+            lo,
+            hi,
+            direction,
+            mode,
+            amount,
+        } => {
+            return crate::glitch_effects::pixel_sort(input, lo, hi, direction, mode, amount);
+        }
+        EffectSpec::TrackingTear {
+            band,
+            chance,
+            amount,
+            bar,
+            skew,
+            wrap,
+            seed,
+        } => {
+            return crate::glitch_effects::tracking_tear(
+                input, band, chance, amount, bar, skew, wrap, seed,
+            );
+        }
+        EffectSpec::RgbSplit {
+            rx,
+            ry,
+            gx,
+            gy,
+            bx,
+            by,
+        } => {
+            return crate::glitch_effects::rgb_split(input, rx, ry, gx, gy, bx, by);
+        }
+        EffectSpec::ChromaBleed { radius, subsample } => {
+            return crate::glitch_effects::chroma_bleed(input, radius, subsample);
+        }
+        EffectSpec::EchoTrail {
+            dx,
+            dy,
+            count,
+            decay,
+        } => {
+            return crate::glitch_effects::echo_trail(input, dx, dy, count, decay);
+        }
+        EffectSpec::EdgeDisplace {
+            amount,
+            threshold,
+            max_shift,
+            axis,
+        } => {
+            return crate::glitch_effects::edge_displace(input, amount, threshold, max_shift, axis);
+        }
+        EffectSpec::MacroblockCopy {
+            cell,
+            chance,
+            amount,
+            seed,
+        } => {
+            return crate::glitch_effects::macroblock_copy(input, cell, chance, amount, seed);
+        }
+        EffectSpec::BitCrush {
+            shift_r,
+            shift_g,
+            shift_b,
+            mask,
+            xor_x,
+            xor_y,
+            amount,
+        } => {
+            return crate::glitch_effects::bit_crush(
+                input, shift_r, shift_g, shift_b, mask, xor_x, xor_y, amount,
+            );
+        }
+        EffectSpec::SignalDropout {
+            chance,
+            max_bars,
+            max_width,
+            mode,
+            seed,
+        } => {
+            return crate::glitch_effects::signal_dropout(
+                input, chance, max_bars, max_width, mode, seed,
+            );
+        }
         _ => {}
     }
     let mut out = input.clone();
@@ -7103,7 +7573,7 @@ mod tests {
             assert_eq!(spec.mode_id(), index as u32);
             assert_eq!(EffectSpec::from_mode_id(index as u32), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         // A BrightnessContrast spec keeps its id regardless of parameters.
         let bc = EffectSpec::BrightnessContrast {
             brightness: 0.4,
@@ -9167,12 +9637,12 @@ mod tests {
         assert_eq!(CURVE_KNOTS, [0, 64, 128, 192, 255]);
         assert_eq!(curves_spec(CURVES_IDENTITY).label(), "Curves");
         assert_eq!(curves_spec(CURVES_IDENTITY).mode_id(), 13);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(13),
             Some(curves_spec(CURVES_IDENTITY))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert!(curves_spec(CURVES_IDENTITY).is_identity());
         assert!(!curves_spec([0, 32, 128, 224, 255]).is_identity());
         // `sanitized` is a no-op: five u8 control points are always valid.
@@ -9339,7 +9809,7 @@ mod tests {
 
     #[test]
     fn glow_metadata_sanitizing_and_serde() {
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::Glow {
                 radius: 4.0,
@@ -9363,7 +9833,7 @@ mod tests {
                 intensity: GLOW_INTENSITY_DEFAULT
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
 
         // Sanitizing: radius [0,64] NaN->0, intensity [0,4] NaN->1.
         assert_eq!(
@@ -9818,12 +10288,12 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::OilPaint { brush_size: 3 }.mode_id(), 15);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(15),
             Some(EffectSpec::OilPaint { brush_size: 3 })
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(OIL_PAINT_MIN_BRUSH_SIZE, 1);
         assert_eq!(OIL_PAINT_MAX_BRUSH_SIZE, 8);
         assert_eq!(OIL_PAINT_DEFAULT_BRUSH_SIZE, 3);
@@ -10073,7 +10543,7 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::PencilSketch { strength: 1.0 }.mode_id(), 17);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(16),
             Some(EffectSpec::MotionBlur {
@@ -10087,7 +10557,7 @@ mod tests {
                 strength: PENCIL_SKETCH_DEFAULT_STRENGTH
             })
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
 
         // Sanitizing: distance [0,64] NaN->0, angle finite as-is NaN/Inf->0,
         // strength [0,4] NaN->1.
@@ -10493,12 +10963,12 @@ mod tests {
     fn hue_saturation_metadata_mode_and_serde() {
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).label(), "Hue/Saturation");
         assert_eq!(hue_sat_spec(0.0, 0.0, 0.0).mode_id(), 18);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(18),
             Some(hue_sat_spec(0.0, 0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(HUE_SATURATION_HUE_LIMIT, 180.0);
 
         // Sanitizing: hue [-180,180] NaN->0; saturation/lightness [-1,1] NaN->0.
@@ -10811,7 +11281,7 @@ mod tests {
             "Radial Blur"
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(EXPOSURE_AMOUNT_MAX, 5.0);
         assert_eq!(TEMPERATURE_TINT_MAX, 1.0);
 
@@ -10830,7 +11300,7 @@ mod tests {
             assert_eq!(spec.mode_id(), id);
             assert_eq!(EffectSpec::from_mode_id(id), Some(spec));
         }
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
 
         // Sanitizing / clamping.
         assert_eq!(sanitize_exposure_amount(f32::NAN), 0.0);
@@ -11228,9 +11698,9 @@ mod tests {
         );
         assert_eq!(EffectSpec::ZoomBlur { amount: 0.1 }.label(), "Zoom Blur");
         assert_eq!(EffectSpec::AutoLevel.mode_id(), 23);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(EffectSpec::from_mode_id(23), Some(EffectSpec::AutoLevel));
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert!(!EffectSpec::AutoLevel.is_identity());
         assert_eq!(EffectSpec::AutoLevel.sanitized(), EffectSpec::AutoLevel);
         assert_eq!(AUTO_LEVEL_MIN_SPAN, 1.0 / 255.0);
@@ -11412,7 +11882,7 @@ mod tests {
     fn vignette_metadata_mode_and_serde() {
         assert_eq!(vignette_spec(0.5, 0.5).label(), "Vignette");
         assert_eq!(vignette_spec(0.5, 0.5).mode_id(), 24);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(24),
             Some(vignette_spec(
@@ -11420,7 +11890,7 @@ mod tests {
                 VIGNETTE_DEFAULT_RADIUS
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(VIGNETTE_DEFAULT_AMOUNT, 0.5);
         assert_eq!(VIGNETTE_DEFAULT_RADIUS, 0.5);
 
@@ -11607,12 +12077,12 @@ mod tests {
     fn ink_sketch_metadata_mode_and_serde() {
         assert_eq!(ink_sketch_spec(1.0).label(), "Ink Sketch");
         assert_eq!(ink_sketch_spec(1.0).mode_id(), 25);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(25),
             Some(ink_sketch_spec(INK_SKETCH_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(INK_SKETCH_DEFAULT_STRENGTH, 1.0);
         // Sanitizing: [0,4], NaN -> 1.
         assert_eq!(sanitize_ink_sketch_strength(f32::NAN), 1.0);
@@ -11704,7 +12174,7 @@ mod tests {
     fn clouds_metadata_scale_clamping_and_serde() {
         assert_eq!(clouds_spec(64.0, 0).label(), "Clouds");
         assert_eq!(clouds_spec(64.0, 0).mode_id(), 26);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(26),
             Some(clouds_spec(CLOUDS_DEFAULT_SCALE, 0))
@@ -11824,7 +12294,7 @@ mod tests {
             "Drop Shadow"
         );
         assert_eq!(drop_shadow_spec(0, 0, 0.0, 0.0, Rgba8::BLACK).mode_id(), 27);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         let defaults = EffectSpec::DropShadow {
             offset_x: DROP_SHADOW_DEFAULT_OFFSET,
             offset_y: DROP_SHADOW_DEFAULT_OFFSET,
@@ -11833,7 +12303,7 @@ mod tests {
             color: Rgba8::BLACK,
         };
         assert_eq!(EffectSpec::from_mode_id(27), Some(defaults));
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(DROP_SHADOW_MAX_OFFSET, 4096);
 
         // Sanitizing: offsets [-4096,4096]; radius [0,64] NaN->0;
@@ -12060,12 +12530,12 @@ mod tests {
     fn outline_metadata_mode_and_serde() {
         assert_eq!(outline_spec(3, Rgba8::BLACK).label(), "Outline");
         assert_eq!(outline_spec(3, Rgba8::BLACK).mode_id(), 28);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(28),
             Some(outline_spec(OUTLINE_DEFAULT_WIDTH, Rgba8::BLACK))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(OUTLINE_MIN_WIDTH, 1);
         assert_eq!(OUTLINE_MAX_WIDTH, 64);
         assert_eq!(OUTLINE_DEFAULT_WIDTH, 3);
@@ -12243,12 +12713,12 @@ mod tests {
     fn laplacian_sharpen_metadata_mode_and_serde() {
         assert_eq!(laplacian_spec(1.0).label(), "Sharpen (Laplacian)");
         assert_eq!(laplacian_spec(1.0).mode_id(), 29);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(29),
             Some(laplacian_spec(LAPLACIAN_SHARPEN_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(LAPLACIAN_SHARPEN_AMOUNT_MAX, 10.0);
         // Sanitizing: [0,10], NaN -> 0.
         assert_eq!(sanitize_laplacian_sharpen_amount(f32::NAN), 0.0);
@@ -12352,7 +12822,7 @@ mod tests {
     fn directional_emboss_metadata_mode_and_serde() {
         assert_eq!(directional_spec(45.0, 1.0).label(), "Emboss (Directional)");
         assert_eq!(directional_spec(45.0, 1.0).mode_id(), 30);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(30),
             Some(directional_spec(
@@ -12360,7 +12830,7 @@ mod tests {
                 DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(DIRECTIONAL_EMBOSS_ANGLE_MAX, 360.0);
         assert_eq!(DIRECTIONAL_EMBOSS_STRENGTH_MAX, 10.0);
         // Sanitizing: angle [0,360] NaN->45; strength [0,10] NaN->1.
@@ -12544,7 +13014,7 @@ mod tests {
         assert_eq!(radial_spec(15.0).mode_id(), 31);
         assert_eq!(zoom_spec(0.1).label(), "Zoom Blur");
         assert_eq!(zoom_spec(0.1).mode_id(), 32);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(31),
             Some(radial_spec(RADIAL_BLUR_DEFAULT_ANGLE))
@@ -12553,7 +13023,7 @@ mod tests {
             EffectSpec::from_mode_id(32),
             Some(zoom_spec(ZOOM_BLUR_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(BLUR_SAMPLE_COUNT, 16);
         assert_eq!(RADIAL_BLUR_ANGLE_MAX, 360.0);
         assert_eq!(ZOOM_BLUR_AMOUNT_MAX, 1.0);
@@ -12799,7 +13269,7 @@ mod tests {
         assert_eq!(bulge_spec(0.5).mode_id(), 33);
         assert_eq!(twist_spec(30.0).label(), "Twist");
         assert_eq!(twist_spec(30.0).mode_id(), 34);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(33),
             Some(bulge_spec(BULGE_DEFAULT_AMOUNT))
@@ -12808,7 +13278,7 @@ mod tests {
             EffectSpec::from_mode_id(34),
             Some(twist_spec(TWIST_DEFAULT_ANGLE))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(BULGE_AMOUNT_MAX, 1.0);
         assert_eq!(TWIST_ANGLE_MAX, 360.0);
         // Sanitizing.
@@ -13067,7 +13537,7 @@ mod tests {
         assert_eq!(median_spec(2).label(), "Median Blur");
         assert_eq!(bw_spec(1.0, 1.0, 1.0).mode_id(), 35);
         assert_eq!(median_spec(1).mode_id(), 36);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(35),
             Some(bw_spec(
@@ -13080,7 +13550,7 @@ mod tests {
             EffectSpec::from_mode_id(36),
             Some(median_spec(MEDIAN_BLUR_DEFAULT_RADIUS))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(BLACK_AND_WHITE_WEIGHT_MAX, 2.0);
         assert_eq!(MEDIAN_BLUR_MIN_RADIUS, 1);
         assert_eq!(MEDIAN_BLUR_MAX_RADIUS, 5);
@@ -13373,7 +13843,7 @@ mod tests {
         assert_eq!(surface_spec(2, 32).mode_id(), 37);
         assert_eq!(red_eye_spec(1.0).label(), "Red Eye Removal");
         assert_eq!(red_eye_spec(1.0).mode_id(), 38);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(37),
             Some(surface_spec(
@@ -13385,7 +13855,7 @@ mod tests {
             EffectSpec::from_mode_id(38),
             Some(red_eye_spec(RED_EYE_DEFAULT_AMOUNT))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(SURFACE_BLUR_MIN_RADIUS, 1);
         assert_eq!(SURFACE_BLUR_MAX_RADIUS, 5);
         assert_eq!(SURFACE_BLUR_DEFAULT_RADIUS, 2);
@@ -13726,7 +14196,7 @@ mod tests {
         assert_eq!(fragment_spec(8, 8.0, 0.0).mode_id(), 39);
         assert_eq!(tile_spec(40, 8.0, 30.0).label(), "Tile");
         assert_eq!(tile_spec(40, 8.0, 30.0).mode_id(), 40);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(39),
             Some(fragment_spec(
@@ -13743,7 +14213,7 @@ mod tests {
                 TILE_DEFAULT_ROTATION
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         // Sanitizing.
         assert_eq!(sanitize_fragment_blur_count(0), 2);
         assert_eq!(sanitize_fragment_blur_count(1), 2);
@@ -14023,7 +14493,7 @@ mod tests {
         assert_eq!(balance_spec(0.1, 0.2, -0.3).mode_id(), 41);
         assert_eq!(highlights_spec(0.1, -0.2).label(), "Highlights & Shadows");
         assert_eq!(highlights_spec(0.1, -0.2).mode_id(), 42);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(41),
             Some(balance_spec(0.0, 0.0, 0.0))
@@ -14032,7 +14502,7 @@ mod tests {
             EffectSpec::from_mode_id(42),
             Some(highlights_spec(0.0, 0.0))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         // Sanitizing: [-1, 1], NaN -> 0 (both effects).
         assert_eq!(
             balance_spec(f32::NAN, 5.0, -5.0).sanitized(),
@@ -14283,7 +14753,7 @@ mod tests {
         assert_eq!(julia_spec(1.0, 45.0, 64).mode_id(), 43);
         assert_eq!(mandelbrot_spec(1.0, -0.5, 0.0).label(), "Mandelbrot");
         assert_eq!(mandelbrot_spec(1.0, -0.5, 0.0).mode_id(), 44);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(43),
             Some(julia_spec(
@@ -14300,7 +14770,7 @@ mod tests {
                 MANDELBROT_DEFAULT_CENTER_Y
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         // Sanitizing.
         assert_eq!(sanitize_fractal_zoom(f32::NAN), 1.0);
         assert_eq!(sanitize_fractal_zoom(0.0), 0.1);
@@ -14586,7 +15056,7 @@ mod tests {
         assert_eq!(lens_spec(0.5).mode_id(), 45);
         assert_eq!(dents_spec(32.0, 4.0).label(), "Dents");
         assert_eq!(dents_spec(32.0, 4.0).mode_id(), 46);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(45),
             Some(EffectSpec::Lens { amount: 0.0 })
@@ -14595,7 +15065,7 @@ mod tests {
             EffectSpec::from_mode_id(46),
             Some(dents_spec(DENTS_DEFAULT_SCALE, DENTS_DEFAULT_DEPTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         // Sanitizing.
         assert_eq!(sanitize_lens_amount(f32::NAN), 0.0);
         assert_eq!(sanitize_lens_amount(-100.0), -1.0);
@@ -14830,12 +15300,12 @@ mod tests {
     fn bevel_metadata_modes_and_serde() {
         assert_eq!(bevel_spec(45.0, 0.5).label(), "Bevel");
         assert_eq!(bevel_spec(45.0, 0.5).mode_id(), 47);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(47),
             Some(bevel_spec(BEVEL_DEFAULT_ANGLE, BEVEL_DEFAULT_STRENGTH))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         // Sanitizing.
         assert_eq!(sanitize_bevel_angle(f32::NAN), 45.0);
         assert_eq!(sanitize_bevel_angle(-10.0), 0.0);
@@ -15146,10 +15616,10 @@ mod tests {
         assert_eq!(polar_spec(1.0).mode_id(), 48);
         assert_eq!(soften_spec(0.5).label(), "Soften");
         assert_eq!(soften_spec(0.5).mode_id(), 49);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(EffectSpec::from_mode_id(48), Some(polar_spec(0.0)));
         assert_eq!(EffectSpec::from_mode_id(49), Some(soften_spec(0.0)));
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         // Sanitizing.
         assert_eq!(sanitize_polar_inversion_amount(f32::NAN), 0.0);
         assert_eq!(sanitize_polar_inversion_amount(-100.0), -4.0);
@@ -15458,7 +15928,7 @@ mod tests {
     fn reduce_noise_metadata_modes_and_serde() {
         assert_eq!(reduce_spec(2, 0.5).label(), "Reduce Noise");
         assert_eq!(reduce_spec(2, 0.5).mode_id(), 50);
-        assert_eq!(EffectSpec::COUNT, 85);
+        assert_eq!(EffectSpec::COUNT, 95);
         assert_eq!(
             EffectSpec::from_mode_id(50),
             Some(reduce_spec(
@@ -15466,7 +15936,7 @@ mod tests {
                 REDUCE_NOISE_DEFAULT_STRENGTH
             ))
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         // Sanitizing.
         assert_eq!(sanitize_reduce_noise_radius(0), 1);
         assert_eq!(sanitize_reduce_noise_radius(100), 5);
@@ -15674,7 +16144,7 @@ mod tests {
             .mode_id(),
             57
         );
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
     }
 
     #[test]
@@ -15784,8 +16254,8 @@ mod tests {
             assert!(spec.is_identity(), "{spec:?}");
             assert_eq!(apply_effect(&ramp, spec), ramp);
         }
-        assert_eq!(EffectSpec::COUNT, 85);
-        assert_eq!(EffectSpec::from_mode_id(85), None);
+        assert_eq!(EffectSpec::COUNT, 95);
+        assert_eq!(EffectSpec::from_mode_id(95), None);
         assert_eq!(EffectSpec::from_mode_id(63).unwrap().mode_id(), 63);
 
         let mirrored = mirror(&ramp, 0, 1.0);

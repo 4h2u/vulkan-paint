@@ -16,6 +16,7 @@ mod color_ui;
 mod crash;
 mod effect_menu;
 mod effects;
+mod glitch_ui;
 mod gpu;
 mod instance;
 mod lineart_ui;

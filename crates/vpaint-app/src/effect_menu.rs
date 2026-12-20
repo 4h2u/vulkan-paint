@@ -135,10 +135,20 @@ pub(crate) enum EffectMenuId {
     Hatching,
     Contour,
     Neonfy,
+    HighlightStreak,
+    PixelSort,
+    TrackingTear,
+    RgbSplit,
+    ChromaBleed,
+    EchoTrail,
+    EdgeDisplace,
+    MacroblockCopy,
+    BitCrush,
+    SignalDropout,
 }
 
 impl EffectMenuId {
-    pub(crate) const ALL: [Self; 83] = [
+    pub(crate) const ALL: [Self; 93] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast,
@@ -222,6 +232,16 @@ impl EffectMenuId {
         Self::Hatching,
         Self::Contour,
         Self::Neonfy,
+        Self::HighlightStreak,
+        Self::PixelSort,
+        Self::TrackingTear,
+        Self::RgbSplit,
+        Self::ChromaBleed,
+        Self::EchoTrail,
+        Self::EdgeDisplace,
+        Self::MacroblockCopy,
+        Self::BitCrush,
+        Self::SignalDropout,
     ];
 
     pub(crate) const fn category(self) -> EffectCategory {
@@ -287,7 +307,17 @@ impl EffectMenuId {
             | Self::Slice
             | Self::Bayer
             | Self::BlockShift
-            | Self::Neonfy => EffectCategory::Stylize,
+            | Self::Neonfy
+            | Self::HighlightStreak
+            | Self::PixelSort
+            | Self::TrackingTear
+            | Self::RgbSplit
+            | Self::ChromaBleed
+            | Self::EchoTrail
+            | Self::EdgeDisplace
+            | Self::MacroblockCopy
+            | Self::BitCrush
+            | Self::SignalDropout => EffectCategory::Stylize,
             Self::PencilSketch
             | Self::InkSketch
             | Self::XdogInk
@@ -390,6 +420,16 @@ impl EffectMenuId {
             Self::BleachBypass => "Bleach Bypass…",
             Self::Cyanotype => "Cyanotype…",
             Self::NightVision => "Night Vision…",
+            Self::HighlightStreak => "Highlight Streak…",
+            Self::PixelSort => "Pixel Sort…",
+            Self::TrackingTear => "Tracking Tear…",
+            Self::RgbSplit => "RGB Split…",
+            Self::ChromaBleed => "Chroma Bleed…",
+            Self::EchoTrail => "Echo Trail…",
+            Self::EdgeDisplace => "Edge Displace…",
+            Self::MacroblockCopy => "Macroblock Copy…",
+            Self::BitCrush => "Bit Crush…",
+            Self::SignalDropout => "Signal Dropout…",
             Self::XdogInk => "XDoG Ink…",
             Self::SobelLines => "Sobel Lines…",
             Self::Hatching => "Hatching…",
@@ -483,6 +523,16 @@ impl EffectMenuId {
             Self::Hatching => "hatching",
             Self::Contour => "contour",
             Self::Neonfy => "neonfy",
+            Self::HighlightStreak => "highlight_streak",
+            Self::PixelSort => "pixel_sort",
+            Self::TrackingTear => "tracking_tear",
+            Self::RgbSplit => "rgb_split",
+            Self::ChromaBleed => "chroma_bleed",
+            Self::EchoTrail => "echo_trail",
+            Self::EdgeDisplace => "edge_displace",
+            Self::MacroblockCopy => "macroblock_copy",
+            Self::BitCrush => "bit_crush",
+            Self::SignalDropout => "signal_dropout",
         }
     }
 
@@ -580,6 +630,16 @@ impl EffectMenuId {
             EffectSpec::Hatching { .. } => Self::Hatching,
             EffectSpec::Contour { .. } => Self::Contour,
             EffectSpec::Neonfy { .. } => Self::Neonfy,
+            EffectSpec::HighlightStreak { .. } => Self::HighlightStreak,
+            EffectSpec::PixelSort { .. } => Self::PixelSort,
+            EffectSpec::TrackingTear { .. } => Self::TrackingTear,
+            EffectSpec::RgbSplit { .. } => Self::RgbSplit,
+            EffectSpec::ChromaBleed { .. } => Self::ChromaBleed,
+            EffectSpec::EchoTrail { .. } => Self::EchoTrail,
+            EffectSpec::EdgeDisplace { .. } => Self::EdgeDisplace,
+            EffectSpec::MacroblockCopy { .. } => Self::MacroblockCopy,
+            EffectSpec::BitCrush { .. } => Self::BitCrush,
+            EffectSpec::SignalDropout { .. } => Self::SignalDropout,
         })
     }
 
@@ -718,6 +778,16 @@ impl EditorApp {
             EffectMenuId::BleachBypass => self.open_bleach_dialog(),
             EffectMenuId::Cyanotype => self.open_cyanotype_dialog(),
             EffectMenuId::NightVision => self.open_night_dialog(),
+            EffectMenuId::HighlightStreak => self.open_highlight_streak_dialog(),
+            EffectMenuId::PixelSort => self.open_pixel_sort_dialog(),
+            EffectMenuId::TrackingTear => self.open_tracking_tear_dialog(),
+            EffectMenuId::RgbSplit => self.open_rgb_split_dialog(),
+            EffectMenuId::ChromaBleed => self.open_chroma_bleed_dialog(),
+            EffectMenuId::EchoTrail => self.open_echo_trail_dialog(),
+            EffectMenuId::EdgeDisplace => self.open_edge_displace_dialog(),
+            EffectMenuId::MacroblockCopy => self.open_macroblock_dialog(),
+            EffectMenuId::BitCrush => self.open_bit_crush_dialog(),
+            EffectMenuId::SignalDropout => self.open_signal_dropout_dialog(),
         }
     }
 
