@@ -2928,6 +2928,10 @@ impl EditorApp {
         let lifted = selection
             .as_ref()
             .and_then(|sel| ops::lift_selection(&base, sel));
+        let content_bounds = lifted
+            .as_ref()
+            .map_or_else(|| ops::alpha_bounds(&base), |lift| Some(lift.bounds));
+        let work = base.clone();
         if selection.is_some() && lifted.is_none() {
             self.status =
                 "Move: selection does not intersect the active layer — whole layer is moved."
@@ -2941,6 +2945,10 @@ impl EditorApp {
             base,
             recorded: self.paste_move_pending && lifted.is_some(),
             lifted,
+            work,
+            last_dx: 0,
+            last_dy: 0,
+            content_bounds,
         });
     }
 
@@ -2954,6 +2962,10 @@ impl EditorApp {
             base,
             recorded,
             lifted,
+            work,
+            last_dx,
+            last_dy,
+            content_bounds,
         } = &mut drag
         else {
             self.drag = Some(drag);
@@ -2961,7 +2973,6 @@ impl EditorApp {
         };
         let (dx, dy) = (p.x - start.x, p.y - start.y);
         let moving = dx != 0 || dy != 0;
-        self.clear_partial_upload();
         if moving && !*recorded {
             *recorded = true;
             let label = if lifted.is_some() {
@@ -2973,10 +2984,18 @@ impl EditorApp {
                 .begin_transition_labeled(self.doc.snapshot(), label);
             self.dirty = true;
         }
-        let surface = match lifted.as_ref() {
-            Some(lift) => ops::moved_selection_surface(base, lift, dx, dy),
-            None => ops::translated_surface(base, dx, dy),
+        if let Some(layer) = crate::app::layer_at_path_mut(&mut self.doc, path) {
+            *work = std::mem::replace(&mut layer.surface, Surface::transparent(0, 0));
+        }
+        match lifted.as_ref() {
+            Some(lift) => {
+                ops::moved_selection_surface_into(base, lift, dx, dy, work);
+            }
+            None => {
+                ops::translated_surface_into(base, dx, dy, work);
+            }
         };
+        let surface = std::mem::replace(work, Surface::transparent(0, 0));
         let path = path.clone();
         if let Some(layer) = crate::app::layer_at_path_mut(&mut self.doc, &path) {
             layer.surface = surface;
@@ -2985,6 +3004,27 @@ impl EditorApp {
             self.doc
                 .set_selection(Some(ops::translated_selection(&lift.selection, dx, dy)));
         }
+        let bounds_for = |offset_x: i32, offset_y: i32| {
+            content_bounds.map(|bounds| {
+                Rect::new(
+                    bounds.x.saturating_add(offset_x),
+                    bounds.y.saturating_add(offset_y),
+                    bounds.width,
+                    bounds.height,
+                )
+            })
+        };
+        let previous = bounds_for(*last_dx, *last_dy);
+        let current = bounds_for(dx, dy);
+        let dirty = previous
+            .zip(current)
+            .and_then(|(previous, current)| previous.union(current))
+            .or(current)
+            .or(previous)
+            .unwrap_or(self.doc.bounds());
+        self.accumulate_partial_upload(Some(dirty));
+        *last_dx = dx;
+        *last_dy = dy;
         self.gpu_dirty = true;
         if moving {
             self.status = if lifted.is_some() {
@@ -4719,7 +4759,32 @@ impl EditorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use vpaint_core::LayerMask;
+
+    #[global_allocator]
+    static COUNTING_ALLOCATOR: CountingAllocator = CountingAllocator;
+    static TOOL_ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+    static TOOL_ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
+    struct CountingAllocator;
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            TOOL_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            TOOL_ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    fn tool_alloc_counters() -> (usize, usize) {
+        (
+            TOOL_ALLOCATIONS.swap(0, Ordering::Relaxed),
+            TOOL_ALLOC_BYTES.swap(0, Ordering::Relaxed),
+        )
+    }
 
     #[test]
     fn custom_font_import_persists_and_rejects_non_fonts() {
@@ -5129,6 +5194,78 @@ mod tests {
             Some(Rgba8::opaque(5, 5, 5))
         );
     }
+
+    #[test]
+    fn move_reuse_matches_reference_after_transform_and_preserves_mask() {
+        let mut doc = Document::new(8, 8);
+        doc.active_layer_mut()
+            .surface
+            .set(Point::new(1, 1), Rgba8::new(10, 20, 30, 120));
+        doc.active_layer_mut().mask = Some(LayerMask::from_selection(&Selection::full(8, 8)));
+        assert!(doc.transform_active_layer(7.0, 1.1));
+        let mut app = crate::app::EditorApp::test_new(doc);
+        let base = app.doc.active_layer().surface.clone();
+        let mask = app.doc.active_layer().mask.clone();
+        app.begin_move(Point::new(1, 1));
+        app.update_move(Point::new(2, 1));
+        app.update_move(Point::new(3, 2));
+        app.end_move();
+        assert_eq!(
+            app.doc.active_layer().surface,
+            ops::translated_surface(&base, 2, 1)
+        );
+        assert_eq!(app.doc.active_layer().mask, mask);
+        assert_eq!(app.history.undo_len(), 1);
+        app.undo();
+        assert_eq!(app.doc.active_layer().surface, base);
+    }
+
+    #[test]
+    fn selected_move_reuse_matches_reference_and_translates_mask() {
+        let doc = Document::from_surface(nonuniform_opaque_surface(8, 8), "selected");
+        let mut app = crate::app::EditorApp::test_new(doc);
+        let base = app.doc.active_layer().surface.clone();
+        let selection = Selection::rectangle(8, 8, Rect::new(0, 0, 3, 3));
+        app.doc.set_selection(Some(selection.clone()));
+        let lifted = ops::lift_selection(&base, &selection).expect("lift");
+        app.begin_move(Point::new(0, 0));
+        app.update_move(Point::new(1, 0));
+        app.update_move(Point::new(2, 1));
+        app.end_move();
+        assert_eq!(
+            app.doc.active_layer().surface,
+            ops::moved_selection_surface(&base, &lifted, 2, 1)
+        );
+        assert_eq!(
+            app.doc.selection().unwrap(),
+            &ops::translated_selection(&selection, 2, 1)
+        );
+        assert_eq!(app.history.undo_len(), 1);
+        app.undo();
+        assert_eq!(app.doc.active_layer().surface, base);
+    }
+
+    #[test]
+    fn move_partial_dirty_covers_previous_and_current_content() {
+        let mut doc = Document::from_surface(Surface::transparent(4, 4), "transparent");
+        doc.active_layer_mut().surface.set(Point::ZERO, Rgba8::RED);
+        let mut app = crate::app::EditorApp::test_new(doc);
+        let layer_id = app.doc.active_layer().id;
+        app.begin_move(Point::ZERO);
+        app.update_move(Point::new(1, 0));
+        assert_eq!(
+            app.gpu_partial_upload,
+            Some((layer_id, Rect::new(0, 0, 2, 1)))
+        );
+        app.update_move(Point::ZERO);
+        assert_eq!(
+            app.gpu_partial_upload,
+            Some((layer_id, Rect::new(0, 0, 2, 1)))
+        );
+        app.end_move();
+        assert_eq!(app.history.undo_len(), 1);
+    }
+
     #[test]
     fn new_document_with_dpi_sets_resolution_and_resets_history() {
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
@@ -7395,5 +7532,36 @@ mod tests {
         assert!(app.error.is_none(), "{:?}", app.error);
         assert!(std::fs::read(&path).expect("GIF").starts_with(b"GIF89a"));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn move_crop_performance_evidence() {
+        for (width, height) in [(1280, 800), (3840, 2160)] {
+            let mut app = crate::app::EditorApp::test_new(Document::from_surface(
+                nonuniform_opaque_surface(width, height),
+                "perf",
+            ));
+            let center = Point::new(width as i32 / 2, height as i32 / 2);
+            app.begin_move(center);
+            tool_alloc_counters();
+            let start = std::time::Instant::now();
+            for step in 1..=4 {
+                app.update_move(Point::new(center.x + step, center.y + step));
+            }
+            app.end_move();
+            let move_time = start.elapsed();
+            let (move_allocs, move_bytes) = tool_alloc_counters();
+
+            app.record_before_labeled("Crop");
+            tool_alloc_counters();
+            let start = std::time::Instant::now();
+            assert!(app.doc.crop(Rect::new(0, 0, width - 1, height - 1)));
+            let crop_time = start.elapsed();
+            let (crop_allocs, crop_bytes) = tool_alloc_counters();
+            eprintln!(
+                "PERF move-crop {width}x{height}: move={move_time:?}/{move_allocs}allocs/{move_bytes}B crop={crop_time:?}/{crop_allocs}allocs/{crop_bytes}B"
+            );
+            app.undo();
+        }
     }
 }

@@ -18,11 +18,49 @@ use vpaint_core::{
 /// Wird vom Move-Tool benutzt: immer aus dem Originalzustand translatieren,
 /// damit wiederholtes Hin- und Herschieben keine Pixel verliert.
 pub(crate) fn translated_surface(src: &Surface, dx: i32, dy: i32) -> Surface {
+    let mut out = Surface::transparent(src.width(), src.height());
+    translated_surface_into(src, dx, dy, &mut out);
+    out
+}
+
+pub(crate) fn alpha_bounds(surface: &Surface) -> Option<Rect> {
+    let mut min_x = surface.width();
+    let mut min_y = surface.height();
+    let mut max_x = 0;
+    let mut max_y = 0;
+    let mut found = false;
+    for (index, pixel) in surface.pixels().iter().enumerate() {
+        if pixel.a == 0 {
+            continue;
+        }
+        let x = index as u32 % surface.width();
+        let y = index as u32 / surface.width();
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+        found = true;
+    }
+    found.then(|| {
+        Rect::new(
+            min_x as i32,
+            min_y as i32,
+            max_x - min_x + 1,
+            max_y - min_y + 1,
+        )
+    })
+}
+
+/// Same translation, reusing an existing surface allocation across drag events.
+pub(crate) fn translated_surface_into(src: &Surface, dx: i32, dy: i32, out: &mut Surface) {
+    if out.width() != src.width() || out.height() != src.height() {
+        *out = Surface::transparent(src.width(), src.height());
+    }
     let w = src.width() as i32;
     let h = src.height() as i32;
-    let mut out = Surface::transparent(src.width(), src.height());
     if w == 0 || h == 0 {
-        return out;
+        out.clear();
+        return;
     }
 
     let ty_start = dy.max(0);
@@ -30,21 +68,27 @@ pub(crate) fn translated_surface(src: &Surface, dx: i32, dy: i32) -> Surface {
     let tx_start = dx.max(0);
     let tx_end = (w + dx).min(w);
     if ty_end <= ty_start || tx_end <= tx_start {
-        return out;
+        out.clear();
+        return;
     }
 
     let src_pixels = src.pixels();
     let dst_pixels = out.pixels_mut();
     let len = (tx_end - tx_start) as usize;
     let sx = (tx_start - dx) as usize;
-    for ty in ty_start..ty_end {
+    for ty in 0..h {
+        let row_start = ty as usize * src.width() as usize;
+        let dst_row = &mut dst_pixels[row_start..row_start + src.width() as usize];
+        if ty < ty_start || ty >= ty_end {
+            dst_row.fill(Rgba8::TRANSPARENT);
+            continue;
+        }
+        dst_row[..tx_start as usize].fill(Rgba8::TRANSPARENT);
         let sy = (ty - dy) as usize;
         let src_row = &src_pixels[sy * src.width() as usize + sx..][..len];
-        let dst_row =
-            &mut dst_pixels[ty as usize * src.width() as usize + tx_start as usize..][..len];
-        dst_row.copy_from_slice(src_row);
+        dst_row[tx_start as usize..tx_end as usize].copy_from_slice(src_row);
+        dst_row[tx_end as usize..].fill(Rgba8::TRANSPARENT);
     }
-    out
 }
 
 /// Prüft, ob ein Pixel noch zum Füllbereich gehört (gleiche Farbe wie der
@@ -422,6 +466,7 @@ pub(crate) fn lift_selection(base: &Surface, selection: &Selection) -> Option<Li
 }
 
 /// Komponiert die geleerte Basis mit der Floating-Surface am Drag-Offset.
+#[cfg(test)]
 pub(crate) fn compose_lifted(
     cleared: &Surface,
     floating: &Surface,
@@ -436,6 +481,7 @@ pub(crate) fn compose_lifted(
 }
 
 /// Surface für den aktuellen Drag-Offset; bei `(0, 0)` exakt das Original.
+#[cfg(test)]
 pub(crate) fn moved_selection_surface(
     original: &Surface,
     lifted: &LiftedSelection,
@@ -446,6 +492,24 @@ pub(crate) fn moved_selection_surface(
         original.clone()
     } else {
         compose_lifted(&lifted.cleared, &lifted.floating, lifted.bounds, dx, dy)
+    }
+}
+
+pub(crate) fn moved_selection_surface_into(
+    original: &Surface,
+    lifted: &LiftedSelection,
+    dx: i32,
+    dy: i32,
+    out: &mut Surface,
+) {
+    out.pixels_mut().copy_from_slice(original.pixels());
+    if dx != 0 || dy != 0 {
+        out.pixels_mut().copy_from_slice(lifted.cleared.pixels());
+        let at = Point::new(
+            lifted.bounds.x.saturating_add(dx),
+            lifted.bounds.y.saturating_add(dy),
+        );
+        let _ = out.blit(&lifted.floating, at, BlendMode::Normal, 1.0);
     }
 }
 

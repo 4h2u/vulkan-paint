@@ -300,16 +300,12 @@ impl Surface {
     pub fn cropped(&self, rect: Rect) -> Option<Surface> {
         let r = rect.intersect(self.bounds())?;
         let mut out = Surface::transparent(r.width, r.height);
-        for y in 0..r.height {
-            for x in 0..r.width {
-                let src_p = Point::new(r.x + x as i32, r.y + y as i32);
-                if let Some(i) = self.index(src_p) {
-                    // Safe: index math is in bounds for the clipped rect.
-                    if let Some(o) = out.index(Point::new(x as i32, y as i32)) {
-                        Arc::make_mut(&mut out.pixels)[o] = self.pixels[i];
-                    }
-                }
-            }
+        let destination = Arc::make_mut(&mut out.pixels);
+        for y in 0..r.height as usize {
+            let source_start = (r.y as usize + y) * self.width as usize + r.x as usize;
+            let destination_start = y * r.width as usize;
+            destination[destination_start..destination_start + r.width as usize]
+                .copy_from_slice(&self.pixels[source_start..source_start + r.width as usize]);
         }
         Some(out)
     }

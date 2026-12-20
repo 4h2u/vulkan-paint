@@ -592,6 +592,10 @@ pub(crate) enum DragState {
         recorded: bool,
         /// Bei aktiver Auswahl: geliftete Pixel statt ganzem Ebenen-Move.
         lifted: Option<crate::ops::LiftedSelection>,
+        work: Surface,
+        last_dx: i32,
+        last_dy: i32,
+        content_bounds: Option<Rect>,
     },
     Shape {
         start: Point,
