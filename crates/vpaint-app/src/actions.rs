@@ -3724,6 +3724,75 @@ impl EditorApp {
         self.apply_paste_transform();
     }
 
+    /// Center the active free-transform content, or the nontransparent
+    /// bounds of the active bitmap layer, exactly in the document.
+    pub(crate) fn center_move_content(&mut self) {
+        if let Some(state) = self.paste_transform.as_mut() {
+            let target_x = (self.doc.width() as f32
+                - state.content.width() as f32 * state.scale)
+                / 2.0;
+            let target_y = (self.doc.height() as f32
+                - state.content.height() as f32 * state.scale)
+                / 2.0;
+            // Centering is exact: do not pixel-snap it away from the
+            // document centre.
+            state.x = target_x;
+            state.y = target_y;
+            self.apply_paste_transform();
+            self.status = "Centered in document".to_owned();
+            return;
+        }
+        if self.doc.active_layer().is_group() {
+            self.status = "Center: select a bitmap layer, not a group.".to_owned();
+            return;
+        }
+        let Some((min_x, min_y, max_x, max_y)) = self
+            .doc
+            .active_layer()
+            .surface
+            .pixels()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, pixel)| {
+                (pixel.a != 0).then_some((
+                    (index % self.doc.width() as usize) as i32,
+                    (index / self.doc.width() as usize) as i32,
+                ))
+            })
+            .fold(None, |acc: Option<(i32, i32, i32, i32)>, (x, y)| {
+                Some(match acc {
+                    None => (x, y, x, y),
+                    Some((min_x, min_y, max_x, max_y)) => (
+                        min_x.min(x),
+                        min_y.min(y),
+                        max_x.max(x),
+                        max_y.max(y),
+                    ),
+                })
+            })
+        else {
+            self.status = "Center: active layer has no visible pixels.".to_owned();
+            return;
+        };
+        let doc_w = self.doc.width() as f32;
+        let doc_h = self.doc.height() as f32;
+        let dx = ((doc_w - (max_x - min_x + 1) as f32) / 2.0).round() as i32 - min_x;
+        let dy = ((doc_h - (max_y - min_y + 1) as f32) / 2.0).round() as i32 - min_y;
+        if dx == 0 && dy == 0 {
+            self.status = "Already centered".to_owned();
+            return;
+        }
+        let before = self.doc.snapshot();
+        let surface = crate::ops::translated_surface(&self.doc.active_layer().surface, dx, dy);
+        self.clear_partial_upload();
+        self.doc.active_layer_mut().surface = surface;
+        self.history
+            .record_transition_labeled(before, self.doc.snapshot(), "Layer: center");
+        self.dirty = true;
+        self.gpu_dirty = true;
+        self.status = "Centered layer in document".to_owned();
+    }
+
     pub(crate) fn start_free_transform(&mut self) {
         if self.active_bitmap_layer_mut("Free transform").is_none() {
             return;
@@ -6554,6 +6623,49 @@ mod tests {
         assert_ne!(app.doc.active_layer().surface, original);
         app.undo();
         assert_eq!(app.doc.active_layer().surface, original);
+    }
+
+    #[test]
+    fn center_move_content_centers_layer_and_is_undoable() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(10, 10));
+        app.doc.active_layer_mut().surface = Surface::transparent(10, 10);
+        for y in 0..2 {
+            for x in 0..2 {
+                app.doc
+                    .active_layer_mut()
+                    .surface
+                    .set(Point::new(x, y), Rgba8::RED);
+            }
+        }
+        let original = app.doc.active_layer().surface.clone();
+        app.center_move_content();
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(4, 4)),
+            Some(Rgba8::RED)
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(5, 5)),
+            Some(Rgba8::RED)
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 0)),
+            Some(Rgba8::TRANSPARENT)
+        );
+        app.undo();
+        assert_eq!(app.doc.active_layer().surface, original);
+    }
+
+    #[test]
+    fn center_move_content_centers_free_transform_exactly() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(10, 10));
+        app.doc.active_layer_mut().surface = Surface::new(10, 10, Rgba8::RED);
+        app.start_free_transform();
+        app.set_paste_scale(0.5);
+        app.center_move_content();
+        let state = app.paste_transform.as_ref().expect("transform");
+        let (cx, cy) = state.center();
+        assert!((cx - 5.0).abs() < 1e-5, "cx={cx}");
+        assert!((cy - 5.0).abs() < 1e-5, "cy={cy}");
     }
 
     #[test]
