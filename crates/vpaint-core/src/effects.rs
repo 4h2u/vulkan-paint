@@ -1281,20 +1281,22 @@ pub fn outline(input: &Surface, width: u32, color: Rgba8) -> Surface {
         let y = y.clamp(0, surface_height - 1) as usize;
         f32::from(input.pixels()[y * surface_width as usize + x].a) / 255.0
     };
+    let mut disk = Vec::new();
+    for dy in -radius..=radius {
+        let remaining = radius * radius - dy * dy;
+        let limit = (remaining as f64).sqrt() as i64;
+        for dx in -limit..=limit {
+            disk.push((dx, dy));
+        }
+    }
+    let destination = out.pixels_mut();
     for y in 0..surface_height {
         for x in 0..surface_width {
             let mut dilated = 0.0f32;
-            for dy in -radius..=radius {
-                let remaining = radius * radius - dy * dy;
-                let limit = (remaining as f64).sqrt() as i64;
-                for dx in -limit..=limit {
-                    let value = alpha_at(x + dx, y + dy);
-                    if value > dilated {
-                        dilated = value;
-                        if dilated >= 1.0 {
-                            break;
-                        }
-                    }
+            for &(dx, dy) in &disk {
+                let value = alpha_at(x + dx, y + dy);
+                if value > dilated {
+                    dilated = value;
                 }
                 if dilated >= 1.0 {
                     break;
@@ -1304,11 +1306,11 @@ pub fn outline(input: &Surface, width: u32, color: Rgba8) -> Surface {
             let index = y as usize * surface_width as usize + x as usize;
             let source = input.pixels()[index];
             if outline_alpha <= 0.0 {
-                out.pixels_mut()[index] = source;
+                destination[index] = source;
                 continue;
             }
             let outline_color = [color_rgb[0], color_rgb[1], color_rgb[2], outline_alpha];
-            out.pixels_mut()[index] = Rgba8::from_f32(blend_over_f32(
+            destination[index] = Rgba8::from_f32(blend_over_f32(
                 outline_color,
                 source.to_f32(),
                 BlendMode::Normal,
@@ -1729,41 +1731,51 @@ pub fn median_blur(input: &Surface, radius: u32) -> Surface {
     let width = input.width() as i64;
     let height = input.height() as i64;
     let reach = i64::from(radius);
-    let mut window_red: Vec<u8> = Vec::new();
-    let mut window_green: Vec<u8> = Vec::new();
-    let mut window_blue: Vec<u8> = Vec::new();
-    let window_len = ((2 * reach + 1) * (2 * reach + 1)) as usize;
-    window_red.reserve(window_len);
-    window_green.reserve(window_len);
-    window_blue.reserve(window_len);
     let pixels = input.pixels();
     let destination = out.pixels_mut();
     for y in 0..height {
+        let mut red = [0u32; 256];
+        let mut green = [0u32; 256];
+        let mut blue = [0u32; 256];
+        for dy in -reach..=reach {
+            let sample_y = (y + dy).clamp(0, height - 1) as usize;
+            for dx in -reach..=reach {
+                let pixel = pixels[sample_y * width as usize + dx.clamp(0, width - 1) as usize];
+                red[pixel.r as usize] += 1;
+                green[pixel.g as usize] += 1;
+                blue[pixel.b as usize] += 1;
+            }
+        }
         for x in 0..width {
-            window_red.clear();
-            window_green.clear();
-            window_blue.clear();
-            for dy in -reach..=reach {
-                let sample_y = (y + dy).clamp(0, height - 1) as usize;
-                for dx in -reach..=reach {
-                    let sample_x = (x + dx).clamp(0, width - 1) as usize;
-                    let pixel = pixels[sample_y * width as usize + sample_x];
-                    window_red.push(pixel.r);
-                    window_green.push(pixel.g);
-                    window_blue.push(pixel.b);
+            let middle = ((2 * reach + 1) * (2 * reach + 1) / 2) as u32;
+            let median = |histogram: &[u32; 256]| {
+                let mut cumulative = 0u32;
+                for (value, count) in histogram.iter().enumerate() {
+                    cumulative += *count;
+                    if cumulative > middle {
+                        return value as u8;
+                    }
+                }
+                255
+            };
+            let index = y as usize * width as usize + x as usize;
+            destination[index] =
+                Rgba8::new(median(&red), median(&green), median(&blue), pixels[index].a);
+            if x + 1 < width {
+                for dy in -reach..=reach {
+                    let sample_y = (y + dy).clamp(0, height - 1) as usize;
+                    let old_pixel = pixels
+                        [sample_y * width as usize + (x - reach).clamp(0, width - 1) as usize];
+                    let new_pixel = pixels
+                        [sample_y * width as usize + (x + 1 + reach).clamp(0, width - 1) as usize];
+                    red[old_pixel.r as usize] -= 1;
+                    green[old_pixel.g as usize] -= 1;
+                    blue[old_pixel.b as usize] -= 1;
+                    red[new_pixel.r as usize] += 1;
+                    green[new_pixel.g as usize] += 1;
+                    blue[new_pixel.b as usize] += 1;
                 }
             }
-            window_red.sort_unstable();
-            window_green.sort_unstable();
-            window_blue.sort_unstable();
-            let middle = window_red.len() / 2;
-            let index = y as usize * width as usize + x as usize;
-            destination[index] = Rgba8::new(
-                window_red[middle],
-                window_green[middle],
-                window_blue[middle],
-                pixels[index].a,
-            );
         }
     }
     out
@@ -1951,6 +1963,13 @@ pub fn fragment_blur(
     let rotation = rotation_degrees.to_radians();
     let step = std::f32::consts::TAU / fragments as f32;
     let sample_count = fragments as f32 + 1.0;
+    let offsets: Vec<(f32, f32)> = (0..fragments)
+        .map(|fragment| {
+            let (sin, cos) = (rotation + step * fragment as f32).sin_cos();
+            (cos * distance, sin * distance)
+        })
+        .collect();
+    let destination = out.pixels_mut();
     for y in 0..height {
         for x in 0..width {
             let mut sum = [0.0f32; 4];
@@ -1958,11 +1977,9 @@ pub fn fragment_blur(
             for channel in 0..4 {
                 sum[channel] += original[channel];
             }
-            for fragment in 0..fragments {
-                let angle = rotation + step * fragment as f32;
-                let (sin, cos) = angle.sin_cos();
-                let sample_x = x as f32 + cos * distance;
-                let sample_y = y as f32 + sin * distance;
+            for &(offset_x, offset_y) in &offsets {
+                let sample_x = x as f32 + offset_x;
+                let sample_y = y as f32 + offset_y;
                 let [r, g, b, a] = sample_nearest_clamped(input, sample_x, sample_y).to_f32();
                 sum[0] += r;
                 sum[1] += g;
@@ -1970,7 +1987,7 @@ pub fn fragment_blur(
                 sum[3] += a;
             }
             let index = y as usize * width as usize + x as usize;
-            out.pixels_mut()[index] = Rgba8::from_f32([
+            destination[index] = Rgba8::from_f32([
                 sum[0] / sample_count,
                 sum[1] / sample_count,
                 sum[2] / sample_count,
@@ -2217,11 +2234,14 @@ pub fn julia_fractal(input: &Surface, zoom: f32, angle_degrees: f32, iterations:
     let scale = width.min(height) as f32 / 2.0;
     let (sin, cos) = angle.to_radians().sin_cos();
     let constant = (0.7885 * cos, 0.7885 * sin);
+    let x_axis: Vec<f32> = (0..width)
+        .map(|x| (x as f32 - centre_x) / scale / zoom)
+        .collect();
+    let y_axis: Vec<f32> = (0..height)
+        .map(|y| (y as f32 - centre_y) / scale / zoom)
+        .collect();
     render_fractal(input, iterations, |x, y| {
-        let start = (
-            (x as f32 - centre_x) / scale / zoom,
-            (y as f32 - centre_y) / scale / zoom,
-        );
+        let start = (x_axis[x as usize], y_axis[y as usize]);
         escape_iteration(start, constant, iterations)
     })
 }
@@ -2244,11 +2264,14 @@ pub fn mandelbrot(input: &Surface, zoom: f32, center_x: f32, center_y: f32) -> S
     let centre_x = (width as f32 - 1.0) / 2.0;
     let centre_y = (height as f32 - 1.0) / 2.0;
     let scale = width.min(height) as f32 / 2.0;
+    let x_axis: Vec<f32> = (0..width)
+        .map(|x| (x as f32 - centre_x) / scale / zoom)
+        .collect();
+    let y_axis: Vec<f32> = (0..height)
+        .map(|y| (y as f32 - centre_y) / scale / zoom)
+        .collect();
     render_fractal(input, MANDELBROT_ITERATIONS, |x, y| {
-        let constant = (
-            center_x + (x as f32 - centre_x) / scale / zoom,
-            center_y + (y as f32 - centre_y) / scale / zoom,
-        );
+        let constant = (center_x + x_axis[x as usize], center_y + y_axis[y as usize]);
         escape_iteration((0.0, 0.0), constant, MANDELBROT_ITERATIONS)
     })
 }

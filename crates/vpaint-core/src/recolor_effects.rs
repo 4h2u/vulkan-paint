@@ -439,30 +439,38 @@ fn decode_lab_channel(value: u8, channel: usize) -> f32 {
     if channel == 0 { value } else { value - 0.5 }
 }
 
-fn quantiles_from_values<const N: usize>(mut values: Vec<u8>) -> [u8; N] {
-    if values.is_empty() {
+fn quantiles_from_histogram<const N: usize>(histogram: &[u32; 256]) -> [u8; N] {
+    let total: u32 = histogram.iter().sum();
+    if total == 0 {
         return std::array::from_fn(|index| (index * 255 / (N - 1)) as u8);
     }
-    values.sort_unstable();
     let mut result = [0u8; N];
     for (index, slot) in result.iter_mut().enumerate() {
-        *slot = values[index * (values.len() - 1) / (N - 1)];
+        let rank = index * (total as usize - 1) / (N - 1);
+        let mut cumulative = 0usize;
+        for (value, count) in histogram.iter().enumerate() {
+            cumulative += *count as usize;
+            if cumulative > rank {
+                *slot = value as u8;
+                break;
+            }
+        }
     }
     result
 }
 
 fn reference_quantiles_n<const N: usize>(input: &Surface) -> [[u8; N]; 3] {
-    let mut values: [Vec<u8>; 3] = std::array::from_fn(|_| Vec::new());
+    let mut histograms = [[0u32; 256]; 3];
     for pixel in input.pixels().iter().filter(|pixel| pixel.a > 0) {
         let lab = color_oklab(*pixel);
         for channel in 0..3 {
-            values[channel].push(encode_lab_channel(lab[channel], channel));
+            histograms[channel][encode_lab_channel(lab[channel], channel) as usize] += 1;
         }
     }
     [
-        quantiles_from_values(std::mem::take(&mut values[0])),
-        quantiles_from_values(std::mem::take(&mut values[1])),
-        quantiles_from_values(std::mem::take(&mut values[2])),
+        quantiles_from_histogram(&histograms[0]),
+        quantiles_from_histogram(&histograms[1]),
+        quantiles_from_histogram(&histograms[2]),
     ]
 }
 
