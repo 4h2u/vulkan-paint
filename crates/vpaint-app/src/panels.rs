@@ -2269,12 +2269,20 @@ impl super::app::EditorApp {
                 if crate::theme::button(ui, "Free transform active layer").clicked() {
                     self.start_free_transform();
                 }
-                if crate::theme::button(ui, "Center")
-                    .on_hover_text("Center the active layer or free-transform content exactly in the document.")
-                    .clicked()
-                {
-                    self.center_move_content();
-                }
+                ui.horizontal(|ui| {
+                    if crate::theme::button(ui, "Center")
+                        .on_hover_text("Center the active layer or free-transform content exactly in the document.")
+                        .clicked()
+                    {
+                        self.center_move_content();
+                    }
+                    if crate::theme::button(ui, "Reset")
+                        .on_hover_text("Reset Shear X, Shear Y and Perspective to zero.")
+                        .clicked()
+                    {
+                        self.reset_move_transform();
+                    }
+                });
                 if let Some(state) = self.paste_transform.as_ref() {
                     let (mut shear_x, mut shear_y, mut perspective) =
                         (state.shear_x, state.shear_y, state.perspective);

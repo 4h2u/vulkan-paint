@@ -3724,6 +3724,20 @@ impl EditorApp {
         self.apply_paste_transform();
     }
 
+    /// Reset only the Move shear/perspective options. Position, rotation,
+    /// scale, interpolation and snapping are intentionally preserved.
+    pub(crate) fn reset_move_transform(&mut self) {
+        let Some(state) = self.paste_transform.as_mut() else {
+            self.status = "Reset: no active free transform.".to_owned();
+            return;
+        };
+        state.shear_x = 0.0;
+        state.shear_y = 0.0;
+        state.perspective = 0.0;
+        self.apply_paste_transform();
+        self.status = "Shear/perspective reset".to_owned();
+    }
+
     /// Center the active free-transform content, or the nontransparent
     /// bounds of the active bitmap layer, exactly in the document.
     pub(crate) fn center_move_content(&mut self) {
@@ -6666,6 +6680,35 @@ mod tests {
         let (cx, cy) = state.center();
         assert!((cx - 5.0).abs() < 1e-5, "cx={cx}");
         assert!((cy - 5.0).abs() < 1e-5, "cy={cy}");
+    }
+
+    #[test]
+    fn reset_move_transform_only_clears_shear_and_perspective() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(10, 10));
+        app.doc.active_layer_mut().surface = Surface::new(10, 10, Rgba8::RED);
+        app.start_free_transform();
+        app.set_freeform_options(1.0, 0.5, 0.3, true, false);
+        app.set_paste_scale(0.5);
+        app.rotate_paste_by(30.0);
+        app.center_move_content();
+        let before = app.paste_transform.as_ref().expect("transform");
+        let (x, y, angle, scale, nearest, snap) = (
+            before.x,
+            before.y,
+            before.angle,
+            before.scale,
+            before.nearest,
+            before.snap_transform,
+        );
+        let transformed = app.doc.active_layer().surface.clone();
+        app.reset_move_transform();
+        let state = app.paste_transform.as_ref().expect("transform");
+        assert_eq!(state.shear_x, 0.0);
+        assert_eq!(state.shear_y, 0.0);
+        assert_eq!(state.perspective, 0.0);
+        assert_eq!((state.x, state.y, state.angle, state.scale), (x, y, angle, scale));
+        assert_eq!((state.nearest, state.snap_transform), (nearest, snap));
+        assert_ne!(app.doc.active_layer().surface, transformed);
     }
 
     #[test]
