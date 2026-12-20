@@ -223,7 +223,8 @@ pub(crate) enum PasteCanvasChoice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PasteGeometryKey {
     angle: u32,
-    scale: u32,
+    scale_x: u32,
+    scale_y: u32,
     shear_x: u32,
     shear_y: u32,
     perspective: u32,
@@ -247,7 +248,8 @@ pub(crate) struct PasteTransform {
     pub(crate) x: f32,
     pub(crate) y: f32,
     pub(crate) angle: f32,
-    pub(crate) scale: f32,
+    pub(crate) scale_x: f32,
+    pub(crate) scale_y: f32,
     pub(crate) shear_x: f32,
     pub(crate) shear_y: f32,
     pub(crate) perspective: f32,
@@ -310,7 +312,8 @@ impl PasteTransform {
             x: at.x as f32,
             y: at.y as f32,
             angle: 0.0,
-            scale: 1.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
             shear_x: 0.0,
             shear_y: 0.0,
             perspective: 0.0,
@@ -331,7 +334,8 @@ impl PasteTransform {
     fn geometry_key(&self) -> PasteGeometryKey {
         PasteGeometryKey {
             angle: self.angle.to_bits(),
-            scale: self.scale.to_bits(),
+            scale_x: self.scale_x.to_bits(),
+            scale_y: self.scale_y.to_bits(),
             shear_x: self.shear_x.to_bits(),
             shear_y: self.shear_y.to_bits(),
             perspective: self.perspective.to_bits(),
@@ -346,17 +350,19 @@ impl PasteTransform {
             return self.cache.take().expect("cache");
         }
         let identity = self.angle == 0.0
-            && self.scale == 1.0
+            && self.scale_x == 1.0
+            && self.scale_y == 1.0
             && self.shear_x == 0.0
             && self.shear_y == 0.0
             && self.perspective == 0.0;
         let content = if identity {
             self.content.clone()
         } else if self.coarse_preview {
-            vpaint_core::document::transform_surface_freeform_preview(
+            vpaint_core::document::transform_surface_freeform_preview_xy(
                 &self.content,
                 self.angle,
-                self.scale,
+                self.scale_x,
+                self.scale_y,
                 self.shear_x,
                 self.shear_y,
                 self.perspective,
@@ -366,10 +372,11 @@ impl PasteTransform {
             .map(|(surface, _, _)| surface)
             .unwrap_or_else(|| self.content.clone())
         } else {
-            vpaint_core::document::transform_surface_freeform(
+            vpaint_core::document::transform_surface_freeform_xy(
                 &self.content,
                 self.angle,
-                self.scale,
+                self.scale_x,
+                self.scale_y,
                 self.shear_x,
                 self.shear_y,
                 self.perspective,
@@ -381,10 +388,11 @@ impl PasteTransform {
         let mask = if identity {
             self.mask.clone()
         } else if self.coarse_preview {
-            vpaint_core::document::transform_surface_freeform_preview(
+            vpaint_core::document::transform_surface_freeform_preview_xy(
                 &self.mask,
                 self.angle,
-                self.scale,
+                self.scale_x,
+                self.scale_y,
                 self.shear_x,
                 self.shear_y,
                 self.perspective,
@@ -394,10 +402,11 @@ impl PasteTransform {
             .map(|(surface, _, _)| surface)
             .unwrap_or_else(|| self.mask.clone())
         } else {
-            vpaint_core::document::transform_surface_freeform(
+            vpaint_core::document::transform_surface_freeform_xy(
                 &self.mask,
                 self.angle,
-                self.scale,
+                self.scale_x,
+                self.scale_y,
                 self.shear_x,
                 self.shear_y,
                 self.perspective,
@@ -443,8 +452,8 @@ impl PasteTransform {
 
     pub(crate) fn center(&self) -> (f32, f32) {
         (
-            self.x + self.content.width() as f32 * self.scale / 2.0,
-            self.y + self.content.height() as f32 * self.scale / 2.0,
+            self.x + self.content.width() as f32 * self.scale_x / 2.0,
+            self.y + self.content.height() as f32 * self.scale_y / 2.0,
         )
     }
 
@@ -455,8 +464,8 @@ impl PasteTransform {
             let w = (1.0 + self.perspective * u / (self.content.width() as f32 / 2.0).max(1.0))
                 .max(0.1);
             (
-                cx + (cos * u + (self.shear_x - sin) * v) * self.scale / w,
-                cy + ((sin + self.shear_y * cos) * u + cos * v) * self.scale / w,
+                cx + (cos * u + (self.shear_x - sin) * v) * self.scale_x / w,
+                cy + ((sin + self.shear_y * cos) * u + cos * v) * self.scale_y / w,
             )
         };
         let hw = self.content.width() as f32 / 2.0;
@@ -519,8 +528,11 @@ pub(crate) enum PasteTransformDrag {
         last: egui::Pos2,
     },
     Scale {
-        start_distance: f32,
-        start_scale: f32,
+        handle: usize,
+        anchor: (f32, f32),
+        start_vector: (f32, f32),
+        start_scale_x: f32,
+        start_scale_y: f32,
     },
     Rotate {
         start_pointer_angle: f32,
@@ -3924,6 +3936,14 @@ impl EditorApp {
             self.zoom,
         );
         Point::new(x, y)
+    }
+
+    pub(crate) fn screen_to_doc_float(&self, pos: egui::Pos2) -> (f32, f32) {
+        let zoom = self.zoom.max(f32::EPSILON);
+        (
+            (pos.x - self.canvas_rect.min.x - self.offset.x) / zoom,
+            (pos.y - self.canvas_rect.min.y - self.offset.y) / zoom,
+        )
     }
 
     pub(crate) fn doc_to_screen(&self, p: Point) -> egui::Pos2 {

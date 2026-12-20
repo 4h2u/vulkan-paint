@@ -3795,23 +3795,62 @@ impl EditorApp {
     }
 
     pub(crate) fn set_paste_scale(&mut self, scale: f32) {
-        if !scale.is_finite() || scale <= 0.0 {
+        self.set_paste_scale_xy(scale, scale);
+    }
+
+    pub(crate) fn set_paste_scale_xy(&mut self, scale_x: f32, scale_y: f32) {
+        self.set_paste_scale_xy_only(scale_x, scale_y);
+        self.apply_paste_transform();
+    }
+
+    pub(crate) fn set_paste_scale_xy_only(&mut self, scale_x: f32, scale_y: f32) {
+        if !scale_x.is_finite() || !scale_y.is_finite() || scale_x <= 0.0 || scale_y <= 0.0 {
             return;
         }
         if let Some(state) = self.paste_transform.as_mut() {
             let (cx, cy) = state.center();
-            state.scale = scale.clamp(0.05, 16.0);
-            state.x = cx - state.content.width() as f32 * state.scale / 2.0;
-            state.y = cy - state.content.height() as f32 * state.scale / 2.0;
+            state.scale_x = scale_x.clamp(0.05, 16.0);
+            state.scale_y = scale_y.clamp(0.05, 16.0);
+            state.x = cx - state.content.width() as f32 * state.scale_x / 2.0;
+            state.y = cy - state.content.height() as f32 * state.scale_y / 2.0;
         }
-        self.apply_paste_transform();
     }
 
-    pub(crate) fn scale_paste_by(&mut self, factor: f32) {
+    pub(crate) fn scale_paste_xy_by(&mut self, factor_x: f32, factor_y: f32) {
         let Some(state) = self.paste_transform.as_ref() else {
             return;
         };
-        self.set_paste_scale(state.scale * factor);
+        self.set_paste_scale_xy(state.scale_x * factor_x, state.scale_y * factor_y);
+    }
+
+    pub(crate) fn anchor_paste_handle(&mut self, handle: usize, anchor: (f32, f32)) {
+        let Some(state) = self.paste_transform.as_mut() else {
+            return;
+        };
+        let corners = state.corners();
+        let opposite = if handle < 4 {
+            (handle + 2) % 4
+        } else {
+            4 + (handle - 4 + 2) % 4
+        };
+        let current = if opposite < 4 {
+            corners[opposite]
+        } else {
+            let edge = opposite - 4;
+            (
+                (corners[edge].0 + corners[(edge + 1) % 4].0) / 2.0,
+                (corners[edge].1 + corners[(edge + 1) % 4].1) / 2.0,
+            )
+        };
+        state.x += anchor.0 - current.0;
+        state.y += anchor.1 - current.1;
+    }
+
+    pub(crate) fn scale_paste_by(&mut self, factor: f32) {
+        if self.paste_transform.is_none() {
+            return;
+        }
+        self.scale_paste_xy_by(factor, factor);
     }
 
     pub(crate) fn rotate_paste_by(&mut self, degrees: f32) {
@@ -3844,9 +3883,9 @@ impl EditorApp {
     pub(crate) fn center_move_content(&mut self) {
         if let Some(state) = self.paste_transform.as_mut() {
             let target_x =
-                (self.doc.width() as f32 - state.content.width() as f32 * state.scale) / 2.0;
+                (self.doc.width() as f32 - state.content.width() as f32 * state.scale_x) / 2.0;
             let target_y =
-                (self.doc.height() as f32 - state.content.height() as f32 * state.scale) / 2.0;
+                (self.doc.height() as f32 - state.content.height() as f32 * state.scale_y) / 2.0;
             // Centering is exact: do not pixel-snap it away from the
             // document centre.
             state.x = target_x;
@@ -5937,6 +5976,124 @@ mod tests {
         surface
     }
 
+    fn transform_handle_point(corners: [(f32, f32); 4], handle: usize) -> (f32, f32) {
+        if handle < 4 {
+            corners[handle]
+        } else {
+            let edge = handle - 4;
+            (
+                (corners[edge].0 + corners[(edge + 1) % 4].0) / 2.0,
+                (corners[edge].1 + corners[(edge + 1) % 4].1) / 2.0,
+            )
+        }
+    }
+
+    fn opposite_transform_handle(handle: usize) -> usize {
+        if handle < 4 {
+            (handle + 2) % 4
+        } else {
+            4 + (handle - 4 + 2) % 4
+        }
+    }
+
+    #[test]
+    fn edge_drags_change_only_one_axis_and_keep_opposite_edge_fixed() {
+        for handle in [4, 5, 6, 7] {
+            let mut app = crate::app::EditorApp::test_new(Document::new(8, 4));
+            app.doc.active_layer_mut().surface = nonuniform_opaque_surface(8, 4);
+            app.start_free_transform();
+            let corners = app.paste_transform.as_ref().unwrap().corners();
+            let anchor = transform_handle_point(corners, opposite_transform_handle(handle));
+            let current = transform_handle_point(corners, handle);
+            let target = match handle {
+                4 => (current.0, current.1 - 2.0),
+                5 => (current.0 + 4.0, current.1),
+                6 => (current.0, current.1 + 2.0),
+                _ => (current.0 - 4.0, current.1),
+            };
+            app.begin_paste_handle_drag(handle);
+            app.drag_paste_handle_to(target);
+            let state = app.paste_transform.as_ref().unwrap();
+            let expected_x = if handle == 5 || handle == 7 { 1.5 } else { 1.0 };
+            let expected_y = if handle == 4 || handle == 6 { 1.5 } else { 1.0 };
+            assert!((state.scale_x - expected_x).abs() < 1e-5, "handle={handle}");
+            assert!((state.scale_y - expected_y).abs() < 1e-5, "handle={handle}");
+            let new_anchor =
+                transform_handle_point(state.corners(), opposite_transform_handle(handle));
+            assert!((new_anchor.0 - anchor.0).abs() < 1e-3, "handle={handle}");
+            assert!((new_anchor.1 - anchor.1).abs() < 1e-3, "handle={handle}");
+            app.commit_paste_transform();
+            app.undo();
+            assert_eq!(
+                app.doc.active_layer().surface,
+                nonuniform_opaque_surface(8, 4)
+            );
+        }
+    }
+
+    #[test]
+    fn corner_drag_preserves_aspect_and_opposite_corner_after_rotation_and_shear() {
+        for (angle, shear, perspective) in [(0.0, 0.0, 0.0), (30.0, 0.0, 0.0), (0.0, 0.3, 0.2)] {
+            let mut app = crate::app::EditorApp::test_new(Document::new(8, 4));
+            app.doc.active_layer_mut().surface = nonuniform_opaque_surface(8, 4);
+            app.start_free_transform();
+            if angle != 0.0 {
+                app.rotate_paste_by(angle);
+            }
+            if shear != 0.0 {
+                app.set_freeform_options(shear, 0.0, perspective, false, true);
+            }
+            let corners = app.paste_transform.as_ref().unwrap().corners();
+            let anchor = transform_handle_point(corners, 2);
+            let current = transform_handle_point(corners, 0);
+            let axis = (current.0 - anchor.0, current.1 - anchor.1);
+            let length = (axis.0 * axis.0 + axis.1 * axis.1).sqrt();
+            let target = (
+                current.0 + axis.0 / length * 2.0,
+                current.1 + axis.1 / length * 2.0,
+            );
+            let original_width = (corners[1].0 - corners[0].0).hypot(corners[1].1 - corners[0].1);
+            let original_height = (corners[3].0 - corners[0].0).hypot(corners[3].1 - corners[0].1);
+            let original_ratio = original_width / original_height;
+            app.begin_paste_handle_drag(0);
+            app.drag_paste_handle_to(target);
+            let state = app.paste_transform.as_ref().unwrap();
+            assert!((state.scale_x - state.scale_y).abs() < 1e-5);
+            assert!(state.scale_x > 1.0);
+            let new_anchor = transform_handle_point(state.corners(), 2);
+            assert!(
+                (new_anchor.0 - anchor.0).abs() < 1e-3,
+                "params={angle}/{shear}/{perspective}"
+            );
+            assert!(
+                (new_anchor.1 - anchor.1).abs() < 1e-3,
+                "params={angle}/{shear}/{perspective}"
+            );
+            let new_corners = state.corners();
+            let width =
+                (new_corners[1].0 - new_corners[0].0).hypot(new_corners[1].1 - new_corners[0].1);
+            let height =
+                (new_corners[3].0 - new_corners[0].0).hypot(new_corners[3].1 - new_corners[0].1);
+            assert!((width / height - original_ratio).abs() < 1e-3);
+            app.cancel_paste_transform();
+            assert_eq!(
+                app.doc.active_layer().surface,
+                nonuniform_opaque_surface(8, 4)
+            );
+        }
+    }
+
+    #[test]
+    fn handle_noop_click_does_not_change_geometry() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 4));
+        app.start_free_transform();
+        let before = app.paste_transform.as_ref().unwrap().corners();
+        let point = transform_handle_point(before, 5);
+        app.begin_paste_handle_drag(5);
+        app.drag_paste_handle_to(point);
+        assert_eq!(app.paste_transform.as_ref().unwrap().corners(), before);
+    }
+
     #[test]
     fn magic_wand_tolerance_updates_live_without_extra_history() {
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 4));
@@ -6108,7 +6265,7 @@ mod tests {
             .expect("scaled selection");
         assert_eq!((scaled.width, scaled.height), (4, 4));
         assert_eq!(
-            app.paste_transform.as_ref().map(|state| state.scale),
+            app.paste_transform.as_ref().map(|state| state.scale_x),
             Some(2.0)
         );
         let before_rotate = app.doc.active_layer().surface.clone();
@@ -6234,7 +6391,7 @@ mod tests {
             .expect("scaled selection");
         assert_eq!((selection.width, selection.height), (4, 4));
         assert_eq!(
-            app.paste_transform.as_ref().map(|state| state.scale),
+            app.paste_transform.as_ref().map(|state| state.scale_x),
             Some(2.0)
         );
         assert!(
@@ -6253,7 +6410,7 @@ mod tests {
             .expect("restored selection");
         assert_eq!((selection.width, selection.height), (2, 2));
         assert_eq!(
-            app.paste_transform.as_ref().map(|state| state.scale),
+            app.paste_transform.as_ref().map(|state| state.scale_x),
             Some(1.0)
         );
         assert_eq!(
@@ -7157,7 +7314,7 @@ mod tests {
             before.x,
             before.y,
             before.angle,
-            before.scale,
+            before.scale_x,
             before.nearest,
             before.snap_transform,
         );
@@ -7168,7 +7325,7 @@ mod tests {
         assert_eq!(state.shear_y, 0.0);
         assert_eq!(state.perspective, 0.0);
         assert_eq!(
-            (state.x, state.y, state.angle, state.scale),
+            (state.x, state.y, state.angle, state.scale_x),
             (x, y, angle, scale)
         );
         assert_eq!((state.nearest, state.snap_transform), (nearest, snap));

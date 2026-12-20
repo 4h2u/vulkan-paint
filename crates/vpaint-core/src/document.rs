@@ -329,10 +329,38 @@ pub fn freeform_output_dimensions(
     shear_y: f32,
     perspective: f32,
 ) -> Option<(u32, u32)> {
-    if width == 0 || height == 0 || !degrees.is_finite() || !scale.is_finite() {
+    freeform_output_dimensions_xy(
+        width,
+        height,
+        degrees,
+        scale,
+        scale,
+        shear_x,
+        shear_y,
+        perspective,
+    )
+}
+
+pub fn freeform_output_dimensions_xy(
+    width: u32,
+    height: u32,
+    degrees: f32,
+    scale_x: f32,
+    scale_y: f32,
+    shear_x: f32,
+    shear_y: f32,
+    perspective: f32,
+) -> Option<(u32, u32)> {
+    if width == 0
+        || height == 0
+        || !degrees.is_finite()
+        || !scale_x.is_finite()
+        || !scale_y.is_finite()
+    {
         return None;
     }
-    let scale = scale.clamp(0.01, 16.0);
+    let scale_x = scale_x.clamp(0.01, 16.0);
+    let scale_y = scale_y.clamp(0.01, 16.0);
     let shear_x = shear_x.clamp(-8.0, 8.0);
     let shear_y = shear_y.clamp(-8.0, 8.0);
     let perspective = if perspective.is_finite() {
@@ -346,8 +374,8 @@ pub fn freeform_output_dimensions(
     let forward = |u: f32, v: f32| {
         let w = (1.0 + perspective * u / (width / 2.0).max(1.0)).max(0.1);
         (
-            (cos * u - sin * v + shear_x * v) * scale / w,
-            (sin * u + cos * v + shear_y * u) * scale / w,
+            (cos * u - sin * v + shear_x * v) * scale_x / w,
+            (sin * u + cos * v + shear_y * u) * scale_y / w,
         )
     };
     let mut min_x = f32::INFINITY;
@@ -381,13 +409,36 @@ pub fn transform_surface_freeform(
     perspective: f32,
     nearest: bool,
 ) -> Option<(Surface, f32, f32)> {
-    if shear_x == 0.0 && shear_y == 0.0 && perspective == 0.0 {
-        return transform_surface_free(source, degrees, scale);
+    transform_surface_freeform_xy(
+        source,
+        degrees,
+        scale,
+        scale,
+        shear_x,
+        shear_y,
+        perspective,
+        nearest,
+    )
+}
+
+pub fn transform_surface_freeform_xy(
+    source: &Surface,
+    degrees: f32,
+    scale_x: f32,
+    scale_y: f32,
+    shear_x: f32,
+    shear_y: f32,
+    perspective: f32,
+    nearest: bool,
+) -> Option<(Surface, f32, f32)> {
+    if shear_x == 0.0 && shear_y == 0.0 && perspective == 0.0 && scale_x == scale_y {
+        return transform_surface_free(source, degrees, scale_x);
     }
-    if source.is_empty() || !degrees.is_finite() || !scale.is_finite() {
+    if source.is_empty() || !degrees.is_finite() || !scale_x.is_finite() || !scale_y.is_finite() {
         return None;
     }
-    let scale = scale.clamp(0.01, 16.0);
+    let scale_x = scale_x.clamp(0.01, 16.0);
+    let scale_y = scale_y.clamp(0.01, 16.0);
     let shear_x = shear_x.clamp(-8.0, 8.0);
     let shear_y = shear_y.clamp(-8.0, 8.0);
     let perspective = if perspective.is_finite() {
@@ -397,11 +448,12 @@ pub fn transform_surface_freeform(
     };
     let width = source.width() as f32;
     let height = source.height() as f32;
-    let (out_width, out_height) = freeform_output_dimensions(
+    let (out_width, out_height) = freeform_output_dimensions_xy(
         source.width(),
         source.height(),
         degrees,
-        scale,
+        scale_x,
+        scale_y,
         shear_x,
         shear_y,
         perspective,
@@ -409,10 +461,10 @@ pub fn transform_surface_freeform(
     let (sin, cos) = snapped_sin_cos(degrees);
     let target_cx = out_width as f32 / 2.0;
     let target_cy = out_height as f32 / 2.0;
-    let a = cos * scale;
-    let b = (shear_x - sin) * scale;
-    let c = (sin + shear_y * cos) * scale;
-    let d = cos * scale;
+    let a = cos * scale_x;
+    let b = (shear_x - sin) * scale_x;
+    let c = (sin + shear_y * cos) * scale_y;
+    let d = cos * scale_y;
     let det = a * d - b * c;
     if det.abs() < 1e-6 {
         return None;
@@ -473,21 +525,47 @@ pub fn transform_surface_freeform_preview(
     nearest: bool,
     max_pixels: usize,
 ) -> Option<(Surface, f32, f32)> {
-    let (width, height) = freeform_output_dimensions(
+    transform_surface_freeform_preview_xy(
+        source,
+        degrees,
+        scale,
+        scale,
+        shear_x,
+        shear_y,
+        perspective,
+        nearest,
+        max_pixels,
+    )
+}
+
+pub fn transform_surface_freeform_preview_xy(
+    source: &Surface,
+    degrees: f32,
+    scale_x: f32,
+    scale_y: f32,
+    shear_x: f32,
+    shear_y: f32,
+    perspective: f32,
+    nearest: bool,
+    max_pixels: usize,
+) -> Option<(Surface, f32, f32)> {
+    let (width, height) = freeform_output_dimensions_xy(
         source.width(),
         source.height(),
         degrees,
-        scale,
+        scale_x,
+        scale_y,
         shear_x,
         shear_y,
         perspective,
     )?;
     let max_pixels = max_pixels.clamp(1, 262_144);
     if source.pixels().len() <= max_pixels {
-        return transform_surface_freeform(
+        return transform_surface_freeform_xy(
             source,
             degrees,
-            scale,
+            scale_x,
+            scale_y,
             shear_x,
             shear_y,
             perspective,
@@ -503,8 +581,16 @@ pub fn transform_surface_freeform_preview(
         source.height().div_ceil(factor),
         ResampleFilter::Nearest,
     );
-    let (small, _, _) =
-        transform_surface_freeform(&small, degrees, scale, shear_x, shear_y, perspective, true)?;
+    let (small, _, _) = transform_surface_freeform_xy(
+        &small,
+        degrees,
+        scale_x,
+        scale_y,
+        shear_x,
+        shear_y,
+        perspective,
+        true,
+    )?;
     Some((
         small.resampled(width, height, ResampleFilter::Nearest),
         source.width() as f32 / 2.0 - width as f32 / 2.0,
@@ -5056,6 +5142,28 @@ mod advanced_feature_tests {
         assert_eq!(
             grouped.composite_below_path(&[group, upper]),
             Surface::new(3, 3, Rgba8::GREEN)
+        );
+    }
+
+    #[test]
+    fn nonuniform_xy_transform_changes_axes_independently_and_preserves_uniform_wrapper() {
+        let source = Surface::new(7, 5, Rgba8::RED);
+        let (wide, _, _) =
+            transform_surface_freeform_xy(&source, 0.0, 2.0, 0.5, 0.0, 0.0, 0.0, true).expect("xy");
+        assert_eq!((wide.width(), wide.height()), (14, 3));
+        assert_eq!(wide.get(Point::new(7, 1)), Some(Rgba8::RED));
+        let uniform =
+            transform_surface_freeform(&source, 17.0, 1.2, 0.2, -0.1, 0.2, false).expect("uniform");
+        let same = transform_surface_freeform_xy(&source, 17.0, 1.2, 1.2, 0.2, -0.1, 0.2, false)
+            .expect("xy uniform");
+        assert_eq!(uniform, same);
+        let preview = transform_surface_freeform_preview_xy(
+            &source, 17.0, 1.5, 0.75, 0.2, -0.1, 0.2, false, 1024,
+        )
+        .expect("xy preview");
+        assert_eq!(
+            (preview.0.width(), preview.0.height()),
+            freeform_output_dimensions_xy(7, 5, 17.0, 1.5, 0.75, 0.2, -0.1, 0.2).unwrap()
         );
     }
 }

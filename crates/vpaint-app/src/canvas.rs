@@ -1218,7 +1218,7 @@ impl EditorApp {
         #[derive(Clone, Copy)]
         enum Hit {
             Move,
-            Scale,
+            Scale(usize),
             Rotate,
         }
 
@@ -1246,11 +1246,12 @@ impl EditorApp {
             if pointer.distance(rotate) <= 12.0 {
                 return Some(Hit::Rotate);
             }
-            if handles
+            if let Some((index, _)) = handles
                 .iter()
-                .any(|handle| pointer.distance(*handle) <= 12.0)
+                .enumerate()
+                .find(|(_, handle)| pointer.distance(**handle) <= 12.0)
             {
-                return Some(Hit::Scale);
+                return Some(Hit::Scale(index));
             }
             let mut sign = 0.0_f32;
             for index in 0..4 {
@@ -1271,7 +1272,33 @@ impl EditorApp {
         if let Some(pointer) = response.hover_pos() {
             let cursor = match hit(pointer) {
                 Some(Hit::Rotate) => egui::CursorIcon::PointingHand,
-                Some(Hit::Scale) => egui::CursorIcon::ResizeNwSe,
+                Some(Hit::Scale(handle)) => {
+                    let point = |index: usize| {
+                        if index < 4 {
+                            frame[index]
+                        } else {
+                            let edge = index - 4;
+                            midpoint(frame[edge], frame[(edge + 1) % 4])
+                        }
+                    };
+                    let opposite = if handle < 4 {
+                        (handle + 2) % 4
+                    } else {
+                        4 + (handle - 4 + 2) % 4
+                    };
+                    let delta = point(handle) - point(opposite);
+                    if handle >= 4 {
+                        if delta.x.abs() >= delta.y.abs() {
+                            egui::CursorIcon::ResizeHorizontal
+                        } else {
+                            egui::CursorIcon::ResizeVertical
+                        }
+                    } else if delta.x * delta.y >= 0.0 {
+                        egui::CursorIcon::ResizeNwSe
+                    } else {
+                        egui::CursorIcon::ResizeNeSw
+                    }
+                }
                 Some(Hit::Move) => egui::CursorIcon::Move,
                 None => egui::CursorIcon::Default,
             };
@@ -1295,13 +1322,10 @@ impl EditorApp {
                         .as_ref()
                         .map_or(0.0, |state| state.angle),
                 }),
-                Some(Hit::Scale) => Some(crate::app::PasteTransformDrag::Scale {
-                    start_distance: pointer.distance(center).max(1.0),
-                    start_scale: self
-                        .paste_transform
-                        .as_ref()
-                        .map_or(1.0, |state| state.scale),
-                }),
+                Some(Hit::Scale(handle)) => {
+                    self.begin_paste_handle_drag(handle);
+                    self.paste_drag
+                }
                 Some(Hit::Move) => Some(crate::app::PasteTransformDrag::Move {
                     last: current.unwrap_or(pointer),
                 }),
@@ -1330,17 +1354,8 @@ impl EditorApp {
                     self.move_paste_by(delta.x, delta.y);
                     self.paste_drag = Some(crate::app::PasteTransformDrag::Move { last: pointer });
                 }
-                Some(crate::app::PasteTransformDrag::Scale {
-                    start_distance,
-                    start_scale,
-                }) => {
-                    let factor = pointer.distance(center) / start_distance.max(1.0);
-                    let target = start_scale * factor;
-                    let current = self
-                        .paste_transform
-                        .as_ref()
-                        .map_or(1.0, |state| state.scale);
-                    self.scale_paste_by(target / current);
+                Some(crate::app::PasteTransformDrag::Scale { .. }) => {
+                    self.drag_paste_handle_to(self.screen_to_doc_float(pointer));
                 }
                 Some(crate::app::PasteTransformDrag::Rotate {
                     start_pointer_angle,
@@ -1372,6 +1387,69 @@ impl EditorApp {
             }
             self.apply_paste_transform();
         }
+    }
+
+    pub(crate) fn begin_paste_handle_drag(&mut self, handle: usize) {
+        let Some(state) = self.paste_transform.as_ref() else {
+            return;
+        };
+        let corners = state.corners();
+        let point = |index: usize| {
+            if index < 4 {
+                corners[index]
+            } else {
+                let edge = index - 4;
+                (
+                    (corners[edge].0 + corners[(edge + 1) % 4].0) / 2.0,
+                    (corners[edge].1 + corners[(edge + 1) % 4].1) / 2.0,
+                )
+            }
+        };
+        let opposite = if handle < 4 {
+            (handle + 2) % 4
+        } else {
+            4 + (handle - 4 + 2) % 4
+        };
+        let anchor = point(opposite);
+        let current = point(handle);
+        self.paste_drag = Some(crate::app::PasteTransformDrag::Scale {
+            handle,
+            anchor,
+            start_vector: (current.0 - anchor.0, current.1 - anchor.1),
+            start_scale_x: state.scale_x,
+            start_scale_y: state.scale_y,
+        });
+    }
+
+    pub(crate) fn drag_paste_handle_to(&mut self, pointer: (f32, f32)) {
+        let Some(crate::app::PasteTransformDrag::Scale {
+            handle,
+            anchor,
+            start_vector,
+            start_scale_x,
+            start_scale_y,
+        }) = self.paste_drag
+        else {
+            return;
+        };
+        let current = (pointer.0 - anchor.0, pointer.1 - anchor.1);
+        let denominator = start_vector.0 * start_vector.0 + start_vector.1 * start_vector.1;
+        if denominator <= 1e-12 {
+            return;
+        }
+        let factor = (current.0 * start_vector.0 + current.1 * start_vector.1) / denominator;
+        let (mut scale_x, mut scale_y) = (start_scale_x, start_scale_y);
+        if handle < 4 {
+            scale_x *= factor;
+            scale_y *= factor;
+        } else if handle == 5 || handle == 7 {
+            scale_x *= factor;
+        } else {
+            scale_y *= factor;
+        }
+        self.set_paste_scale_xy_only(scale_x, scale_y);
+        self.anchor_paste_handle(handle, anchor);
+        self.apply_paste_transform();
     }
 
     /// Beendet Strich/Drag, wenn die Maustaste außerhalb des Canvas losgelassen
