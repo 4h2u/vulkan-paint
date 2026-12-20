@@ -565,6 +565,7 @@ pub const NEONFY_DEFAULT_WHITENESS: f32 = 0.8;
 pub const NEONFY_DEFAULT_NEONIZATION: f32 = 0.85;
 pub const NEONFY_DEFAULT_COOL_TINT: f32 = 0.65;
 pub const NEONFY_DEFAULT_GLOW: f32 = 0.35;
+pub const NEONFY_EXTENDED_MAX: f32 = 3.0;
 /// Default night-vision blend. `0` is the identity.
 pub const NIGHT_DEFAULT_AMOUNT: f32 = 1.0;
 
@@ -5396,9 +5397,9 @@ impl EffectSpec {
             } => Self::Neonfy {
                 strength: sanitize_blend_amount(strength),
                 whiteness: sanitize_blend_amount(whiteness),
-                neonization: sanitize_blend_amount(neonization),
+                neonization: sanitize_neonfy_extended(neonization),
                 cool_tint: sanitize_blend_amount(cool_tint),
-                glow: sanitize_blend_amount(glow),
+                glow: sanitize_neonfy_extended(glow),
             },
             Self::HighlightStreak {
                 length,
@@ -6946,9 +6947,9 @@ pub fn neonfy(
 ) -> Surface {
     let strength = sanitize_blend_amount(strength);
     let whiteness = sanitize_blend_amount(whiteness);
-    let neonization = sanitize_blend_amount(neonization);
+    let neonization = sanitize_neonfy_extended(neonization);
     let cool_tint = sanitize_blend_amount(cool_tint);
-    let glow_amount = sanitize_blend_amount(glow_amount);
+    let glow_amount = sanitize_neonfy_extended(glow_amount);
     let mut out = input.clone();
     if strength <= 0.0 || input.is_empty() {
         return out;
@@ -6994,7 +6995,95 @@ pub fn neonfy(
     }
     if glow_amount > 0.0 {
         let radius = 2.0 + glow_amount * 8.0;
-        return glow(&out, radius, glow_amount * strength * 1.4);
+        return neonfy_bloom(out, radius, glow_amount * strength * 1.4);
+    }
+    out
+}
+
+fn sanitize_neonfy_extended(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, NEONFY_EXTENDED_MAX)
+    } else {
+        0.0
+    }
+}
+
+fn neonfy_bloom(input: Surface, radius: f32, intensity: f32) -> Surface {
+    if input.width() < 8 || input.height() < 8 {
+        return glow(&input, radius, intensity);
+    }
+    let width = input.width() as usize;
+    let height = input.height() as usize;
+    let small_width = input.width().div_ceil(4) as usize;
+    let small_height = input.height().div_ceil(4) as usize;
+    let mut small = Surface::transparent(small_width as u32, small_height as u32);
+    let source = input.pixels();
+    let small_pixels = small.pixels_mut();
+    for sy in 0..small_height {
+        let y0 = (sy * 4).min(height);
+        let y1 = (y0 + 4).min(height);
+        for sx in 0..small_width {
+            let x0 = (sx * 4).min(width);
+            let x1 = (x0 + 4).min(width);
+            let mut sum = [0u32; 3];
+            for row in source[y0 * width..y1 * width].chunks_exact(width) {
+                for pixel in &row[x0..x1] {
+                    sum[0] += u32::from(pixel.r);
+                    sum[1] += u32::from(pixel.g);
+                    sum[2] += u32::from(pixel.b);
+                }
+            }
+            let count = ((x1 - x0) * (y1 - y0)) as u32;
+            small_pixels[sy * small_width + sx] = Rgba8::opaque(
+                (sum[0] / count) as u8,
+                (sum[1] / count) as u8,
+                (sum[2] / count) as u8,
+            );
+        }
+    }
+    let blurred = gaussian_blur(&small, (radius / 4.0).max(0.4));
+    let axis_map = |output: usize, source: usize| {
+        (0..output)
+            .map(|index| {
+                let position = ((index as f32 + 0.5) * source as f32 / output as f32 - 0.5)
+                    .clamp(0.0, source as f32 - 1.0);
+                let first = position.floor() as usize;
+                let second = (first + 1).min(source - 1);
+                (first, second, position - first as f32)
+            })
+            .collect::<Vec<_>>()
+    };
+    let x_map = axis_map(width, small_width);
+    let y_map = axis_map(height, small_height);
+    let mut out = input;
+    let blurred_pixels = blurred.pixels();
+    let destination = out.pixels_mut();
+    for (y, &(y0, y1, ty)) in y_map.iter().enumerate() {
+        let top = &blurred_pixels[y0 * small_width..(y0 + 1) * small_width];
+        let bottom = &blurred_pixels[y1 * small_width..(y1 + 1) * small_width];
+        for (x, &(x0, x1, tx)) in x_map.iter().enumerate() {
+            let pixel = &mut destination[y * width + x];
+            let original = *pixel;
+            let [r, g, b, _] = original.to_f32();
+            let sample = |channel: fn(Rgba8) -> u8| {
+                let a = channel(top[x0]) as f32;
+                let b = channel(top[x1]) as f32;
+                let c = channel(bottom[x0]) as f32;
+                let d = channel(bottom[x1]) as f32;
+                ((a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * ty) / 255.0
+            };
+            let channel = |base: f32, blurred: f32| {
+                let screen = (blurred * intensity).clamp(0.0, 1.0);
+                (1.0 - (1.0 - base) * (1.0 - screen)).clamp(0.0, 1.0)
+            };
+            *pixel = Rgba8::from_f32([
+                channel(r, sample(|pixel| pixel.r)),
+                channel(g, sample(|pixel| pixel.g)),
+                channel(b, sample(|pixel| pixel.b)),
+                1.0,
+            ])
+            .with_alpha(original.a);
+        }
     }
     out
 }
@@ -16369,6 +16458,24 @@ mod tests {
                 neonization: 0.0,
                 cool_tint: 1.0,
                 glow: 0.0,
+            }
+        );
+        let extended = EffectSpec::Neonfy {
+            strength: 1.0,
+            whiteness: 1.0,
+            neonization: 99.0,
+            cool_tint: 1.0,
+            glow: 99.0,
+        }
+        .sanitized();
+        assert_eq!(
+            extended,
+            EffectSpec::Neonfy {
+                strength: 1.0,
+                whiteness: 1.0,
+                neonization: NEONFY_EXTENDED_MAX,
+                cool_tint: 1.0,
+                glow: NEONFY_EXTENDED_MAX,
             }
         );
     }

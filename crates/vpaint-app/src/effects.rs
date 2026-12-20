@@ -34,7 +34,7 @@ use vpaint_core::effects::{
     MEDIAN_BLUR_MIN_RADIUS, MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
     MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
     NEONFY_DEFAULT_COOL_TINT, NEONFY_DEFAULT_GLOW, NEONFY_DEFAULT_NEONIZATION,
-    NEONFY_DEFAULT_STRENGTH, NEONFY_DEFAULT_WHITENESS, NOISE_DEFAULT_AMOUNT,
+    NEONFY_DEFAULT_STRENGTH, NEONFY_DEFAULT_WHITENESS, NEONFY_EXTENDED_MAX, NOISE_DEFAULT_AMOUNT,
     OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE, OIL_PAINT_MIN_BRUSH_SIZE,
     OUTLINE_DEFAULT_WIDTH as CORE_OUTLINE_DEFAULT_WIDTH, OUTLINE_MAX_WIDTH, OUTLINE_MIN_WIDTH,
     PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX, POLAR_INVERSION_AMOUNT_MAX,
@@ -2952,9 +2952,9 @@ impl NeonfyParams {
         EffectSpec::Neonfy {
             strength: self.strength.clamp(0.0, 1.0),
             whiteness: self.whiteness.clamp(0.0, 1.0),
-            neonization: self.neonization.clamp(0.0, 1.0),
+            neonization: self.neonization.clamp(0.0, NEONFY_EXTENDED_MAX),
             cool_tint: self.cool_tint.clamp(0.0, 1.0),
-            glow: self.glow.clamp(0.0, 1.0),
+            glow: self.glow.clamp(0.0, NEONFY_EXTENDED_MAX),
         }
     }
 }
@@ -8608,6 +8608,15 @@ impl EditorApp {
                         glow: 0.6,
                     };
                 }
+                if ui.button("Strong Glow").clicked() {
+                    self.neonfy_params = NeonfyParams {
+                        strength: 1.0,
+                        whiteness: 0.9,
+                        neonization: 1.5,
+                        cool_tint: 0.75,
+                        glow: 2.2,
+                    };
+                }
             });
             crate::theme::note_slider(ui.ctx());
             ui.add(egui::Slider::new(&mut self.neonfy_params.strength, 0.0..=1.0).text("Strength"));
@@ -8615,14 +8624,20 @@ impl EditorApp {
                 egui::Slider::new(&mut self.neonfy_params.whiteness, 0.0..=1.0).text("Whiteness"),
             );
             ui.add(
-                egui::Slider::new(&mut self.neonfy_params.neonization, 0.0..=1.0)
-                    .text("Neonization"),
+                egui::Slider::new(
+                    &mut self.neonfy_params.neonization,
+                    0.0..=NEONFY_EXTENDED_MAX,
+                )
+                .text("Neonization"),
             );
             ui.add(
                 egui::Slider::new(&mut self.neonfy_params.cool_tint, 0.0..=1.0)
                     .text("Blue / cyan tint"),
             );
-            ui.add(egui::Slider::new(&mut self.neonfy_params.glow, 0.0..=1.0).text("Glow"));
+            ui.add(
+                egui::Slider::new(&mut self.neonfy_params.glow, 0.0..=NEONFY_EXTENDED_MAX)
+                    .text("Glow"),
+            );
             ui.label(if self.neonfy_params.is_noop() {
                 "Strength 0 = no change (no undo step)."
             } else {
@@ -10637,6 +10652,16 @@ mod tests {
         let params = NeonfyParams::default();
         assert!(matches!(params.into_spec(), EffectSpec::Neonfy { .. }));
         assert!(!params.is_noop());
+        let strong = NeonfyParams {
+            neonization: 99.0,
+            glow: 99.0,
+            ..params
+        }
+        .into_spec();
+        assert!(
+            matches!(strong, EffectSpec::Neonfy { neonization, glow, .. }
+            if neonization == NEONFY_EXTENDED_MAX && glow == NEONFY_EXTENDED_MAX)
+        );
         let mut app = EditorApp::test_new(vpaint_core::Document::new(4, 1));
         app.doc
             .active_layer_mut()

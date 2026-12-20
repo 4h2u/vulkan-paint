@@ -470,9 +470,14 @@ preview and selection mask, and create one undo step on Apply. `EffectSpec::COUN
 - `EffectSpec::Neonfy { strength, whiteness, neonization, cool_tint, glow }`,
   mode 84. Defaults produce vivid colour, dark blue/cyan shadows, strongly
   clipped white highlights and a restrained bright-pass bloom.
-- All parameters clamp to 0–1. Strength 0 is identity; Glow 0 skips the blur.
-  Whiteness controls highlight push/contrast, Neonization chroma gain and Cool
-  Tint the shadow/midtone blue/cyan bias.
+- Strength, Whiteness and Cool Tint clamp to 0–1; Neonization and Glow clamp to
+  0–3 for aggressive colour forcing and strong bloom. Strength 0 is identity;
+  Glow 0 skips all blur/resampling. Whiteness controls highlight push/contrast,
+  Neonization chroma gain and Cool Tint the shadow/midtone blue/cyan bias.
+- Bloom is computed at quarter linear resolution with Gaussian blur, then
+  bilinearly upsampled and screen-blended once. This avoids the full-resolution
+  blur while retaining a smooth low-frequency glow. The dialog provides Neon
+  Blue, White Hot and Strong Glow presets.
 - CPU-only: the GPU engine explicitly falls back to the CPU implementation;
   there is no identity or fake GPU shader. Live preview, selection masking,
   batch/apply and one-step Undo use the standard effect path.
