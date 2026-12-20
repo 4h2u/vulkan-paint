@@ -3906,7 +3906,7 @@ impl EditorApp {
         let history_undo_len = self.history.undo_len();
         let content = self.doc.active_layer().surface.clone();
         let layer_path = self.active_path();
-        let layer_base = Surface::transparent(self.doc.width(), self.doc.height());
+        let layer_base = self.free_transform_layer_base();
         let selection = Selection::full(self.doc.width(), self.doc.height());
         self.record_before_labeled("Free transform");
         self.doc.set_selection(Some(selection.clone()));
@@ -3925,6 +3925,33 @@ impl EditorApp {
         self.tool = Tool::Move;
         self.status = "Free transform: handles move/scale/rotate; shear/perspective controls below"
             .to_owned();
+    }
+
+    fn free_transform_layer_base(&self) -> Surface {
+        let path = self.active_path();
+        let below = self.doc.composite_below_path(&path);
+        if below.pixels().iter().any(|pixel| pixel.a != 0) {
+            return below;
+        }
+        let layer = self.doc.active_layer().masked_surface();
+        let (width, height) = (layer.width(), layer.height());
+        if width == 0 || height == 0 {
+            return below;
+        }
+        let corners = [
+            Point::ZERO,
+            Point::new(width as i32 - 1, 0),
+            Point::new(0, height as i32 - 1),
+            Point::new(width as i32 - 1, height as i32 - 1),
+        ];
+        let Some(color) = layer.get(corners[0]) else {
+            return below;
+        };
+        if color.a == 255 && corners.iter().all(|point| layer.get(*point) == Some(color)) {
+            Surface::new(self.doc.width(), self.doc.height(), color)
+        } else {
+            below
+        }
     }
 
     pub(crate) fn set_freeform_options(
@@ -4646,6 +4673,7 @@ impl EditorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vpaint_core::LayerMask;
 
     #[test]
     fn custom_font_import_persists_and_rejects_non_fonts() {
@@ -5889,6 +5917,19 @@ mod tests {
         crate::clipboard::ClipboardImage::new(width, height, bytes).expect("image")
     }
 
+    fn nonuniform_opaque_surface(width: u32, height: u32) -> Surface {
+        let mut surface = Surface::transparent(width, height);
+        for (index, pixel) in surface.pixels_mut().iter_mut().enumerate() {
+            *pixel = Rgba8::new(
+                (index * 17) as u8,
+                (index * 31) as u8,
+                (index * 47) as u8,
+                255,
+            );
+        }
+        surface
+    }
+
     #[test]
     fn magic_wand_tolerance_updates_live_without_extra_history() {
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 4));
@@ -6334,6 +6375,140 @@ mod tests {
             1,
             "all transforms retain one Paste history step"
         );
+    }
+
+    #[test]
+    fn free_transform_reveals_background_through_move_commit_undo_and_cancel() {
+        let mut doc = Document::new(4, 4);
+        doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+        let image = doc.add_layer("Image");
+        doc.layers_mut()[image].surface.fill(Rgba8::RED);
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.start_free_transform();
+        assert!(
+            app.paste_transform
+                .as_ref()
+                .unwrap()
+                .layer_base
+                .pixels()
+                .iter()
+                .all(|pixel| *pixel == Rgba8::WHITE)
+        );
+        app.move_paste_by(1.0, 1.0);
+        assert_eq!(app.doc.composite().get(Point::ZERO), Some(Rgba8::WHITE));
+        assert_eq!(app.doc.composite().get(Point::new(1, 1)), Some(Rgba8::RED));
+        app.set_freeform_options(0.2, -0.1, 0.2, false, true);
+        app.move_paste_by(-2.0, 0.0);
+        assert_eq!(app.doc.composite().get(Point::ZERO), Some(Rgba8::WHITE));
+        app.commit_paste_transform();
+        assert_eq!(app.doc.composite().get(Point::ZERO), Some(Rgba8::WHITE));
+        app.undo();
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::ZERO),
+            Some(Rgba8::RED)
+        );
+
+        app.start_free_transform();
+        app.move_paste_by(1.0, 0.0);
+        app.cancel_paste_transform();
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::ZERO),
+            Some(Rgba8::RED)
+        );
+    }
+
+    #[test]
+    fn free_transform_bottom_layer_and_group_child_have_explicit_base_semantics() {
+        let mut bottom_doc = Document::new(3, 3);
+        bottom_doc
+            .active_layer_mut()
+            .surface
+            .set(Point::new(1, 1), Rgba8::RED);
+        let mut bottom = crate::app::EditorApp::test_new(bottom_doc);
+        bottom.start_free_transform();
+        bottom.move_paste_by(1.0, 1.0);
+        bottom.set_freeform_options(0.15, -0.1, 0.15, false, true);
+        bottom.commit_paste_transform();
+        assert_eq!(
+            bottom.doc.composite().get(Point::new(1, 1)),
+            Some(Rgba8::WHITE)
+        );
+        assert!(
+            bottom
+                .doc
+                .composite()
+                .pixels()
+                .iter()
+                .any(|pixel| pixel.r > 100 && pixel.r > pixel.g && pixel.r > pixel.b)
+        );
+
+        let mut doc = Document::new(3, 3);
+        doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+        let group = doc.add_group("Group");
+        let lower = doc.add_layer_to_group(group, "lower").unwrap();
+        let upper = doc.add_layer_to_group(group, "upper").unwrap();
+        doc.layers_mut()[group].children_mut()[lower]
+            .surface
+            .fill(Rgba8::GREEN);
+        doc.layers_mut()[group].children_mut()[lower].mask =
+            Some(LayerMask::from_selection(&Selection::full(3, 3)));
+        doc.layers_mut()[group].children_mut()[upper]
+            .surface
+            .fill(Rgba8::RED);
+        let mut app = crate::app::EditorApp::test_new(doc);
+        assert!(app.doc.set_active_path(&[group, upper]));
+        app.start_free_transform();
+        app.move_paste_by(1.0, 0.0);
+        assert_eq!(app.doc.composite().get(Point::ZERO), Some(Rgba8::GREEN));
+    }
+
+    #[test]
+    fn free_transform_never_invents_background_for_transparent_or_nonuniform_corners() {
+        let mut transparent = crate::app::EditorApp::test_new(Document::from_surface(
+            Surface::transparent(4, 4),
+            "transparent",
+        ));
+        transparent.start_free_transform();
+        transparent.move_paste_by(1.0, 1.0);
+        assert_eq!(
+            transparent.doc.composite().get(Point::ZERO),
+            Some(Rgba8::TRANSPARENT)
+        );
+
+        let mut photo = Surface::transparent(4, 4);
+        photo.set(Point::ZERO, Rgba8::RED);
+        photo.set(Point::new(3, 0), Rgba8::GREEN);
+        photo.set(Point::new(0, 3), Rgba8::BLUE);
+        photo.set(Point::new(3, 3), Rgba8::WHITE);
+        let mut app = crate::app::EditorApp::test_new(Document::from_surface(photo, "photo"));
+        app.start_free_transform();
+        app.move_paste_by(1.0, 0.0);
+        assert_eq!(
+            app.doc.composite().get(Point::ZERO),
+            Some(Rgba8::TRANSPARENT)
+        );
+    }
+
+    #[test]
+    fn paste_move_keeps_existing_white_background_base() {
+        let mut doc = Document::new(4, 4);
+        doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+        let image = doc.add_layer("Image");
+        doc.layers_mut()[image].surface.fill(Rgba8::TRANSPARENT);
+        let mut app = crate::app::EditorApp::test_new(doc);
+        let clipboard = colored_clipboard_image(2, 2);
+        app.paste_clipboard_image(&clipboard, None, false);
+        app.move_paste_by(2.0, 2.0);
+        assert_eq!(app.doc.composite().get(Point::ZERO), Some(Rgba8::WHITE));
+        assert_eq!(
+            app.doc.composite().get(Point::new(2, 2)),
+            Some(Rgba8::new(0, 0, 9, 255))
+        );
+        app.commit_paste_transform();
+        app.start_free_transform();
+        app.move_paste_by(-1.0, -1.0);
+        assert_eq!(app.doc.composite().get(Point::ZERO), Some(Rgba8::WHITE));
+        app.cancel_paste_transform();
     }
 
     #[test]
@@ -6883,7 +7058,7 @@ mod tests {
     #[test]
     fn shear_and_perspective_preview_change_pixels_without_rotation_or_scale() {
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
-        app.doc.active_layer_mut().surface = Surface::new(8, 8, Rgba8::RED);
+        app.doc.active_layer_mut().surface = nonuniform_opaque_surface(8, 8);
         let original = app.doc.active_layer().surface.clone();
         app.start_free_transform();
         // Angle 0 / scale 1: the old fast path incorrectly skipped the
@@ -6943,7 +7118,7 @@ mod tests {
     #[test]
     fn reset_move_transform_only_clears_shear_and_perspective() {
         let mut app = crate::app::EditorApp::test_new(Document::new(10, 10));
-        app.doc.active_layer_mut().surface = Surface::new(10, 10, Rgba8::RED);
+        app.doc.active_layer_mut().surface = nonuniform_opaque_surface(10, 10);
         app.start_free_transform();
         app.set_freeform_options(1.0, 0.5, 0.3, true, false);
         app.set_paste_scale(0.5);

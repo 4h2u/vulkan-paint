@@ -1615,6 +1615,31 @@ impl Document {
         composite_layers(&self.layers, self.width, self.height)
     }
 
+    /// Composite only content below an active bitmap path. A top-level bitmap
+    /// uses lower top-level layers. A group child uses lower siblings inside
+    /// that group; outer layers stay untouched, so group opacity/blend is not
+    /// baked twice. With nothing below, the result is transparent.
+    pub fn composite_below_path(&self, path: &[usize]) -> Surface {
+        match path {
+            [top] => composite_layers(
+                &self.layers[..(*top).min(self.layers.len())],
+                self.width,
+                self.height,
+            ),
+            [top, child] => {
+                let Some(group) = self.layers.get(*top).filter(|layer| layer.is_group()) else {
+                    return Surface::transparent(self.width, self.height);
+                };
+                composite_layers(
+                    &group.children[..(*child).min(group.children.len())],
+                    self.width,
+                    self.height,
+                )
+            }
+            _ => Surface::transparent(self.width, self.height),
+        }
+    }
+
     pub fn has_groups(&self) -> bool {
         self.layers.iter().any(Layer::is_group)
     }
@@ -5001,6 +5026,37 @@ mod advanced_feature_tests {
         let rendered = grouped.render_layers_ref();
         assert!(matches!(rendered[1].surface, Cow::Owned(_)));
         assert_eq!(rendered[1].name(), "Group");
+    }
+
+    #[test]
+    fn composite_below_path_respects_order_groups_and_bottom_transparency() {
+        let mut doc = Document::new(3, 3);
+        doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+        doc.add_layer("Image");
+        doc.layers_mut()[1].surface.fill(Rgba8::RED);
+        assert_eq!(
+            doc.composite_below_path(&[1]),
+            Surface::new(3, 3, Rgba8::WHITE)
+        );
+        assert_eq!(doc.composite_below_path(&[0]), Surface::transparent(3, 3));
+
+        let mut grouped = Document::new(3, 3);
+        grouped.active_layer_mut().surface.fill(Rgba8::WHITE);
+        let group = grouped.add_group("Group");
+        let lower = grouped.add_layer_to_group(group, "lower").unwrap();
+        let upper = grouped.add_layer_to_group(group, "upper").unwrap();
+        grouped.layers_mut()[group].children_mut()[lower]
+            .surface
+            .fill(Rgba8::GREEN);
+        grouped.layers_mut()[group].children_mut()[upper]
+            .surface
+            .fill(Rgba8::RED);
+        grouped.layers_mut()[group].opacity = 0.4;
+        grouped.layers_mut()[group].blend_mode = BlendMode::Overlay;
+        assert_eq!(
+            grouped.composite_below_path(&[group, upper]),
+            Surface::new(3, 3, Rgba8::GREEN)
+        );
     }
 }
 use std::borrow::Cow;
