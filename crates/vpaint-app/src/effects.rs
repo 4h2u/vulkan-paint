@@ -33,11 +33,12 @@ use vpaint_core::effects::{
     MANDELBROT_MIN_CENTER, MAX_GAUSSIAN_RADIUS, MEDIAN_BLUR_DEFAULT_RADIUS, MEDIAN_BLUR_MAX_RADIUS,
     MEDIAN_BLUR_MIN_RADIUS, MOTION_BLUR_DEFAULT_ANGLE as CORE_MOTION_BLUR_DEFAULT_ANGLE,
     MOTION_BLUR_DEFAULT_DISTANCE as CORE_MOTION_BLUR_DEFAULT_DISTANCE, MOTION_BLUR_MAX_DISTANCE,
-    NOISE_DEFAULT_AMOUNT, OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE,
-    OIL_PAINT_MIN_BRUSH_SIZE, OUTLINE_DEFAULT_WIDTH as CORE_OUTLINE_DEFAULT_WIDTH,
-    OUTLINE_MAX_WIDTH, OUTLINE_MIN_WIDTH, PENCIL_SKETCH_DEFAULT_STRENGTH,
-    PENCIL_SKETCH_STRENGTH_MAX, POLAR_INVERSION_AMOUNT_MAX, RADIAL_BLUR_ANGLE_MAX,
-    RADIAL_BLUR_DEFAULT_ANGLE as CORE_RADIAL_BLUR_DEFAULT_ANGLE,
+    NEONFY_DEFAULT_COOL_TINT, NEONFY_DEFAULT_GLOW, NEONFY_DEFAULT_NEONIZATION,
+    NEONFY_DEFAULT_STRENGTH, NEONFY_DEFAULT_WHITENESS, NOISE_DEFAULT_AMOUNT,
+    OIL_PAINT_DEFAULT_BRUSH_SIZE, OIL_PAINT_MAX_BRUSH_SIZE, OIL_PAINT_MIN_BRUSH_SIZE,
+    OUTLINE_DEFAULT_WIDTH as CORE_OUTLINE_DEFAULT_WIDTH, OUTLINE_MAX_WIDTH, OUTLINE_MIN_WIDTH,
+    PENCIL_SKETCH_DEFAULT_STRENGTH, PENCIL_SKETCH_STRENGTH_MAX, POLAR_INVERSION_AMOUNT_MAX,
+    RADIAL_BLUR_ANGLE_MAX, RADIAL_BLUR_DEFAULT_ANGLE as CORE_RADIAL_BLUR_DEFAULT_ANGLE,
     RED_EYE_DEFAULT_AMOUNT as CORE_RED_EYE_DEFAULT_AMOUNT,
     REDUCE_NOISE_DEFAULT_RADIUS as CORE_REDUCE_NOISE_DEFAULT_RADIUS,
     REDUCE_NOISE_DEFAULT_STRENGTH as CORE_REDUCE_NOISE_DEFAULT_STRENGTH, REDUCE_NOISE_MAX_RADIUS,
@@ -2921,6 +2922,43 @@ impl NightParams {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NeonfyParams {
+    pub(crate) strength: f32,
+    pub(crate) whiteness: f32,
+    pub(crate) neonization: f32,
+    pub(crate) cool_tint: f32,
+    pub(crate) glow: f32,
+}
+
+impl Default for NeonfyParams {
+    fn default() -> Self {
+        Self {
+            strength: NEONFY_DEFAULT_STRENGTH,
+            whiteness: NEONFY_DEFAULT_WHITENESS,
+            neonization: NEONFY_DEFAULT_NEONIZATION,
+            cool_tint: NEONFY_DEFAULT_COOL_TINT,
+            glow: NEONFY_DEFAULT_GLOW,
+        }
+    }
+}
+
+impl NeonfyParams {
+    pub(crate) fn is_noop(&self) -> bool {
+        blend_amount_byte(self.strength.clamp(0.0, 1.0)) == 0
+    }
+
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Neonfy {
+            strength: self.strength.clamp(0.0, 1.0),
+            whiteness: self.whiteness.clamp(0.0, 1.0),
+            neonization: self.neonization.clamp(0.0, 1.0),
+            cool_tint: self.cool_tint.clamp(0.0, 1.0),
+            glow: self.glow.clamp(0.0, 1.0),
+        }
+    }
+}
+
 /// Breitenbereich der Kontur (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
@@ -3540,6 +3578,11 @@ impl EditorApp {
         self.show_night_dialog = true;
     }
 
+    pub(crate) fn open_neonfy_dialog(&mut self) {
+        self.neonfy_params = NeonfyParams::default();
+        self.show_neonfy_dialog = true;
+    }
+
     /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
     /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
     /// Relief).
@@ -3762,6 +3805,9 @@ impl EditorApp {
         }
         if self.show_night_dialog {
             self.show_night_window(ctx);
+        }
+        if self.show_neonfy_dialog {
+            self.show_neonfy_window(ctx);
         }
         self.show_lineart_dialogs(ctx);
         if self.pending_direct_effect.is_some() {
@@ -8543,6 +8589,62 @@ impl EditorApp {
         }
     }
 
+    fn show_neonfy_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(ctx, "Neonfy", "vpaint_effect_neonfy", |ui| {
+            self.effect_layer_caption(ui);
+            self.effect_preview_section(ui, self.neonfy_params.into_spec());
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Neon Blue").clicked() {
+                    self.neonfy_params = NeonfyParams::default();
+                }
+                if ui.button("White Hot").clicked() {
+                    self.neonfy_params = NeonfyParams {
+                        strength: 1.0,
+                        whiteness: 1.0,
+                        neonization: 0.75,
+                        cool_tint: 0.35,
+                        glow: 0.6,
+                    };
+                }
+            });
+            crate::theme::note_slider(ui.ctx());
+            ui.add(egui::Slider::new(&mut self.neonfy_params.strength, 0.0..=1.0).text("Strength"));
+            ui.add(
+                egui::Slider::new(&mut self.neonfy_params.whiteness, 0.0..=1.0).text("Whiteness"),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.neonfy_params.neonization, 0.0..=1.0)
+                    .text("Neonization"),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.neonfy_params.cool_tint, 0.0..=1.0)
+                    .text("Blue / cyan tint"),
+            );
+            ui.add(egui::Slider::new(&mut self.neonfy_params.glow, 0.0..=1.0).text("Glow"));
+            ui.label(if self.neonfy_params.is_noop() {
+                "Strength 0 = no change (no undo step)."
+            } else {
+                "Vivid colour, dark blue shadows, strong whites and bloom. Alpha is preserved."
+            });
+            match effect_dialog_buttons(ui) {
+                EffectDialogClick::Reset => {
+                    self.neonfy_params = NeonfyParams::default();
+                    (false, false)
+                }
+                EffectDialogClick::Apply => (true, false),
+                EffectDialogClick::Cancel => (false, true),
+                EffectDialogClick::None => (false, false),
+            }
+        });
+        if apply {
+            self.show_neonfy_dialog = false;
+            self.apply_effect_to_active_layer(self.neonfy_params.into_spec());
+        } else if close {
+            self.show_neonfy_dialog = false;
+        }
+    }
+
     fn effect_layer_caption(&self, ui: &mut egui::Ui) {
         ui.label(format!(
             "Target: active layer {} of {}",
@@ -8746,7 +8848,11 @@ mod tests {
         assert!(app.show_oklch_tint_dialog && app.any_effect_dialog_open());
         app.close_transient_dialogs();
         assert!(!app.show_oklch_tint_dialog);
-        assert_eq!(EffectSpec::COUNT, 84);
+        app.open_neonfy_dialog();
+        assert!(app.show_neonfy_dialog && app.any_effect_dialog_open());
+        app.close_transient_dialogs();
+        assert!(!app.show_neonfy_dialog);
+        assert_eq!(EffectSpec::COUNT, 85);
     }
 
     #[test]
@@ -10523,5 +10629,44 @@ mod tests {
             }
             other => panic!("expected ReduceNoise, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn neonfy_dialog_defaults_selection_mask_and_undo_work() {
+        let params = NeonfyParams::default();
+        assert!(matches!(params.into_spec(), EffectSpec::Neonfy { .. }));
+        assert!(!params.is_noop());
+        let mut app = EditorApp::test_new(vpaint_core::Document::new(4, 1));
+        app.doc
+            .active_layer_mut()
+            .surface
+            .fill(vpaint_core::Rgba8::new(64, 64, 64, 255));
+        let before = app.doc.active_layer().surface.clone();
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                4,
+                1,
+                vpaint_core::Rect::new(0, 0, 2, 1),
+            )));
+        let mut spec = params.into_spec();
+        if let EffectSpec::Neonfy { glow, .. } = &mut spec {
+            *glow = 0.0;
+        }
+        app.apply_effect_to_active_layer(spec);
+        assert_eq!(app.history.undo_len(), 1);
+        assert_ne!(
+            app.doc.active_layer().surface.pixels()[0],
+            before.pixels()[0]
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.pixels()[2],
+            before.pixels()[2]
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.pixels()[3],
+            before.pixels()[3]
+        );
+        app.undo();
+        assert_eq!(app.doc.active_layer().surface, before);
     }
 }

@@ -25,8 +25,8 @@ use crate::{
         GradientMapParams, HalftoneParams, HighlightsShadowsParams, HistogramMatchParams,
         HueSaturationParams, InkSketchParams, JuliaFractalParams, KaleidoscopeParams, LensParams,
         LevelsParams, MandelbrotParams, MedianBlurParams, MirrorParams, MotionBlurParams,
-        NightParams, NoiseParams, OffsetParams, OilPaintParams, OklchTintParams, OutlineParams,
-        PaletteMapParams, PencilSketchParams, PixelateParams, PolarInversionParams,
+        NeonfyParams, NightParams, NoiseParams, OffsetParams, OilPaintParams, OklchTintParams,
+        OutlineParams, PaletteMapParams, PencilSketchParams, PixelateParams, PolarInversionParams,
         PosterizeParams, RadialBlurParams, RedEyeParams, ReduceNoiseParams, RippleParams,
         ScanlinesParams, SelectiveChromaParams, SharpenParams, ShearParams, SliceParams,
         SoftenParams, SolarizeParams, SplitToneParams, SurfaceBlurParams, TemperatureTintParams,
@@ -2377,6 +2377,8 @@ pub(crate) struct EditorApp {
     pub(crate) cyanotype_params: CyanotypeParams,
     pub(crate) show_night_dialog: bool,
     pub(crate) night_params: NightParams,
+    pub(crate) show_neonfy_dialog: bool,
+    pub(crate) neonfy_params: NeonfyParams,
     /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
@@ -2893,6 +2895,8 @@ impl EditorApp {
             cyanotype_params: CyanotypeParams::default(),
             show_night_dialog: false,
             night_params: NightParams::default(),
+            show_neonfy_dialog: false,
+            neonfy_params: NeonfyParams::default(),
             show_exposure_dialog: false,
             exposure_params: ExposureParams::default(),
             show_temperature_tint_dialog: false,
@@ -3709,6 +3713,7 @@ impl EditorApp {
             || self.show_bleach_dialog
             || self.show_cyanotype_dialog
             || self.show_night_dialog
+            || self.show_neonfy_dialog
             || self.show_exposure_dialog
             || self.show_temperature_tint_dialog
             || self.show_desaturate_dialog
@@ -3919,6 +3924,7 @@ impl EditorApp {
             self.show_bleach_dialog = false;
             self.show_cyanotype_dialog = false;
             self.show_night_dialog = false;
+            self.show_neonfy_dialog = false;
             self.show_exposure_dialog = false;
             self.show_temperature_tint_dialog = false;
             self.show_desaturate_dialog = false;

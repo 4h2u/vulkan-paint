@@ -437,7 +437,7 @@ GPU: Noise in the pointwise pass (bit-exact), Sharpen/Emboss in the neighborhood
 ## Advanced Recoloring
 
 All effects in this group preserve alpha byte-identically, use the standard live
-preview and selection mask, and create one undo step on Apply. `EffectSpec::COUNT = 84`.
+preview and selection mask, and create one undo step on Apply. `EffectSpec::COUNT = 85`.
 
 - **Gradient Map** (77): four editable colors, two middle luma positions with
   fixed 0/255 endpoints, presets and strength; a 256-entry OkLab-interpolated LUT.
@@ -464,3 +464,15 @@ preview and selection mask, and create one undo step on Apply. `EffectSpec::COUN
 - **Selective Hue/Chroma** (83): source hue, soft circular hue width, target hue,
   chroma scale, neutral threshold and strength. Neutral gray is skipped; use
   OkLCh Tint when the goal is to add chroma to grayscale.
+
+## Neonfy
+
+- `EffectSpec::Neonfy { strength, whiteness, neonization, cool_tint, glow }`,
+  mode 84. Defaults produce vivid colour, dark blue/cyan shadows, strongly
+  clipped white highlights and a restrained bright-pass bloom.
+- All parameters clamp to 0–1. Strength 0 is identity; Glow 0 skips the blur.
+  Whiteness controls highlight push/contrast, Neonization chroma gain and Cool
+  Tint the shadow/midtone blue/cyan bias.
+- CPU-only: the GPU engine explicitly falls back to the CPU implementation;
+  there is no identity or fake GPU shader. Live preview, selection masking,
+  batch/apply and one-step Undo use the standard effect path.

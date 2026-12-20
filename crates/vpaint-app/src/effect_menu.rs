@@ -134,10 +134,11 @@ pub(crate) enum EffectMenuId {
     SobelLines,
     Hatching,
     Contour,
+    Neonfy,
 }
 
 impl EffectMenuId {
-    pub(crate) const ALL: [Self; 82] = [
+    pub(crate) const ALL: [Self; 83] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast,
@@ -220,6 +221,7 @@ impl EffectMenuId {
         Self::SobelLines,
         Self::Hatching,
         Self::Contour,
+        Self::Neonfy,
     ];
 
     pub(crate) const fn category(self) -> EffectCategory {
@@ -284,7 +286,8 @@ impl EffectMenuId {
             | Self::Halftone
             | Self::Slice
             | Self::Bayer
-            | Self::BlockShift => EffectCategory::Stylize,
+            | Self::BlockShift
+            | Self::Neonfy => EffectCategory::Stylize,
             Self::PencilSketch
             | Self::InkSketch
             | Self::XdogInk
@@ -391,6 +394,7 @@ impl EffectMenuId {
             Self::SobelLines => "Sobel Lines…",
             Self::Hatching => "Hatching…",
             Self::Contour => "Contour…",
+            Self::Neonfy => "Neonfy…",
         }
     }
 
@@ -478,6 +482,7 @@ impl EffectMenuId {
             Self::SobelLines => "sobel_lines",
             Self::Hatching => "hatching",
             Self::Contour => "contour",
+            Self::Neonfy => "neonfy",
         }
     }
 
@@ -574,6 +579,7 @@ impl EffectMenuId {
             EffectSpec::SobelLines { .. } => Self::SobelLines,
             EffectSpec::Hatching { .. } => Self::Hatching,
             EffectSpec::Contour { .. } => Self::Contour,
+            EffectSpec::Neonfy { .. } => Self::Neonfy,
         })
     }
 
@@ -665,6 +671,7 @@ impl EditorApp {
             EffectMenuId::SobelLines => self.open_sobel_line_dialog(),
             EffectMenuId::Hatching => self.open_hatching_dialog(),
             EffectMenuId::Contour => self.open_contour_dialog(),
+            EffectMenuId::Neonfy => self.open_neonfy_dialog(),
             EffectMenuId::Vignette => self.open_vignette_dialog(),
             EffectMenuId::DropShadow => self.open_drop_shadow_dialog(),
             EffectMenuId::Outline => self.open_outline_dialog(),
