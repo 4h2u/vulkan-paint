@@ -13,6 +13,17 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 PREFIX=${PREFIX:-"$HOME/.local"}
 APP_ID=vpaint
+if ! command -v realpath >/dev/null 2>&1; then
+    echo "Fehler: realpath (GNU coreutils) wird zur PREFIX-Prüfung benötigt." >&2
+    exit 1
+fi
+PREFIX=$(realpath -m -- "$PREFIX") || { echo "Fehler: Ungültiges Installationspräfix." >&2; exit 2; }
+case "$PREFIX" in
+    ""|"/")
+        echo "Fehler: Ungültiges Installationspräfix (Wurzelverzeichnis): '$PREFIX'." >&2
+        exit 2
+        ;;
+esac
 BIN_NAME=vpaint
 CARGO_PACKAGE=vpaint-app
 
@@ -47,9 +58,24 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 BIN_SRC="$REPO_ROOT/target/release/$BIN_NAME"
+# Bei fehlendem oder veraltetem Binary kommt derselbe gelockte Cargo-Pfad wie
+# im Root-Installer zum Einsatz.
+NEEDS_BUILD=0
 if [ ! -x "$BIN_SRC" ]; then
-    echo "[install] Baue Release-Binary ($CARGO_PACKAGE)…"
-    ( cd "$REPO_ROOT" && cargo build --release -p "$CARGO_PACKAGE" )
+    NEEDS_BUILD=1
+else
+    NEWER=$(find "$REPO_ROOT/crates" "$REPO_ROOT/assets" "$REPO_ROOT/packaging" \
+        "$REPO_ROOT/Cargo.toml" "$REPO_ROOT/Cargo.lock" "$REPO_ROOT/rust-toolchain.toml" \
+        -newer "$BIN_SRC" -print -quit 2>/dev/null || true)
+    if [ -n "$NEWER" ]; then
+        NEEDS_BUILD=1
+    fi
+fi
+if [ "$NEEDS_BUILD" -eq 1 ]; then
+    [ -f "$REPO_ROOT/Cargo.lock" ] \
+        || { echo "Fehler: Cargo.lock fehlt; Release-Build mit --locked nicht möglich." >&2; exit 1; }
+    echo "[install] Baue Release-Binary ($CARGO_PACKAGE, --locked)…"
+    ( cd "$REPO_ROOT" && cargo fetch --locked && cargo build --release --locked -p "$CARGO_PACKAGE" )
 fi
 if [ ! -x "$BIN_SRC" ]; then
     echo "Fehler: Release-Binary nicht gefunden: $BIN_SRC" >&2

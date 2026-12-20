@@ -84,8 +84,9 @@ The project icon is included at [`assets/vpaint.png`](assets/vpaint.png). More s
 ### Requirements
 
 - Linux x86_64
-- Rust **1.98.1** (pinned in `rust-toolchain.toml`)
-- Vulkan loader and a working Vulkan ICD (tested with AMD RADV; wgpu backend is Vulkan)
+- Rust **1.98.1** (pinned in `rust-toolchain.toml`; `./install.sh` fetches it user-local if missing)
+- C linker (`cc`/`gcc`/`clang`, e.g. `build-essential`)
+- Vulkan loader and a working Vulkan ICD (tested with AMD RADV; wgpu backend is Vulkan; system package)
 - X11 or Wayland session
 - Optional: `libjxl` CLI (`cjxl`/`djxl`), `avifenc`, `img2webp`, G'MIC, CUPS (`lp`), `scanimage`, screenshot tools
 
@@ -108,7 +109,7 @@ One command builds the current source and installs it locally — no root access
 ./install.sh
 ```
 
-The installer builds `vpaint` in release mode and installs under `~/.local`. Useful variants:
+The installer fetches missing Cargo crates with `--locked`; if Rust/Cargo is missing, it installs the pinned toolchain user-local through a version-pinned `rustup-init` whose SHA-256 is stored in the repository. System packages (C compiler, Vulkan loader) are checked and reported, never installed with `sudo`; the Vulkan check covers the loader, while a usable ICD/GPU driver is verified when the app starts. Useful variants:
 
 ```bash
 ./install.sh --run                 # install, then start vpaint

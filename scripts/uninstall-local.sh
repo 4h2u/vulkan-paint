@@ -12,6 +12,17 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PREFIX=${PREFIX:-"$HOME/.local"}
 APP_ID=vpaint
+if ! command -v realpath >/dev/null 2>&1; then
+    echo "Fehler: realpath (GNU coreutils) wird zur PREFIX-Prüfung benötigt." >&2
+    exit 1
+fi
+PREFIX=$(realpath -m -- "$PREFIX") || { echo "Fehler: Ungültiges Installationspräfix." >&2; exit 2; }
+case "$PREFIX" in
+    ""|"/")
+        echo "Fehler: Ungültiges Installationspräfix (Wurzelverzeichnis): '$PREFIX'." >&2
+        exit 2
+        ;;
+esac
 BIN_NAME=vpaint
 
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
