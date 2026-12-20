@@ -197,6 +197,8 @@ fn stamp_impl(
     }
     let clip = geometry.bounds(center).intersect(surface.bounds())?;
 
+    let width = surface.width() as usize;
+    let pixels = surface.pixels_mut();
     let mut dirty: Option<Rect> = None;
     for y in clip.y..clip.bottom() {
         for x in clip.x..clip.right() {
@@ -214,14 +216,19 @@ fn stamp_impl(
                     if color.a == 0 {
                         false
                     } else {
-                        surface.blend_pixel(p, color, BlendMode::Normal, coverage)
+                        let index = y as usize * width + x as usize;
+                        pixels[index] = crate::blend::blend_over(
+                            pixels[index],
+                            color,
+                            BlendMode::Normal,
+                            coverage,
+                        );
+                        true
                     }
                 }
                 BrushKind::Erase => {
-                    let Some(i) = surface.index(p) else {
-                        continue;
-                    };
-                    let px = &mut surface.pixels_mut()[i];
+                    let i = y as usize * width + x as usize;
+                    let px = &mut pixels[i];
                     if px.a == 0 {
                         false
                     } else {
@@ -672,13 +679,13 @@ pub fn paint_smudge_line(
         let Some(clip) = clip else {
             return;
         };
+        let width = surface.width() as usize;
+        let pixels = surface.pixels_mut();
         let mut wrote = false;
         for py in clip.y..clip.bottom() {
             for px in clip.x..clip.right() {
                 let point = Point::new(px, py);
-                let Some(dst) = surface.get(point) else {
-                    continue;
-                };
+                let dst = pixels[py as usize * width + px as usize];
                 let Some(mut coverage) = geometry.coverage(center, point) else {
                     continue;
                 };
@@ -689,9 +696,8 @@ pub fn paint_smudge_line(
                 if t == 0 {
                     continue;
                 }
-                if surface.set(point, mix_rgba(dst, carry.color, t)) {
-                    wrote = true;
-                }
+                pixels[py as usize * width + px as usize] = mix_rgba(dst, carry.color, t);
+                wrote = true;
             }
         }
         carry.color = mix_rgba(carry.color, pixel, 96);
@@ -728,11 +734,13 @@ pub fn paint_filter_line(
         let Some(clip) = bounds.intersect(surface.bounds()) else {
             return;
         };
+        let width = surface.width() as usize;
+        let pixels = surface.pixels_mut();
         let mut wrote = false;
         for py in clip.y..clip.bottom() {
             for px in clip.x..clip.right() {
                 let point = Point::new(px, py);
-                let Some(source) = patch.get(point).or_else(|| surface.get(point)) else {
+                let Some(source) = patch.get(point) else {
                     continue;
                 };
                 let Some(mut coverage) = geometry.coverage(center, point) else {
@@ -746,9 +754,8 @@ pub fn paint_filter_line(
                     continue;
                 }
                 let target = filter_target(filter, &patch, point, source);
-                if surface.set(point, mix_rgba(source, target, t)) {
-                    wrote = true;
-                }
+                pixels[py as usize * width + px as usize] = mix_rgba(source, target, t);
+                wrote = true;
             }
         }
         if wrote {

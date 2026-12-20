@@ -79,6 +79,8 @@ fn recolor_stamp_with_geometry(
         return None;
     }
     let clip = geometry.bounds(center).intersect(surface.bounds())?;
+    let width = surface.width() as usize;
+    let pixels = surface.pixels_mut();
     let mut dirty: Option<Rect> = None;
     for y in clip.y..clip.bottom() {
         for x in clip.x..clip.right() {
@@ -86,9 +88,7 @@ fn recolor_stamp_with_geometry(
             let Some(brush_coverage) = geometry.coverage(center, point) else {
                 continue;
             };
-            let Some(current) = surface.get(point) else {
-                continue;
-            };
+            let current = pixels[y as usize * width + x as usize];
             if !recolor_matches(current, target, tolerance) {
                 continue;
             }
@@ -105,7 +105,7 @@ fn recolor_stamp_with_geometry(
                 current.a,
             );
             if updated != current {
-                surface.set(point, updated);
+                pixels[y as usize * width + x as usize] = updated;
                 merge_dirty(&mut dirty, Rect::new(x, y, 1, 1));
             }
         }

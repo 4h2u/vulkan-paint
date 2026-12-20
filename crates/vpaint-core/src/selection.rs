@@ -260,10 +260,8 @@ impl Selection {
             return;
         };
         for y in r.y..r.bottom() {
-            let row = y as usize * self.width as usize;
-            for x in r.x..r.right() {
-                self.mask[row + x as usize] = 255;
-            }
+            let row = y as usize * self.width as usize + r.x as usize;
+            self.mask[row..row + r.width as usize].fill(255);
         }
     }
 
@@ -393,13 +391,14 @@ impl Selection {
             if source_y < 0 || source_y >= height {
                 continue;
             }
-            for x in 0..width {
-                let source_x = x - i64::from(dx);
-                if source_x < 0 || source_x >= width {
-                    continue;
-                }
-                out.mask[(y * width + x) as usize] =
-                    self.mask[(source_y * width + source_x) as usize];
+            let first = i64::from(dx).max(0);
+            let last = (width + i64::from(dx)).min(width);
+            if first < last {
+                let count = (last - first) as usize;
+                let source_start = (source_y * width + first - i64::from(dx)) as usize;
+                let destination_start = (y * width + first) as usize;
+                out.mask[destination_start..destination_start + count]
+                    .copy_from_slice(&self.mask[source_start..source_start + count]);
             }
         }
         out

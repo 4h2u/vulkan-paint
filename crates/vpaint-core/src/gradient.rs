@@ -106,27 +106,25 @@ impl GradientOptions {
 /// Gradient parameter `t` for one pixel, following the contract formulas.
 ///
 /// `len_sq = vx^2 + vy^2` (already checked `> f32::EPSILON`), `len = sqrt(len_sq)`.
-fn gradient_t(
-    kind: GradientKind,
-    dx: f32,
-    dy: f32,
-    vx: f32,
-    vy: f32,
-    len: f32,
-    len_sq: f32,
-) -> f32 {
-    let dot = dx * vx + dy * vy;
-    let radial = (dx * dx + dy * dy).sqrt() / len;
-    let conical =
-        (dy.atan2(dx) - vy.atan2(vx)).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+fn gradient_t(kind: GradientKind, dx: f32, dy: f32, vx: f32, vy: f32, len_sq: f32) -> f32 {
     let raw = match kind {
-        GradientKind::Linear => dot / len_sq,
-        GradientKind::LinearReflected => dot.abs() / len_sq,
-        GradientKind::Diamond => (dx.abs() + dy.abs()) / len,
-        GradientKind::Radial => radial,
-        GradientKind::Conical => conical,
-        GradientKind::SpiralClockwise => (conical + radial).rem_euclid(1.0),
-        GradientKind::SpiralAnticlockwise => (conical - radial).rem_euclid(1.0),
+        GradientKind::Linear => (dx * vx + dy * vy) / len_sq,
+        GradientKind::LinearReflected => (dx * vx + dy * vy).abs() / len_sq,
+        GradientKind::Diamond => (dx.abs() + dy.abs()) / len_sq.sqrt(),
+        GradientKind::Radial => (dx * dx + dy * dy).sqrt() / len_sq.sqrt(),
+        GradientKind::Conical => {
+            (dy.atan2(dx) - vy.atan2(vx)).rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU
+        }
+        GradientKind::SpiralClockwise | GradientKind::SpiralAnticlockwise => {
+            let radial = (dx * dx + dy * dy).sqrt() / len_sq.sqrt();
+            let conical = (dy.atan2(dx) - vy.atan2(vx)).rem_euclid(std::f32::consts::TAU)
+                / std::f32::consts::TAU;
+            match kind {
+                GradientKind::SpiralClockwise => (conical + radial).rem_euclid(1.0),
+                GradientKind::SpiralAnticlockwise => (conical - radial).rem_euclid(1.0),
+                _ => unreachable!(),
+            }
+        }
     };
     raw.clamp(0.0, 1.0)
 }
@@ -164,15 +162,7 @@ pub fn paint_gradient(
                 // `from == to`: fill with the start color.
                 0.0
             } else {
-                gradient_t(
-                    options.kind,
-                    dx,
-                    dy,
-                    vector_x,
-                    vector_y,
-                    length_sq.sqrt(),
-                    length_sq,
-                )
+                gradient_t(options.kind, dx, dy, vector_x, vector_y, length_sq)
             };
             let color = options.start.lerp(options.end, t);
             let coverage = selection.map_or(1.0, |mask| {
@@ -534,7 +524,7 @@ mod tests {
 
     /// `gradient_t` with `v = (4, 0)`, so `len = 4`, `len_sq = 16`.
     fn t_horizontal(kind: GradientKind, dx: f32, dy: f32) -> f32 {
-        gradient_t(kind, dx, dy, 4.0, 0.0, 4.0, 16.0)
+        gradient_t(kind, dx, dy, 4.0, 0.0, 16.0)
     }
 
     #[test]
@@ -614,7 +604,7 @@ mod tests {
         // Rotating the gradient direction by 90 degrees shifts the conical
         // parameter by -0.25 (atan2(0,4) = pi/2).
         let rotated =
-            |kind: GradientKind, dx: f32, dy: f32| gradient_t(kind, dx, dy, 0.0, 4.0, 4.0, 16.0);
+            |kind: GradientKind, dx: f32, dy: f32| gradient_t(kind, dx, dy, 0.0, 4.0, 16.0);
         for (dx, dy) in [(1.0f32, 0.0f32), (0.0, 1.0), (-1.0, 1.0)] {
             approx(
                 t_horizontal(GradientKind::Conical, dx, dy),

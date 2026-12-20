@@ -43,6 +43,8 @@ fn healing_stamp_offset(
         0.8
     };
     let clip = geometry.bounds(target).intersect(surface.bounds())?;
+    let width = surface.width() as usize;
+    let pixels = surface.pixels_mut();
     let mut dirty: Option<Rect> = None;
     for y in clip.y..clip.bottom() {
         for x in clip.x..clip.right() {
@@ -50,9 +52,7 @@ fn healing_stamp_offset(
             let Some(coverage) = geometry.coverage(target, point) else {
                 continue;
             };
-            let Some(original) = surface.get(point) else {
-                continue;
-            };
+            let original = pixels[y as usize * width + x as usize];
             let source_x = i64::from(x) + offset_x;
             let source_y = i64::from(y) + offset_y;
             if source_x < i32::MIN as i64
@@ -74,7 +74,7 @@ fn healing_stamp_offset(
                 original.a,
             );
             if updated != original {
-                surface.set(point, updated);
+                pixels[y as usize * width + x as usize] = updated;
                 let rect = Rect::new(x, y, 1, 1);
                 dirty = Some(match dirty {
                     Some(current) => current.union(rect).unwrap_or(current),

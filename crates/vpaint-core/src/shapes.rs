@@ -131,8 +131,9 @@ pub fn sanitize_stroke_width(width: f32) -> f32 {
 /// Blend `color` into one pixel with `coverage` (0..=1), multiplied by the
 /// selection coverage. Out-of-bounds pixels are ignored. Returns whether the
 /// pixel was touched.
-fn paint_pixel(
-    surface: &mut Surface,
+fn paint_pixel_slice(
+    pixels: &mut [Rgba8],
+    width: u32,
     selection: Option<&Selection>,
     point: Point,
     color: Rgba8,
@@ -147,7 +148,15 @@ fn paint_pixel(
     if effective <= 0.0 {
         return false;
     }
-    surface.blend_pixel(point, color, BlendMode::Normal, effective)
+    if point.x < 0 || point.y < 0 || point.x >= width as i32 {
+        return false;
+    }
+    let index = point.y as usize * width as usize + point.x as usize;
+    let Some(pixel) = pixels.get_mut(index) else {
+        return false;
+    };
+    *pixel = crate::blend::blend_over(*pixel, color, BlendMode::Normal, effective);
+    true
 }
 
 /// Coverage of pixel `(px, py)` by the axis-aligned rectangle
@@ -190,6 +199,8 @@ pub fn paint_rect(
         }
     };
     let has_inner = inner_x1 > inner_x0 && inner_y1 > inner_y0;
+    let surface_width = surface.width();
+    let pixels = surface.pixels_mut();
     for py in clip.y..clip.bottom() {
         for px in clip.x..clip.right() {
             let outer = rect_pixel_coverage(px, py, x0, y0, x1, y1);
@@ -204,7 +215,14 @@ pub fn paint_rect(
                     (outer - inner).clamp(0.0, 1.0)
                 }
             };
-            paint_pixel(surface, selection, Point::new(px, py), color, coverage);
+            paint_pixel_slice(
+                pixels,
+                surface_width,
+                selection,
+                Point::new(px, py),
+                color,
+                coverage,
+            );
         }
     }
 }
@@ -281,6 +299,8 @@ pub fn paint_rounded_rect(
         }
     };
     let has_inner = inner_x1 > inner_x0 && inner_y1 > inner_y0;
+    let surface_width = surface.width();
+    let pixels = surface.pixels_mut();
     for py in clip.y..clip.bottom() {
         for px in clip.x..clip.right() {
             let outer = rounded_coverage(px, py, x0, y0, x1, y1, radius);
@@ -288,14 +308,29 @@ pub fn paint_rounded_rect(
                 ShapeStyle::Filled => outer,
                 ShapeStyle::Outline => {
                     let inner = if has_inner {
-                        rounded_coverage(px, py, inner_x0, inner_y0, inner_x1, inner_y1, inner_radius)
+                        rounded_coverage(
+                            px,
+                            py,
+                            inner_x0,
+                            inner_y0,
+                            inner_x1,
+                            inner_y1,
+                            inner_radius,
+                        )
                     } else {
                         0.0
                     };
                     (outer - inner).clamp(0.0, 1.0)
                 }
             };
-            paint_pixel(surface, selection, Point::new(px, py), color, coverage);
+            paint_pixel_slice(
+                pixels,
+                surface_width,
+                selection,
+                Point::new(px, py),
+                color,
+                coverage,
+            );
         }
     }
 }
@@ -333,6 +368,8 @@ pub fn paint_ellipse(
         }
     };
     const SAMPLES: u32 = 4;
+    let surface_width = surface.width();
+    let pixels = surface.pixels_mut();
     for py in clip.y..clip.bottom() {
         for px in clip.x..clip.right() {
             let mut hits = 0u32;
@@ -359,7 +396,14 @@ pub fn paint_ellipse(
                 }
             }
             let coverage = hits as f32 / (SAMPLES * SAMPLES) as f32;
-            paint_pixel(surface, selection, Point::new(px, py), color, coverage);
+            paint_pixel_slice(
+                pixels,
+                surface_width,
+                selection,
+                Point::new(px, py),
+                color,
+                coverage,
+            );
         }
     }
 }
@@ -428,6 +472,8 @@ pub fn paint_line_shape_dirty(
     if x1 < x0 || y1 < y0 {
         return None;
     }
+    let surface_width = surface.width();
+    let pixels = surface.pixels_mut();
     let mut dirty: Option<Rect> = None;
     for py in y0..=y1 {
         for px in x0..=x1 {
@@ -435,8 +481,9 @@ pub fn paint_line_shape_dirty(
             let center_y = py as f32 + 0.5;
             let distance = distance_to_segment(center_x, center_y, start_x, start_y, end_x, end_y);
             let coverage = (half + 0.5 - distance).clamp(0.0, 1.0);
-            if paint_pixel(
-                surface,
+            if paint_pixel_slice(
+                pixels,
+                surface_width,
                 selection,
                 Point::new(px as i32, py as i32),
                 color,
@@ -481,6 +528,8 @@ pub fn paint_polygon_shape(
         let mask = Selection::from_polygon(surface.width(), surface.height(), points);
         let bounds = mask.bounds()?;
         let clip = bounds.intersect(surface.bounds())?;
+        let surface_width = surface.width();
+        let pixels = surface.pixels_mut();
         let mut dirty: Option<Rect> = None;
         for py in clip.y..clip.bottom() {
             for px in clip.x..clip.right() {
@@ -489,7 +538,14 @@ pub fn paint_polygon_shape(
                 if mask_coverage <= 0.0 {
                     continue;
                 }
-                if paint_pixel(surface, selection, point, color, mask_coverage) {
+                if paint_pixel_slice(
+                    pixels,
+                    surface_width,
+                    selection,
+                    point,
+                    color,
+                    mask_coverage,
+                ) {
                     let pixel = Rect::new(px, py, 1, 1);
                     dirty = Some(match dirty {
                         Some(acc) => acc.union(pixel).unwrap_or(acc),
