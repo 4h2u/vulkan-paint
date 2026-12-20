@@ -102,13 +102,22 @@ The editor uses the Vulkan backend explicitly. If no Vulkan adapter is available
 
 ### Install for the current user
 
-No root access or `/usr` changes are required:
+One command builds the current source and installs it locally — no root access or `/usr` changes are required:
 
 ```bash
-./scripts/install-local.sh
+./install.sh
 ```
 
-By default this installs under `~/.local`:
+The installer builds `vpaint` in release mode and installs under `~/.local`. Useful variants:
+
+```bash
+./install.sh --run                 # install, then start vpaint
+./install.sh --no-build            # install an already-built release binary
+PREFIX=/path/to/prefix ./install.sh
+./install.sh --uninstall           # remove installed files again
+```
+
+`scripts/install-local.sh` remains available for direct/local-prefix installs. By default the installer places:
 
 | Item | Location |
 |---|---|
@@ -117,11 +126,11 @@ By default this installs under `~/.local`:
 | Desktop entry | `~/.local/share/applications/vpaint.desktop` |
 | MIME type | `~/.local/share/mime/packages/vpaint.xml` |
 
-Use a custom prefix with `PREFIX=/path ./scripts/install-local.sh`; uninstall with `./scripts/install-local.sh --uninstall`.
+Use a custom prefix with `PREFIX=/path ./install.sh`; uninstall with `./install.sh --uninstall`.
 
 ## Linux-Installation
 
-`scripts/install-local.sh` installs into `$PREFIX` (default `~/.local`): binary `lib/vpaint/vpaint` with symlink `$PREFIX/bin/vpaint`, desktop file `share/applications/vpaint.desktop` (`Exec=vpaint %F`), and MIME package `share/mime/packages/vpaint.xml` (`application/x-vpaint`). Remove it with `scripts/install-local.sh --uninstall`.
+`./install.sh` builds the release binary and installs into `$PREFIX` (default `~/.local`): binary `lib/vpaint/vpaint` with symlink `$PREFIX/bin/vpaint`, desktop file `share/applications/vpaint.desktop` (`Exec=vpaint %F`), and MIME package `share/mime/packages/vpaint.xml` (`application/x-vpaint`). Remove it with `./install.sh --uninstall`.
 
 The audio visualizer is documented in [`docs/AUDIO-VISUALIZER.md`](docs/AUDIO-VISUALIZER.md).
 

@@ -7,6 +7,7 @@
 | `packaging/vpaint.desktop` | Desktop entry, `Exec=vpaint %F`, icon, MIME |
 | `packaging/vpaint-mime.xml` | `application/x-vpaint`, glob `*.vpaint` |
 | `assets/vpaint.svg` | SVG icon (palette + brush) |
+| `install.sh` | Automatic release build + user install (`--run`, `--no-build`, `PREFIX`, `--uninstall`) |
 | `scripts/install-local.sh` | User install under `$PREFIX` (default `$HOME/.local`) |
 | `scripts/uninstall-local.sh` | Removes only its own files |
 

@@ -92,7 +92,7 @@ directory `vpaint-<version>-x86_64-linux/`.
   (requires `linuxdeploy` and `appimagetool` locally).
 - **Flatpak**: `scripts/build-flatpak.sh` → `dist/flatpak/repo`
   (requires `flatpak-builder` and the Freedesktop runtimes 24.08).
-- **Local installation**: `scripts/install-local.sh` (default `~/.local`).
+- **Local installation**: `./install.sh` (builds release + installs to `~/.local`); `scripts/install-local.sh` remains the low-level installer.
 
 ## 6. License
 
