@@ -44,8 +44,8 @@ pub const RGB_SPLIT_DEFAULT_GY: i32 = 0;
 pub const RGB_SPLIT_DEFAULT_BX: i32 = 4;
 pub const RGB_SPLIT_DEFAULT_BY: i32 = -2;
 
-pub const CHROMA_BLEED_MAX_RADIUS: u32 = 8;
-pub const CHROMA_BLEED_DEFAULT_RADIUS: u32 = 3;
+pub const CHROMA_BLEED_MAX_RADIUS: u32 = 24;
+pub const CHROMA_BLEED_DEFAULT_RADIUS: u32 = 8;
 pub const CHROMA_BLEED_DEFAULT_SUBSAMPLE: u8 = 0;
 
 pub const ECHO_MAX_OFFSET: i32 = 16;
@@ -972,6 +972,19 @@ mod tests {
         assert_clone(&input, &chroma_bleed(&input, 0, 0));
         assert_clone(&input, &chroma_bleed(&input, 4, 0));
         assert_clone(&input, &chroma_bleed(&input, 0, 1));
+    }
+
+    #[test]
+    fn chroma_bleed_changes_colored_edges_with_visible_radius() {
+        let mut input = solid(9, 1, Rgba8::new(0, 0, 0, 255));
+        input.pixels_mut()[4] = Rgba8::new(0, 0, 255, 255);
+        let out = chroma_bleed(&input, CHROMA_BLEED_DEFAULT_RADIUS, 0);
+        assert_ne!(out.pixels(), input.pixels());
+        assert_eq!(out.pixels()[4].a, 255);
+        // The white/blue fringe must reach beyond the source pixel.
+        assert_ne!(out.pixels()[0], input.pixels()[0]);
+        let high_radius = chroma_bleed(&input, CHROMA_BLEED_MAX_RADIUS, 0);
+        assert_ne!(high_radius.pixels(), input.pixels());
     }
 
     #[test]

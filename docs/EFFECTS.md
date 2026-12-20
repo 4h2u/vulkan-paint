@@ -491,4 +491,6 @@ destination pixel.
 - **Highlight Streak** (85), **Tracking Tear** (87), **RGB Split** (88),
   **Chroma Bleed** (89), **Echo Trail** (90), **Edge Displace** (91),
   **Macroblock Copy** (92), **Bit Crush** (93), **Signal Dropout** (94).
+- **Chroma Bleed** (89): horizontal chroma smear with luma restored. Radius is
+  0–24 (default 8); radius 0 with pair 0 is the exact identity.
 - **Pixel Sort** (86): stable luma-run sort. Not dispatched to `effect.wgsl`.

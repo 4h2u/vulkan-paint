@@ -517,7 +517,7 @@ fn chroma_bleed_rgb(x: i32, y: i32) -> vec3<f32> {
     } else {
         var sum = vec3<u32>(0u, 0u, 0u);
         let span = i32(radius);
-        for (var dx = -8; dx <= 8; dx++) {
+        for (var dx = -24; dx <= 24; dx++) {
             if (dx < -span || dx > span) {
                 continue;
             }
