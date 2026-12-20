@@ -233,6 +233,72 @@ pub(crate) fn insert_imported_layer(doc: &mut Document, surface: Surface, name: 
     target
 }
 
+/// Move a fully opaque overlay without resampling or reblending it over a new
+/// background. Returns false for clipping/size changes, which use the safe blit.
+fn translate_opaque_content(surface: &mut Surface, base: &Surface, old: Rect, new: Rect) -> bool {
+    if surface.width() != base.width() || surface.height() != base.height() {
+        return false;
+    }
+    let old_visible = old.intersect(surface.bounds());
+    let new_visible = new.intersect(surface.bounds());
+    let width = surface.width() as usize;
+    let dx = new.x as i64 - old.x as i64;
+    let dy = new.y as i64 - old.y as i64;
+    let source_visible = new_visible.and_then(|visible| {
+        let x = visible.x as i64 - dx;
+        let y = visible.y as i64 - dy;
+        let source = Rect::new(x as i32, y as i32, visible.width, visible.height);
+        old_visible.filter(|old| old.intersect(source) == Some(source))
+    });
+    if new_visible.is_some() && source_visible.is_none() {
+        return false;
+    }
+    let Some(old_visible) = old_visible else {
+        return new_visible.is_none();
+    };
+    let old_x = old_visible.x as usize;
+    let old_y = old_visible.y as usize;
+    let span = old_visible.width as usize;
+    let pixels = surface.pixels_mut();
+    if let (Some(source), Some(destination)) = (source_visible, new_visible) {
+        let span = destination.width as usize;
+        let rows = destination.height as usize;
+        for step in 0..rows {
+            let source_row = if dy > 0 {
+                source.y as usize + rows - 1 - step
+            } else {
+                source.y as usize + step
+            };
+            let destination_row = source_row as i64 + dy;
+            let source_start = source_row * width + source.x as usize;
+            let destination_start = destination_row as usize * width + destination.x as usize;
+            pixels.copy_within(source_start..source_start + span, destination_start);
+        }
+    }
+    let overlap_x0 = new_visible.map_or(old_x, |rect| old_x.max(rect.x as usize));
+    let overlap_x1 = new_visible.map_or(old_x, |rect| (old_x + span).min(rect.right() as usize));
+    let overlap_y0 = new_visible.map_or(old_y, |rect| old_y.max(rect.y as usize));
+    let overlap_y1 = new_visible.map_or(old_y, |rect| {
+        (old_y + old_visible.height as usize).min(rect.bottom() as usize)
+    });
+    let base_pixels = base.pixels();
+    for y in old_y..old_y + old.height as usize {
+        let spans = if y >= overlap_y0 && y < overlap_y1 && overlap_x0 < overlap_x1 {
+            [(old_x, overlap_x0), (overlap_x1, old_x + span)]
+        } else {
+            [(old_x, old_x + span), (old_x, old_x)]
+        };
+        for (start, end) in spans {
+            if start < end {
+                let offset = y * width;
+                pixels[offset + start..offset + end]
+                    .copy_from_slice(&base_pixels[offset + start..offset + end]);
+            }
+        }
+    }
+    true
+}
+
 impl EditorApp {
     // ------------------------------------------------------------ History
 
@@ -3605,57 +3671,11 @@ impl EditorApp {
     /// Rendert den aktuellen Paste-Transform aus den Originaldaten. Dadurch
     /// akkumulieren Move/Scale/Rotate keine Resampling- oder History-Fehler.
     pub(crate) fn apply_paste_transform(&mut self) {
-        let Some(state) = self.paste_transform.as_ref() else {
+        let Some(state) = self.paste_transform.as_mut() else {
             return;
         };
-        let (content, mask) = if state.angle == 0.0
-            && state.scale == 1.0
-            && state.shear_x == 0.0
-            && state.shear_y == 0.0
-            && state.perspective == 0.0
-        {
-            (state.content.clone(), state.mask.clone())
-        } else {
-            match (
-                if state.shear_x != 0.0 || state.shear_y != 0.0 || state.perspective != 0.0 {
-                    vpaint_core::document::transform_surface_freeform(
-                        &state.content,
-                        state.angle,
-                        state.scale,
-                        state.shear_x,
-                        state.shear_y,
-                        state.perspective,
-                        state.nearest,
-                    )
-                } else {
-                    vpaint_core::document::transform_surface_free(
-                        &state.content,
-                        state.angle,
-                        state.scale,
-                    )
-                },
-                if state.shear_x != 0.0 || state.shear_y != 0.0 || state.perspective != 0.0 {
-                    vpaint_core::document::transform_surface_freeform(
-                        &state.mask,
-                        state.angle,
-                        state.scale,
-                        state.shear_x,
-                        state.shear_y,
-                        state.perspective,
-                        state.nearest,
-                    )
-                } else {
-                    vpaint_core::document::transform_surface_free(
-                        &state.mask,
-                        state.angle,
-                        state.scale,
-                    )
-                },
-            ) {
-                (Some((content, _, _)), Some((mask, _, _))) => (content, mask),
-                _ => (state.content.clone(), state.mask.clone()),
-            }
-        };
+        let cached = state.cached_transform();
+        let content = &cached.content;
         // `state.x/y` sind bereits die Top-Left der skalierten, unrotierten
         // Frame-Konvention. Die Offsets aus `transform_surface_free` beziehen
         // sich dagegen auf die unskalierte Source und dürfen nicht noch einmal
@@ -3665,25 +3685,78 @@ impl EditorApp {
             (cx - content.width() as f32 / 2.0).round() as i32,
             (cy - content.height() as f32 / 2.0).round() as i32,
         );
-        let mut surface = state.layer_base.clone();
-        surface.blit(&content, at, BlendMode::Normal, 1.0);
+        let new_bounds = Rect::new(at.x, at.y, content.width(), content.height());
+        let previous_bounds = state.applied_bounds;
+        if state.applied_bounds == Some(new_bounds) && state.applied_key == Some(cached.key) {
+            state.cache = Some(cached);
+            return;
+        }
         let mut selection = Selection::empty(self.doc.width(), self.doc.height());
-        for y in 0..mask.height() as i32 {
-            for x in 0..mask.width() as i32 {
-                if let Some(pixel) = mask.get(Point::new(x, y))
-                    && pixel.a != 0
-                {
-                    selection.set_coverage(Point::new(at.x + x, at.y + y), pixel.a);
+        {
+            let source = cached.selection.mask();
+            let destination = selection.mask_mut();
+            let source_width = cached.selection.width() as i64;
+            for source_y in 0..cached.selection.height() as i64 {
+                let destination_y = at.y as i64 + source_y;
+                if destination_y < 0 || destination_y >= self.doc.height() as i64 {
+                    continue;
                 }
+                let first = (-(at.x as i64)).max(0);
+                let last = (self.doc.width() as i64 - at.x as i64)
+                    .min(source_width)
+                    .max(first);
+                if first >= last {
+                    continue;
+                }
+                let count = (last - first) as usize;
+                let source_start = (source_y * source_width + first) as usize;
+                let destination_start = destination_y as usize * self.doc.width() as usize
+                    + (at.x as i64 + first) as usize;
+                destination[destination_start..destination_start + count]
+                    .copy_from_slice(&source[source_start..source_start + count]);
             }
         }
         if let Some(layer) = crate::app::layer_at_path_mut(&mut self.doc, &state.layer_path) {
+            let mut surface = std::mem::replace(&mut layer.surface, Surface::transparent(0, 0));
+            let translated = state.applied_key == Some(cached.key)
+                && cached.can_translate
+                && state.applied_bounds.is_some_and(|previous| {
+                    translate_opaque_content(&mut surface, &state.layer_base, previous, new_bounds)
+                });
+            if !translated && let Some(previous) = state.applied_bounds {
+                let clip = previous
+                    .intersect(surface.bounds())
+                    .and_then(|rect| rect.intersect(state.layer_base.bounds()));
+                if let Some(clip) = clip {
+                    let base = state.layer_base.pixels();
+                    let surface_width = surface.width() as usize;
+                    let destination = surface.pixels_mut();
+                    for y in clip.y..clip.bottom() {
+                        let start = y as usize * surface_width + clip.x as usize;
+                        let end = start + clip.width as usize;
+                        destination[start..end].copy_from_slice(&base[start..end]);
+                    }
+                }
+            }
+            if !translated {
+                if cached.can_translate {
+                    surface.copy_from(cached.composited.as_ref().unwrap_or(content), at);
+                } else {
+                    surface.blit(content, at, BlendMode::Normal, 1.0);
+                }
+            }
             layer.surface = surface;
         }
+        state.applied_bounds = Some(new_bounds);
+        state.applied_key = Some(cached.key);
+        state.cache = Some(cached);
         self.doc.set_selection(Some(selection));
         self.dirty = true;
         self.gpu_dirty = true;
-        self.clear_partial_upload();
+        let dirty_bounds = previous_bounds
+            .and_then(|previous| previous.union(new_bounds))
+            .or(Some(new_bounds));
+        self.accumulate_partial_upload(dirty_bounds);
     }
 
     pub(crate) fn move_paste_by(&mut self, dx: f32, dy: f32) {
@@ -3734,6 +3807,7 @@ impl EditorApp {
         state.shear_x = 0.0;
         state.shear_y = 0.0;
         state.perspective = 0.0;
+        state.coarse_preview = false;
         self.apply_paste_transform();
         self.status = "Shear/perspective reset".to_owned();
     }
@@ -3742,16 +3816,15 @@ impl EditorApp {
     /// bounds of the active bitmap layer, exactly in the document.
     pub(crate) fn center_move_content(&mut self) {
         if let Some(state) = self.paste_transform.as_mut() {
-            let target_x = (self.doc.width() as f32
-                - state.content.width() as f32 * state.scale)
-                / 2.0;
-            let target_y = (self.doc.height() as f32
-                - state.content.height() as f32 * state.scale)
-                / 2.0;
+            let target_x =
+                (self.doc.width() as f32 - state.content.width() as f32 * state.scale) / 2.0;
+            let target_y =
+                (self.doc.height() as f32 - state.content.height() as f32 * state.scale) / 2.0;
             // Centering is exact: do not pixel-snap it away from the
             // document centre.
             state.x = target_x;
             state.y = target_y;
+            state.coarse_preview = false;
             self.apply_paste_transform();
             self.status = "Centered in document".to_owned();
             return;
@@ -3776,12 +3849,9 @@ impl EditorApp {
             .fold(None, |acc: Option<(i32, i32, i32, i32)>, (x, y)| {
                 Some(match acc {
                     None => (x, y, x, y),
-                    Some((min_x, min_y, max_x, max_y)) => (
-                        min_x.min(x),
-                        min_y.min(y),
-                        max_x.max(x),
-                        max_y.max(y),
-                    ),
+                    Some((min_x, min_y, max_x, max_y)) => {
+                        (min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y))
+                    }
                 })
             })
         else {
@@ -3855,6 +3925,7 @@ impl EditorApp {
             };
             state.nearest = nearest;
             state.snap_transform = snap;
+            state.coarse_preview = true;
             if snap {
                 state.x = state.x.round();
                 state.y = state.y.round();
@@ -3866,6 +3937,17 @@ impl EditorApp {
     /// Toolwechsel/Klick außerhalb legt die aktuelle Transformation ab, ohne
     /// zusätzlichen History-Schritt und ohne die Auswahl zu verlieren.
     pub(crate) fn commit_paste_transform(&mut self) {
+        let needs_full = self
+            .paste_transform
+            .as_ref()
+            .is_some_and(|state| state.cache.as_ref().is_some_and(|cache| cache.key.coarse));
+        if needs_full {
+            if let Some(state) = self.paste_transform.as_mut() {
+                state.coarse_preview = false;
+            }
+            self.paste_drag = None;
+            self.apply_paste_transform();
+        }
         if self.paste_transform.take().is_some() {
             self.paste_drag = None;
             self.paste_move_pending = false;
@@ -6235,6 +6317,78 @@ mod tests {
     }
 
     #[test]
+    fn paste_transform_performance_evidence() {
+        for (width, height) in [(1280, 800), (3840, 2160)] {
+            let image = colored_clipboard_image(width, height);
+            let mut app =
+                crate::app::EditorApp::test_new(Document::new(width as u32, height as u32));
+            app.doc.active_layer_mut().surface.fill(Rgba8::TRANSPARENT);
+            app.paste_clipboard_image(&image, None, false);
+            app.move_paste_by(0.0, 0.0);
+            let move_start = std::time::Instant::now();
+            app.move_paste_by(1.0, 0.0);
+            app.move_paste_by(1.0, 0.0);
+            let move_time = move_start.elapsed();
+            let geometry_start = std::time::Instant::now();
+            app.set_freeform_options(0.2, -0.1, 0.15, false, true);
+            let geometry_time = geometry_start.elapsed();
+            let cached_start = std::time::Instant::now();
+            app.move_paste_by(1.0, 0.0);
+            let cached_move_time = cached_start.elapsed();
+            eprintln!(
+                "PERF transform {width}x{height}: two_moves={move_time:?}, geometry={geometry_time:?}, move_after_geometry={cached_move_time:?}"
+            );
+            app.commit_paste_transform();
+        }
+    }
+
+    #[test]
+    fn paste_transform_cache_separates_move_from_geometry() {
+        let image = colored_clipboard_image(8, 6);
+        let mut app = crate::app::EditorApp::test_new(Document::new(32, 24));
+        app.doc.active_layer_mut().surface.fill(Rgba8::TRANSPARENT);
+        app.paste_clipboard_image(&image, None, false);
+        app.move_paste_by(1.0, 0.0);
+        assert_eq!(app.paste_transform.as_ref().unwrap().geometry_rebuilds, 1);
+        app.move_paste_by(1.0, 0.0);
+        assert_eq!(app.paste_transform.as_ref().unwrap().geometry_rebuilds, 1);
+        app.scale_paste_by(1.5);
+        assert_eq!(app.paste_transform.as_ref().unwrap().geometry_rebuilds, 2);
+        app.move_paste_by(-1.0, 0.0);
+        assert_eq!(app.paste_transform.as_ref().unwrap().geometry_rebuilds, 2);
+        app.set_freeform_options(0.2, -0.1, 0.15, false, true);
+        assert_eq!(app.paste_transform.as_ref().unwrap().geometry_rebuilds, 3);
+        app.move_paste_by(1.0, 0.0);
+        assert_eq!(app.paste_transform.as_ref().unwrap().geometry_rebuilds, 3);
+        app.reset_move_transform();
+        assert_eq!(app.paste_transform.as_ref().unwrap().geometry_rebuilds, 4);
+        app.set_freeform_options(0.0, 0.0, 0.0, true, true);
+        assert_eq!(app.paste_transform.as_ref().unwrap().geometry_rebuilds, 5);
+        app.commit_paste_transform();
+        assert!(app.paste_transform.is_none());
+        assert!(app.doc.selection().is_some());
+    }
+
+    #[test]
+    fn opaque_move_translation_restores_only_vacated_background() {
+        let mut surface = Surface::from_pixels(2, 1, vec![Rgba8::BLUE, Rgba8::WHITE]).unwrap();
+        let base = Surface::from_pixels(2, 1, vec![Rgba8::RED, Rgba8::GREEN]).unwrap();
+        assert!(translate_opaque_content(
+            &mut surface,
+            &base,
+            Rect::new(0, 0, 1, 1),
+            Rect::new(1, 0, 1, 1)
+        ));
+        assert_eq!(surface.pixels(), &[Rgba8::RED, Rgba8::BLUE]);
+        assert!(!translate_opaque_content(
+            &mut surface,
+            &base,
+            Rect::new(1, 0, 2, 1),
+            Rect::new(0, 0, 2, 1)
+        ));
+    }
+
+    #[test]
     fn external_paste_uses_zero_origin_not_the_active_selection() {
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 6));
         app.doc
@@ -6706,7 +6860,10 @@ mod tests {
         assert_eq!(state.shear_x, 0.0);
         assert_eq!(state.shear_y, 0.0);
         assert_eq!(state.perspective, 0.0);
-        assert_eq!((state.x, state.y, state.angle, state.scale), (x, y, angle, scale));
+        assert_eq!(
+            (state.x, state.y, state.angle, state.scale),
+            (x, y, angle, scale)
+        );
         assert_eq!((state.nearest, state.snap_transform), (nearest, snap));
         assert_ne!(app.doc.active_layer().surface, transformed);
     }

@@ -1313,6 +1313,17 @@ impl EditorApp {
         } else if response.dragged_by(primary)
             && let Some(pointer) = response.interact_pointer_pos()
         {
+            if matches!(
+                self.paste_drag,
+                Some(
+                    crate::app::PasteTransformDrag::Scale { .. }
+                        | crate::app::PasteTransformDrag::Rotate { .. }
+                )
+            ) {
+                if let Some(state) = self.paste_transform.as_mut() {
+                    state.coarse_preview = true;
+                }
+            }
             match self.paste_drag {
                 Some(crate::app::PasteTransformDrag::Move { last }) => {
                     let delta = (pointer - last) / self.zoom.max(0.01);
@@ -1352,13 +1363,14 @@ impl EditorApp {
                 Some(crate::app::PasteTransformDrag::Move { .. })
             );
             self.paste_drag = None;
-            if moving {
-                if let Some(state) = self.paste_transform.as_mut() {
+            if let Some(state) = self.paste_transform.as_mut() {
+                if moving {
                     state.x = state.x.round();
                     state.y = state.y.round();
                 }
-                self.apply_paste_transform();
+                state.coarse_preview = false;
             }
+            self.apply_paste_transform();
         }
     }
 

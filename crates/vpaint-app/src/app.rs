@@ -220,6 +220,25 @@ pub(crate) enum PasteCanvasChoice {
 
 /// Sofort aktive Paste/Move-Transformation. Die bereits eingefügten Pixel und
 /// deren Auswahl bleiben sichtbar; jede Geste rendert aus den Originaldaten neu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PasteGeometryKey {
+    angle: u32,
+    scale: u32,
+    shear_x: u32,
+    shear_y: u32,
+    perspective: u32,
+    nearest: bool,
+    pub(crate) coarse: bool,
+}
+
+pub(crate) struct CachedPasteTransform {
+    pub(crate) key: PasteGeometryKey,
+    pub(crate) content: Surface,
+    pub(crate) selection: vpaint_core::Selection,
+    pub(crate) can_translate: bool,
+    pub(crate) composited: Option<Surface>,
+}
+
 pub(crate) struct PasteTransform {
     pub(crate) content: Surface,
     pub(crate) mask: Surface,
@@ -234,9 +253,15 @@ pub(crate) struct PasteTransform {
     pub(crate) perspective: f32,
     pub(crate) nearest: bool,
     pub(crate) snap_transform: bool,
+    pub(crate) coarse_preview: bool,
     pub(crate) previous_tool: Tool,
     pub(crate) previous_dirty: bool,
     pub(crate) history_undo_len: usize,
+    pub(crate) cache: Option<CachedPasteTransform>,
+    pub(crate) applied_bounds: Option<vpaint_core::Rect>,
+    pub(crate) applied_key: Option<PasteGeometryKey>,
+    base_uniform: bool,
+    pub(crate) geometry_rebuilds: u64,
 }
 
 #[derive(Clone)]
@@ -272,6 +297,11 @@ impl PasteTransform {
                 );
             }
         }
+        let initial_bounds = vpaint_core::Rect::new(at.x, at.y, content.width(), content.height());
+        let base_uniform = layer_base
+            .pixels()
+            .first()
+            .is_none_or(|first| layer_base.pixels().iter().all(|pixel| pixel == first));
         Self {
             content,
             mask,
@@ -286,10 +316,129 @@ impl PasteTransform {
             perspective: 0.0,
             nearest: false,
             snap_transform: true,
+            coarse_preview: false,
             previous_tool,
             previous_dirty,
             history_undo_len,
+            cache: None,
+            applied_bounds: Some(initial_bounds),
+            applied_key: None,
+            base_uniform,
+            geometry_rebuilds: 0,
         }
+    }
+
+    fn geometry_key(&self) -> PasteGeometryKey {
+        PasteGeometryKey {
+            angle: self.angle.to_bits(),
+            scale: self.scale.to_bits(),
+            shear_x: self.shear_x.to_bits(),
+            shear_y: self.shear_y.to_bits(),
+            perspective: self.perspective.to_bits(),
+            nearest: self.nearest,
+            coarse: self.coarse_preview,
+        }
+    }
+
+    pub(crate) fn cached_transform(&mut self) -> CachedPasteTransform {
+        let key = self.geometry_key();
+        if self.cache.as_ref().is_some_and(|cache| cache.key == key) {
+            return self.cache.take().expect("cache");
+        }
+        let identity = self.angle == 0.0
+            && self.scale == 1.0
+            && self.shear_x == 0.0
+            && self.shear_y == 0.0
+            && self.perspective == 0.0;
+        let content = if identity {
+            self.content.clone()
+        } else if self.coarse_preview {
+            vpaint_core::document::transform_surface_freeform_preview(
+                &self.content,
+                self.angle,
+                self.scale,
+                self.shear_x,
+                self.shear_y,
+                self.perspective,
+                self.nearest,
+                262_144,
+            )
+            .map(|(surface, _, _)| surface)
+            .unwrap_or_else(|| self.content.clone())
+        } else {
+            vpaint_core::document::transform_surface_freeform(
+                &self.content,
+                self.angle,
+                self.scale,
+                self.shear_x,
+                self.shear_y,
+                self.perspective,
+                self.nearest,
+            )
+            .map(|(surface, _, _)| surface)
+            .unwrap_or_else(|| self.content.clone())
+        };
+        let mask = if identity {
+            self.mask.clone()
+        } else if self.coarse_preview {
+            vpaint_core::document::transform_surface_freeform_preview(
+                &self.mask,
+                self.angle,
+                self.scale,
+                self.shear_x,
+                self.shear_y,
+                self.perspective,
+                self.nearest,
+                262_144,
+            )
+            .map(|(surface, _, _)| surface)
+            .unwrap_or_else(|| self.mask.clone())
+        } else {
+            vpaint_core::document::transform_surface_freeform(
+                &self.mask,
+                self.angle,
+                self.scale,
+                self.shear_x,
+                self.shear_y,
+                self.perspective,
+                self.nearest,
+            )
+            .map(|(surface, _, _)| surface)
+            .unwrap_or_else(|| self.mask.clone())
+        };
+        let coverage: Vec<u8> = mask.pixels().iter().map(|pixel| pixel.a).collect();
+        let selection = vpaint_core::Selection::from_mask(mask.width(), mask.height(), coverage)
+            .unwrap_or_else(|| vpaint_core::Selection::empty(mask.width(), mask.height()));
+        self.geometry_rebuilds += 1;
+        let can_translate = self.coarse_preview
+            || self.base_uniform
+            || content.pixels().iter().all(|pixel| pixel.a == 255);
+        let composited = if !self.coarse_preview
+            && self.base_uniform
+            && content.pixels().iter().any(|pixel| pixel.a != 255)
+        {
+            let base = self
+                .layer_base
+                .pixels()
+                .first()
+                .copied()
+                .unwrap_or(Rgba8::TRANSPARENT);
+            let mut composited = content.clone();
+            for pixel in composited.pixels_mut() {
+                *pixel = vpaint_core::blend_over(base, *pixel, BlendMode::Normal, 1.0);
+            }
+            Some(composited)
+        } else {
+            None
+        };
+        self.cache = Some(CachedPasteTransform {
+            key,
+            content,
+            selection,
+            can_translate,
+            composited,
+        });
+        self.cache.take().expect("cache")
     }
 
     pub(crate) fn center(&self) -> (f32, f32) {
@@ -4769,7 +4918,6 @@ struct Shortcuts {
     tool_shift: bool,
 }
 
-
 impl EditorApp {
     /// Borderless windows lose the compositor's resize borders. Provide
     /// invisible edge/corner hit areas using ViewportCommand::BeginResize.
@@ -4797,13 +4945,19 @@ impl EditorApp {
                 let (l, r, t0, b) = (screen.left(), screen.right(), screen.top(), screen.bottom());
                 // Corners first so they win over the thin edge strips.
                 add(
-                    egui::Rect::from_min_max(egui::pos2(l, t0), egui::pos2(l + corner, t0 + corner)),
+                    egui::Rect::from_min_max(
+                        egui::pos2(l, t0),
+                        egui::pos2(l + corner, t0 + corner),
+                    ),
                     id_base.with("nw"),
                     egui::viewport::ResizeDirection::NorthWest,
                     egui::CursorIcon::ResizeNwSe,
                 );
                 add(
-                    egui::Rect::from_min_max(egui::pos2(r - corner, t0), egui::pos2(r, t0 + corner)),
+                    egui::Rect::from_min_max(
+                        egui::pos2(r - corner, t0),
+                        egui::pos2(r, t0 + corner),
+                    ),
                     id_base.with("ne"),
                     egui::viewport::ResizeDirection::NorthEast,
                     egui::CursorIcon::ResizeNeSw,
@@ -4821,25 +4975,37 @@ impl EditorApp {
                     egui::CursorIcon::ResizeNwSe,
                 );
                 add(
-                    egui::Rect::from_min_max(egui::pos2(l, t0 + corner), egui::pos2(l + edge, b - corner)),
+                    egui::Rect::from_min_max(
+                        egui::pos2(l, t0 + corner),
+                        egui::pos2(l + edge, b - corner),
+                    ),
                     id_base.with("w"),
                     egui::viewport::ResizeDirection::West,
                     egui::CursorIcon::ResizeHorizontal,
                 );
                 add(
-                    egui::Rect::from_min_max(egui::pos2(r - edge, t0 + corner), egui::pos2(r, b - corner)),
+                    egui::Rect::from_min_max(
+                        egui::pos2(r - edge, t0 + corner),
+                        egui::pos2(r, b - corner),
+                    ),
                     id_base.with("e"),
                     egui::viewport::ResizeDirection::East,
                     egui::CursorIcon::ResizeHorizontal,
                 );
                 add(
-                    egui::Rect::from_min_max(egui::pos2(l + corner, t0), egui::pos2(r - corner, t0 + edge)),
+                    egui::Rect::from_min_max(
+                        egui::pos2(l + corner, t0),
+                        egui::pos2(r - corner, t0 + edge),
+                    ),
                     id_base.with("n"),
                     egui::viewport::ResizeDirection::North,
                     egui::CursorIcon::ResizeVertical,
                 );
                 add(
-                    egui::Rect::from_min_max(egui::pos2(l + corner, b - edge), egui::pos2(r - corner, b)),
+                    egui::Rect::from_min_max(
+                        egui::pos2(l + corner, b - edge),
+                        egui::pos2(r - corner, b),
+                    ),
                     id_base.with("s"),
                     egui::viewport::ResizeDirection::South,
                     egui::CursorIcon::ResizeVertical,

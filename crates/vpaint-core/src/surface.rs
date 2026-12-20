@@ -206,11 +206,11 @@ impl Surface {
             return;
         };
         self.pixels_for_mutation();
+        let width = self.width as usize;
+        let pixels = Arc::make_mut(&mut self.pixels);
         for y in r.y..r.bottom() {
             for x in r.x..r.right() {
-                if let Some(i) = self.index(Point::new(x, y)) {
-                    Arc::make_mut(&mut self.pixels)[i] = color;
-                }
+                pixels[y as usize * width + x as usize] = color;
             }
         }
         self.mark_mutated();
@@ -245,11 +245,14 @@ impl Surface {
     pub fn copy_from(&mut self, src: &Surface, at: Point) -> Option<Rect> {
         let clip = Self::clip_destination(src, at, self.bounds())?;
         self.pixels_for_mutation();
+        let width = self.width as usize;
+        let destination = Arc::make_mut(&mut self.pixels);
         for y in clip.y..clip.bottom() {
             for x in clip.x..clip.right() {
                 let src_p = Point::new(x.wrapping_sub(at.x), y.wrapping_sub(at.y));
-                if let (Some(si), Some(di)) = (src.index(src_p), self.index(Point::new(x, y))) {
-                    Arc::make_mut(&mut self.pixels)[di] = src.pixels[si];
+                if let Some(si) = src.index(src_p) {
+                    let di = y as usize * width + x as usize;
+                    destination[di] = src.pixels[si];
                 }
             }
         }
@@ -267,11 +270,15 @@ impl Surface {
         opacity: f32,
     ) -> Option<Rect> {
         let clip = Self::clip_destination(src, at, self.bounds())?;
+        self.pixels_for_mutation();
+        let width = self.width as usize;
+        let destination = Arc::make_mut(&mut self.pixels);
         for y in clip.y..clip.bottom() {
             for x in clip.x..clip.right() {
                 let src_p = Point::new(x.wrapping_sub(at.x), y.wrapping_sub(at.y));
                 if let Some(si) = src.index(src_p) {
-                    let _ = self.blend_pixel(Point::new(x, y), src.pixels[si], mode, opacity);
+                    let di = y as usize * width + x as usize;
+                    destination[di] = blend_over(destination[di], src.pixels[si], mode, opacity);
                 }
             }
         }
@@ -361,14 +368,23 @@ impl Surface {
         let scale_y = f64::from(self.height) / f64::from(height);
         match filter {
             ResampleFilter::Nearest => {
+                let x_map: Vec<usize> = (0..width)
+                    .map(|x| {
+                        ((((f64::from(x) + 0.5) * scale_x).floor() as u32).min(self.width - 1))
+                            as usize
+                    })
+                    .collect();
+                let destination = Arc::make_mut(&mut out.pixels);
                 for y in 0..height {
                     let sy = (((f64::from(y) + 0.5) * scale_y).floor() as u32).min(self.height - 1);
-                    for x in 0..width {
-                        let sx =
-                            (((f64::from(x) + 0.5) * scale_x).floor() as u32).min(self.width - 1);
-                        let si = sy as usize * self.width as usize + sx as usize;
-                        let di = y as usize * width as usize + x as usize;
-                        Arc::make_mut(&mut out.pixels)[di] = self.pixels[si];
+                    let source = &self.pixels[sy as usize * self.width as usize
+                        ..(sy as usize + 1) * self.width as usize];
+                    let start = y as usize * width as usize;
+                    for (x, slot) in destination[start..start + width as usize]
+                        .iter_mut()
+                        .enumerate()
+                    {
+                        *slot = source[x_map[x]];
                     }
                 }
             }

@@ -320,6 +320,58 @@ pub fn transform_surface_free(
 
 /// Free affine/perspective transform around the source centre. Shear values
 /// are dimensionless; perspective is clamped away from the singular point.
+pub fn freeform_output_dimensions(
+    width: u32,
+    height: u32,
+    degrees: f32,
+    scale: f32,
+    shear_x: f32,
+    shear_y: f32,
+    perspective: f32,
+) -> Option<(u32, u32)> {
+    if width == 0 || height == 0 || !degrees.is_finite() || !scale.is_finite() {
+        return None;
+    }
+    let scale = scale.clamp(0.01, 16.0);
+    let shear_x = shear_x.clamp(-8.0, 8.0);
+    let shear_y = shear_y.clamp(-8.0, 8.0);
+    let perspective = if perspective.is_finite() {
+        perspective.clamp(-0.9, 0.9)
+    } else {
+        0.0
+    };
+    let (sin, cos) = snapped_sin_cos(degrees);
+    let width = width as f32;
+    let height = height as f32;
+    let forward = |u: f32, v: f32| {
+        let w = (1.0 + perspective * u / (width / 2.0).max(1.0)).max(0.1);
+        (
+            (cos * u - sin * v + shear_x * v) * scale / w,
+            (sin * u + cos * v + shear_y * u) * scale / w,
+        )
+    };
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for (u, v) in [
+        (-width / 2.0, -height / 2.0),
+        (width / 2.0, -height / 2.0),
+        (width / 2.0, height / 2.0),
+        (-width / 2.0, height / 2.0),
+    ] {
+        let (x, y) = forward(u, v);
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    Some((
+        ((max_x - min_x).ceil() as u32).clamp(1, MAX_IMAGE_DIMENSION),
+        ((max_y - min_y).ceil() as u32).clamp(1, MAX_IMAGE_DIMENSION),
+    ))
+}
+
 pub fn transform_surface_freeform(
     source: &Surface,
     degrees: f32,
@@ -343,35 +395,18 @@ pub fn transform_surface_freeform(
     } else {
         0.0
     };
-    let (sin, cos) = snapped_sin_cos(degrees);
     let width = source.width() as f32;
     let height = source.height() as f32;
-    let forward = |u: f32, v: f32| {
-        let w = (1.0 + perspective * u / (width / 2.0).max(1.0)).max(0.1);
-        (
-            (cos * u - sin * v + shear_x * v) * scale / w,
-            (sin * u + cos * v + shear_y * u) * scale / w,
-        )
-    };
-    let corners = [
-        (-width / 2.0, -height / 2.0),
-        (width / 2.0, -height / 2.0),
-        (width / 2.0, height / 2.0),
-        (-width / 2.0, height / 2.0),
-    ];
-    let mut min_x = f32::INFINITY;
-    let mut min_y = f32::INFINITY;
-    let mut max_x = f32::NEG_INFINITY;
-    let mut max_y = f32::NEG_INFINITY;
-    for (u, v) in corners {
-        let (x, y) = forward(u, v);
-        min_x = min_x.min(x);
-        min_y = min_y.min(y);
-        max_x = max_x.max(x);
-        max_y = max_y.max(y);
-    }
-    let out_width = ((max_x - min_x).ceil() as u32).clamp(1, MAX_IMAGE_DIMENSION);
-    let out_height = ((max_y - min_y).ceil() as u32).clamp(1, MAX_IMAGE_DIMENSION);
+    let (out_width, out_height) = freeform_output_dimensions(
+        source.width(),
+        source.height(),
+        degrees,
+        scale,
+        shear_x,
+        shear_y,
+        perspective,
+    )?;
+    let (sin, cos) = snapped_sin_cos(degrees);
     let target_cx = out_width as f32 / 2.0;
     let target_cy = out_height as f32 / 2.0;
     let a = cos * scale;
@@ -382,18 +417,30 @@ pub fn transform_surface_freeform(
     if det.abs() < 1e-6 {
         return None;
     }
+    let perspective_k = perspective / (width / 2.0).max(1.0);
     let mut out = Surface::transparent(out_width, out_height);
     for y in 0..out_height {
-        for x in 0..out_width {
+        let ty = y as f32 + 0.5 - target_cy;
+        let start = y as usize * out_width as usize;
+        let row = &mut out.pixels_mut()[start..start + out_width as usize];
+        for (x, slot) in row.iter_mut().enumerate() {
             let tx = x as f32 + 0.5 - target_cx;
-            let ty = y as f32 + 0.5 - target_cy;
-            let mut u = (d * tx - b * ty) / det;
-            let mut v = (-c * tx + a * ty) / det;
-            for _ in 0..3 {
-                let w = (1.0 + perspective * u / (width / 2.0).max(1.0)).max(0.1);
-                u = (d * tx * w - b * ty * w) / det;
-                v = (-c * tx * w + a * ty * w) / det;
-            }
+            let (u, v) = if perspective == 0.0 {
+                ((d * tx - b * ty) / det, (-c * tx + a * ty) / det)
+            } else {
+                let row_a = a - tx * perspective_k;
+                let row_c = c - ty * perspective_k;
+                let row_d = d;
+                let denominator = row_a * row_d - b * row_c;
+                if !denominator.is_finite() || denominator.abs() < 1e-12 {
+                    *slot = Rgba8::TRANSPARENT;
+                    continue;
+                }
+                (
+                    (tx * row_d - b * ty) / denominator,
+                    (row_a * ty - tx * row_c) / denominator,
+                )
+            };
             let sx = u + width / 2.0 - 0.5;
             let sy = v + height / 2.0 - 0.5;
             let pixel = if nearest {
@@ -403,13 +450,65 @@ pub fn transform_surface_freeform(
             } else {
                 sample_bilinear_transparent(source, sx, sy)
             };
-            out.pixels_mut()[y as usize * out_width as usize + x as usize] = pixel;
+            *slot = pixel;
         }
     }
     Some((
         out,
         width / 2.0 - out_width as f32 / 2.0,
         height / 2.0 - out_height as f32 / 2.0,
+    ))
+}
+
+/// Bounded coarse preview with the exact full-resolution output dimensions.
+/// Only at most `max_pixels` source samples use the freeform solver; the coarse
+/// result is nearest-rasterized to that frame. Final commit uses the full path.
+pub fn transform_surface_freeform_preview(
+    source: &Surface,
+    degrees: f32,
+    scale: f32,
+    shear_x: f32,
+    shear_y: f32,
+    perspective: f32,
+    nearest: bool,
+    max_pixels: usize,
+) -> Option<(Surface, f32, f32)> {
+    let (width, height) = freeform_output_dimensions(
+        source.width(),
+        source.height(),
+        degrees,
+        scale,
+        shear_x,
+        shear_y,
+        perspective,
+    )?;
+    let max_pixels = max_pixels.clamp(1, 262_144);
+    if source.pixels().len() <= max_pixels {
+        return transform_surface_freeform(
+            source,
+            degrees,
+            scale,
+            shear_x,
+            shear_y,
+            perspective,
+            nearest,
+        );
+    }
+    let factor = (source.pixels().len() as f32 / max_pixels as f32)
+        .sqrt()
+        .ceil()
+        .max(1.0) as u32;
+    let small = source.resampled(
+        source.width().div_ceil(factor),
+        source.height().div_ceil(factor),
+        ResampleFilter::Nearest,
+    );
+    let (small, _, _) =
+        transform_surface_freeform(&small, degrees, scale, shear_x, shear_y, perspective, true)?;
+    Some((
+        small.resampled(width, height, ResampleFilter::Nearest),
+        source.width() as f32 / 2.0 - width as f32 / 2.0,
+        source.height() as f32 / 2.0 - height as f32 / 2.0,
     ))
 }
 
@@ -4573,6 +4672,155 @@ mod tests {
 #[cfg(test)]
 mod advanced_feature_tests {
     use super::*;
+
+    fn newton_freeform_reference(
+        source: &Surface,
+        degrees: f32,
+        scale: f32,
+        shear_x: f32,
+        shear_y: f32,
+        perspective: f32,
+        nearest: bool,
+    ) -> Surface {
+        let width = source.width() as f32;
+        let height = source.height() as f32;
+        let (sin, cos) = snapped_sin_cos(degrees);
+        let forward = |u: f32, v: f32| {
+            let w = (1.0 + perspective * u / (width / 2.0).max(1.0)).max(0.1);
+            (
+                (cos * u - sin * v + shear_x * v) * scale / w,
+                (sin * u + cos * v + shear_y * u) * scale / w,
+            )
+        };
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for (u, v) in [
+            (-width / 2.0, -height / 2.0),
+            (width / 2.0, -height / 2.0),
+            (width / 2.0, height / 2.0),
+            (-width / 2.0, height / 2.0),
+        ] {
+            let (x, y) = forward(u, v);
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+        let out_width = (max_x - min_x).ceil() as u32;
+        let out_height = (max_y - min_y).ceil() as u32;
+        let a = cos * scale;
+        let b = (shear_x - sin) * scale;
+        let c = (sin + shear_y * cos) * scale;
+        let d = cos * scale;
+        let det = a * d - b * c;
+        let mut out = Surface::transparent(out_width, out_height);
+        for y in 0..out_height {
+            for x in 0..out_width {
+                let tx = x as f32 + 0.5 - out_width as f32 / 2.0;
+                let ty = y as f32 + 0.5 - out_height as f32 / 2.0;
+                let mut u = (d * tx - b * ty) / det;
+                let mut v = (-c * tx + a * ty) / det;
+                // Converged legacy reference; three iterations were only an approximation.
+                for _ in 0..12 {
+                    let w = (1.0 + perspective * u / (width / 2.0).max(1.0)).max(0.1);
+                    u = (d * tx * w - b * ty * w) / det;
+                    v = (-c * tx * w + a * ty * w) / det;
+                }
+                let sx = u + width / 2.0 - 0.5;
+                let sy = v + height / 2.0 - 0.5;
+                let pixel = if nearest {
+                    source
+                        .get(Point::new(sx.round() as i32, sy.round() as i32))
+                        .unwrap_or(Rgba8::TRANSPARENT)
+                } else {
+                    sample_bilinear_transparent(source, sx, sy)
+                };
+                out.pixels_mut()[y as usize * out_width as usize + x as usize] = pixel;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn closed_form_freeform_matches_newton_reference() {
+        let mut source = Surface::transparent(7, 5);
+        for (index, pixel) in source.pixels_mut().iter_mut().enumerate() {
+            *pixel = Rgba8::new(
+                (index * 31) as u8,
+                (index * 47) as u8,
+                (index * 13) as u8,
+                (80 + index * 9) as u8,
+            );
+        }
+        for nearest in [false, true] {
+            for (angle, scale, shear_x, shear_y, perspective) in [
+                (0.0, 1.0, 0.0, 0.0, 0.2),
+                (17.0, 1.4, 0.3, -0.2, -0.4),
+                (90.0, 0.7, -0.4, 0.2, 0.3),
+                (243.0, 1.1, 0.2, 0.1, 0.0),
+            ] {
+                let expected = newton_freeform_reference(
+                    &source,
+                    angle,
+                    scale,
+                    shear_x,
+                    shear_y,
+                    perspective,
+                    nearest,
+                );
+                let (actual, _, _) = transform_surface_freeform(
+                    &source,
+                    angle,
+                    scale,
+                    shear_x,
+                    shear_y,
+                    perspective,
+                    nearest,
+                )
+                .expect("transform");
+                assert_eq!(
+                    (actual.width(), actual.height()),
+                    (expected.width(), expected.height())
+                );
+                for (index, (actual, expected)) in
+                    actual.pixels().iter().zip(expected.pixels()).enumerate()
+                {
+                    for (channel, (actual, expected)) in actual
+                        .to_array()
+                        .into_iter()
+                        .zip(expected.to_array())
+                        .enumerate()
+                    {
+                        assert!(
+                            (i16::from(actual) - i16::from(expected)).abs() <= 1,
+                            "pixel {index}, channel={channel}, nearest={nearest}, params=({angle},{scale},{shear_x},{shear_y},{perspective}): actual={actual} expected={expected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn coarse_freeform_preserves_frame_and_is_exact_below_budget() {
+        let small = Surface::new(7, 5, Rgba8::RED);
+        let full = transform_surface_freeform(&small, 20.0, 1.2, 0.2, -0.1, 0.2, false).unwrap();
+        let preview =
+            transform_surface_freeform_preview(&small, 20.0, 1.2, 0.2, -0.1, 0.2, false, 1024)
+                .unwrap();
+        assert_eq!(preview.0, full.0);
+        let large = Surface::new(128, 128, Rgba8::BLUE);
+        let full = transform_surface_freeform(&large, 20.0, 1.2, 0.2, -0.1, 0.2, false).unwrap();
+        let preview =
+            transform_surface_freeform_preview(&large, 20.0, 1.2, 0.2, -0.1, 0.2, false, 256)
+                .unwrap();
+        assert_eq!(
+            (preview.0.width(), preview.0.height()),
+            (full.0.width(), full.0.height())
+        );
+    }
 
     #[test]
     fn freeform_shear_and_perspective_transform_real_pixels() {
