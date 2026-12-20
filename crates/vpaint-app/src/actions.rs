@@ -3768,6 +3768,7 @@ impl EditorApp {
             layer.surface = surface;
         }
         state.applied_bounds = Some(new_bounds);
+        let geometry_changed = state.applied_key != Some(cached.key);
         state.applied_key = Some(cached.key);
         state.cache = Some(cached);
         self.doc.set_selection(Some(selection));
@@ -3776,7 +3777,13 @@ impl EditorApp {
         let dirty_bounds = previous_bounds
             .and_then(|previous| previous.union(new_bounds))
             .or(Some(new_bounds));
-        self.accumulate_partial_upload(dirty_bounds);
+        if geometry_changed {
+            // A new transform must never expose stale cached pixels, even for a
+            // single frame. Moves with identical geometry use the partial path.
+            self.clear_partial_upload();
+        } else {
+            self.accumulate_partial_upload(dirty_bounds);
+        }
     }
 
     pub(crate) fn move_paste_by(&mut self, dx: f32, dy: f32) {
@@ -6486,6 +6493,27 @@ mod tests {
         assert_eq!(
             app.doc.composite().get(Point::ZERO),
             Some(Rgba8::TRANSPARENT)
+        );
+    }
+
+    #[test]
+    fn geometry_changes_force_full_upload_before_any_partial_move() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
+        app.start_free_transform();
+        app.apply_paste_transform();
+        assert!(
+            app.gpu_partial_upload.is_none(),
+            "first transform must fully upload"
+        );
+        app.move_paste_by(1.0, 0.0);
+        assert!(
+            app.gpu_partial_upload.is_some(),
+            "same-geometry move can be partial"
+        );
+        app.set_freeform_options(0.2, 0.0, 0.2, false, true);
+        assert!(
+            app.gpu_partial_upload.is_none(),
+            "geometry change must fully upload"
         );
     }
 
