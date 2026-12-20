@@ -607,6 +607,9 @@ pub struct GpuEngine {
     uniform_buffer: wgpu::Buffer,
     uniform_capacity: usize,
     ping: Option<[GpuTexture; 2]>,
+    effect_source: Option<GpuTexture>,
+    effect_output: Option<GpuTexture>,
+    effect_readback: Option<wgpu::Buffer>,
     adjustment_scratch: Option<GpuTexture>,
     last_adjustment_passes: usize,
     /// Layer textures keyed by layer id, with structural revisions so unchanged
@@ -1264,6 +1267,9 @@ impl GpuEngine {
             uniform_buffer,
             uniform_capacity: 1,
             ping: None,
+            effect_source: None,
+            effect_output: None,
+            effect_readback: None,
             adjustment_scratch: None,
             last_adjustment_passes: 0,
             layer_cache: HashMap::new(),
@@ -1804,14 +1810,8 @@ impl GpuEngine {
 
         // Pointwise pass: raw RGBA8 in -> raw RGBA8 out (no sRGB conversion,
         // exactly like the CPU reference which works on encoded channels).
-        let source = GpuTexture::new(
-            &self.device,
-            "vpaint effect source",
-            width,
-            height,
-            wgpu::TextureFormat::Rgba8Unorm,
-            EFFECT_SOURCE_USAGE,
-        );
+        self.ensure_pointwise_resources(width, height);
+        let source = self.effect_source.take().expect("effect source");
         self.queue.write_texture(
             source.texture.as_image_copy(),
             input.as_bytes(),
@@ -1822,14 +1822,7 @@ impl GpuEngine {
             },
             extent,
         );
-        let output = GpuTexture::new(
-            &self.device,
-            "vpaint effect output",
-            width,
-            height,
-            wgpu::TextureFormat::Rgba8Unorm,
-            EFFECT_OUTPUT_USAGE,
-        );
+        let output = self.effect_output.take().expect("effect output");
 
         // Levels/Posterize upload the exact CPU LUT so the GPU result is
         // bit-exact with `vpaint_core::apply_effect`.
@@ -2000,7 +1993,16 @@ impl GpuEngine {
         }
         self.queue.submit(Some(encoder.finish()));
 
-        self.read_texture_into_surface(&output.texture, width, height, padded_row, readback_size)
+        let result = self.read_texture_into_surface(
+            &output.texture,
+            width,
+            height,
+            padded_row,
+            readback_size,
+        );
+        self.effect_source = Some(source);
+        self.effect_output = Some(output);
+        result
     }
 
     /// Two-pass separable Gaussian blur: horizontal into ping-pong texture 1,
@@ -2978,20 +2980,58 @@ impl GpuEngine {
 
     /// Copies `texture` into a 256-byte-row-padded readback buffer, maps it and
     /// builds the resulting CPU [`Surface`] (shared by both effect paths).
+    fn ensure_pointwise_resources(&mut self, width: u32, height: u32) {
+        if self
+            .effect_source
+            .as_ref()
+            .is_none_or(|texture| texture.size() != (width, height))
+        {
+            self.effect_source = Some(GpuTexture::new(
+                &self.device,
+                "vpaint effect source",
+                width,
+                height,
+                wgpu::TextureFormat::Rgba8Unorm,
+                EFFECT_SOURCE_USAGE,
+            ));
+        }
+        if self
+            .effect_output
+            .as_ref()
+            .is_none_or(|texture| texture.size() != (width, height))
+        {
+            self.effect_output = Some(GpuTexture::new(
+                &self.device,
+                "vpaint effect output",
+                width,
+                height,
+                wgpu::TextureFormat::Rgba8Unorm,
+                EFFECT_OUTPUT_USAGE,
+            ));
+        }
+    }
+
     fn read_texture_into_surface(
-        &self,
+        &mut self,
         texture: &wgpu::Texture,
         width: u32,
         height: u32,
         padded_row: u64,
         readback_size: u64,
     ) -> Result<Surface, GpuError> {
-        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("vpaint effect readback"),
-            size: readback_size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        if self
+            .effect_readback
+            .as_ref()
+            .is_none_or(|buffer| buffer.size() < readback_size)
+        {
+            self.effect_readback = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("vpaint effect readback"),
+                size: readback_size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let readback = self.effect_readback.as_ref().expect("readback buffer");
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -3000,7 +3040,7 @@ impl GpuEngine {
         encoder.copy_texture_to_buffer(
             texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
+                buffer: readback,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(padded_row as u32),
@@ -3015,7 +3055,7 @@ impl GpuEngine {
         );
         self.queue.submit(Some(encoder.finish()));
 
-        let pixels = self.readback_pixels(&readback, width, height, padded_row)?;
+        let pixels = self.readback_pixels(readback, width, height, padded_row)?;
         Surface::from_pixels(width, height, pixels).ok_or_else(|| {
             GpuError::Resource("Effekt-Readback lieferte eine falsche Pixelanzahl".into())
         })

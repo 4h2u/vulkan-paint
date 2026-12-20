@@ -1234,13 +1234,14 @@ pub fn clouds(input: &Surface, scale: f32, seed: u32) -> Surface {
     let mut out = input.clone();
     let width = input.width();
     let height = input.height();
+    let destination = out.pixels_mut();
     for y in 0..height {
         for x in 0..width {
             let value = clouds_value(x, y, scale, seed);
             let grey = (value * 255.0).round().clamp(0.0, 255.0) as u8;
             let index = y as usize * width as usize + x as usize;
             let alpha = input.pixels()[index].a;
-            out.pixels_mut()[index] = Rgba8::new(grey, grey, grey, alpha);
+            destination[index] = Rgba8::new(grey, grey, grey, alpha);
         }
     }
     out
@@ -1499,16 +1500,18 @@ pub fn radial_blur(input: &Surface, angle_degrees: f32) -> Surface {
     let centre_y = (height as f32 - 1.0) / 2.0;
     let last = (BLUR_SAMPLE_COUNT - 1) as f32;
     let angle = angle_degrees.to_radians();
+    let rotations: Vec<(f32, f32)> = (0..BLUR_SAMPLE_COUNT as usize)
+        .map(|step| (step as f32 / last * angle).sin_cos())
+        .collect();
+    let destination = out.pixels_mut();
     for y in 0..height {
         for x in 0..width {
             let vector_x = x as f32 - centre_x;
             let vector_y = y as f32 - centre_y;
             let position = y as usize * width as usize + x as usize;
-            out.pixels_mut()[position] = average_samples(
+            destination[position] = average_samples(
                 input,
-                (0..BLUR_SAMPLE_COUNT as usize).map(|step| {
-                    let t = step as f32 / last;
-                    let (sin, cos) = (t * angle).sin_cos();
+                rotations.iter().map(|&(sin, cos)| {
                     (
                         centre_x + vector_x * cos - vector_y * sin,
                         centre_y + vector_x * sin + vector_y * cos,
@@ -1536,17 +1539,20 @@ pub fn zoom_blur(input: &Surface, amount: f32) -> Surface {
     let centre_x = (width as f32 - 1.0) / 2.0;
     let centre_y = (height as f32 - 1.0) / 2.0;
     let last = (BLUR_SAMPLE_COUNT - 1) as f32;
+    let factors: Vec<f32> = (0..BLUR_SAMPLE_COUNT as usize)
+        .map(|step| 1.0 - (step as f32 / last) * amount)
+        .collect();
+    let destination = out.pixels_mut();
     for y in 0..height {
         for x in 0..width {
             let vector_x = x as f32 - centre_x;
             let vector_y = y as f32 - centre_y;
             let position = y as usize * width as usize + x as usize;
-            out.pixels_mut()[position] = average_samples(
+            destination[position] = average_samples(
                 input,
-                (0..BLUR_SAMPLE_COUNT as usize).map(|step| {
-                    let factor = 1.0 - (step as f32 / last) * amount;
-                    (centre_x + vector_x * factor, centre_y + vector_y * factor)
-                }),
+                factors
+                    .iter()
+                    .map(|&factor| (centre_x + vector_x * factor, centre_y + vector_y * factor)),
             );
         }
     }
@@ -1730,6 +1736,8 @@ pub fn median_blur(input: &Surface, radius: u32) -> Surface {
     window_red.reserve(window_len);
     window_green.reserve(window_len);
     window_blue.reserve(window_len);
+    let pixels = input.pixels();
+    let destination = out.pixels_mut();
     for y in 0..height {
         for x in 0..width {
             window_red.clear();
@@ -1739,7 +1747,7 @@ pub fn median_blur(input: &Surface, radius: u32) -> Surface {
                 let sample_y = (y + dy).clamp(0, height - 1) as usize;
                 for dx in -reach..=reach {
                     let sample_x = (x + dx).clamp(0, width - 1) as usize;
-                    let pixel = input.pixels()[sample_y * width as usize + sample_x];
+                    let pixel = pixels[sample_y * width as usize + sample_x];
                     window_red.push(pixel.r);
                     window_green.push(pixel.g);
                     window_blue.push(pixel.b);
@@ -1750,11 +1758,11 @@ pub fn median_blur(input: &Surface, radius: u32) -> Surface {
             window_blue.sort_unstable();
             let middle = window_red.len() / 2;
             let index = y as usize * width as usize + x as usize;
-            out.pixels_mut()[index] = Rgba8::new(
+            destination[index] = Rgba8::new(
                 window_red[middle],
                 window_green[middle],
                 window_blue[middle],
-                input.pixels()[index].a,
+                pixels[index].a,
             );
         }
     }
@@ -1799,6 +1807,7 @@ pub fn surface_blur(input: &Surface, radius: u32, threshold: u8) -> Surface {
         let y = y.clamp(0, height - 1) as usize;
         luma_plane[y * width as usize + x]
     };
+    let destination = out.pixels_mut();
     for y in 0..height {
         for x in 0..width {
             let centre_luma = luma_at(x, y);
@@ -1821,7 +1830,7 @@ pub fn surface_blur(input: &Surface, radius: u32, threshold: u8) -> Surface {
             }
             let index = y as usize * width as usize + x as usize;
             let alpha = input.pixels()[index].a;
-            out.pixels_mut()[index] = if count > 0.0 {
+            destination[index] = if count > 0.0 {
                 Rgba8::from_f32([
                     sum[0] / count,
                     sum[1] / count,
@@ -2321,6 +2330,7 @@ pub fn dents(input: &Surface, scale: f32, depth: f32) -> Surface {
     }
     let width = input.width();
     let height = input.height();
+    let destination = out.pixels_mut();
     for y in 0..height {
         for x in 0..width {
             let noise_x = clouds_value(x, y, scale, DENTS_SEED_X);
@@ -2328,7 +2338,7 @@ pub fn dents(input: &Surface, scale: f32, depth: f32) -> Surface {
             let offset_x = depth * (noise_x - 0.5);
             let offset_y = depth * (noise_y - 0.5);
             let index = y as usize * width as usize + x as usize;
-            out.pixels_mut()[index] =
+            destination[index] =
                 sample_nearest_clamped(input, x as f32 + offset_x, y as f32 + offset_y);
         }
     }
@@ -2504,6 +2514,7 @@ pub fn reduce_noise(input: &Surface, radius: u32, strength: f32) -> Surface {
         let y = y.clamp(0, height - 1) as usize;
         luma_plane[y * width as usize + x]
     };
+    let destination = out.pixels_mut();
     for y in 0..height {
         for x in 0..width {
             let centre_luma = luma_at(x, y);
@@ -2528,7 +2539,7 @@ pub fn reduce_noise(input: &Surface, radius: u32, strength: f32) -> Surface {
             }
             let index = y as usize * width as usize + x as usize;
             let alpha = input.pixels()[index].a;
-            out.pixels_mut()[index] = if weight_sum > 0.0 {
+            destination[index] = if weight_sum > 0.0 {
                 Rgba8::from_f32([
                     sum[0] / weight_sum,
                     sum[1] / weight_sum,
@@ -2885,18 +2896,25 @@ pub fn motion_blur(input: &Surface, distance: f32, angle: f32) -> Surface {
     let width = i64::from(input.width());
     let height = i64::from(input.height());
     let (sin, cos) = angle.to_radians().sin_cos();
+    let offsets: Vec<(i64, i64)> = (-taps..=taps)
+        .map(|step| {
+            (
+                (step as f32 * cos).round() as i64,
+                (step as f32 * sin).round() as i64,
+            )
+        })
+        .collect();
     let sample = |x: i64, y: i64| -> Rgba8 {
         let x = x.clamp(0, width - 1) as usize;
         let y = y.clamp(0, height - 1) as usize;
         input.pixels()[y * width as usize + x]
     };
     let divisor = (2 * taps + 1) as f32;
+    let destination = out.pixels_mut();
     for y in 0..height {
         for x in 0..width {
             let mut sum = [0.0f32; 3];
-            for step in -taps..=taps {
-                let offset_x = (step as f32 * cos).round() as i64;
-                let offset_y = (step as f32 * sin).round() as i64;
+            for &(offset_x, offset_y) in &offsets {
                 let [r, g, b, _] = sample(x + offset_x, y + offset_y).to_f32();
                 sum[0] += r;
                 sum[1] += g;
@@ -2904,7 +2922,7 @@ pub fn motion_blur(input: &Surface, distance: f32, angle: f32) -> Surface {
             }
             let index = y as usize * width as usize + x as usize;
             let alpha = input.pixels()[index].a;
-            out.pixels_mut()[index] = Rgba8::from_f32([
+            destination[index] = Rgba8::from_f32([
                 sum[0] / divisor,
                 sum[1] / divisor,
                 sum[2] / divisor,
@@ -2982,6 +3000,7 @@ pub fn oil_paint(input: &Surface, brush_size: u32) -> Surface {
         let y = y.clamp(0, height - 1) as usize;
         input.pixels()[y * width as usize + x]
     };
+    let destination = out.pixels_mut();
     for y in 0..height {
         for x in 0..width {
             let mut best_variance = f32::INFINITY;
@@ -3023,7 +3042,7 @@ pub fn oil_paint(input: &Surface, brush_size: u32) -> Surface {
             }
             let index = y as usize * width as usize + x as usize;
             let alpha = input.pixels()[index].a;
-            out.pixels_mut()[index] = Rgba8::from_f32([
+            destination[index] = Rgba8::from_f32([
                 best_mean[0],
                 best_mean[1],
                 best_mean[2],
@@ -5383,8 +5402,12 @@ pub fn gaussian_blur(input: &Surface, radius: f32) -> Surface {
 /// function returns the pixel unchanged; use [`apply_effect`] or
 /// [`gaussian_blur`] instead.
 pub fn apply_effect_pixel(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
+    apply_effect_pixel_sanitized(pixel, &spec.sanitized())
+}
+
+fn apply_effect_pixel_sanitized(pixel: Rgba8, spec: &EffectSpec) -> Rgba8 {
     let [r, g, b, _] = pixel.to_f32();
-    let (nr, ng, nb) = match spec.sanitized() {
+    let (nr, ng, nb) = match *spec {
         EffectSpec::Invert => (1.0 - r, 1.0 - g, 1.0 - b),
         EffectSpec::Grayscale => {
             let y = LUMA_RED * r + LUMA_GREEN * g + LUMA_BLUE * b;
@@ -6810,8 +6833,9 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
         _ => {}
     }
     let mut out = input.clone();
+    let sanitized = spec.sanitized();
     for pixel in out.pixels_mut() {
-        *pixel = apply_effect_pixel(*pixel, spec);
+        *pixel = apply_effect_pixel_sanitized(*pixel, &sanitized);
     }
     out
 }
