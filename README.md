@@ -75,6 +75,8 @@ Vulkan Paint (`vpaint`) is a Paint.NET-inspired raster editor with a native egui
 
 ## Screenshots
 
+![Vulkan Paint editor showing a painted portrait, layer controls, color palette and selection settings](assets/vpaint-screenshot.jpg)
+
 The project icon is included at [`assets/vpaint.png`](assets/vpaint.png). More screenshots and the complete feature matrix are maintained in [`docs/`](docs/).
 
 ## Install
