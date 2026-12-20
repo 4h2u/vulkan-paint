@@ -10,6 +10,39 @@ fn midpoint(a: egui::Pos2, b: egui::Pos2) -> egui::Pos2 {
 }
 
 impl EditorApp {
+    /// Baut die Flächen-Runs neu, wenn sich die Maske geändert hat.
+    ///
+    /// Die Auswahl-Referenz und der Cache dürfen nicht gleichzeitig geborgt
+    /// werden, deshalb wird der neue Cache erst nach dem Ende des Borrows
+    /// eingesetzt.
+    fn sync_selection_fill_cache(&mut self) {
+        enum Update {
+            Keep,
+            Clear,
+            Replace(crate::selection_fill::SelectionFillCache),
+        }
+        let update = if let Some(selection) = self.doc.selection() {
+            if self.selection_fill_cache.matches_selection(selection) {
+                Update::Keep
+            } else {
+                Update::Replace(crate::selection_fill::SelectionFillCache::from_selection(
+                    selection,
+                ))
+            }
+        } else if self.selection_fill_cache.is_ready() {
+            Update::Clear
+        } else {
+            Update::Keep
+        };
+        match update {
+            Update::Keep => {}
+            Update::Clear => {
+                self.selection_fill_cache = crate::selection_fill::SelectionFillCache::default();
+            }
+            Update::Replace(cache) => self.selection_fill_cache = cache,
+        }
+    }
+
     pub(crate) fn canvas(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -143,19 +176,40 @@ impl EditorApp {
             }
         }
 
-        // Aktive Auswahl als echte Kontur (Lasso/Magic-Wand-Form, Marching-Ants-
-        // Basis); gezeichnet wird auf die sichtbare Bildfläche geclippt.
-        if let Some(selection) = self.doc.selection() {
-            let stroke = egui::Stroke::new(1.5_f32, self.accent_color());
+        // Aktive Auswahl: erst die Fläche (Akzentfarbe, schwaches Alpha), dann
+        // die Kontur darüber. Beides ist auf die sichtbare Bildfläche geclippt.
+        if self.doc.selection().is_some() {
             let clip = image_rect.intersect(rect);
             if clip.width() > 0.0 && clip.height() > 0.0 {
+                let accent = self.accent_color();
+                self.sync_selection_fill_cache();
+                let tint = egui::Color32::from_rgba_unmultiplied(
+                    accent.r(),
+                    accent.g(),
+                    accent.b(),
+                    crate::selection_fill::SELECTION_FILL_ALPHA,
+                );
+                if let Some(mesh) = crate::selection_fill::mesh_for_view(
+                    &self.selection_fill_cache,
+                    clip,
+                    image_rect.min,
+                    self.zoom,
+                    tint,
+                ) {
+                    painter.with_clip_rect(clip).add(egui::Shape::mesh(mesh));
+                }
+                let stroke = egui::Stroke::new(1.5_f32, accent);
                 let outline_painter = painter.with_clip_rect(clip);
-                for segment in crate::app::selection_outline_screen(selection, |point| {
-                    self.doc_to_screen(point)
-                }) {
-                    outline_painter.line_segment(segment, stroke);
+                if let Some(selection) = self.doc.selection() {
+                    for segment in crate::app::selection_outline_screen(selection, |point| {
+                        self.doc_to_screen(point)
+                    }) {
+                        outline_painter.line_segment(segment, stroke);
+                    }
                 }
             }
+        } else if self.selection_fill_cache.is_ready() {
+            self.selection_fill_cache = crate::selection_fill::SelectionFillCache::default();
         }
 
         // Vorschau der Auswahl, während aufgezogen wird.

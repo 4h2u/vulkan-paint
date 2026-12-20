@@ -27,6 +27,7 @@ mod portable;
 mod radial;
 mod preview;
 mod scribble_ui;
+mod selection_fill;
 mod selection_ui;
 mod settings;
 mod text;

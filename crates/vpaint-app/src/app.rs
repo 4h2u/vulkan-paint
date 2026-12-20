@@ -2062,6 +2062,9 @@ pub(crate) struct EditorApp {
     /// Einzelner Mausrad-Tick, der noch Pan oder Trackpad-Zoom werden kann.
     pub(crate) scroll_hold: Option<(f64, (f32, f32))>,
     pub(crate) canvas_rect: egui::Rect,
+    /// Gecachte Dokument-Rechtecke der Auswahlfläche. Ungültig, sobald sich
+    /// die Maskenbytes ändern (Checksumme in `selection_fill`).
+    pub(crate) selection_fill_cache: crate::selection_fill::SelectionFillCache,
     pub(crate) fit_pending: bool,
     /// Re-run the initial fit for a few frames: window/title-bar geometry is
     /// not final on the very first pass.
@@ -2635,6 +2638,7 @@ impl EditorApp {
                 egui::pos2(150.0, 40.0),
                 egui::vec2(900.0, 700.0),
             ),
+            selection_fill_cache: crate::selection_fill::SelectionFillCache::default(),
             fit_pending: true,
             fit_retry_frames: 4,
             dirty: false,
