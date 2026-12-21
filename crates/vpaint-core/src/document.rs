@@ -1739,31 +1739,21 @@ impl Document {
                 }
                 if self.layers[*target_top].is_group() {
                     let layer = self.layers[*source_top].children.remove(*source_child);
-                    let mut group_index = *target_top;
-                    if *source_top < *target_top {
-                        group_index -= 1;
-                    }
+                    let group_index = *target_top;
                     let child_index = self.layers[group_index].children.len();
                     self.layers[group_index].children.push(layer);
                     self.active_path = vec![group_index, child_index];
                     return true;
                 }
                 let layer = self.layers[*source_top].children.remove(*source_child);
-                let mut target_index = *target_top;
-                if *source_top < *target_top {
-                    target_index -= 1;
-                }
+                let target_index = *target_top;
                 let insert = (target_index + usize::from(after)).min(self.layers.len());
                 self.layers.insert(insert, layer);
                 self.active_path = vec![insert];
                 true
             }
             ([source_top, source_child], [target_top, target_child]) => {
-                let layer = if *source_top == *target_top {
-                    self.layers[*source_top].children.remove(*source_child)
-                } else {
-                    self.layers[*source_top].children.remove(*source_child)
-                };
+                let layer = self.layers[*source_top].children.remove(*source_child);
                 if *source_top == *target_top {
                     let mut child_index = *target_child;
                     if *source_child < *target_child {
@@ -1774,10 +1764,7 @@ impl Document {
                     self.layers[*source_top].children.insert(insert, layer);
                     self.active_path = vec![*source_top, insert];
                 } else {
-                    let mut group_index = *target_top;
-                    if *source_top < *target_top {
-                        group_index -= 1;
-                    }
+                    let group_index = *target_top;
                     let insert = (*target_child + usize::from(after))
                         .min(self.layers[group_index].children.len());
                     self.layers[group_index].children.insert(insert, layer);

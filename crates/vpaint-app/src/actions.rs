@@ -5924,6 +5924,48 @@ mod tests {
         let names: Vec<&str> = group_layer.children().iter().map(|layer| layer.name.as_str()).collect();
         assert_eq!(names, ["Two", "One"]);
         assert_eq!(app.doc.active_path(), &[group, 0]);
+
+        // Cross-group child drop: removing a child never shifts top-level
+        // indices, so the child must land in the requested target group.
+        let mut doc = Document::new(4, 4);
+        let g0 = doc.add_group("G0");
+        doc.add_layer_to_group(g0, "C").unwrap();
+        let g1 = doc.add_group("G1");
+        let g2 = doc.add_group("G2");
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.move_layer_path_relative(&[g0, 0], &[g2], false);
+        assert_eq!(app.doc.layers()[g1].children().len(), 0);
+        assert_eq!(app.doc.layers()[g2].children()[0].name, "C");
+        assert_eq!(app.doc.active_path(), &[g2, 0]);
+
+        // Child -> top-level bitmap before a later top-level layer.
+        let mut doc = Document::new(4, 4);
+        let g0 = doc.add_group("G0");
+        doc.add_layer_to_group(g0, "C").unwrap();
+        let top = doc.add_layer("Top");
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.move_layer_path_relative(&[g0, 0], &[top], false);
+        let names: Vec<&str> = app.doc.layers().iter().map(|layer| layer.name.as_str()).collect();
+        assert_eq!(names, ["Background", "G0", "C", "Top"]);
+        assert_eq!(app.doc.active_path(), &[2]);
+
+        // Child -> child in a different group.
+        let mut doc = Document::new(4, 4);
+        let g0 = doc.add_group("G0");
+        doc.add_layer_to_group(g0, "C0").unwrap();
+        doc.add_layer_to_group(g0, "C1").unwrap();
+        let g1 = doc.add_group("G1");
+        doc.add_layer_to_group(g1, "D0").unwrap();
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.move_layer_path_relative(&[g0, 0], &[g1, 0], true);
+        assert_eq!(app.doc.layers()[g0].children()[0].name, "C1");
+        let target_names: Vec<&str> = app.doc.layers()[g1]
+            .children()
+            .iter()
+            .map(|layer| layer.name.as_str())
+            .collect();
+        assert_eq!(target_names, ["D0", "C0"]);
+        assert_eq!(app.doc.active_path(), &[g1, 1]);
     }
 
     #[test]

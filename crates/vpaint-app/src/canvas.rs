@@ -787,7 +787,7 @@ impl EditorApp {
             ));
         }
 
-        // Cursorposition in Dokumentkoordinaten merken.
+        // Remember the cursor position in document coordinates.
         self.cursor_doc = response.hover_pos().map(|pos| self.screen_to_doc(pos));
 
         if self.paste_transform.is_some() {

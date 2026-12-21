@@ -65,7 +65,7 @@ fn layer_icon_button(
         ui.visuals().widgets.noninteractive.fg_stroke.color
     };
     let painter = ui.painter().with_clip_rect(rect);
-    let stroke = egui::Stroke::new(1.6, color);
+    let stroke = egui::Stroke::new(1.6_f32, color);
     let c = rect.center();
     let line = |a: egui::Pos2, b: egui::Pos2| painter.line_segment([a, b], stroke);
     let arrow = |tip: egui::Pos2, dx: f32, dy: f32| {
@@ -2843,7 +2843,7 @@ impl super::app::EditorApp {
                         } else {
                             ui.add_space(20.0);
                         }
-                        // Thumbnail (max. 40 px Box, Aspect erhalten) vor Checkbox/Name.
+                        // Thumbnail (max. 40 px box, aspect preserved) before checkbox/name.
                         const THUMB_BOX: f32 = 40.0;
                         if let Some(texture) = self.layer_thumbnails.get(row.id) {
                             let size = texture.size();

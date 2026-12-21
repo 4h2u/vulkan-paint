@@ -3945,7 +3945,7 @@ fn sharpen_laplacian_reference_values() {
         let pixel = out.get(Point::new(x, y)).unwrap();
         assert!(
             (pixel.r as i16 - 1).abs() <= 1,
-            "Nachbar ({x},{y}) bei amount 1: 1, war {}",
+            "Neighbor ({x},{y}) at amount 1: 1, was {}",
             pixel.r
         );
         assert_eq!(pixel.a, 255);
@@ -3956,7 +3956,7 @@ fn sharpen_laplacian_reference_values() {
     let neighbour = out.get(Point::new(2, 1)).unwrap();
     assert!(
         (64..=66).contains(&neighbour.r),
-        "Nachbar bei amount 0.5: 65, war {}",
+        "Neighbor at amount 0.5: 65, was {}",
         neighbour.r
     );
 }
@@ -5996,8 +5996,8 @@ fn bevel_gpu_matches_cpu() {
             dark_pixel.r,
             input_pixel.r
         );
-        assert_eq!(bright_pixel.a, input_pixel.a, "Alpha bei {x}");
-        assert_eq!(dark_pixel.a, input_pixel.a, "Alpha bei {x}");
+        assert_eq!(bright_pixel.a, input_pixel.a, "Alpha at {x}");
+        assert_eq!(dark_pixel.a, input_pixel.a, "Alpha at {x}");
     }
 }
 
