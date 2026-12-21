@@ -43,8 +43,9 @@ regular-file binary is kept at `$PREFIX/lib/vpaint/vpaint.prev`.
 sha256. Quit a running `vpaint` before updating; it keeps the old binary inode
 until the process exits. A git-checkout install also records its checkout path;
 vpaint runs `update.sh --check` in the background at startup and shows a
-dismissible “Update available” banner for a newer upstream commit. It never
-builds or installs automatically.
+dismissible “Update available” banner when the recorded checkout has a newer
+commit than the installed binary or upstream has advanced. It never builds or
+installs automatically.
 
 `--check` fetches and prints a `status:` line (`up-to-date`,
 `update-available`, `not-installed`, `diverged`, `ahead`) without building.

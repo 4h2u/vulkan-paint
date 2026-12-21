@@ -420,6 +420,25 @@ test_check_reports_upstream_without_building() {
     settings_unchanged
 }
 
+test_local_commits_are_update_available() {
+    new_case
+    add_origin
+    invoke "$CASE_REPO/update.sh" --no-pull --prefix "$CASE_PREFIX" >/dev/null
+    local old
+    old=$(git -C "$CASE_REPO" rev-parse HEAD)
+    printf 'local work\n' >> "$CASE_REPO/notes.txt"
+    git_commit "$CASE_REPO" "local ahead" notes.txt
+    local new
+    new=$(git -C "$CASE_REPO" rev-parse HEAD)
+    run_capture invoke "$CASE_REPO/update.sh" --check --no-pull --prefix "$CASE_PREFIX"
+    assert_eq "$CAP_STATUS" "0" "local ahead check exit"
+    assert_contains "$CAP_OUT" "status: update-available" "local commit is an update"
+    assert_contains "$CAP_OUT" "source_state: ahead" "local source ahead"
+    assert_contains "$CAP_OUT" "source_commit: $new" "local source commit"
+    assert_contains "$CAP_OUT" "installed_commit: $old" "installed remains old"
+    settings_unchanged
+}
+
 test_fast_forward_update() {
     new_case
     add_origin
@@ -675,6 +694,7 @@ run_test non_git_refusal test_non_git_refusal
 run_test dirty_tree_refusal test_dirty_tree_refusal
 run_test install_up_to_date_force_and_check test_install_up_to_date_force_and_check
 run_test check_reports_upstream_without_building test_check_reports_upstream_without_building
+run_test local_commits_are_update_available test_local_commits_are_update_available
 run_test fast_forward_update test_fast_forward_update
 run_test master_fallback_and_missing_upstream test_master_fallback_and_missing_upstream
 run_test diverged_and_fetch_failure test_diverged_and_fetch_failure

@@ -1920,12 +1920,18 @@ pub(crate) fn layer_transform_is_noop(angle: f32, scale: f32) -> bool {
 /// and up-to-date checkouts stay silent.
 pub(crate) fn update_notice_from_check_output(stdout: &str) -> Option<String> {
     let mut status = None;
+    let mut source_state = None;
+    let mut source = None;
     let mut upstream = None;
     let mut installed = None;
     for line in stdout.lines() {
         let line = line.trim();
         if let Some(value) = line.strip_prefix("status:") {
             status = Some(value.trim());
+        } else if let Some(value) = line.strip_prefix("source_state:") {
+            source_state = Some(value.trim());
+        } else if let Some(value) = line.strip_prefix("source_commit:") {
+            source = Some(value.trim());
         } else if let Some(value) = line.strip_prefix("upstream_commit:") {
             upstream = Some(value.trim());
         } else if let Some(value) = line.strip_prefix("installed_commit:") {
@@ -1935,6 +1941,12 @@ pub(crate) fn update_notice_from_check_output(stdout: &str) -> Option<String> {
     if status != Some("update-available") {
         return None;
     }
+    // With local commits ahead, the update candidate is the checkout HEAD;
+    // only a checkout behind upstream uses the fetched upstream commit.
+    let candidate = match source_state {
+        Some("behind") => upstream.or(source),
+        _ => source.or(upstream),
+    };
     let short = |value: Option<&str>| {
         value
             .filter(|value| !value.is_empty() && *value != "none")
@@ -1943,9 +1955,36 @@ pub(crate) fn update_notice_from_check_output(stdout: &str) -> Option<String> {
     };
     Some(format!(
         "Update available: {} (installed {}). Run ./update.sh in your checkout to install it.",
-        short(upstream),
+        short(candidate),
         short(installed)
     ))
+}
+
+/// Runs one startup check; Err means the check could not complete (for
+/// example offline fetch), so the caller may retry with --no-pull.
+fn run_update_check(
+    script: &Path,
+    prefix: Option<&Path>,
+    no_pull: bool,
+) -> Result<Option<String>, ()> {
+    let mut cmd = std::process::Command::new(script);
+    cmd.arg("--check");
+    if no_pull {
+        cmd.arg("--no-pull");
+    }
+    if let Some(prefix) = prefix {
+        cmd.arg("--prefix").arg(prefix);
+    }
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let output = cmd.output().map_err(|_| ())?;
+    if !output.status.success() {
+        return Err(());
+    }
+    Ok(update_notice_from_check_output(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
 }
 
 pub(crate) struct EditorApp {
@@ -3003,32 +3042,27 @@ impl EditorApp {
         {
             return;
         }
-        let mut cmd = std::process::Command::new(&script);
-        cmd.arg("--check");
+        let mut prefix = None;
         // Installed layout: <prefix>/lib/vpaint/vpaint. Pass the exact prefix
         // so a custom PREFIX does not compare against ~/.local.
         if exe_dir.file_name().and_then(|name| name.to_str()) == Some("vpaint") {
             if let Some(lib_dir) = exe_dir.parent() {
                 if lib_dir.file_name().and_then(|name| name.to_str()) == Some("lib") {
-                    if let Some(prefix) = lib_dir.parent() {
-                        cmd.arg("--prefix").arg(prefix);
-                    }
+                    prefix = lib_dir.parent().map(Path::to_path_buf);
                 }
             }
         }
-        cmd.stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null());
         let (tx, rx) = std::sync::mpsc::channel();
         self.update_check_rx = Some(rx);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = cmd.output().ok().and_then(|output| {
-                if !output.status.success() {
-                    return None;
-                }
-                update_notice_from_check_output(&String::from_utf8_lossy(&output.stdout))
-            });
+            // Normal check fetches origin too. If that is unavailable (offline
+            // or no remote configured), still detect local commits in the
+            // recorded checkout with --no-pull.
+            let result = run_update_check(&script, prefix.as_deref(), false)
+                .or_else(|_| run_update_check(&script, prefix.as_deref(), true))
+                .ok()
+                .flatten();
             let _ = tx.send(result);
             ctx.request_repaint();
         });
@@ -5242,6 +5276,9 @@ mod tests {
         let notice = update_notice_from_check_output(available).expect("notice");
         assert!(notice.contains("Update available: 1234567890ab"));
         assert!(notice.contains("installed fedcba098765"));
+        let local_ahead = "status: update-available\nsource_state: ahead\nsource_commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nupstream_commit: 1234567890abcdef1234567890abcdef12345678\ninstalled_commit: fedcba0987654321fedcba0987654321fedcba09\n";
+        let notice = update_notice_from_check_output(local_ahead).expect("local notice");
+        assert!(notice.contains("Update available: aaaaaaaaaaaa"));
         assert!(update_notice_from_check_output("status: up-to-date\n").is_none());
         assert!(update_notice_from_check_output("status: not-installed\n").is_none());
         assert!(update_notice_from_check_output("Error: fetch failed\n").is_none());
