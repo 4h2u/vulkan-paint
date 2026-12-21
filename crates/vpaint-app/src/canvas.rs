@@ -1095,11 +1095,27 @@ impl EditorApp {
             }
             Tool::Move => {
                 if point_inside && response.drag_started_by(primary) {
-                    self.begin_move(doc_point);
-                } else if response.dragged_by(primary) {
+                    let selection_started = self.paste_transform.is_none()
+                        && self.start_selection_transform();
+                    if selection_started {
+                        let last = response
+                            .interact_pointer_pos()
+                            .or_else(|| ctx.input(|input| input.pointer.press_origin()))
+                            .unwrap_or(egui::Pos2::ZERO);
+                        self.paste_drag = Some(crate::app::PasteTransformDrag::Move { last });
+                    } else {
+                        self.begin_move(doc_point);
+                    }
+                } else if response.clicked_by(primary)
+                    && point_inside
+                    && self.paste_transform.is_none()
+                    && self.doc.selection().is_some()
+                {
+                    let _ = self.start_selection_transform();
+                } else if response.dragged_by(primary) && self.paste_transform.is_none() {
                     self.update_move(raw_doc_point);
                 }
-                if response.drag_stopped_by(primary) {
+                if response.drag_stopped_by(primary) && self.paste_transform.is_none() {
                     self.end_move();
                 }
             }

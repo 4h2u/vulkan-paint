@@ -3983,6 +3983,59 @@ impl EditorApp {
         self.status = "Centered layer in document".to_owned();
     }
 
+    /// Turn the active selection into a floating PasteTransform so the Move
+    /// tool gets the same handles, shear/perspective, snap and commit/cancel
+    /// semantics as pasted content.
+    pub(crate) fn start_selection_transform(&mut self) -> bool {
+        if self.paste_transform.is_some() || self.doc.selection().is_none() {
+            return false;
+        }
+        if self.active_bitmap_layer_mut("Transform selection").is_none() {
+            return false;
+        }
+        let selection = self
+            .doc
+            .selection()
+            .cloned()
+            .filter(|selection| selection.bounds().is_some());
+        let Some(selection) = selection else {
+            return false;
+        };
+        let base = self.doc.active_layer().surface.clone();
+        let Some(lifted) = ops::lift_selection(&base, &selection) else {
+            self.status = "Transform selection: selection does not intersect the active layer.".to_owned();
+            return false;
+        };
+        let previous_tool = self.tool;
+        let previous_dirty = self.dirty;
+        let history_undo_len = self.history.undo_len();
+        let layer_path = self.active_path();
+        let bounds = lifted.bounds;
+        let content = lifted.floating;
+        let layer_base = lifted.cleared;
+        let transformed_selection = lifted.selection;
+        self.record_before_labeled("Transform selection");
+        if let Some(layer) = crate::app::layer_at_path_mut(&mut self.doc, &layer_path) {
+            layer.surface = layer_base.clone();
+        }
+        self.paste_transform = Some(crate::app::PasteTransform::new(
+            content,
+            &transformed_selection,
+            layer_base,
+            layer_path,
+            Point::new(bounds.x, bounds.y),
+            previous_tool,
+            previous_dirty,
+            history_undo_len,
+        ));
+        self.paste_drag = None;
+        self.paste_move_pending = false;
+        self.tool = Tool::Move;
+        self.apply_paste_transform();
+        self.status = "Selection transform: drag = move, corners/edges = scale, top handle = rotate; Esc = cancel".to_owned();
+        true
+    }
+
     pub(crate) fn start_free_transform(&mut self) {
         if self.active_bitmap_layer_mut("Free transform").is_none() {
             return;
@@ -5794,6 +5847,32 @@ mod tests {
         assert!(app.status.contains("active selection is a group"));
         assert_eq!(app.history.undo_len(), 0);
     }
+    #[test]
+    fn selection_move_uses_paste_transform_handles_and_undo() {
+        let mut doc = Document::new(8, 8);
+        doc.active_layer_mut().surface = Surface::new(8, 8, Rgba8::new(20, 40, 60, 255));
+        let selection = vpaint_core::Selection::rectangle(8, 8, Rect::new(2, 3, 2, 2));
+        doc.set_selection(Some(selection.clone()));
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.tool = Tool::Move;
+        assert!(app.start_selection_transform());
+        assert!(app.paste_transform.is_some());
+        // The floating selection starts at the original bounds and can be moved
+        // and resized with the same handle API as pasted content.
+        app.move_paste_by(2.0, 1.0);
+        app.begin_paste_handle_drag(0);
+        app.drag_paste_handle_to((4.0, 5.0));
+        let state = app.paste_transform.as_ref().expect("selection transform");
+        assert!((state.scale_x - state.scale_y).abs() < 1e-4);
+        assert!(state.scale_x != 1.0);
+        app.commit_paste_transform();
+        assert!(app.paste_transform.is_none());
+        assert_eq!(app.history.undo_len(), 1);
+        app.undo();
+        let restored = app.doc.active_layer().surface.pixels();
+        assert!(restored.iter().all(|pixel| *pixel == Rgba8::new(20, 40, 60, 255)));
+    }
+
     #[test]
     fn move_selection_translates_mask_with_one_history_step() {
         let mut app = crate::app::EditorApp::test_new(Document::new(16, 16));
