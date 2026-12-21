@@ -1,4 +1,4 @@
-//! Native effect plugin host (ABI v1).
+//! Native effect plugin host (ABI v1 and v2).
 //!
 //! Plugins live as dynamic libraries in
 //! `$XDG_DATA_HOME/vpaint/plugins` (fallback `~/.local/share/vpaint/plugins`);
@@ -12,12 +12,17 @@
 //! return value of `apply` and invalid descriptors, and reports them as
 //! status instead of panicking.
 
-use std::ffi::c_char;
+use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
 
 use libloading::Library;
 use vpaint_core::{Rgba8, Surface};
-use vpaint_plugin::{ABI_VERSION, APPLY_OK, ApplyFn, MAX_PARAMS, PluginDesc, VpaintEffect};
+use vpaint_plugin::{
+    ABI_VERSION, ABI_VERSION_V1, ABI_VERSION_V2, APPLY_OK, ApplyFn, EFFECT_FLAG_PREVIEW_COMPOSITE,
+    EFFECT_FLAG_PREVIEW_ONLY, EffectDescV2, MAX_PARAMS, MAX_PARAMS_V2, PARAM_KIND_BOOL,
+    PARAM_KIND_CHOICE, PARAM_KIND_COLOR, PARAM_KIND_FLOAT, PARAM_KIND_INT, ParamDescV2, PluginDesc,
+    PluginDescV2, VpaintEffect,
+};
 
 /// Symbol name of the plugin entry point (NUL-terminated for `libloading`).
 pub(crate) const PLUGIN_ENTRY_SYMBOL: &[u8] = b"vpaint_plugin_entry\0";
@@ -27,11 +32,23 @@ pub(crate) const MAX_EFFECTS_PER_PLUGIN: usize = 64;
 pub(crate) const MAX_PLUGIN_NAME_BYTES: usize = 128;
 /// Maximum length of an effect/parameter name (bytes without NUL).
 pub(crate) const MAX_NAME_BYTES: usize = 256;
+/// Maximum labels per v2 choice parameter.
+pub(crate) const MAX_CHOICE_LABELS: usize = 64;
 
-/// A validated plugin parameter (slider).
+/// A validated plugin parameter.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PluginParamKind {
+    Float,
+    Int,
+    Bool,
+    Choice(Vec<String>),
+    Color,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PluginParam {
     pub(crate) name: String,
+    pub(crate) kind: PluginParamKind,
     pub(crate) min: f32,
     pub(crate) max: f32,
     pub(crate) default_value: f32,
@@ -41,10 +58,23 @@ pub(crate) struct PluginParam {
 impl PluginParam {
     /// Clamps a parameter value to `[min, max]`; NaN/Infinity -> default.
     pub(crate) fn sanitized(&self, value: f32) -> f32 {
-        if value.is_finite() {
+        let value = if value.is_finite() {
             value.clamp(self.min, self.max)
         } else {
             self.default_value
+        };
+        match self.kind {
+            PluginParamKind::Float => value,
+            PluginParamKind::Int | PluginParamKind::Color | PluginParamKind::Choice(_) => {
+                value.round()
+            }
+            PluginParamKind::Bool => {
+                if value >= 0.5 {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
         }
     }
 }
@@ -55,7 +85,9 @@ pub(crate) struct PluginEffect {
     pub(crate) plugin: String,
     pub(crate) name: String,
     pub(crate) params: Vec<PluginParam>,
-    apply: ApplyFn,
+    pub(crate) apply: ApplyFn,
+    pub(crate) preview_composite: bool,
+    pub(crate) preview_only: bool,
 }
 
 impl PluginEffect {
@@ -258,7 +290,7 @@ impl PluginHost {
             // matches the ABI. The function pointer is called only within the
             // lifetime of the library.
             let entry = unsafe {
-                library.get::<unsafe extern "C" fn() -> *const PluginDesc>(PLUGIN_ENTRY_SYMBOL)
+                library.get::<unsafe extern "C" fn() -> *const c_void>(PLUGIN_ENTRY_SYMBOL)
             }
             .map_err(|err| format!("Symbol vpaint_plugin_entry fehlt: {err}"))?;
             let descriptor = unsafe { entry() };
@@ -297,14 +329,32 @@ unsafe fn read_c_string(ptr: *const c_char, max_len: usize) -> Option<String> {
     None
 }
 
-/// Validates a plugin descriptor and copies every effect.
+/// Validates a plugin descriptor (v1 or v2) and copies every effect.
 ///
 /// # Safety
-/// `descriptor` must be null or a valid pointer to a [`PluginDesc`]
-/// with statically valid pointers.
-unsafe fn validate_plugin(descriptor: *const PluginDesc) -> Result<Vec<PluginEffect>, String> {
+/// `descriptor` must be null or a valid pointer to a plugin descriptor with
+/// statically valid pointers.
+unsafe fn validate_plugin(descriptor: *const c_void) -> Result<Vec<PluginEffect>, String> {
     if descriptor.is_null() {
-        return Err("vpaint_plugin_entry lieferte NULL.".to_owned());
+        return Err("vpaint_plugin_entry returned NULL.".to_owned());
+    }
+    let version = unsafe { *(descriptor as *const u32) };
+    match version {
+        v if v == ABI_VERSION_V1 => unsafe { validate_plugin_v1(descriptor.cast::<PluginDesc>()) },
+        v if v == ABI_VERSION_V2 => unsafe { validate_plugin_v2(descriptor.cast::<PluginDescV2>()) },
+        _ => Err(format!(
+            "ABI version {version} is not supported (supported: {ABI_VERSION_V1}, {ABI_VERSION_V2})."
+        )),
+    }
+}
+
+/// Validates a v1 plugin descriptor and copies every effect.
+///
+/// # Safety
+/// `descriptor` must be a valid v1 descriptor with statically valid pointers.
+unsafe fn validate_plugin_v1(descriptor: *const PluginDesc) -> Result<Vec<PluginEffect>, String> {
+    if descriptor.is_null() {
+        return Err("vpaint_plugin_entry returned NULL.".to_owned());
     }
     let plugin = unsafe { &*descriptor };
     if plugin.abi_version != ABI_VERSION {
@@ -382,6 +432,7 @@ unsafe fn validate_effect(
         }
         params.push(PluginParam {
             name: param_name,
+            kind: PluginParamKind::Float,
             min: raw.min,
             max: raw.max,
             default_value: raw.default_value,
@@ -393,6 +444,201 @@ unsafe fn validate_effect(
         name,
         params,
         apply,
+        preview_composite: false,
+        preview_only: false,
+    })
+}
+
+/// Validates a v2 plugin descriptor and copies every effect.
+///
+/// # Safety
+/// `descriptor` must be a valid v2 descriptor with statically valid pointers.
+unsafe fn validate_plugin_v2(descriptor: *const PluginDescV2) -> Result<Vec<PluginEffect>, String> {
+    if descriptor.is_null() {
+        return Err("vpaint_plugin_entry returned NULL.".to_owned());
+    }
+    let plugin = unsafe { &*descriptor };
+    if plugin.abi_version != ABI_VERSION_V2 {
+        return Err(format!(
+            "ABI version {} is not supported (expected {}).",
+            plugin.abi_version, ABI_VERSION_V2
+        ));
+    }
+    let plugin_name = unsafe { read_c_string(plugin.name, MAX_PLUGIN_NAME_BYTES) }
+        .ok_or_else(|| "Plugin name missing or invalid.".to_owned())?;
+    if plugin.effect_count == 0 {
+        return Err("Plugin contains no effects.".to_owned());
+    }
+    if plugin.effect_count as usize > MAX_EFFECTS_PER_PLUGIN {
+        return Err(format!(
+            "Plugin {} has too many effects ({} > {}).",
+            plugin_name, plugin.effect_count, MAX_EFFECTS_PER_PLUGIN
+        ));
+    }
+    if plugin.effects.is_null() {
+        return Err("Effect array is NULL.".to_owned());
+    }
+    let effects =
+        unsafe { std::slice::from_raw_parts(plugin.effects, plugin.effect_count as usize) };
+    let mut collected = Vec::with_capacity(effects.len());
+    for effect in effects {
+        collected.push(unsafe { validate_effect_v2(&plugin_name, effect) }?);
+    }
+    Ok(collected)
+}
+
+/// Validates one v2 effect descriptor.
+///
+/// # Safety
+/// `effect` must be a valid v2 descriptor with statically valid pointers.
+unsafe fn validate_effect_v2(
+    plugin_name: &str,
+    effect: &EffectDescV2,
+) -> Result<PluginEffect, String> {
+    let name = unsafe { read_c_string(effect.name, MAX_NAME_BYTES) }
+        .ok_or_else(|| format!("Plugin {plugin_name}: effect name missing or invalid."))?;
+    let apply = effect
+        .apply
+        .ok_or_else(|| format!("Plugin {plugin_name}/{name}: apply function is missing."))?;
+    let known_flags = EFFECT_FLAG_PREVIEW_COMPOSITE | EFFECT_FLAG_PREVIEW_ONLY;
+    if effect.flags & !known_flags != 0 {
+        return Err(format!(
+            "Plugin {plugin_name}/{name}: unknown effect flags 0x{:x}.",
+            effect.flags & !known_flags
+        ));
+    }
+    let param_count = effect.param_count as usize;
+    if param_count > MAX_PARAMS_V2 {
+        return Err(format!(
+            "Plugin {plugin_name}/{name}: too many parameters ({param_count} > {MAX_PARAMS_V2})."
+        ));
+    }
+    if param_count > 0 && effect.params.is_null() {
+        return Err(format!(
+            "Plugin {plugin_name}/{name}: parameter array is NULL."
+        ));
+    }
+    let raw_params = if param_count == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(effect.params, param_count) }
+    };
+    let mut params = Vec::with_capacity(param_count);
+    for (index, raw) in raw_params.iter().enumerate() {
+        let param_name = unsafe { read_c_string(raw.name, MAX_NAME_BYTES) }.ok_or_else(|| {
+            format!("Plugin {plugin_name}/\"{name}\": parameter name {index} missing or invalid.")
+        })?;
+        let prefix = format!("Plugin {plugin_name}/\"{name}\"/\"{param_name}\"");
+        let param = match raw.kind {
+            PARAM_KIND_FLOAT | PARAM_KIND_INT => {
+                if !raw.min.is_finite() || !raw.max.is_finite() {
+                    return Err(format!("{prefix}: min/max not finite."));
+                }
+                if raw.min > raw.max {
+                    return Err(format!("{prefix}: min > max."));
+                }
+                if !raw.default_value.is_finite()
+                    || !(raw.min..=raw.max).contains(&raw.default_value)
+                {
+                    return Err(format!("{prefix}: default outside [min, max]."));
+                }
+                if !raw.step.is_finite() || raw.step <= 0.0 {
+                    return Err(format!("{prefix}: step must be finite and > 0."));
+                }
+                if raw.kind == PARAM_KIND_INT
+                    && (raw.default_value.fract() != 0.0 || raw.min.fract() != 0.0 || raw.max.fract() != 0.0)
+                {
+                    return Err(format!("{prefix}: integer bounds/default must be whole numbers."));
+                }
+                PluginParam {
+                    name: param_name,
+                    kind: if raw.kind == PARAM_KIND_INT {
+                        PluginParamKind::Int
+                    } else {
+                        PluginParamKind::Float
+                    },
+                    min: raw.min,
+                    max: raw.max,
+                    default_value: raw.default_value,
+                    step: raw.step,
+                }
+            }
+            PARAM_KIND_BOOL => {
+                if !raw.default_value.is_finite()
+                    || (raw.default_value != 0.0 && raw.default_value != 1.0)
+                {
+                    return Err(format!("{prefix}: bool default must be 0 or 1."));
+                }
+                PluginParam {
+                    name: param_name,
+                    kind: PluginParamKind::Bool,
+                    min: 0.0,
+                    max: 1.0,
+                    default_value: raw.default_value,
+                    step: 1.0,
+                }
+            }
+            PARAM_KIND_CHOICE => {
+                let count = raw.choice_count as usize;
+                if count == 0 || count > MAX_CHOICE_LABELS {
+                    return Err(format!(
+                        "{prefix}: choice count must be 1..={MAX_CHOICE_LABELS}."
+                    ));
+                }
+                if raw.choices.is_null() {
+                    return Err(format!("{prefix}: choice array is NULL."));
+                }
+                if !raw.default_value.is_finite()
+                    || raw.default_value.fract() != 0.0
+                    || !(0.0..count as f32).contains(&raw.default_value)
+                {
+                    return Err(format!("{prefix}: choice default is out of range."));
+                }
+                let pointers = unsafe { std::slice::from_raw_parts(raw.choices, count) };
+                let mut labels = Vec::with_capacity(count);
+                for (choice_index, pointer) in pointers.iter().enumerate() {
+                    let label = unsafe { read_c_string(*pointer, MAX_NAME_BYTES) }
+                        .ok_or_else(|| format!("{prefix}: choice {choice_index} label invalid."))?;
+                    labels.push(label);
+                }
+                PluginParam {
+                    name: param_name,
+                    kind: PluginParamKind::Choice(labels),
+                    min: 0.0,
+                    max: (count - 1) as f32,
+                    default_value: raw.default_value,
+                    step: 1.0,
+                }
+            }
+            PARAM_KIND_COLOR => {
+                if !raw.default_value.is_finite()
+                    || raw.default_value.fract() != 0.0
+                    || !(0.0..=(0x00ff_ffff as f32)).contains(&raw.default_value)
+                {
+                    return Err(format!("{prefix}: color default must be packed RGB 0xRRGGBB."));
+                }
+                PluginParam {
+                    name: param_name,
+                    kind: PluginParamKind::Color,
+                    min: 0.0,
+                    max: 0x00ff_ffff as f32,
+                    default_value: raw.default_value,
+                    step: 1.0,
+                }
+            }
+            other => {
+                return Err(format!("{prefix}: unknown parameter kind {other}."));
+            }
+        };
+        params.push(param);
+    }
+    Ok(PluginEffect {
+        plugin: plugin_name.to_owned(),
+        name,
+        params,
+        apply,
+        preview_composite: effect.flags & EFFECT_FLAG_PREVIEW_COMPOSITE != 0,
+        preview_only: effect.flags & EFFECT_FLAG_PREVIEW_ONLY != 0,
     })
 }
 
@@ -507,7 +753,7 @@ mod tests {
             effects: effects.as_ptr(),
         };
 
-        let collected = unsafe { validate_plugin(&descriptor) }.expect("valid descriptor");
+        let collected = unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.expect("valid descriptor");
         assert_eq!(collected.len(), 1);
         let effect = &collected[0];
         assert_eq!(effect.plugin, "Test-Plugin");
@@ -537,12 +783,12 @@ mod tests {
 
         // Wrong ABI version.
         let descriptor = PluginDesc {
-            abi_version: ABI_VERSION + 1,
+            abi_version: ABI_VERSION_V2 + 98,
             name: plugin_name.as_ptr(),
             effect_count: 1,
             effects: effects.as_ptr(),
         };
-        assert!(unsafe { validate_plugin(&descriptor) }.is_err());
+        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
 
         // No effect.
         let descriptor = PluginDesc {
@@ -551,7 +797,7 @@ mod tests {
             effect_count: 0,
             effects: effects.as_ptr(),
         };
-        assert!(unsafe { validate_plugin(&descriptor) }.is_err());
+        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
 
         // Effect array is NULL.
         let descriptor = PluginDesc {
@@ -560,7 +806,7 @@ mod tests {
             effect_count: 1,
             effects: std::ptr::null(),
         };
-        assert!(unsafe { validate_plugin(&descriptor) }.is_err());
+        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
 
         // Missing apply function.
         let broken = [effect(&effect_name, valid_params, 1, None)];
@@ -570,7 +816,7 @@ mod tests {
             effect_count: 1,
             effects: broken.as_ptr(),
         };
-        assert!(unsafe { validate_plugin(&descriptor) }.is_err());
+        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
 
         // Too many parameters.
         let broken = [effect(&effect_name, valid_params, 5, Some(IDENTITY_APPLY))];
@@ -580,7 +826,7 @@ mod tests {
             effect_count: 1,
             effects: broken.as_ptr(),
         };
-        assert!(unsafe { validate_plugin(&descriptor) }.is_err());
+        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
 
         // Ungeordnete Grenzen.
         let bad_params = [
@@ -596,7 +842,7 @@ mod tests {
             effect_count: 1,
             effects: broken.as_ptr(),
         };
-        assert!(unsafe { validate_plugin(&descriptor) }.is_err());
+        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
 
         // Default outside [min, max].
         let bad_params = [
@@ -612,7 +858,7 @@ mod tests {
             effect_count: 1,
             effects: broken.as_ptr(),
         };
-        assert!(unsafe { validate_plugin(&descriptor) }.is_err());
+        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
 
         // Invalid step (0).
         let bad_params = [
@@ -628,7 +874,7 @@ mod tests {
             effect_count: 1,
             effects: broken.as_ptr(),
         };
-        assert!(unsafe { validate_plugin(&descriptor) }.is_err());
+        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
 
         // Missing effect name (empty string).
         let empty_effect_name = CString::new("").expect("empty");
@@ -644,13 +890,111 @@ mod tests {
             effect_count: 1,
             effects: broken.as_ptr(),
         };
-        assert!(unsafe { validate_plugin(&descriptor) }.is_err());
+        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
+    }
+
+    #[test]
+    fn validates_v2_typed_parameters_and_preview_flags() {
+        let plugin_name = CString::new("Wake").expect("name");
+        let effect_name = CString::new("ASCII").expect("name");
+        let names: Vec<CString> = ["Scale", "Integer", "Enabled", "Style", "Color"]
+            .iter()
+            .map(|name| CString::new(*name).unwrap())
+            .collect();
+        let choices: Vec<CString> = ["Shaded", "Edges", "Line art"]
+            .iter()
+            .map(|name| CString::new(*name).unwrap())
+            .collect();
+        let choice_ptrs: Vec<*const c_char> = choices.iter().map(|choice| choice.as_ptr()).collect();
+        let params = [
+            ParamDescV2 {
+                name: names[0].as_ptr(),
+                kind: PARAM_KIND_FLOAT,
+                min: 1.0,
+                max: 4.0,
+                default_value: 2.0,
+                step: 0.1,
+                choice_count: 0,
+                choices: std::ptr::null(),
+            },
+            ParamDescV2 {
+                name: names[1].as_ptr(),
+                kind: PARAM_KIND_INT,
+                min: 1.0,
+                max: 10.0,
+                default_value: 3.0,
+                step: 1.0,
+                choice_count: 0,
+                choices: std::ptr::null(),
+            },
+            ParamDescV2 {
+                name: names[2].as_ptr(),
+                kind: PARAM_KIND_BOOL,
+                min: 0.0,
+                max: 1.0,
+                default_value: 1.0,
+                step: 1.0,
+                choice_count: 0,
+                choices: std::ptr::null(),
+            },
+            ParamDescV2 {
+                name: names[3].as_ptr(),
+                kind: PARAM_KIND_CHOICE,
+                min: 0.0,
+                max: 2.0,
+                default_value: 1.0,
+                step: 1.0,
+                choice_count: 3,
+                choices: choice_ptrs.as_ptr(),
+            },
+            ParamDescV2 {
+                name: names[4].as_ptr(),
+                kind: PARAM_KIND_COLOR,
+                min: 0.0,
+                max: 0x00ff_ffff as f32,
+                default_value: 0x112233 as f32,
+                step: 1.0,
+                choice_count: 0,
+                choices: std::ptr::null(),
+            },
+        ];
+        let effects = [EffectDescV2 {
+            name: effect_name.as_ptr(),
+            param_count: params.len() as u32,
+            params: params.as_ptr(),
+            apply: Some(IDENTITY_APPLY),
+            flags: EFFECT_FLAG_PREVIEW_COMPOSITE | EFFECT_FLAG_PREVIEW_ONLY,
+        }];
+        let descriptor = PluginDescV2 {
+            abi_version: ABI_VERSION_V2,
+            name: plugin_name.as_ptr(),
+            effect_count: effects.len() as u32,
+            effects: effects.as_ptr(),
+        };
+        let collected = unsafe {
+            validate_plugin((&descriptor as *const PluginDescV2).cast::<c_void>())
+        }
+        .expect("valid v2 descriptor");
+        let effect = &collected[0];
+        assert!(effect.preview_composite);
+        assert!(effect.preview_only);
+        assert_eq!(effect.params.len(), 5);
+        assert!(matches!(effect.params[1].kind, PluginParamKind::Int));
+        assert_eq!(effect.params[1].sanitized(3.6), 4.0);
+        let PluginParamKind::Choice(labels) = &effect.params[3].kind else {
+            panic!("choice kind missing");
+        };
+        assert_eq!(labels, &["Shaded", "Edges", "Line art"]);
+        assert_eq!(effect.params[3].sanitized(9.0), 2.0);
+        assert_eq!(effect.params[4].sanitized(0.0), 0.0);
+        assert_eq!(effect.default_params(), vec![2.0, 3.0, 1.0, 1.0, 0x112233 as f32]);
     }
 
     #[test]
     fn param_clamp_and_param_sanitizing() {
         let param = PluginParam {
             name: "Strength".to_owned(),
+            kind: PluginParamKind::Float,
             min: 0.0,
             max: 2.0,
             default_value: 1.0,
@@ -667,6 +1011,8 @@ mod tests {
             name: "Clamp".to_owned(),
             params: vec![param],
             apply: IDENTITY_APPLY,
+            preview_composite: false,
+            preview_only: false,
         };
         assert_eq!(effect.default_params(), vec![1.0]);
         assert_eq!(effect.sanitized_params(&[99.0]), vec![2.0]);
@@ -678,6 +1024,7 @@ mod tests {
     fn plugin_apply_runs_on_rgba_and_reports_errors() {
         let param = PluginParam {
             name: "Strength".to_owned(),
+            kind: PluginParamKind::Float,
             min: 0.0,
             max: 1.0,
             default_value: 0.5,
@@ -688,6 +1035,8 @@ mod tests {
             name: "Identity".to_owned(),
             params: vec![param.clone()],
             apply: IDENTITY_APPLY,
+            preview_composite: false,
+            preview_only: false,
         };
         let input = vec![7u8; 2 * 3 * 4];
         let output = effect.apply_rgba(2, 3, &input, &[0.25]).expect("apply");
@@ -698,6 +1047,8 @@ mod tests {
             name: "Fail".to_owned(),
             params: vec![param],
             apply: failing_apply,
+            preview_composite: false,
+            preview_only: false,
         };
         let error = failing
             .apply_rgba(2, 3, &input, &[0.5])

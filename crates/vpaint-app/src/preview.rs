@@ -63,20 +63,33 @@ pub(crate) fn selection_signature(selection: &Selection) -> SelectionSignature {
     }
 }
 
-/// Preview dimensions: scaled down so the longer edge is ≤ 256;
-/// small images stay unchanged.
-pub(crate) fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
+/// Maximum edge length of a plugin preview. Plugins such as ASCII Wake need
+/// more glyph detail than the 256 px built-in-effect preview.
+pub(crate) const MAX_PLUGIN_PREVIEW_SIZE: u32 = 512;
+
+fn dimensions_with_max(width: u32, height: u32, max: u32) -> (u32, u32) {
     if width == 0 || height == 0 {
         return (0, 0);
     }
     let longest = width.max(height);
-    if longest <= MAX_PREVIEW_SIZE {
+    if longest <= max {
         return (width, height);
     }
-    let scale = f64::from(MAX_PREVIEW_SIZE) / f64::from(longest);
+    let scale = f64::from(max) / f64::from(longest);
     let scaled_width = (f64::from(width) * scale).round().max(1.0) as u32;
     let scaled_height = (f64::from(height) * scale).round().max(1.0) as u32;
     (scaled_width.max(1), scaled_height.max(1))
+}
+
+/// Preview dimensions: scaled down so the longer edge is ≤ 256;
+/// small images stay unchanged.
+pub(crate) fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
+    dimensions_with_max(width, height, MAX_PREVIEW_SIZE)
+}
+
+/// Plugin preview dimensions (longer edge ≤ 512).
+pub(crate) fn plugin_preview_dimensions(width: u32, height: u32) -> (u32, u32) {
+    dimensions_with_max(width, height, MAX_PLUGIN_PREVIEW_SIZE)
 }
 
 /// Scales a selection mask to the preview size (box sampling).
@@ -209,6 +222,112 @@ impl EffectPreview {
     }
 }
 
+/// Builds a downscaled preview for a plugin effect. `selection` is ignored
+/// for composite previews; the caller passes `None` in that case.
+pub(crate) fn build_plugin_preview(
+    base: &Surface,
+    selection: Option<&Selection>,
+    effect: &crate::plugins::PluginEffect,
+    params: &[f32],
+) -> Result<Surface, String> {
+    if base.width() == 0 || base.height() == 0 {
+        return Err("Preview source is empty.".to_owned());
+    }
+    let (width, height) = plugin_preview_dimensions(base.width(), base.height());
+    let small = base.resampled(width, height, ResampleFilter::Bilinear);
+    let input = crate::plugins::surface_to_rgba(&small);
+    let output = effect.apply_rgba(width, height, &input, params)?;
+    let effected = crate::plugins::surface_from_rgba(width, height, &output)
+        .ok_or_else(|| "Plugin returned an invalid preview buffer.".to_owned())?;
+    if let Some(selection) = selection {
+        let scaled = resample_selection(selection, width, height);
+        if let Some(masked) = crate::effects::compose_masked_effect(&small, &effected, scaled.as_ref()) {
+            return Ok(masked);
+        }
+    }
+    Ok(effected)
+}
+
+#[derive(Clone, PartialEq)]
+struct PluginPreviewKey {
+    effect: String,
+    params: Vec<u32>,
+    base: SurfaceSignature,
+    selection: Option<SelectionSignature>,
+}
+
+/// Cache for a live plugin preview texture.
+#[derive(Default)]
+pub(crate) struct PluginPreview {
+    key: Option<PluginPreviewKey>,
+    texture: Option<egui::TextureHandle>,
+    size: (u32, u32),
+    error: Option<String>,
+}
+
+impl PluginPreview {
+    /// Returns the current texture and its size. Recomputes only when the
+    /// effect, parameters, source image, or selection changed.
+    pub(crate) fn texture(
+        &mut self,
+        ctx: &egui::Context,
+        base: &Surface,
+        selection: Option<&Selection>,
+        effect: &crate::plugins::PluginEffect,
+        params: &[f32],
+    ) -> Option<(egui::TextureId, (u32, u32))> {
+        let key = PluginPreviewKey {
+            effect: effect.label(),
+            params: params.iter().map(|value| value.to_bits()).collect(),
+            base: surface_signature(base),
+            selection: selection.map(selection_signature),
+        };
+        if self.key.as_ref() == Some(&key) {
+            return self.texture.as_ref().map(|texture| (texture.id(), self.size));
+        }
+        match build_plugin_preview(base, selection, effect, params) {
+            Ok(preview) => {
+                let size = (preview.width(), preview.height());
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [size.0 as usize, size.1 as usize],
+                    preview.as_bytes(),
+                );
+                match &mut self.texture {
+                    Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
+                    None => {
+                        self.texture = Some(ctx.load_texture(
+                            "vpaint-plugin-preview",
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                    }
+                }
+                self.size = size;
+                self.error = None;
+                self.key = Some(key);
+                self.texture.as_ref().map(|texture| (texture.id(), size))
+            }
+            Err(message) => {
+                self.key = Some(key);
+                self.texture = None;
+                self.error = Some(message);
+                None
+            }
+        }
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.key = None;
+        self.texture = None;
+        self.size = (0, 0);
+        self.error = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,6 +429,54 @@ mod tests {
         let sa = selection_signature(&selection);
         let other = Selection::rectangle(64, 64, Rect::new(0, 0, 20, 20));
         assert_ne!(sa, selection_signature(&other));
+    }
+
+    #[test]
+    fn plugin_preview_dimensions_allow_512() {
+        assert_eq!(plugin_preview_dimensions(1024, 512), (512, 256));
+        assert_eq!(plugin_preview_dimensions(300, 200), (300, 200));
+        assert_eq!(plugin_preview_dimensions(0, 10), (0, 0));
+    }
+
+    #[test]
+    fn plugin_preview_applies_effect_and_selection_mask() {
+        unsafe extern "C" fn invert(
+            input: *const u8,
+            width: u32,
+            height: u32,
+            _params: *const f32,
+            _count: u32,
+            output: *mut u8,
+        ) -> i32 {
+            let len = width as usize * height as usize * 4;
+            let bytes = unsafe { std::slice::from_raw_parts(input, len) };
+            let out = unsafe { std::slice::from_raw_parts_mut(output, len) };
+            for (dst, src) in out.chunks_exact_mut(4).zip(bytes.chunks_exact(4)) {
+                dst[0] = 255 - src[0];
+                dst[1] = 255 - src[1];
+                dst[2] = 255 - src[2];
+                dst[3] = src[3];
+            }
+            vpaint_plugin::APPLY_OK
+        }
+        let effect = crate::plugins::PluginEffect {
+            plugin: "Test".to_owned(),
+            name: "Invert".to_owned(),
+            params: Vec::new(),
+            apply: invert,
+            preview_composite: false,
+            preview_only: false,
+        };
+        let base = gradient_surface(1024, 512);
+        let preview = build_plugin_preview(&base, None, &effect, &[]).expect("preview");
+        assert_eq!((preview.width(), preview.height()), (512, 256));
+        let small = base.resampled(512, 256, ResampleFilter::Bilinear);
+        let expected = build_plugin_preview(&small, None, &effect, &[]).expect("full");
+        assert_eq!(preview, expected);
+        let selection = Selection::rectangle(1024, 512, Rect::new(0, 0, 512, 512));
+        let masked = build_plugin_preview(&base, Some(&selection), &effect, &[]).expect("masked");
+        assert_eq!(masked.get(Point::new(10, 10)), preview.get(Point::new(10, 10)));
+        assert_eq!(masked.get(Point::new(500, 10)), small.get(Point::new(500, 10)));
     }
 
     #[test]

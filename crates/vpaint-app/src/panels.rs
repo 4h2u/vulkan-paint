@@ -744,7 +744,7 @@ impl super::app::EditorApp {
                             );
                         }
                         ui.separator();
-                        ui.label("Native effect plugins (ABI v1, in-process).");
+                        ui.label("Native effect plugins (ABI v1/v2, in-process).");
                     });
 
                     ui.menu_button("View", |ui| {
@@ -4090,13 +4090,15 @@ impl super::app::EditorApp {
 
     // ------------------------------------------------------------ Dialoge
 
-    /// Generic plugin dialog: up to 4 sliders from the effect descriptor.
+    /// Generic live-preview plugin dialog. ABI v2 parameters are rendered
+    /// according to their declared kind; v1 parameters are floats.
     fn plugin_dialog_window(&mut self, ctx: &egui::Context) {
         let Some(index) = self.plugin_dialog else {
             return;
         };
         let Some(effect) = self.plugin_host.effects().get(index).cloned() else {
             self.plugin_dialog = None;
+            self.plugin_preview.clear();
             return;
         };
         let mut window_open = true;
@@ -4106,7 +4108,10 @@ impl super::app::EditorApp {
         egui::Window::new(format!("Plugin: {}", effect.name))
             .id(egui::Id::new("vpaint_plugin_dialog"))
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .default_size(egui::vec2(560.0, 720.0))
+            .min_size(egui::vec2(360.0, 220.0))
+            .scroll([true, true])
             .open(&mut window_open)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
@@ -4115,17 +4120,24 @@ impl super::app::EditorApp {
                     "Plugin: {} — effect: {}",
                     effect.plugin, effect.name
                 ));
-                ui.label(format!(
-                    "Target: active layer {} of {}",
-                    self.doc.active_index() + 1,
-                    self.doc.layers().len()
-                ));
-                if self.doc.selection().is_some() {
-                    ui.label("Selection active: the effect is applied masked.");
+                if effect.preview_composite {
+                    ui.label("Preview: all visible layers (wallpaper/document composite).");
+                    ui.label("Apply targets the active bitmap layer only.");
                 } else {
+                    ui.label(format!(
+                        "Target: active layer {} of {}",
+                        self.doc.active_index() + 1,
+                        self.doc.layers().len()
+                    ));
+                }
+                if self.doc.selection().is_some() && !effect.preview_composite {
+                    ui.label("Selection active: preview and Apply are masked.");
+                } else if !effect.preview_composite {
                     ui.label("Without a selection the whole layer is edited.");
                 }
-                ui.label("No EffectPreview (plugin CPU, in-process).");
+                if effect.preview_only {
+                    ui.label("This plugin is preview-only; it does not modify the image.");
+                }
                 ui.separator();
                 for (param_index, param) in effect.params.iter().enumerate() {
                     let mut value = self
@@ -4133,21 +4145,127 @@ impl super::app::EditorApp {
                         .get(param_index)
                         .copied()
                         .unwrap_or(param.default_value);
-                    crate::theme::note_slider(ui.ctx());
-                    let changed = ui
-                        .add(
-                            egui::Slider::new(&mut value, param.min..=param.max)
-                                .text(&param.name)
-                                .step_by(f64::from(param.step))
-                                .fixed_decimals(2),
-                        )
-                        .changed();
+                    let changed = match &param.kind {
+                        crate::plugins::PluginParamKind::Bool => {
+                            let mut checked = value >= 0.5;
+                            let changed = ui.checkbox(&mut checked, &param.name).changed();
+                            if changed {
+                                value = if checked { 1.0 } else { 0.0 };
+                            }
+                            changed
+                        }
+                        crate::plugins::PluginParamKind::Choice(labels) => {
+                            let mut selected = value.round().max(0.0) as usize;
+                            selected = selected.min(labels.len().saturating_sub(1));
+                            let mut changed = false;
+                            egui::ComboBox::from_id_salt(("vpaint_plugin_param", index, param_index))
+                                .selected_text(
+                                    labels
+                                        .get(selected)
+                                        .map(String::as_str)
+                                        .unwrap_or("?"),
+                                )
+                                .show_ui(ui, |ui| {
+                                    for (choice_index, label) in labels.iter().enumerate() {
+                                        if ui
+                                            .selectable_label(choice_index == selected, label)
+                                            .clicked()
+                                        {
+                                            selected = choice_index;
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                            if changed {
+                                value = selected as f32;
+                            }
+                            changed
+                        }
+                        crate::plugins::PluginParamKind::Color => {
+                            let packed = value.round().max(0.0) as u32;
+                            let mut rgb = [
+                                ((packed >> 16) & 0xff) as u8,
+                                ((packed >> 8) & 0xff) as u8,
+                                (packed & 0xff) as u8,
+                            ];
+                            let changed = ui
+                                .horizontal(|ui| {
+                                    ui.label(&param.name);
+                                    ui.color_edit_button_srgb(&mut rgb).changed()
+                                })
+                                .inner;
+                            if changed {
+                                value = (((rgb[0] as u32) << 16)
+                                    | ((rgb[1] as u32) << 8)
+                                    | rgb[2] as u32) as f32;
+                            }
+                            changed
+                        }
+                        crate::plugins::PluginParamKind::Int => {
+                            crate::theme::note_slider(ui.ctx());
+                            ui.add(
+                                egui::Slider::new(&mut value, param.min..=param.max)
+                                    .text(&param.name)
+                                    .step_by(f64::from(param.step))
+                                    .fixed_decimals(0),
+                            )
+                            .changed()
+                        }
+                        crate::plugins::PluginParamKind::Float => {
+                            crate::theme::note_slider(ui.ctx());
+                            ui.add(
+                                egui::Slider::new(&mut value, param.min..=param.max)
+                                    .text(&param.name)
+                                    .step_by(f64::from(param.step))
+                                    .fixed_decimals(2),
+                            )
+                            .changed()
+                        }
+                    };
                     if changed && let Some(slot) = self.plugin_params.get_mut(param_index) {
                         *slot = value;
                     }
                 }
                 if effect.params.is_empty() {
                     ui.label("This effect has no parameters.");
+                }
+                ui.separator();
+                let (preview_base, preview_selection) = if effect.preview_composite {
+                    (self.doc.composite(), None)
+                } else {
+                    (
+                        self.doc.active_layer().surface.clone(),
+                        self.doc.selection().cloned(),
+                    )
+                };
+                let preview = self.plugin_preview.texture(
+                    ui.ctx(),
+                    &preview_base,
+                    preview_selection.as_ref(),
+                    &effect,
+                    &self.plugin_params,
+                );
+                match preview {
+                    Some((texture, (width, height))) => {
+                        let texture_size = egui::vec2(width as f32, height as f32);
+                        let max_size = egui::vec2(500.0, 300.0);
+                        let scale = (max_size.x / texture_size.x)
+                            .min(max_size.y / texture_size.y)
+                            .min(1.0);
+                        ui.add(egui::Image::new((texture, texture_size * scale)));
+                        ui.label(format!(
+                            "Live preview: {width}×{height} (CPU, updates with document and parameters)"
+                        ));
+                    }
+                    None => {
+                        ui.label("Live preview not available.");
+                        if let Some(error) = self.plugin_preview.error() {
+                            ui.colored_label(
+                                egui::Color32::from_rgb(255, 110, 110),
+                                format!("⚠ {error}"),
+                            );
+                        }
+                    }
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -4156,7 +4274,7 @@ impl super::app::EditorApp {
                     if crate::theme::button(ui, "Reset").clicked() {
                         reset = true;
                     }
-                    if crate::theme::button(ui, "Apply").clicked() {
+                    if !effect.preview_only && crate::theme::button(ui, "Apply").clicked() {
                         apply = true;
                     }
                     if crate::theme::button(ui, "Cancel").clicked() {
@@ -4169,10 +4287,12 @@ impl super::app::EditorApp {
         }
         if apply {
             self.plugin_dialog = None;
+            self.plugin_preview.clear();
             let params = self.plugin_params.clone();
             self.apply_plugin_effect(index, &params);
         } else if cancel || !window_open {
             self.plugin_dialog = None;
+            self.plugin_preview.clear();
         }
     }
 

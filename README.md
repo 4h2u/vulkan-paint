@@ -204,7 +204,8 @@ Image file ──vpaint-io──▶ Document (vpaint-core, CPU source of truth)
 | `vpaint-color` | ICC/color conversion |
 | `vpaint-plugin` | Native effect plugin ABI |
 | `vpaint-app` | eframe/egui editor, canvas, panels, dialogs, actions and radial menus |
-| `plugins/vpaint-plugin-sepia` | Example effect plugin |
+| `plugins/vpaint-plugin-sepia` | Example ABI v1 effect plugin |
+| `plugins/vpaint-plugin-v2-preview` | Example ABI v2 plugin with typed controls and live preview |
 
 More details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 

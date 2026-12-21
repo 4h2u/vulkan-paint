@@ -22,7 +22,11 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use libloading::Library;
-use vpaint_plugin::{ABI_VERSION, APPLY_INVALID, APPLY_OK, EffectDesc, MAX_PARAMS, PluginDesc};
+use vpaint_plugin::{
+    ABI_VERSION, ABI_VERSION_V2, APPLY_INVALID, APPLY_OK, EFFECT_FLAG_PREVIEW_COMPOSITE,
+    EFFECT_FLAG_PREVIEW_ONLY, EffectDesc, MAX_PARAMS, PARAM_KIND_BOOL,
+    PARAM_KIND_CHOICE, PARAM_KIND_COLOR, PARAM_KIND_FLOAT, PluginDesc, PluginDescV2,
+};
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -55,6 +59,27 @@ fn sepia_library_path() -> PathBuf {
         "expected the sample plugin at {}",
         candidate.display()
     );
+    candidate
+}
+
+fn preview_library_path() -> PathBuf {
+    if let Some(path) = std::env::var_os("VPAINT_PREVIEW_PLUGIN") {
+        return PathBuf::from(path);
+    }
+    let candidate = workspace_root()
+        .join("target")
+        .join("debug")
+        .join("libvpaint_plugin_v2_preview.so");
+    if candidate.is_file() {
+        return candidate;
+    }
+    let status = Command::new("cargo")
+        .args(["build", "-p", "vpaint-plugin-v2-preview"])
+        .current_dir(workspace_root())
+        .status()
+        .expect("cargo build -p vpaint-plugin-v2-preview");
+    assert!(status.success(), "v2 sample plugin must build");
+    assert!(candidate.is_file());
     candidate
 }
 
@@ -568,6 +593,58 @@ fn apply_error_codes_and_parameter_validation() {
         unsafe { apply(input.as_ptr(), 1, 1, [1.0].as_ptr(), 1, output.as_mut_ptr()) },
         APPLY_OK
     );
+}
+
+#[test]
+fn v2_sample_plugin_has_typed_params_and_preview_flags() {
+    let path = preview_library_path();
+    let library = unsafe { Library::new(&path) }
+        .unwrap_or_else(|error| panic!("load {}: {error}", path.display()));
+    let entry: libloading::Symbol<unsafe extern "C" fn() -> *const PluginDescV2> =
+        unsafe { library.get(b"vpaint_plugin_entry ") }
+            .unwrap_or_else(|error| panic!("symbol in {}: {error}", path.display()));
+    let descriptor = unsafe { entry() };
+    assert!(!descriptor.is_null());
+    let desc = unsafe { &*descriptor };
+    assert_eq!(desc.abi_version, ABI_VERSION_V2);
+    assert_eq!(desc.effect_count, 1);
+    assert!(!desc.effects.is_null());
+    let effect = unsafe { &*desc.effects };
+    assert_eq!(effect.param_count, 4);
+    assert!(effect.apply.is_some());
+    assert_eq!(
+        effect.flags & (EFFECT_FLAG_PREVIEW_COMPOSITE | EFFECT_FLAG_PREVIEW_ONLY),
+        EFFECT_FLAG_PREVIEW_COMPOSITE | EFFECT_FLAG_PREVIEW_ONLY
+    );
+    let params = unsafe { std::slice::from_raw_parts(effect.params, 4) };
+    assert_eq!(params[0].kind, PARAM_KIND_FLOAT);
+    assert_eq!(params[1].kind, PARAM_KIND_BOOL);
+    assert_eq!(params[2].kind, PARAM_KIND_CHOICE);
+    assert_eq!(params[3].kind, PARAM_KIND_COLOR);
+    assert_eq!(params[2].choice_count, 2);
+    let choice_ptrs = unsafe { std::slice::from_raw_parts(params[2].choices, 2) };
+    assert_eq!(
+        unsafe { CStr::from_ptr(choice_ptrs[1]) }.to_bytes(),
+        b"Bright"
+    );
+    let apply = effect.apply.expect("apply");
+    let input = [10u8, 20, 30, 255];
+    let values = [1.0f32, 0.0, 0.0, 0x336699 as f32];
+    let mut output = [0u8; 4];
+    assert_eq!(
+        unsafe {
+            apply(
+                input.as_ptr(),
+                1,
+                1,
+                values.as_ptr(),
+                values.len() as u32,
+                output.as_mut_ptr(),
+            )
+        },
+        APPLY_OK
+    );
+    assert_eq!(output, [0x33, 0x66, 0x99, 255]);
 }
 
 #[test]

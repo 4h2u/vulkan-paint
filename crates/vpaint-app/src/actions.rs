@@ -339,6 +339,7 @@ impl EditorApp {
             return;
         };
         self.plugin_params = effect.default_params();
+        self.plugin_preview.clear();
         self.plugin_dialog = Some(index);
     }
 
@@ -349,6 +350,7 @@ impl EditorApp {
         };
         if let Some(effect) = self.plugin_host.effects().get(index) {
             self.plugin_params = effect.default_params();
+            self.plugin_preview.clear();
         }
     }
 

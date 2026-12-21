@@ -8,6 +8,7 @@ members = [
     "crates/vpaint-color",
     "crates/vpaint-plugin",
     "plugins/vpaint-plugin-sepia",
+    "plugins/vpaint-plugin-v2-preview",
 ]
 
 [workspace.package]

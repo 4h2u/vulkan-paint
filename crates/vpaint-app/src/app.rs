@@ -2030,11 +2030,12 @@ pub(crate) struct EditorApp {
     pub(crate) effect_preview: crate::preview::EffectPreview,
     /// Direct effect (invert/grayscale/sepia) waiting for confirmation.
     pub(crate) pending_direct_effect: Option<EffectSpec>,
-    /// Loaded native effect plugins (ABI v1).
+    /// Loaded native effect plugins (ABI v1/v2).
     pub(crate) plugin_host: crate::plugins::PluginHost,
     /// Open plugin dialog: effect index + current parameters.
     pub(crate) plugin_dialog: Option<usize>,
     pub(crate) plugin_params: Vec<f32>,
+    pub(crate) plugin_preview: crate::preview::PluginPreview,
     /// Settings: undo limit, checkerboard and dialog.
     pub(crate) show_settings_dialog: bool,
     pub(crate) show_visualizer_dialog: bool,
@@ -2632,6 +2633,7 @@ impl EditorApp {
             plugin_host: crate::plugins::PluginHost::load_default(),
             plugin_dialog: None,
             plugin_params: Vec::new(),
+            plugin_preview: crate::preview::PluginPreview::default(),
             show_settings_dialog: false,
             show_visualizer_dialog: false,
             visualizer: settings.visualizer.clone(),

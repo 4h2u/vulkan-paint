@@ -1,6 +1,8 @@
-//! Native effect plugin ABI v1 for Vulkan Paint.
+//! Native effect plugin ABI v1/v2 for Vulkan Paint.
 //!
-//! This crate only defines the **stable C ABI** between the editor (host) and
+//! ABI v1 remains supported; ABI v2 adds typed parameters (up to 64),
+//! preview flags and a live-preview contract. This crate only defines the
+//! **stable C ABI** between the editor (host) and
 //! native effect plugins. It contains no code, no `unsafe`, and no host logic:
 //! the host loads a plugin `.so` with `libloading`, checks the descriptor and
 //! copies it, and the plugin exposes a `vpaint_plugin_entry` function that
@@ -126,10 +128,105 @@ pub const fn abi_version() -> u32 {
     ABI_VERSION
 }
 
+/// Legacy ABI v1; still accepted by the host for binary compatibility.
+pub const ABI_VERSION_V1: u32 = 1;
+/// ABI v2 adds typed parameters, up to 64 parameters, and preview flags.
+pub const ABI_VERSION_V2: u32 = 2;
+
+/// Parameter kinds for [`ParamDescV2`].
+pub const PARAM_KIND_FLOAT: u32 = 0;
+/// Integer parameter (stored as an integral f32 value).
+pub const PARAM_KIND_INT: u32 = 1;
+/// Boolean parameter (`0.0` or `1.0`).
+pub const PARAM_KIND_BOOL: u32 = 2;
+/// Choice/enum parameter (integer index into `choices`).
+pub const PARAM_KIND_CHOICE: u32 = 3;
+/// Packed sRGB color (`0xRRGGBB` stored exactly in an f32).
+pub const PARAM_KIND_COLOR: u32 = 4;
+
+/// Effect flag: the host previews the full composited document instead of the
+/// active layer. Apply still targets the active bitmap layer.
+pub const EFFECT_FLAG_PREVIEW_COMPOSITE: u32 = 1;
+/// Effect flag: offer preview-only effects (the Apply button is hidden).
+pub const EFFECT_FLAG_PREVIEW_ONLY: u32 = 2;
+
+/// Maximum number of parameters per v2 effect.
+pub const MAX_PARAMS_V2: usize = 64;
+
+/// Typed parameter descriptor for ABI v2.
+///
+/// `min`/`max`/`default_value`/`step` use the same float encoding as v1.
+/// For `PARAM_KIND_CHOICE`, `choice_count` labels are read from `choices` and
+/// the value is an index in `0..choice_count`. For `PARAM_KIND_COLOR` the
+/// value is the packed value `0xRRGGBB` (exactly representable in f32).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ParamDescV2 {
+    /// NUL-terminated parameter name (UTF-8).
+    pub name: *const c_char,
+    /// One of `PARAM_KIND_*`.
+    pub kind: u32,
+    /// Inclusive minimum value.
+    pub min: f32,
+    /// Inclusive maximum value.
+    pub max: f32,
+    /// Value used for reset and for NaN sanitizing.
+    pub default_value: f32,
+    /// UI slider step.
+    pub step: f32,
+    /// Number of labels in `choices` (only for `PARAM_KIND_CHOICE`).
+    pub choice_count: u32,
+    /// NUL-terminated choice labels (only for `PARAM_KIND_CHOICE`).
+    pub choices: *const *const c_char,
+}
+
+/// Effect descriptor for ABI v2.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EffectDescV2 {
+    /// NUL-terminated effect name (UTF-8).
+    pub name: *const c_char,
+    /// Number of parameters in `params`.
+    pub param_count: u32,
+    /// Parameter descriptors (may be null when `param_count == 0`).
+    pub params: *const ParamDescV2,
+    /// Pixel processing function; the host uses it for live preview and Apply.
+    pub apply: Option<ApplyFn>,
+    /// `EFFECT_FLAG_*` bits.
+    pub flags: u32,
+}
+
+/// Root descriptor for ABI v2, returned by the same
+/// `vpaint_plugin_entry` symbol. The host reads the leading `abi_version`
+/// field first and dispatches between the v1 and v2 layouts.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PluginDescV2 {
+    /// Must equal [`ABI_VERSION_V2`].
+    pub abi_version: u32,
+    /// NUL-terminated plugin name (UTF-8).
+    pub name: *const c_char,
+    /// Number of effects in `effects`.
+    pub effect_count: u32,
+    /// Pointer to `effect_count` [`EffectDescV2`] values.
+    pub effects: *const EffectDescV2,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::mem::{offset_of, size_of};
+
+    #[test]
+    fn abi_v2_constants_are_stable() {
+        assert_eq!(ABI_VERSION_V2, 2);
+        assert_eq!(MAX_PARAMS_V2, 64);
+        assert_eq!(PARAM_KIND_FLOAT, 0);
+        assert_eq!(PARAM_KIND_COLOR, 4);
+        assert_eq!(EFFECT_FLAG_PREVIEW_COMPOSITE, 1);
+        assert_eq!(EFFECT_FLAG_PREVIEW_ONLY, 2);
+        assert_eq!(size_of::<PluginDescV2>(), size_of::<PluginDesc>());
+    }
 
     #[test]
     fn abi_constants_are_stable() {

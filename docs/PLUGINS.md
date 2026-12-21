@@ -1,4 +1,4 @@
-# Native Effect Plugins (ABI v1, v1.46)
+# Native Effect Plugins (ABI v1/v2, v1.46)
 
 ## Loading Plugins
 
@@ -9,35 +9,96 @@
   ```c
   const VpaintPlugin* vpaint_plugin_entry(void);
   ```
-- ABI v1 (`ABI_VERSION = 1`): `PluginDesc`, `EffectDesc`, up to 4
-  `ParamDesc` (name, min/max, default, step), `apply(in,w,h,params,n,out)`
-  with straight RGBA8 and return 0 = OK
+- The host reads the leading `abi_version` field and accepts **ABI v1**
+  (legacy, still supported) and **ABI v2**.
+
+### ABI v1 (legacy)
+
+- `PluginDesc`, `EffectDesc`, up to 4 `ParamDesc` floats
+  (name, min/max, default, step)
+- `apply(in,w,h,params,n,out)` with straight RGBA8, return 0 = OK
 - Host validates ABI, NUL/UTF-8 strings, bounds (`min<=max`, default in
   range, `step>0`), effect/parameter count; parameters are clamped to
   min/max, NaN/Inf → default
-- UI: **Plugins** menu with dynamic effects, generic dialog with up to
-  4 sliders, Reset/Apply/Cancel/Esc; applied to the active bitmap layer,
-  selection masks, one undo step, GPU dirty
-- No EffectPreview for plugin effects (CPU)
-- Native plugins are **fully trusted machine code** with the user's full
-  privileges. There is no sandbox. Library constructors and the entry function
-  run before descriptor validation, so validation is robustness checking, not a
-  security boundary. Install plugins only from sources you trust; faulty or
-  malicious plugins can crash the process, read/change user files and execute
-  arbitrary code. `apply` error codes are handled, but cannot contain native code.
 
-## Sample
+### ABI v2
 
-`plugins/vpaint-plugin-sepia` (cdylib, "Sepia Sample"):
+ABI v2 adds typed controls, up to **64 parameters**, and preview flags. The
+`vpaint_plugin_entry` symbol is unchanged; the descriptor begins with
+`abi_version = 2` and uses the `*V2` layouts from `vpaint-plugin`.
 
-- Effect "Sepia", parameter "Amount" 0–1
-- Sepia matrix, alpha unchanged, in-place safe
-- Build: `cargo build -p vpaint-plugin-sepia`
-- Artifact: `target/debug/libvpaint_plugin_sepia.so`
+```c
+struct VpaintParamV2 {
+    const char* name;
+    uint32_t kind;              /* FLOAT=0, INT=1, BOOL=2, CHOICE=3, COLOR=4 */
+    float min, max, default_value, step;
+    uint32_t choice_count;      /* CHOICE only */
+    const char* const* choices; /* CHOICE only */
+};
+
+struct VpaintEffectV2 {
+    const char* name;
+    uint32_t param_count;
+    const VpaintParamV2* params;
+    vpaint_apply_fn apply;
+    uint32_t flags;             /* PREVIEW_COMPOSITE=1, PREVIEW_ONLY=2 */
+};
+
+struct VpaintPluginV2 {
+    uint32_t abi_version;       /* 2 */
+    const char* name;
+    uint32_t effect_count;
+    const VpaintEffectV2* effects;
+};
+```
+
+- Parameter values passed to `apply` remain a `const float*` array. `BOOL`
+  uses `0/1`, `CHOICE` an integer index into `choice_count` labels, and
+  `COLOR` a packed sRGB value `0xRRGGBB` (exactly representable in `f32`).
+- `EFFECT_FLAG_PREVIEW_COMPOSITE` makes the live preview use the full
+  composited document (wallpaper-style) instead of the active layer.
+- `EFFECT_FLAG_PREVIEW_ONLY` hides Apply; the effect is a preview-only mode.
+- Host validation covers the kind, ranges, choice labels, parameter count,
+  unknown flags, strings and null pointers.
+
+## Host UI and live preview
+
+- **Plugins** menu lists dynamic effects.
+- ABI v2 controls are rendered according to their kind: float/int sliders,
+  checkboxes, choice combos and sRGB color pickers. ABI v1 parameters remain
+  sliders.
+- The dialog includes a **live CPU preview** (max. 512 px edge) that updates
+  when parameters, layers, selection or the document change. Composite
+  previews show all visible layers; Apply still targets the active bitmap
+  layer.
+- The dialog is resizable/scrollable; Reset/Apply/Cancel/Esc work as before.
+  Both v1 and v2 effects use this generic live CPU preview; v1 parameters
+  remain plain float sliders.
+
+## Sample plugins
+
+- `plugins/vpaint-plugin-sepia` (ABI v1, "Sepia Sample"): Sepia with
+  `Amount` 0–1; alpha unchanged, in-place safe.
+- `plugins/vpaint-plugin-v2-preview` (ABI v2, "Preview Sample"): typed
+  float/bool/choice/color parameters, composite preview-only flag and
+  live-preview contract.
+- Build: `cargo build -p vpaint-plugin-sepia` and/or
+  `cargo build -p vpaint-plugin-v2-preview`.
 
 ## Test
 
-`tests/qa/tests/plugin_abi.rs` loads the real `.so`, checks descriptors,
-sepia pixels/amount/alpha/in-place, error cases (ABI 99, missing symbol,
-garbage) and host clamping. `scripts/test-all.sh` builds the sample as its own
-step.
+- `tests/qa/tests/plugin_abi.rs` loads the real `.so` files, checks v1
+  descriptors/pixels/errors/parameter clamping and the v2 typed descriptor,
+  preview flags and apply function.
+- `scripts/test-all.sh` builds both sample plugins.
+- The host's own loader, validation and live-preview tests run in
+  `vpaint-app`.
+
+## Security
+
+Native plugins are **fully trusted machine code** with the user's full
+privileges. There is no sandbox. Library constructors and the entry function
+run before descriptor validation, so validation is robustness checking, not a
+security boundary. Install plugins only from sources you trust; faulty or
+malicious plugins can crash the process, read/change user files and execute
+arbitrary code. `apply` error codes are handled, but cannot contain native code.

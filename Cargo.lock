@@ -3209,6 +3209,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vpaint-plugin-v2-preview"
+version = "0.1.0"
+dependencies = [
+ "vpaint-plugin",
+]
+
+[[package]]
 name = "walkdir"
 version = "2.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
