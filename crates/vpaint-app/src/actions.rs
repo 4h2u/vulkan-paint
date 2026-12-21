@@ -2302,6 +2302,30 @@ impl EditorApp {
         }
     }
 
+    /// Move any layer node relative to another node (drag-and-drop in the
+    /// Layers panel). Keeps one undo step and follows the moved node.
+    pub(crate) fn move_layer_path_relative(
+        &mut self,
+        source: &[usize],
+        target: &[usize],
+        after: bool,
+    ) {
+        if source == target {
+            return;
+        }
+        let before = self.doc.snapshot();
+        if self.doc.move_layer_relative(source, target, after) {
+            self.history
+                .begin_transition_labeled(before, "Layer: move");
+            self.clear_collapsed_groups();
+            self.dirty = true;
+            self.gpu_dirty = true;
+            self.status = "Layer moved".to_owned();
+        } else {
+            self.status = "Cannot move layer there.".to_owned();
+        }
+    }
+
     pub(crate) fn move_active_layer(&mut self, delta: i32) {
         let path = self.active_path();
         match path.as_slice() {
@@ -5871,6 +5895,35 @@ mod tests {
         app.undo();
         let restored = app.doc.active_layer().surface.pixels();
         assert!(restored.iter().all(|pixel| *pixel == Rgba8::new(20, 40, 60, 255)));
+    }
+
+    #[test]
+    fn drag_reorder_moves_top_level_and_group_child_with_undo() {
+        let mut doc = Document::new(4, 4);
+        doc.add_layer("A");
+        doc.add_layer("B");
+        doc.add_layer("C");
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.move_layer_path_relative(&[3], &[0], false);
+        let names: Vec<&str> = app.doc.layers().iter().map(|layer| layer.name.as_str()).collect();
+        assert_eq!(names, ["C", "Background", "A", "B"]);
+        assert_eq!(app.doc.active_path(), &[0]);
+        assert_eq!(app.history.undo_len(), 1);
+        app.undo();
+        let names: Vec<&str> = app.doc.layers().iter().map(|layer| layer.name.as_str()).collect();
+        assert_eq!(names, ["Background", "A", "B", "C"]);
+        // A child can be dragged across its group's order.
+        let mut doc = Document::new(4, 4);
+        let group = doc.add_group("G");
+        let first = doc.add_layer_to_group(group, "One").unwrap();
+        let second = doc.add_layer_to_group(group, "Two").unwrap();
+        assert_eq!((first, second), (0, 1));
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.move_layer_path_relative(&[group, 1], &[group, 0], false);
+        let group_layer = &app.doc.layers()[group];
+        let names: Vec<&str> = group_layer.children().iter().map(|layer| layer.name.as_str()).collect();
+        assert_eq!(names, ["Two", "One"]);
+        assert_eq!(app.doc.active_path(), &[group, 0]);
     }
 
     #[test]

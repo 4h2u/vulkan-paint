@@ -1663,6 +1663,132 @@ impl Document {
         true
     }
 
+    /// Move a layer tree node relative to another node (drag-and-drop).
+    ///
+    /// Supports top-level reordering, children inside one group, top-level
+    /// bitmaps dropped into/out of groups, and children moved between groups.
+    /// `after == false` inserts before the target, `after == true` after it.
+    /// The moved node becomes active.
+    pub fn move_layer_relative(
+        &mut self,
+        source: &[usize],
+        target: &[usize],
+        after: bool,
+    ) -> bool {
+        fn valid(layers: &[Layer], path: &[usize]) -> bool {
+            match path {
+                [top] => *top < layers.len(),
+                [top, child] => layers
+                    .get(*top)
+                    .is_some_and(|layer| layer.is_group() && *child < layer.children.len()),
+                _ => false,
+            }
+        }
+        if source == target || !valid(&self.layers, source) || !valid(&self.layers, target) {
+            return false;
+        }
+        match (source, target) {
+            ([source_top], [target_top]) => {
+                if self.layers[*target_top].is_group() && !self.layers[*source_top].is_group() {
+                    // Dropping a bitmap onto a group row moves it into the group.
+                    let layer = self.layers.remove(*source_top);
+                    let mut group_index = *target_top;
+                    if *source_top < *target_top {
+                        group_index -= 1;
+                    }
+                    let child_index = self.layers[group_index].children.len();
+                    self.layers[group_index].children.push(layer);
+                    self.active_path = vec![group_index, child_index];
+                    return true;
+                }
+                let layer = self.layers.remove(*source_top);
+                let mut target_index = *target_top;
+                if *source_top < *target_top {
+                    target_index -= 1;
+                }
+                let insert = (target_index + usize::from(after)).min(self.layers.len());
+                self.layers.insert(insert, layer);
+                self.active_path = vec![insert];
+                true
+            }
+            ([source_top], [target_top, target_child]) => {
+                if self.layers[*source_top].is_group() {
+                    return false;
+                }
+                let layer = self.layers.remove(*source_top);
+                let mut group_index = *target_top;
+                if *source_top < *target_top {
+                    group_index -= 1;
+                }
+                let insert = (*target_child + usize::from(after))
+                    .min(self.layers[group_index].children.len());
+                self.layers[group_index].children.insert(insert, layer);
+                self.active_path = vec![group_index, insert];
+                true
+            }
+            ([source_top, source_child], [target_top]) => {
+                // Move a group child out to the top level, or onto a group row
+                // to append it there.
+                if *source_top == *target_top {
+                    // Same group: the group row is an append target.
+                    let layer = self.layers[*source_top].children.remove(*source_child);
+                    let child_index = self.layers[*source_top].children.len();
+                    self.layers[*source_top].children.push(layer);
+                    self.active_path = vec![*source_top, child_index];
+                    return true;
+                }
+                if self.layers[*target_top].is_group() {
+                    let layer = self.layers[*source_top].children.remove(*source_child);
+                    let mut group_index = *target_top;
+                    if *source_top < *target_top {
+                        group_index -= 1;
+                    }
+                    let child_index = self.layers[group_index].children.len();
+                    self.layers[group_index].children.push(layer);
+                    self.active_path = vec![group_index, child_index];
+                    return true;
+                }
+                let layer = self.layers[*source_top].children.remove(*source_child);
+                let mut target_index = *target_top;
+                if *source_top < *target_top {
+                    target_index -= 1;
+                }
+                let insert = (target_index + usize::from(after)).min(self.layers.len());
+                self.layers.insert(insert, layer);
+                self.active_path = vec![insert];
+                true
+            }
+            ([source_top, source_child], [target_top, target_child]) => {
+                let layer = if *source_top == *target_top {
+                    self.layers[*source_top].children.remove(*source_child)
+                } else {
+                    self.layers[*source_top].children.remove(*source_child)
+                };
+                if *source_top == *target_top {
+                    let mut child_index = *target_child;
+                    if *source_child < *target_child {
+                        child_index -= 1;
+                    }
+                    let insert = (child_index + usize::from(after))
+                        .min(self.layers[*source_top].children.len());
+                    self.layers[*source_top].children.insert(insert, layer);
+                    self.active_path = vec![*source_top, insert];
+                } else {
+                    let mut group_index = *target_top;
+                    if *source_top < *target_top {
+                        group_index -= 1;
+                    }
+                    let insert = (*target_child + usize::from(after))
+                        .min(self.layers[group_index].children.len());
+                    self.layers[group_index].children.insert(insert, layer);
+                    self.active_path = vec![group_index, insert];
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Insert a deep copy of `index` directly above it (fresh ids for the layer
     /// and any group children). The active layer is left unchanged; callers that
     /// want to edit the copy should call [`Self::set_active_index`] with the

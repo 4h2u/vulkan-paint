@@ -24,6 +24,147 @@ fn submenu_button<R>(
     response
 }
 
+
+#[derive(Clone, Copy)]
+enum LayerIcon {
+    AddLayer,
+    AddGroup,
+    AddChild,
+    AddAdjustment,
+    Group,
+    Ungroup,
+    Duplicate,
+    Delete,
+    Up,
+    Down,
+    Flatten,
+    Mask,
+}
+
+/// Vector-drawn compact action icon for the Layers panel (no text buttons).
+fn layer_icon_button(
+    ui: &mut egui::Ui,
+    icon: LayerIcon,
+    enabled: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let size = egui::vec2(27.0, 27.0);
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    if enabled && response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 5.0, ui.visuals().widgets.hovered.bg_fill);
+    }
+    let color = if enabled {
+        ui.visuals().widgets.inactive.fg_stroke.color
+    } else {
+        ui.visuals().widgets.noninteractive.fg_stroke.color
+    };
+    let painter = ui.painter().with_clip_rect(rect);
+    let stroke = egui::Stroke::new(1.6, color);
+    let c = rect.center();
+    let line = |a: egui::Pos2, b: egui::Pos2| painter.line_segment([a, b], stroke);
+    let arrow = |tip: egui::Pos2, dx: f32, dy: f32| {
+        let back = egui::pos2(tip.x + dx, tip.y + dy);
+        painter.add(egui::Shape::convex_polygon(
+            vec![tip, back, egui::pos2(tip.x, tip.y + dy)],
+            color,
+            egui::Stroke::NONE,
+        ));
+    };
+    let layer_rect = |offset: egui::Vec2| {
+        egui::Rect::from_center_size(c + offset, egui::vec2(13.0, 10.0))
+    };
+    let folder = |offset: egui::Vec2| {
+        let body = egui::Rect::from_center_size(c + offset, egui::vec2(15.0, 10.0));
+        painter.rect_stroke(body, 1.5, stroke, egui::StrokeKind::Inside);
+        let tab = egui::Rect::from_min_size(
+            egui::pos2(body.left() + 1.0, body.top() - 3.0),
+            egui::vec2(6.0, 3.0),
+        );
+        painter.rect_stroke(tab, 1.0, stroke, egui::StrokeKind::Inside);
+    };
+    let plus = |p: egui::Pos2| {
+        line(egui::pos2(p.x - 3.5, p.y), egui::pos2(p.x + 3.5, p.y));
+        line(egui::pos2(p.x, p.y - 3.5), egui::pos2(p.x, p.y + 3.5));
+    };
+    match icon {
+        LayerIcon::AddLayer | LayerIcon::AddAdjustment => {
+            painter.rect_stroke(layer_rect(egui::vec2(-1.0, 1.0)), 1.5, stroke, egui::StrokeKind::Inside);
+            plus(egui::pos2(c.x + 6.0, c.y - 6.0));
+        }
+        LayerIcon::AddGroup => {
+            folder(egui::vec2(-1.0, 1.0));
+            plus(egui::pos2(c.x + 6.0, c.y - 6.0));
+        }
+        LayerIcon::AddChild => {
+            painter.rect_stroke(layer_rect(egui::vec2(-2.0, 2.0)), 1.5, stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                egui::Rect::from_center_size(c + egui::vec2(2.0, -2.0), egui::vec2(7.0, 5.0)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            plus(egui::pos2(c.x + 7.0, c.y - 6.0));
+        }
+        LayerIcon::Group => folder(egui::Vec2::ZERO),
+        LayerIcon::Ungroup => {
+            folder(egui::vec2(-2.0, 1.0));
+            line(egui::pos2(c.x + 3.0, c.y - 2.0), egui::pos2(c.x + 8.0, c.y - 7.0));
+            line(egui::pos2(c.x + 5.0, c.y - 7.0), egui::pos2(c.x + 8.0, c.y - 7.0));
+            line(egui::pos2(c.x + 8.0, c.y - 7.0), egui::pos2(c.x + 8.0, c.y - 4.0));
+        }
+        LayerIcon::Duplicate => {
+            painter.rect_stroke(
+                egui::Rect::from_center_size(c + egui::vec2(-2.5, -2.5), egui::vec2(11.0, 11.0)),
+                1.5,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                egui::Rect::from_center_size(c + egui::vec2(2.5, 2.5), egui::vec2(11.0, 11.0)),
+                1.5,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        LayerIcon::Delete => {
+            line(egui::pos2(c.x - 7.0, c.y - 6.0), egui::pos2(c.x + 7.0, c.y - 6.0));
+            line(egui::pos2(c.x - 3.0, c.y - 8.0), egui::pos2(c.x + 3.0, c.y - 8.0));
+            painter.rect_stroke(
+                egui::Rect::from_center_size(c + egui::vec2(0.0, 2.0), egui::vec2(11.0, 10.0)),
+                1.5,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            line(egui::pos2(c.x - 2.5, c.y), egui::pos2(c.x - 2.5, c.y + 5.0));
+            line(egui::pos2(c.x + 2.5, c.y), egui::pos2(c.x + 2.5, c.y + 5.0));
+        }
+        LayerIcon::Up => arrow(egui::pos2(c.x, c.y - 6.0), -6.0, 7.0),
+        LayerIcon::Down => arrow(egui::pos2(c.x, c.y + 6.0), -6.0, -7.0),
+        LayerIcon::Flatten => {
+            line(egui::pos2(c.x, c.y - 7.0), egui::pos2(c.x, c.y + 2.0));
+            line(egui::pos2(c.x - 4.0, c.y - 1.0), egui::pos2(c.x, c.y + 3.0));
+            line(egui::pos2(c.x + 4.0, c.y - 1.0), egui::pos2(c.x, c.y + 3.0));
+            line(egui::pos2(c.x - 8.0, c.y + 7.0), egui::pos2(c.x + 8.0, c.y + 7.0));
+        }
+        LayerIcon::Mask => {
+            painter.circle_stroke(c, 7.0, stroke);
+            painter.rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(3.5, 3.5)),
+                0.5,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    response.on_hover_text(tooltip)
+}
+
 /// Keyboard shortcut for radial actions; None when the action has none.
 fn radial_action_hotkey(action: &crate::radial::RadialAction) -> Option<String> {
     use crate::radial::RadialAction;
@@ -2500,7 +2641,9 @@ impl super::app::EditorApp {
                         );
                     }
                 });
-            if crate::theme::small_button(ui, "+ Add").clicked() {
+            if layer_icon_button(ui, LayerIcon::AddAdjustment, true, "Add adjustment layer")
+                .clicked()
+            {
                 self.add_adjustment_layer(self.adjustment_choice);
             }
         });
@@ -2508,115 +2651,108 @@ impl super::app::EditorApp {
         let total_layers = self.doc.total_layer_count();
 
         ui.horizontal(|ui| {
-            if crate::theme::small_button(ui, "+ Layer")
-                .on_hover_text("New top-level layer")
-                .clicked()
-            {
+            if layer_icon_button(ui, LayerIcon::AddLayer, true, "New top-level layer").clicked() {
                 self.add_layer();
             }
-            if crate::theme::small_button(ui, "+ Group")
-                .on_hover_text("New, empty group")
-                .clicked()
-            {
+            if layer_icon_button(ui, LayerIcon::AddGroup, true, "New empty group").clicked() {
                 self.add_group();
             }
-            if ui
-                .add_enabled(
-                    crate::app::can_add_child_to_path(self.doc.layers(), &path),
-                    crate::theme::CornerButton::new("+ Child").small(),
-                )
-                .on_hover_text("New layer in the active group")
+            let can_child = crate::app::can_add_child_to_path(self.doc.layers(), &path);
+            if layer_icon_button(ui, LayerIcon::AddChild, can_child, "New layer in active group")
                 .clicked()
             {
                 self.add_layer_to_group();
             }
         });
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    crate::app::can_group_path(self.doc.layers(), &path),
-                    crate::theme::CornerButton::new("Group").small(),
-                )
-                .on_hover_text("Wrap selected bitmap layer into a new group")
-                .clicked()
+            if layer_icon_button(
+                ui,
+                LayerIcon::Group,
+                crate::app::can_group_path(self.doc.layers(), &path),
+                "Group active layer",
+            )
+            .clicked()
             {
                 self.group_active_layer();
             }
-            if ui
-                .add_enabled(
-                    crate::app::can_ungroup_path(self.doc.layers(), &path),
-                    crate::theme::CornerButton::new("Ungroup").small(),
-                )
-                .on_hover_text("Ungroup (children to top level)")
-                .clicked()
+            if layer_icon_button(
+                ui,
+                LayerIcon::Ungroup,
+                crate::app::can_ungroup_path(self.doc.layers(), &path),
+                "Ungroup active group",
+            )
+            .clicked()
             {
                 self.ungroup_active_group();
             }
-            if ui
-                .add_enabled(
-                    crate::app::can_duplicate_path(&path),
-                    crate::theme::CornerButton::new("Duplicate").small(),
-                )
-                .on_hover_text("Duplicate layer (not for group children)")
-                .clicked()
+            if layer_icon_button(
+                ui,
+                LayerIcon::Duplicate,
+                crate::app::can_duplicate_path(&path),
+                "Duplicate layer",
+            )
+            .clicked()
             {
                 self.duplicate_active_layer();
             }
-            if ui
-                .add_enabled(
-                    crate::app::can_delete_path(self.doc.layers(), &path),
-                    crate::theme::CornerButton::new("Delete").small(),
-                )
-                .on_hover_text("Delete layer/child")
-                .clicked()
+            if layer_icon_button(
+                ui,
+                LayerIcon::Delete,
+                crate::app::can_delete_path(self.doc.layers(), &path),
+                "Delete layer/child",
+            )
+            .clicked()
             {
                 self.delete_active_layer();
             }
         });
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    crate::app::can_move_path_up(self.doc.layers(), &path),
-                    crate::theme::CornerButton::new("▲").small(),
-                )
-                .on_hover_text("Move up")
-                .clicked()
+            if layer_icon_button(
+                ui,
+                LayerIcon::Up,
+                crate::app::can_move_path_up(self.doc.layers(), &path),
+                "Move up",
+            )
+            .clicked()
             {
                 self.move_active_layer(1);
             }
-            if ui
-                .add_enabled(
-                    crate::app::can_move_path_down(self.doc.layers(), &path),
-                    crate::theme::CornerButton::new("▼").small(),
-                )
-                .on_hover_text("Move down")
-                .clicked()
+            if layer_icon_button(
+                ui,
+                LayerIcon::Down,
+                crate::app::can_move_path_down(self.doc.layers(), &path),
+                "Move down",
+            )
+            .clicked()
             {
                 self.move_active_layer(-1);
             }
-            if ui
-                .add_enabled(
-                    total_layers > 1,
-                    crate::theme::CornerButton::new("Flatten").small(),
-                )
-                .clicked()
+            if layer_icon_button(
+                ui,
+                LayerIcon::Flatten,
+                total_layers > 1,
+                "Flatten all layers",
+            )
+            .clicked()
             {
                 self.flatten_document();
+            }
+            if self.doc.active_layer().mask.is_none() {
+                if layer_icon_button(
+                    ui,
+                    LayerIcon::Mask,
+                    self.doc.selection().is_some(),
+                    "Mask from selection",
+                )
+                .clicked()
+                {
+                    self.mask_from_selection();
+                }
             }
         });
 
         ui.separator();
-        if self.doc.active_layer().mask.is_none() {
-            if ui
-                .add_enabled(
-                    self.doc.selection().is_some(),
-                    crate::theme::CornerButton::new("Mask from selection").small(),
-                )
-                .clicked()
-            {
-                self.mask_from_selection();
-            }
-        } else {
+        if self.doc.active_layer().mask.is_some() {
             ui.horizontal(|ui| {
                 let mut enabled = self
                     .doc
@@ -2642,7 +2778,7 @@ impl super::app::EditorApp {
                         mask.invert = invert;
                     }
                 }
-                if crate::theme::small_button(ui, "Delete mask").clicked() {
+                if layer_icon_button(ui, LayerIcon::Delete, true, "Delete layer mask").clicked() {
                     self.delete_layer_mask();
                 }
             });
@@ -2688,7 +2824,12 @@ impl super::app::EditorApp {
             .max_height(260.0)
             .show(ui, |ui| {
                 for row in crate::app::layer_tree_rows(&self.doc, &self.collapsed_groups) {
-                    ui.horizontal(|ui| {
+                    let row_id = egui::Id::new(("vpaint_layer_drag", row.id));
+                    let (zone, dropped) =
+                        ui.dnd_drop_zone::<Vec<usize>, _>(egui::Frame::NONE, |ui| {
+                            ui.dnd_drag_source(row_id, row.path.clone(), |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.horizontal(|ui| {
                         if row.depth > 0 {
                             ui.add_space(20.0);
                         } else if row.is_group {
@@ -2749,11 +2890,26 @@ impl super::app::EditorApp {
                         if response.clicked() {
                             self.set_active_path(&row.path);
                         }
-                        if response.double_clicked() {
-                            // Double-clicking the layer name opens properties.
-                            self.open_layer_properties_for_path(&row.path);
-                        }
-                    });
+                                    if response.double_clicked() {
+                                        // Double-clicking the layer name opens properties.
+                                        self.open_layer_properties_for_path(&row.path);
+                                    }
+                                });
+                            });
+                        });
+                    if let Some(source) = dropped {
+                        let pointer = ui
+                            .ctx()
+                            .input(|input| {
+                                input
+                                    .pointer
+                                    .interact_pos()
+                                    .or_else(|| input.pointer.latest_pos())
+                            })
+                            .unwrap_or(zone.response.rect.center());
+                        let after = pointer.y > zone.response.rect.center().y;
+                        self.move_layer_path_relative(source.as_slice(), &row.path, after);
+                    }
                 }
             });
         ui.style_mut().text_styles = previous_styles;
