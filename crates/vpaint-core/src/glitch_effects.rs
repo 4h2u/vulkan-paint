@@ -185,6 +185,10 @@ pub fn sanitize_dropout_mode(value: u32) -> u32 {
     value.min(3)
 }
 
+pub fn sanitize_dropout_axis(value: u32) -> u32 {
+    value.min(1)
+}
+
 fn clamp_index(index: i32, len: u32) -> usize {
     if len == 0 {
         return 0;
@@ -772,11 +776,13 @@ pub fn macroblock_copy(input: &Surface, cell: u32, chance: u8, amount: u32, seed
     out
 }
 
+#[cfg(test)]
 fn crush_channel(channel: u8, shift: u8) -> u8 {
     let shift = u32::from(sanitize_bit_shift(shift));
     ((u32::from(channel) >> shift) << shift) as u8
 }
 
+#[cfg(test)]
 fn bend_pattern(x: u32, y: u32, xor_x: u8, xor_y: u8, mask: u8) -> u8 {
     (x.wrapping_mul(u32::from(xor_x))
         .wrapping_add(y.wrapping_mul(u32::from(xor_y)))
@@ -799,25 +805,59 @@ pub fn bit_crush(
     if amount == 0 || input.is_empty() {
         return out;
     }
-    let width = input.width();
-    for (index, pixel) in out.pixels_mut().iter_mut().enumerate() {
-        let x = index as u32 % width;
-        let y = index as u32 / width;
-        let pattern = bend_pattern(x, y, xor_x, xor_y, mask);
-        let bent = [
-            crush_channel(pixel.r, shift_r) ^ pattern,
-            crush_channel(pixel.g, shift_g) ^ pattern,
-            crush_channel(pixel.b, shift_b) ^ pattern,
-        ];
-        put_rgb(
-            pixel,
-            [
-                blend_byte(pixel.r, bent[0], amount),
-                blend_byte(pixel.g, bent[1], amount),
-                blend_byte(pixel.b, bent[2], amount),
-            ],
-        );
-    }
+    let width = input.width() as usize;
+    let shift_r = u32::from(sanitize_bit_shift(shift_r));
+    let shift_g = u32::from(sanitize_bit_shift(shift_g));
+    let shift_b = u32::from(sanitize_bit_shift(shift_b));
+    let shift_mask = |shift: u32| ((u32::from(u8::MAX) >> shift) << shift) as u8;
+    let mask_r = shift_mask(shift_r);
+    let mask_g = shift_mask(shift_g);
+    let mask_b = shift_mask(shift_b);
+    let x_terms: Vec<u32> = (0..input.width())
+        .map(|x| x.wrapping_mul(u32::from(xor_x)))
+        .collect();
+    let source = input.pixels();
+    let destination = out.pixels_mut();
+    let threads = if source.len() >= 262_144 {
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(4)
+    } else {
+        1
+    };
+    let rows_per_chunk = input.height() as usize / threads.max(1) + 1;
+    std::thread::scope(|scope| {
+        for (chunk, destination) in destination.chunks_mut(rows_per_chunk * width).enumerate() {
+            let base_y = chunk * rows_per_chunk;
+            let source = &source;
+            let x_terms = &x_terms;
+            scope.spawn(move || {
+                for (local_y, row) in destination.chunks_mut(width).enumerate() {
+                    let y = (base_y + local_y) as u32;
+                    let y_term = y.wrapping_mul(u32::from(xor_y));
+                    for (x, output) in row.iter_mut().enumerate() {
+                        let pixel = source[y as usize * width + x];
+                        let pattern = (x_terms[x].wrapping_add(y_term) & u32::from(mask)) as u8;
+                        let bent = [
+                            pixel.r & mask_r ^ pattern,
+                            pixel.g & mask_g ^ pattern,
+                            pixel.b & mask_b ^ pattern,
+                        ];
+                        *output = if amount == 255 {
+                            Rgba8::new(bent[0], bent[1], bent[2], pixel.a)
+                        } else {
+                            Rgba8::new(
+                                blend_byte(pixel.r, bent[0], amount),
+                                blend_byte(pixel.g, bent[1], amount),
+                                blend_byte(pixel.b, bent[2], amount),
+                                pixel.a,
+                            )
+                        };
+                    }
+                }
+            });
+        }
+    });
     out
 }
 
@@ -849,9 +889,23 @@ pub fn signal_dropout(
     mode: u32,
     seed: u32,
 ) -> Surface {
+    signal_dropout_axis(input, chance, max_bars, max_width, mode, seed, 0)
+}
+
+/// Axis 0 draws horizontal bars; axis 1 draws vertical bars using columns.
+pub fn signal_dropout_axis(
+    input: &Surface,
+    chance: u8,
+    max_bars: u8,
+    max_width: u32,
+    mode: u32,
+    seed: u32,
+    axis: u32,
+) -> Surface {
     let max_bars = sanitize_dropout_bars(max_bars);
     let max_width = sanitize_dropout_width(max_width);
     let mode = sanitize_dropout_mode(mode);
+    let axis = sanitize_dropout_axis(axis);
     let mut out = input.clone();
     if chance == 0 || input.is_empty() {
         return out;
@@ -859,16 +913,23 @@ pub fn signal_dropout(
     let width = input.width();
     let height = input.height();
     let src = input.pixels();
-    for y in 0..height {
-        if (noise_hash(0, y, seed) % 256) as u8 >= chance {
+    let destination = out.pixels_mut();
+    let lines = if axis == 0 { height } else { width };
+    let positions = if axis == 0 { width } else { height };
+    for line in 0..lines {
+        if (noise_hash(0, line, seed) % 256) as u8 >= chance {
             continue;
         }
-        let row = y as usize * width as usize;
-        for x in 0..width {
-            let Some(start) = dropout_hits(x, y, width, max_bars, max_width, seed) else {
+        for position in 0..positions {
+            let Some(start) = dropout_hits(position, line, positions, max_bars, max_width, seed)
+            else {
                 continue;
             };
-            let index = row + x as usize;
+            let index = if axis == 0 {
+                line as usize * width as usize + position as usize
+            } else {
+                position as usize * width as usize + line as usize
+            };
             let rgb = match mode {
                 0 => [0, 0, 0],
                 1 => [255, 255, 255],
@@ -877,11 +938,16 @@ pub fn signal_dropout(
                     [255 - pixel.r, 255 - pixel.g, 255 - pixel.b]
                 }
                 _ => {
-                    let held = src[row + start as usize];
+                    let held_index = if axis == 0 {
+                        line as usize * width as usize + start as usize
+                    } else {
+                        start as usize * width as usize + line as usize
+                    };
+                    let held = src[held_index];
                     [held.r, held.g, held.b]
                 }
             };
-            put_rgb(&mut out.pixels_mut()[index], rgb);
+            destination[index] = Rgba8::new(rgb[0], rgb[1], rgb[2], src[index].a);
         }
     }
     out
@@ -925,6 +991,75 @@ mod tests {
                 .all(|pixel| pixel.a == input.pixels()[0].a || pixel.a == 12 || pixel.a == 77)
         );
         assert_eq!(streak.pixels()[3].a, 12);
+    }
+
+    #[test]
+    fn bit_crush_edges_match_scalar_reference_and_keep_alpha() {
+        let mut input = Surface::transparent(7, 3);
+        for (index, pixel) in input.pixels_mut().iter_mut().enumerate() {
+            *pixel = Rgba8::new(
+                (index * 37) as u8,
+                (index * 61) as u8,
+                (index * 97) as u8,
+                (index * 19) as u8,
+            );
+        }
+        for (shift, mask, amount) in [(0, 0, 1.0), (6, 255, 1.0), (2, 15, 0.5), (6, 255, 0.0)] {
+            let output = bit_crush(&input, shift, shift, shift, mask, 3, 5, amount);
+            let amount_byte = blend_amount_byte(amount);
+            for (index, (source, result)) in input.pixels().iter().zip(output.pixels()).enumerate()
+            {
+                let x = index as u32 % input.width();
+                let y = index as u32 / input.width();
+                let pattern = bend_pattern(x, y, 3, 5, mask);
+                let expected = [
+                    blend_byte(
+                        source.r,
+                        crush_channel(source.r, shift) ^ pattern,
+                        amount_byte,
+                    ),
+                    blend_byte(
+                        source.g,
+                        crush_channel(source.g, shift) ^ pattern,
+                        amount_byte,
+                    ),
+                    blend_byte(
+                        source.b,
+                        crush_channel(source.b, shift) ^ pattern,
+                        amount_byte,
+                    ),
+                ];
+                assert_eq!([result.r, result.g, result.b], expected);
+                assert_eq!(result.a, source.a);
+            }
+        }
+    }
+
+    #[test]
+    fn signal_dropout_vertical_uses_columns_and_preserves_horizontal_and_alpha() {
+        let mut input = Surface::transparent(7, 5);
+        for (index, pixel) in input.pixels_mut().iter_mut().enumerate() {
+            *pixel = Rgba8::new(
+                (index * 29) as u8,
+                (index * 43) as u8,
+                (index * 71) as u8,
+                (index * 17) as u8,
+            );
+        }
+        assert_clone(&input, &signal_dropout_axis(&input, 0, 2, 3, 0, 7, 1));
+        assert_eq!(
+            signal_dropout(&input, 255, 2, 3, 2, 7),
+            signal_dropout_axis(&input, 255, 2, 3, 2, 7, 0)
+        );
+        let horizontal = signal_dropout_axis(&input, 255, 1, 2, 0, 7, 0);
+        let vertical = signal_dropout_axis(&input, 255, 1, 2, 0, 7, 1);
+        assert_ne!(horizontal, vertical);
+        for mode in 0..=3 {
+            let output = signal_dropout_axis(&input, 255, 2, 3, mode, 7, 1);
+            for (source, result) in input.pixels().iter().zip(output.pixels()) {
+                assert_eq!(source.a, result.a);
+            }
+        }
     }
 
     #[test]

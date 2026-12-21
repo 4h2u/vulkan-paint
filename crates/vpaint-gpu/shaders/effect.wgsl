@@ -642,22 +642,26 @@ fn signal_dropout_rgb(x: i32, y: i32) -> vec3<f32> {
         return bytes_out(src_rgb);
     }
     let dims = textureDimensions(src_tex);
-    if ((noise_hash(0u, u32(y), params.seed) % 256u) >= chance) {
+    let vertical = u32(params.m0) != 0u;
+    let line = select(u32(y), u32(x), vertical);
+    let position = select(u32(x), u32(y), vertical);
+    let line_length = select(dims.x, dims.y, vertical);
+    if ((noise_hash(0u, line, params.seed) % 256u) >= chance) {
         return bytes_out(src_rgb);
     }
     let max_bars = max(u32(params.p1), 1u);
     let max_width = max(u32(params.p2), 1u);
     let mode = u32(params.p3);
-    let bars = 1u + noise_hash(1u, u32(y), params.seed) % max_bars;
+    let bars = 1u + noise_hash(1u, line, params.seed) % max_bars;
     var hit = false;
     var start = 0u;
     for (var bar = 0u; bar < 3u; bar++) {
         if (bar >= bars) {
             break;
         }
-        let bar_start = noise_hash(2u + bar, u32(y), params.seed) % max(dims.x, 1u);
-        let span = 1u + noise_hash(8u + bar, u32(y), params.seed) % max_width;
-        if (u32(x) >= bar_start && u32(x) < bar_start + span && u32(x) < dims.x) {
+        let bar_start = noise_hash(2u + bar, line, params.seed) % max(line_length, 1u);
+        let span = 1u + noise_hash(8u + bar, line, params.seed) % max_width;
+        if (position >= bar_start && position < bar_start + span && position < line_length) {
             hit = true;
             start = bar_start;
             break;
@@ -675,7 +679,9 @@ fn signal_dropout_rgb(x: i32, y: i32) -> vec3<f32> {
     if (mode == 2u) {
         return bytes_out(vec3<u32>(255u - src_rgb.x, 255u - src_rgb.y, 255u - src_rgb.z));
     }
-    return bytes_out(sample_rgb_bytes(i32(start), y));
+    let held_x = select(i32(start), x, vertical);
+    let held_y = select(y, i32(start), vertical);
+    return bytes_out(sample_rgb_bytes(held_x, held_y));
 }
 
 @compute @workgroup_size(8, 8)

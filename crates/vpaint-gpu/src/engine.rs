@@ -482,11 +482,13 @@ impl EffectParams {
                 max_width,
                 mode,
                 seed,
+                axis,
             } => {
                 params.p0 = f32::from(chance);
                 params.p1 = f32::from(vpaint_core::glitch_effects::sanitize_dropout_bars(max_bars));
                 params.p2 = vpaint_core::glitch_effects::sanitize_dropout_width(max_width) as f32;
                 params.p3 = vpaint_core::glitch_effects::sanitize_dropout_mode(mode) as f32;
+                params.m0 = vpaint_core::glitch_effects::sanitize_dropout_axis(axis) as f32;
                 params.seed = seed;
             }
             _ => {}

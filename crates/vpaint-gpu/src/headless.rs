@@ -6886,3 +6886,63 @@ fn revision_cache_tracks_undo_redo_masks_transforms_and_reload() {
     engine.composite(&reloaded);
     assert_eq!(engine.last_layer_uploads(), 0);
 }
+
+#[test]
+fn bit_crush_edges_and_vertical_dropout_are_bit_exact_on_odd_sizes() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surface = Surface::transparent(7, 5);
+    for (index, pixel) in surface.pixels_mut().iter_mut().enumerate() {
+        *pixel = Rgba8::new(
+            (index * 37) as u8,
+            (index * 61) as u8,
+            (index * 97) as u8,
+            (index * 19) as u8,
+        );
+    }
+    let mut specs = vec![
+        EffectSpec::BitCrush {
+            shift_r: 0,
+            shift_g: 6,
+            shift_b: 0,
+            mask: 0,
+            xor_x: 3,
+            xor_y: 5,
+            amount: 1.0,
+        },
+        EffectSpec::BitCrush {
+            shift_r: 6,
+            shift_g: 6,
+            shift_b: 6,
+            mask: 255,
+            xor_x: 3,
+            xor_y: 5,
+            amount: 0.5,
+        },
+        EffectSpec::BitCrush {
+            shift_r: 0,
+            shift_g: 0,
+            shift_b: 0,
+            mask: 0,
+            xor_x: 0,
+            xor_y: 0,
+            amount: 0.0,
+        },
+    ];
+    for axis in 0..=1 {
+        for mode in 0..=3 {
+            specs.push(EffectSpec::SignalDropout {
+                chance: 255,
+                max_bars: 2,
+                max_width: 3,
+                mode,
+                seed: 7,
+                axis,
+            });
+        }
+    }
+    for spec in specs {
+        assert_effect_matches_cpu(&mut engine, &surface, &spec, 0);
+    }
+}

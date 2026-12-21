@@ -3878,6 +3878,9 @@ pub enum EffectSpec {
         max_width: u32,
         mode: u32,
         seed: u32,
+        /// 0 = horizontal rows (default/backward compatible), 1 = vertical columns.
+        #[serde(default)]
+        axis: u32,
     },
 }
 
@@ -4294,6 +4297,7 @@ impl EffectSpec {
             max_width: crate::glitch_effects::DROPOUT_DEFAULT_WIDTH,
             mode: crate::glitch_effects::DROPOUT_DEFAULT_MODE,
             seed: crate::glitch_effects::DROPOUT_DEFAULT_SEED,
+            axis: 0,
         },
     ];
 
@@ -4843,6 +4847,7 @@ impl EffectSpec {
                 max_width: crate::glitch_effects::DROPOUT_DEFAULT_WIDTH,
                 mode: crate::glitch_effects::DROPOUT_DEFAULT_MODE,
                 seed: crate::glitch_effects::DROPOUT_DEFAULT_SEED,
+                axis: 0,
             }),
             _ => None,
         }
@@ -5520,12 +5525,14 @@ impl EffectSpec {
                 max_width,
                 mode,
                 seed,
+                axis,
             } => Self::SignalDropout {
                 chance,
                 max_bars: crate::glitch_effects::sanitize_dropout_bars(max_bars),
                 max_width: crate::glitch_effects::sanitize_dropout_width(max_width),
                 mode: crate::glitch_effects::sanitize_dropout_mode(mode),
                 seed,
+                axis: crate::glitch_effects::sanitize_dropout_axis(axis),
             },
             Self::Levels {
                 black,
@@ -7525,9 +7532,10 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
             max_width,
             mode,
             seed,
+            axis,
         } => {
-            return crate::glitch_effects::signal_dropout(
-                input, chance, max_bars, max_width, mode, seed,
+            return crate::glitch_effects::signal_dropout_axis(
+                input, chance, max_bars, max_width, mode, seed, axis,
             );
         }
         _ => {}

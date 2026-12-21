@@ -453,6 +453,7 @@ pub(crate) struct SignalDropoutParams {
     pub(crate) max_width: u32,
     pub(crate) mode: u32,
     pub(crate) seed: u32,
+    pub(crate) axis: u32,
 }
 
 impl Default for SignalDropoutParams {
@@ -463,6 +464,7 @@ impl Default for SignalDropoutParams {
             max_width: DROPOUT_DEFAULT_WIDTH,
             mode: DROPOUT_DEFAULT_MODE,
             seed: DROPOUT_DEFAULT_SEED,
+            axis: 0,
         }
     }
 }
@@ -475,6 +477,7 @@ impl SignalDropoutParams {
             max_width: 24,
             mode: 3,
             seed: 1,
+            axis: 0,
         }
     }
 
@@ -489,6 +492,7 @@ impl SignalDropoutParams {
             max_width: self.max_width,
             mode: self.mode,
             seed: self.seed,
+            axis: self.axis,
         }
     }
 }
@@ -1172,9 +1176,15 @@ impl EditorApp {
                     egui::Slider::new(&mut self.glitch_dialogs.dropout.mode, 0..=3).text("Mode"),
                 );
                 ui.add(egui::DragValue::new(&mut self.glitch_dialogs.dropout.seed).prefix("Seed "));
-                ui.label("Mode 0 black, 1 white, 2 invert, 3 hold. Chance 0 is unchanged.");
+                ui.add(
+                    egui::Slider::new(&mut self.glitch_dialogs.dropout.axis, 0..=1).text("Axis"),
+                );
+                ui.label("Axis 0 horizontal, 1 vertical. Mode 0 black, 1 white, 2 invert, 3 hold. Chance 0 is unchanged.");
                 if crate::theme::button(ui, "Subtle").clicked() {
                     self.glitch_dialogs.dropout = SignalDropoutParams::subtle();
+                }
+                if crate::theme::button(ui, "Vertical").clicked() {
+                    self.glitch_dialogs.dropout.axis = 1;
                 }
                 match effect_dialog_buttons(ui) {
                     EffectDialogClick::Reset => {

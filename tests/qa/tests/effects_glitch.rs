@@ -11,7 +11,10 @@ fn glitch_mode_ids_are_85_through_94_and_only_pixel_sort_is_cpu_only() {
     assert_eq!(EffectSpec::COUNT, 95);
     assert_eq!(EffectSpec::from_mode_id(95), None);
     assert_eq!(
-        EffectSpec::ALL.iter().filter(|spec| spec.runs_on_cpu_only()).count(),
+        EffectSpec::ALL
+            .iter()
+            .filter(|spec| spec.runs_on_cpu_only())
+            .count(),
         12
     );
     let neonfy = EffectSpec::from_mode_id(84).expect("Neonfy");
@@ -112,6 +115,7 @@ fn identity_parameters_clone_bytes_and_alpha_stays() {
             max_width: 48,
             mode: 3,
             seed: 1,
+            axis: 0,
         },
     ];
     for spec in identities {
@@ -135,8 +139,26 @@ fn defaults_keep_size_alpha_on_a_1280x800_frame() {
     for spec in EffectSpec::ALL.into_iter().skip(85) {
         let output = apply_effect(&input, &spec);
         assert_eq!((output.width(), output.height()), (width, height));
-        assert!(output.pixels().iter().all(|pixel| pixel.a == 210), "{spec:?}");
+        assert!(
+            output.pixels().iter().all(|pixel| pixel.a == 210),
+            "{spec:?}"
+        );
     }
+}
+
+#[test]
+fn signal_dropout_missing_axis_deserializes_as_horizontal() {
+    let legacy = serde_json::json!({
+        "signal_dropout": {
+            "chance": 12,
+            "max_bars": 2,
+            "max_width": 48,
+            "mode": 3,
+            "seed": 7
+        }
+    });
+    let spec: EffectSpec = serde_json::from_value(legacy).expect("legacy SignalDropout");
+    assert!(matches!(spec, EffectSpec::SignalDropout { axis: 0, .. }));
 }
 
 #[test]
@@ -156,8 +178,5 @@ fn defaults_keep_size_on_a_4k_frame() {
         assert_eq!((output.width(), output.height()), (width, height));
         assert!(output.pixels().iter().all(|pixel| pixel.a == 180));
     }
-    eprintln!(
-        "4K glitch batch: {} ms",
-        started.elapsed().as_millis()
-    );
+    eprintln!("4K glitch batch: {} ms", started.elapsed().as_millis());
 }
