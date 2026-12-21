@@ -2650,7 +2650,8 @@ impl super::app::EditorApp {
         let path = self.active_path();
         let total_layers = self.doc.total_layer_count();
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
             if layer_icon_button(ui, LayerIcon::AddLayer, true, "New top-level layer").clicked() {
                 self.add_layer();
             }
@@ -2663,8 +2664,7 @@ impl super::app::EditorApp {
             {
                 self.add_layer_to_group();
             }
-        });
-        ui.horizontal(|ui| {
+            ui.add_space(3.0);
             if layer_icon_button(
                 ui,
                 LayerIcon::Group,
@@ -2705,8 +2705,7 @@ impl super::app::EditorApp {
             {
                 self.delete_active_layer();
             }
-        });
-        ui.horizontal(|ui| {
+            ui.add_space(3.0);
             if layer_icon_button(
                 ui,
                 LayerIcon::Up,
@@ -2737,17 +2736,16 @@ impl super::app::EditorApp {
             {
                 self.flatten_document();
             }
-            if self.doc.active_layer().mask.is_none() {
-                if layer_icon_button(
+            if self.doc.active_layer().mask.is_none()
+                && layer_icon_button(
                     ui,
                     LayerIcon::Mask,
                     self.doc.selection().is_some(),
                     "Mask from selection",
                 )
                 .clicked()
-                {
-                    self.mask_from_selection();
-                }
+            {
+                self.mask_from_selection();
             }
         });
 
