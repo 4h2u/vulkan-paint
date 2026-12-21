@@ -8,8 +8,9 @@
 | `packaging/vpaint-mime.xml` | `application/x-vpaint`, glob `*.vpaint` |
 | `assets/vpaint.svg` | SVG icon (palette + brush) |
 | `install.sh` | Automatic release build + user install (`--run`, `--no-build`, `PREFIX`, `--uninstall`) |
+| `update.sh` | Git-checkout updater: fetch, fast-forward only, then `install.sh` (`--check`, `--no-pull`, `--force`, `--rollback`, `--run`) |
 | `scripts/install-local.sh` | User install under `$PREFIX` (default `$HOME/.local`) |
-| `scripts/uninstall-local.sh` | Removes only its own files |
+| `scripts/uninstall-local.sh` | Removes only its own files, including updater backup/marker |
 
 ## Installation
 
@@ -26,6 +27,27 @@ scripts/install-local.sh --uninstall
   `xdg-mime` best effort
 - No root needed; uninstall leaves foreign files untouched
 - Desktop file validated with `desktop-file-validate`; XML/SVG with `xmllint`
+
+## Update (git checkout only)
+
+`./update.sh` updates a user-local install from this git checkout. It is not a
+release downloader: the project has no release tags and no GitHub release
+assets. It fetches `origin`, fast-forwards the current branch (master without
+an upstream falls back to `origin/master`), and refuses a dirty tree. It does
+not reset, stash, rebase, or force-pull, and it does not run as root.
+
+The build goes through `./install.sh` (locked Cargo, no sudo). User settings
+(`~/.config/vpaint/settings.json`) are not read or written. The previous
+regular-file binary is kept at `$PREFIX/lib/vpaint/vpaint.prev`.
+`$PREFIX/lib/vpaint/installed.marker` stores the version, commit, and binary
+sha256.
+
+`--check` fetches and prints a `status:` line (`up-to-date`,
+`update-available`, `not-installed`, `diverged`, `ahead`) without building.
+Exit `0` means the check completed, not necessarily that nothing is pending.
+Exit `1` is an operational failure; exit `2` is a usage error.
+`scripts/test-update.sh` covers help, a dirty tree, check/up-to-date, backup,
+and rollback in a temporary git repo and prefix.
 
 ## Verification
 

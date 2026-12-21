@@ -47,6 +47,14 @@ remove_file() {
 
 remove_file "$PREFIX/bin/$BIN_NAME"
 remove_file "$PREFIX/lib/$APP_ID/$BIN_NAME"
+# Files owned by update.sh. Removed only when they are the path itself
+# (a symlink is unlinked, not followed).
+remove_file "$PREFIX/lib/$APP_ID/$BIN_NAME.prev"
+remove_file "$PREFIX/lib/$APP_ID/installed.marker"
+remove_file "$PREFIX/lib/$APP_ID/installed.marker.prev"
+if [ -d "$PREFIX/lib/$APP_ID/.update.lockdir" ] && [ ! -L "$PREFIX/lib/$APP_ID/.update.lockdir" ]; then
+    rmdir "$PREFIX/lib/$APP_ID/.update.lockdir" 2>/dev/null || true
+fi
 rmdir "$PREFIX/lib/$APP_ID" 2>/dev/null || true
 remove_file "$PREFIX/share/icons/hicolor/scalable/apps/vpaint.svg"
 remove_file "$PREFIX/share/icons/hicolor/512x512/apps/vpaint.png"

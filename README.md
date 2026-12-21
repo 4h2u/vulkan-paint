@@ -129,9 +129,25 @@ PREFIX=/path/to/prefix ./install.sh
 
 Use a custom prefix with `PREFIX=/path ./install.sh`; uninstall with `./install.sh --uninstall`.
 
+### Update a git checkout
+
+There are no release tags and no GitHub release assets, so updates are built from this git checkout rather than downloaded. From a clean checkout:
+
+```bash
+./update.sh                        # fetch origin, fast-forward, rebuild, install
+./update.sh --check                # compare installed commit with source/upstream; no build
+./update.sh --no-pull              # install the current checkout without fetching
+./update.sh --force                # rebuild even if the install marker matches
+./update.sh --rollback             # restore the previous regular-file binary
+./update.sh --run                  # start vpaint after a successful update
+PREFIX=/path/to/prefix ./update.sh
+```
+
+`./update.sh` refuses to run as root, refuses a dirty work tree, and will not reset, stash, or force-pull. It calls `./install.sh` (locked Cargo fetch/build, no sudo). Settings in `~/.config/vpaint/settings.json` are left untouched. The previous binary is kept at `$PREFIX/lib/vpaint/vpaint.prev`, and `$PREFIX/lib/vpaint/installed.marker` records the installed commit. This only works in a git checkout; a copied binary, tarball, AppImage, or Flatpak install is not updated by downloading a release. Exit status: `0` means success, already up to date, or a completed check (read the `status:` line; an available update is not an error); `1` is an operational failure; `2` is a usage error. `scripts/test-update.sh` checks the updater without building or installing into the real prefix.
+
 ## Linux-Installation
 
-`./install.sh` builds the release binary and installs into `$PREFIX` (default `~/.local`): binary `lib/vpaint/vpaint` with symlink `$PREFIX/bin/vpaint`, desktop file `share/applications/vpaint.desktop` (`Exec=vpaint %F`), and MIME package `share/mime/packages/vpaint.xml` (`application/x-vpaint`). Remove it with `./install.sh --uninstall`.
+`./install.sh` builds the release binary and installs into `$PREFIX` (default `~/.local`): binary `lib/vpaint/vpaint` with symlink `$PREFIX/bin/vpaint`, desktop file `share/applications/vpaint.desktop` (`Exec=vpaint %F`), and MIME package `share/mime/packages/vpaint.xml` (`application/x-vpaint`). Remove it with `./install.sh --uninstall`. To update that install from a git checkout, use `./update.sh` (see above). It does not download release assets.
 
 The audio visualizer is documented in [`docs/AUDIO-VISUALIZER.md`](docs/AUDIO-VISUALIZER.md).
 

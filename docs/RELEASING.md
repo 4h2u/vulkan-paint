@@ -93,6 +93,7 @@ directory `vpaint-<version>-x86_64-linux/`.
 - **Flatpak**: `scripts/build-flatpak.sh` → `dist/flatpak/repo`
   (requires `flatpak-builder` and the Freedesktop runtimes 24.08).
 - **Local installation**: `./install.sh` (builds release + installs to `~/.local`); `scripts/install-local.sh` remains the low-level installer.
+- **Update a git checkout**: `./update.sh` fast-forwards `origin` and reinstalls through `./install.sh`. There are no release tags or GitHub release assets, so the updater does not download a packaged release. See `docs/PACKAGING.md`.
 
 ## 6. License
 

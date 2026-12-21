@@ -181,7 +181,7 @@ fn mime_and_svg_files_are_well_formed_xml() {
 
 #[test]
 fn scripts_are_syntactically_valid_shell_scripts() {
-    for script in ["scripts/install-local.sh", "scripts/uninstall-local.sh"] {
+    for script in ["scripts/install-local.sh", "scripts/uninstall-local.sh", "update.sh"] {
         let path = repo_file(script);
         assert!(path.is_file(), "{script} missing");
         assert!(is_executable(&path), "{script} must be executable");
@@ -227,6 +227,34 @@ fn installer_help_and_unknown_arguments_use_the_documented_exit_codes() {
 
     let uninstall_unknown = run_script(&uninstall, &["--bogus"], &[]);
     assert_eq!(uninstall_unknown.status.code(), Some(2));
+}
+
+#[test]
+fn updater_help_and_unknown_arguments_do_not_fetch_or_build() {
+    let updater = repo_file("update.sh");
+    assert!(updater.is_file(), "update.sh missing");
+    assert!(is_executable(&updater), "update.sh must be executable");
+    let help = run_script(&updater, &["--help"], &[]);
+    assert!(help.status.success(), "--help must exit 0");
+    let text = String::from_utf8_lossy(&help.stdout);
+    for expected in [
+        "Usage:",
+        "--check",
+        "--no-pull",
+        "--rollback",
+        "--force",
+        "git",
+        "release",
+    ] {
+        assert!(text.contains(expected), "updater help missing {expected}");
+    }
+    let unknown = run_script(&updater, &["--definitely-unknown"], &[]);
+    assert_eq!(
+        unknown.status.code(),
+        Some(2),
+        "unknown updater argument must exit 2"
+    );
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("unknown argument"));
 }
 
 // ---------------------------------------------------------------------------
