@@ -65,7 +65,7 @@ pub(crate) fn selection_signature(selection: &Selection) -> SelectionSignature {
 
 /// Maximum edge length of a plugin preview. Plugins such as ASCII Wake need
 /// more glyph detail than the 256 px built-in-effect preview.
-pub(crate) const MAX_PLUGIN_PREVIEW_SIZE: u32 = 512;
+pub(crate) const MAX_PLUGIN_PREVIEW_SIZE: u32 = 1280;
 
 fn dimensions_with_max(width: u32, height: u32, max: u32) -> (u32, u32) {
     if width == 0 || height == 0 {
@@ -258,6 +258,38 @@ struct PluginPreviewKey {
     selection: Option<SelectionSignature>,
 }
 
+#[derive(Clone, PartialEq)]
+struct PreviewLayerRevision {
+    id: u64,
+    visible: bool,
+    opacity: u32,
+    blend: u32,
+    revision: vpaint_core::LayerRevision,
+    children: Vec<PreviewLayerRevision>,
+}
+#[derive(Clone, PartialEq)]
+struct PreviewDocumentRevision {
+    width: u32,
+    height: u32,
+    layers: Vec<PreviewLayerRevision>,
+}
+fn preview_layer_revision(layer: &vpaint_core::Layer) -> PreviewLayerRevision {
+    PreviewLayerRevision {
+        id: layer.id,
+        visible: layer.visible,
+        opacity: layer.opacity.to_bits(),
+        blend: layer.blend_mode.shader_id(),
+        revision: layer.render_revision(),
+        children: layer.children.iter().map(preview_layer_revision).collect(),
+    }
+}
+fn preview_document_revision(doc: &vpaint_core::Document) -> PreviewDocumentRevision {
+    PreviewDocumentRevision {
+        width: doc.width(), height: doc.height(),
+        layers: doc.layers().iter().map(preview_layer_revision).collect(),
+    }
+}
+
 /// Cache for a live plugin preview texture.
 #[derive(Default)]
 pub(crate) struct PluginPreview {
@@ -265,6 +297,10 @@ pub(crate) struct PluginPreview {
     texture: Option<egui::TextureHandle>,
     size: (u32, u32),
     error: Option<String>,
+    source: Option<Surface>,
+    source_update: Option<std::time::Instant>,
+    last_update: Option<std::time::Instant>,
+    document_revision: Option<PreviewDocumentRevision>,
 }
 
 impl PluginPreview {
@@ -325,11 +361,59 @@ impl PluginPreview {
         self.error.as_deref()
     }
 
+    pub(crate) fn texture_document(
+        &mut self,
+        ctx: &egui::Context,
+        doc: &vpaint_core::Document,
+        effect: &crate::plugins::PluginEffect,
+        params: &[f32],
+    ) -> Option<(egui::TextureId, (u32, u32))> {
+        let now = std::time::Instant::now();
+        if effect.preview_composite {
+            let revision = preview_document_revision(doc);
+            let changed = self.document_revision.as_ref() != Some(&revision);
+            let refresh = self.source.is_none() || (changed
+                && self.source_update.is_none_or(|last| {
+                    now.duration_since(last) >= std::time::Duration::from_millis(80)
+                }));
+            if refresh {
+                self.source = Some(doc.composite());
+                self.source_update = Some(now);
+                self.document_revision = Some(revision);
+            } else if changed {
+                if let Some(last) = self.source_update {
+                    ctx.request_repaint_after(
+                        std::time::Duration::from_millis(80).saturating_sub(now.duration_since(last)),
+                    );
+                }
+            }
+        } else {
+            self.source = Some(doc.active_layer().surface.clone());
+        }
+        if let Some(last) = self.last_update {
+            let elapsed = now.duration_since(last);
+            if elapsed < std::time::Duration::from_millis(33) && self.texture.is_some() {
+                ctx.request_repaint_after(
+                    std::time::Duration::from_millis(33).saturating_sub(elapsed),
+                );
+                return self.texture.as_ref().map(|texture| (texture.id(), self.size));
+            }
+        }
+        self.last_update = Some(now);
+        let base = self.source.clone()?;
+        let selection = if effect.preview_composite { None } else { doc.selection() };
+        self.texture(ctx, &base, selection, effect, params)
+    }
+
     pub(crate) fn clear(&mut self) {
         self.key = None;
         self.texture = None;
         self.size = (0, 0);
         self.error = None;
+        self.source = None;
+        self.source_update = None;
+        self.last_update = None;
+        self.document_revision = None;
     }
 }
 
@@ -437,8 +521,9 @@ mod tests {
     }
 
     #[test]
-    fn plugin_preview_dimensions_allow_512() {
-        assert_eq!(plugin_preview_dimensions(1024, 512), (512, 256));
+    fn plugin_preview_dimensions_allow_1280() {
+        assert_eq!(plugin_preview_dimensions(1024, 512), (1024, 512));
+        assert_eq!(plugin_preview_dimensions(1600, 800), (1280, 640));
         assert_eq!(plugin_preview_dimensions(300, 200), (300, 200));
         assert_eq!(plugin_preview_dimensions(0, 10), (0, 0));
     }
@@ -475,8 +560,8 @@ mod tests {
         };
         let base = gradient_surface(1024, 512);
         let preview = build_plugin_preview(&base, None, &effect, &[]).expect("preview");
-        assert_eq!((preview.width(), preview.height()), (512, 256));
-        let small = base.resampled(512, 256, ResampleFilter::Bilinear);
+        assert_eq!((preview.width(), preview.height()), (1024, 512));
+        let small = base.resampled(1024, 512, ResampleFilter::Bilinear);
         let expected = build_plugin_preview(&small, None, &effect, &[]).expect("full");
         assert_eq!(preview, expected);
         let selection = Selection::rectangle(1024, 512, Rect::new(0, 0, 512, 512));
@@ -486,9 +571,21 @@ mod tests {
             preview.get(Point::new(10, 10))
         );
         assert_eq!(
-            masked.get(Point::new(500, 10)),
-            small.get(Point::new(500, 10))
+            masked.get(Point::new(600, 10)),
+            small.get(Point::new(600, 10))
         );
+        let mut composite = effect.clone();
+        composite.preview_composite = true;
+        let doc = vpaint_core::Document::from_surface(base.clone(), "preview");
+        let original = doc.composite();
+        let ctx = egui::Context::default();
+        let mut cache = PluginPreview::default();
+        let first = cache.texture_document(&ctx, &doc, &composite, &[]).expect("canvas preview");
+        let source_pointer = cache.source.as_ref().unwrap().pixels().as_ptr();
+        let second = cache.texture_document(&ctx, &doc, &composite, &[]).expect("cached canvas preview");
+        assert_eq!(first.0, second.0);
+        assert_eq!(source_pointer, cache.source.as_ref().unwrap().pixels().as_ptr());
+        assert_eq!(doc.composite(), original);
     }
 
     #[test]

@@ -7,7 +7,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::c_char;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
@@ -342,7 +342,22 @@ fn sample(source: &[u8], width: usize, height: usize, x: f32, y: f32) -> ([f32; 
     (rgb, (top + (bottom - top) * ty) / 255.0)
 }
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+    distance_squared(a, b).sqrt()
+}
+fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+}
+fn nearest_center(color: [f32; 3], centers: &[[f32; 3]]) -> usize {
+    let mut best = 0;
+    let mut best_distance = f32::MAX;
+    for (index, center) in centers.iter().enumerate() {
+        let distance = distance_squared(color, *center);
+        if distance < best_distance {
+            best_distance = distance;
+            best = index;
+        }
+    }
+    best
 }
 fn quantize(cells: &mut [Cell], count: usize) {
     if cells.is_empty() {
@@ -351,32 +366,22 @@ fn quantize(cells: &mut [Cell], count: usize) {
     let k = count.min(cells.len()).max(1);
     let mut centers = vec![cells[0].color];
     while centers.len() < k {
-        let next = cells
-            .iter()
-            .max_by(|a, b| {
-                let da = centers
-                    .iter()
-                    .map(|c| distance(a.color, *c))
-                    .fold(f32::MAX, f32::min);
-                let db = centers
-                    .iter()
-                    .map(|c| distance(b.color, *c))
-                    .fold(f32::MAX, f32::min);
-                da.total_cmp(&db)
-            })
-            .unwrap()
-            .color;
-        centers.push(next);
+        let mut best = 0;
+        let mut best_distance = -1.0f32;
+        for (index, cell) in cells.iter().enumerate() {
+            let distance = centers.iter().map(|center| distance_squared(cell.color, *center)).fold(f32::MAX, f32::min);
+            if distance > best_distance {
+                best_distance = distance;
+                best = index;
+            }
+        }
+        centers.push(cells[best].color);
     }
     for _ in 0..4 {
         let mut sums = vec![[0.0; 3]; k];
         let mut counts = vec![0usize; k];
         for cell in cells.iter_mut() {
-            cell.label = (0..k)
-                .min_by(|a, b| {
-                    distance(cell.color, centers[*a]).total_cmp(&distance(cell.color, centers[*b]))
-                })
-                .unwrap();
+            cell.label = nearest_center(cell.color, &centers);
             counts[cell.label] += 1;
             for c in 0..3 {
                 sums[cell.label][c] += cell.color[c];
@@ -391,11 +396,7 @@ fn quantize(cells: &mut [Cell], count: usize) {
         }
     }
     for cell in cells {
-        cell.label = (0..k)
-            .min_by(|a, b| {
-                distance(cell.color, centers[*a]).total_cmp(&distance(cell.color, centers[*b]))
-            })
-            .unwrap();
+        cell.label = nearest_center(cell.color, &centers);
         cell.color = centers[cell.label];
         cell.luma = (0.299 * cell.color[0] + 0.587 * cell.color[1] + 0.114 * cell.color[2]) / 255.0;
     }
@@ -466,9 +467,10 @@ struct FontState {
     cache: HashMap<GlyphKey, Bitmap>,
 }
 static FONT: OnceLock<Mutex<FontState>> = OnceLock::new();
-fn glyph_bitmap(ch: char, width: u32, height: u32) -> Option<Bitmap> {
-    if ch == ' ' || width == 0 || height == 0 {
-        return None;
+fn glyph_bitmaps(glyphs: &BTreeSet<char>, width: u32, height: u32) -> HashMap<char, Bitmap> {
+    let mut result = HashMap::new();
+    if width == 0 || height == 0 {
+        return result;
     }
     let state = FONT.get_or_init(|| {
         Mutex::new(FontState {
@@ -481,21 +483,25 @@ fn glyph_bitmap(ch: char, width: u32, height: u32) -> Option<Bitmap> {
         })
     });
     let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
-    let key = GlyphKey { ch, width, height };
-    if let Some(bitmap) = state.cache.get(&key) {
-        return Some(bitmap.clone());
-    }
-    let (metrics, coverage) = state.font.rasterize(ch, height as f32 * 1.15);
-    let bitmap = Bitmap {
-        width: metrics.width,
-        height: metrics.height,
-        coverage,
-    };
     if state.cache.len() > 4096 {
         state.cache.clear();
     }
-    state.cache.insert(key, bitmap.clone());
-    Some(bitmap)
+    for &ch in glyphs {
+        if ch == ' ' {
+            continue;
+        }
+        let key = GlyphKey { ch, width, height };
+        let bitmap = if let Some(bitmap) = state.cache.get(&key) {
+            bitmap.clone()
+        } else {
+            let (metrics, coverage) = state.font.rasterize(ch, height as f32 * 1.15);
+            let bitmap = Bitmap { width: metrics.width, height: metrics.height, coverage };
+            state.cache.insert(key, bitmap.clone());
+            bitmap
+        };
+        result.insert(ch, bitmap);
+    }
+    result
 }
 fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<Vec<u8>> {
     if width == 0 || height == 0 || source.len() != width.checked_mul(height)?.checked_mul(4)? {
@@ -579,6 +585,28 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
             }
         }
     }
+    let mut glyph_ids = Vec::with_capacity(cells.len());
+    let mut unique_glyphs = BTreeSet::new();
+    for (index, cell) in cells.iter().enumerate() {
+        let x = index % cols;
+        let y = index / cols;
+        let glyph = if cell.alpha <= 0.0 {
+            ' '
+        } else if cell.edge {
+            cell.glyph
+        } else if settings.style == 1 {
+            ' '
+        } else {
+            shaded_glyph(cell.luma, settings.glyph_set, settings.random, x, y, settings.seed)
+        };
+        glyph_ids.push(glyph);
+        unique_glyphs.insert(glyph);
+    }
+    let bitmaps = glyph_bitmaps(
+        &unique_glyphs,
+        (width / cols).max(1) as u32,
+        (height / rows).max(1) as u32,
+    );
     let mut output = vec![0u8; width * height * 4];
     for (src, dst) in source.chunks_exact(4).zip(output.chunks_exact_mut(4)) {
         dst[0] = settings.background[0];
@@ -592,25 +620,8 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
             if cell.alpha <= 0.0 {
                 continue;
             }
-            let glyph = if cell.edge {
-                cell.glyph
-            } else if settings.style == 1 {
-                ' '
-            } else {
-                shaded_glyph(
-                    cell.luma,
-                    settings.glyph_set,
-                    settings.random,
-                    x,
-                    y,
-                    settings.seed,
-                )
-            };
-            let Some(bitmap) = glyph_bitmap(
-                glyph,
-                (width / cols).max(1) as u32,
-                (height / rows).max(1) as u32,
-            ) else {
+            let glyph = glyph_ids[y * cols + x];
+            let Some(bitmap) = bitmaps.get(&glyph) else {
                 continue;
             };
             let cell_x = x * width / cols;
@@ -760,17 +771,19 @@ mod tests {
         assert_ne!(render(&input, 32, 16, &p).unwrap(), base);
     }
     #[test]
-    fn preview_512_performance_evidence() {
-        let mut input = vec![0u8; 512 * 512 * 4];
-        for (i, p) in input.chunks_exact_mut(4).enumerate() {
-            p.copy_from_slice(&[(i * 13) as u8, (i * 31) as u8, (i * 47) as u8, 255]);
+    fn preview_performance_evidence() {
+        for (width, height) in [(512, 512), (1280, 800)] {
+            let mut input = vec![0u8; width * height * 4];
+            for (i, p) in input.chunks_exact_mut(4).enumerate() {
+                p.copy_from_slice(&[(i * 13) as u8, (i * 31) as u8, (i * 47) as u8, 255]);
+            }
+            let start = std::time::Instant::now();
+            std::hint::black_box(render(&input, width, height, &DEFAULTS).unwrap());
+            let first = start.elapsed();
+            let start = std::time::Instant::now();
+            std::hint::black_box(render(&input, width, height, &DEFAULTS).unwrap());
+            let cached = start.elapsed();
+            eprintln!("ASCII Wake {width}x{height}: first={first:?} cached={cached:?}");
         }
-        let start = std::time::Instant::now();
-        std::hint::black_box(render(&input, 512, 512, &DEFAULTS).unwrap());
-        let first = start.elapsed();
-        let start = std::time::Instant::now();
-        std::hint::black_box(render(&input, 512, 512, &DEFAULTS).unwrap());
-        let cached = start.elapsed();
-        eprintln!("ASCII Wake 512 preview: first={first:?} cached={cached:?}");
     }
 }

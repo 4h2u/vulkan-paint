@@ -4188,12 +4188,14 @@ impl super::app::EditorApp {
         egui::Window::new(format!("Plugin: {}", effect.name))
             .id(egui::Id::new("vpaint_plugin_dialog"))
             .collapsible(false)
+            .movable(true)
             .resizable(true)
-            .default_size(egui::vec2(560.0, 720.0))
+            .default_pos(egui::pos2(80.0, 80.0))
+            .pivot(egui::Align2::LEFT_TOP)
+            .default_size(egui::vec2(440.0, 640.0))
             .min_size(egui::vec2(360.0, 220.0))
             .scroll([true, true])
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
                 ui.label(format!(
@@ -4310,41 +4312,25 @@ impl super::app::EditorApp {
                     ui.label("This effect has no parameters.");
                 }
                 ui.separator();
-                let (preview_base, preview_selection) = if effect.preview_composite {
-                    (self.doc.composite(), None)
+                if effect.preview_composite || effect.preview_only {
+                    ui.label("Live preview is shown on the main canvas at the document aspect ratio, zoom and pan. Close this window to restore the original view.");
+                    if let Some(error) = self.plugin_preview.error() {
+                        ui.colored_label(egui::Color32::from_rgb(255, 110, 110), format!("⚠ {error}"));
+                    }
                 } else {
-                    (
-                        self.doc.active_layer().surface.clone(),
-                        self.doc.selection().cloned(),
-                    )
-                };
-                let preview = self.plugin_preview.texture(
-                    ui.ctx(),
-                    &preview_base,
-                    preview_selection.as_ref(),
-                    &effect,
-                    &self.plugin_params,
-                );
-                match preview {
-                    Some((texture, (width, height))) => {
+                    let preview_base = self.doc.active_layer().surface.clone();
+                    let preview_selection = self.doc.selection().cloned();
+                    let preview = self.plugin_preview.texture(
+                        ui.ctx(), &preview_base, preview_selection.as_ref(), &effect, &self.plugin_params,
+                    );
+                    if let Some((texture, (width, height))) = preview {
                         let texture_size = egui::vec2(width as f32, height as f32);
                         let max_size = egui::vec2(500.0, 300.0);
-                        let scale = (max_size.x / texture_size.x)
-                            .min(max_size.y / texture_size.y)
-                            .min(1.0);
+                        let scale = (max_size.x / texture_size.x).min(max_size.y / texture_size.y).min(1.0);
                         ui.add(egui::Image::new((texture, texture_size * scale)));
-                        ui.label(format!(
-                            "Live preview: {width}×{height} (CPU, updates with document and parameters)"
-                        ));
-                    }
-                    None => {
+                        ui.label(format!("Live preview: {width}×{height} (CPU)"));
+                    } else {
                         ui.label("Live preview not available.");
-                        if let Some(error) = self.plugin_preview.error() {
-                            ui.colored_label(
-                                egui::Color32::from_rgb(255, 110, 110),
-                                format!("⚠ {error}"),
-                            );
-                        }
                     }
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {

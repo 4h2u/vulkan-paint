@@ -73,11 +73,15 @@ struct VpaintPluginV2 {
 - ABI v2 controls are rendered according to their kind: float/int sliders,
   checkboxes, choice combos and sRGB color pickers. ABI v1 parameters remain
   sliders.
-- The dialog includes a **live CPU preview** (max. 512 px edge) that updates
-  when parameters, layers, selection or the document change. Composite
-  previews show all visible layers; Apply still targets the active bitmap
-  layer.
-- The dialog is resizable/scrollable; Reset/Apply/Cancel/Esc work as before.
+- Flagged previews render on the **main canvas** at the real document aspect
+  ratio, zoom and pan (source capped at 1280 px). The settings window is
+  movable/resizable/scrollable and stays beside the canvas. Closing it restores
+  the normal document texture without an undo step. The source composite and
+  plugin result are cached and updates are throttled; underlying edits remain
+  possible while the preview is open.
+- Non-flagged v1 dialogs retain their compact live preview. Composite previews
+  show all visible layers; Apply still targets the active bitmap layer.
+- Reset/Apply/Cancel/Esc work as before.
   Both v1 and v2 effects use this generic live CPU preview; v1 parameters
   remain plain float sliders.
 

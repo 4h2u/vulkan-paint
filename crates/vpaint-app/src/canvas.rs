@@ -87,6 +87,7 @@ impl EditorApp {
         painter: &egui::Painter,
         rect: egui::Rect,
     ) {
+        let plugin_texture = self.plugin_canvas_texture(ctx);
         let doc_size = egui::vec2(
             self.doc.width().max(1) as f32,
             self.doc.height().max(1) as f32,
@@ -125,7 +126,7 @@ impl EditorApp {
             } else {
                 painter.rect_filled(image_rect, 0.0, crate::theme::canvas_paper_fill(self.theme));
             }
-            if let Some(texture) = self.texture_id {
+            if let Some(texture) = plugin_texture.or(self.texture_id) {
                 painter.image(
                     texture,
                     image_rect,
@@ -430,6 +431,18 @@ impl EditorApp {
         self.draw_path(painter);
         self.draw_paste_transform(painter);
         self.draw_rulers(painter, rect, image_rect);
+    }
+
+    fn plugin_canvas_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureId> {
+        let index = self.plugin_dialog?;
+        let effect = self.plugin_host.effects().get(index)?.clone();
+        if !effect.preview_composite && !effect.preview_only {
+            return None;
+        }
+        let params = self.plugin_params.clone();
+        self.plugin_preview
+            .texture_document(ctx, &self.doc, &effect, &params)
+            .map(|(texture, _)| texture)
     }
 
     fn draw_guides_measure(&self, painter: &egui::Painter, image_rect: egui::Rect) {
