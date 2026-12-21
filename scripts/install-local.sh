@@ -26,6 +26,7 @@ case "$PREFIX" in
 esac
 BIN_NAME=vpaint
 CARGO_PACKAGE=vpaint-app
+PLUGIN_PACKAGE=vpaint-plugin-ascii-wake
 
 settings_dir() {
     if [ -n "${XDG_CONFIG_HOME:-}" ]; then
@@ -145,13 +146,14 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 BIN_SRC="$REPO_ROOT/target/release/$BIN_NAME"
+PLUGIN_SRC="$REPO_ROOT/target/release/libvpaint_plugin_ascii_wake.so"
 # A missing or stale binary uses the same locked Cargo path as the
 # root installer.
 NEEDS_BUILD=0
 if [ ! -x "$BIN_SRC" ]; then
     NEEDS_BUILD=1
 else
-    NEWER=$(find "$REPO_ROOT/crates" "$REPO_ROOT/assets" "$REPO_ROOT/packaging" \
+    NEWER=$(find "$REPO_ROOT/crates" "$REPO_ROOT/plugins" "$REPO_ROOT/assets" "$REPO_ROOT/packaging" \
         "$REPO_ROOT/Cargo.toml" "$REPO_ROOT/Cargo.lock" "$REPO_ROOT/rust-toolchain.toml" \
         -newer "$BIN_SRC" -print -quit 2>/dev/null || true)
     if [ -n "$NEWER" ]; then
@@ -162,13 +164,17 @@ if [ "$NEEDS_BUILD" -eq 1 ]; then
     [ -f "$REPO_ROOT/Cargo.lock" ] \
         || { echo "Error: Cargo.lock is missing; a --locked release build is not possible." >&2; exit 1; }
     echo "[install] Building release binary ($CARGO_PACKAGE, --locked)…"
-    ( cd "$REPO_ROOT" && cargo fetch --locked && cargo build --release --locked -p "$CARGO_PACKAGE" )
+    ( cd "$REPO_ROOT" && cargo fetch --locked && cargo build --release --locked -p "$CARGO_PACKAGE" -p "$PLUGIN_PACKAGE" )
+fi
+if [ ! -f "$PLUGIN_SRC" ]; then
+    ( cd "$REPO_ROOT" && cargo fetch --locked && cargo build --release --locked -p "$PLUGIN_PACKAGE" )
 fi
 if [ ! -x "$BIN_SRC" ]; then
     echo "Error: release binary not found: $BIN_SRC" >&2
     exit 1
 fi
 for required in \
+    "$PLUGIN_SRC" \
     "$REPO_ROOT/assets/vpaint.svg" \
     "$REPO_ROOT/assets/vpaint.png" \
     "$REPO_ROOT/packaging/vpaint.desktop" \
@@ -190,10 +196,13 @@ install -d -m 0755 "$PREFIX/share/icons/hicolor/512x512/apps"
 install -d -m 0755 "$PREFIX/share/mime/packages"
 install -d -m 0755 "$PREFIX/share/thumbnailers"
 install -d -m 0755 "$PREFIX/share/kio/servicemenus"
+install -d -m 0755 "$PREFIX/share/vpaint/plugins"
 
 echo "[install] Binary -> $PREFIX/lib/$APP_ID/$BIN_NAME"
 install -m 0755 "$BIN_SRC" "$PREFIX/lib/$APP_ID/$BIN_NAME"
 ln -sfn "../lib/$APP_ID/$BIN_NAME" "$PREFIX/bin/$BIN_NAME"
+echo "[install] ASCII Wake plugin -> $PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
+install -m 0755 "$PLUGIN_SRC" "$PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
 if [ -f "$REPO_ROOT/update.sh" ] && [ ! -L "$REPO_ROOT/update.sh" ]; then
     echo "[install] Updater -> $PREFIX/lib/$APP_ID/update.sh"
     install -m 0755 "$REPO_ROOT/update.sh" "$PREFIX/lib/$APP_ID/update.sh"

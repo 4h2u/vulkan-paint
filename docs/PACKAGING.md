@@ -23,6 +23,7 @@ scripts/install-local.sh --uninstall
 
 - Binary: `$PREFIX/lib/vpaint/vpaint`, symlink `$PREFIX/bin/vpaint`
 - Icon/desktop/MIME under `$PREFIX/share/...`
+- ASCII Wake ABI v2 plugin under `$PREFIX/share/vpaint/plugins` (normal install builds and installs it)
 - `update-desktop-database`, `update-mime-database`, `gtk-update-icon-cache`,
   `xdg-mime` best effort
 - No root needed; uninstall leaves foreign files untouched

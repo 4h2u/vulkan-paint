@@ -47,6 +47,9 @@ remove_file() {
 
 remove_file "$PREFIX/bin/$BIN_NAME"
 remove_file "$PREFIX/lib/$APP_ID/$BIN_NAME"
+remove_file "$PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
+rmdir "$PREFIX/share/vpaint/plugins" 2>/dev/null || true
+rmdir "$PREFIX/share/vpaint" 2>/dev/null || true
 # Files owned by update.sh. Removed only when they are the path itself
 # (a symlink is unlinked, not followed).
 remove_file "$PREFIX/lib/$APP_ID/$BIN_NAME.prev"

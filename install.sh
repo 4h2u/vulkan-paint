@@ -250,11 +250,13 @@ if [ "$NO_BUILD" -eq 0 ]; then
     ensure_build_deps
     echo "[install] Fetching Cargo dependencies (--locked)…"
     (cd "$REPO_ROOT" && rustup run "$CHANNEL" cargo fetch --locked)
-    echo "[install] Building release binary (cargo build --release --locked -p vpaint-app)…"
-    (cd "$REPO_ROOT" && rustup run "$CHANNEL" cargo build --release --locked -p vpaint-app)
+    echo "[install] Building release binary and ASCII Wake plugin…"
+    (cd "$REPO_ROOT" && rustup run "$CHANNEL" cargo build --release --locked -p vpaint-app -p vpaint-plugin-ascii-wake)
 else
     [ -x "$REPO_ROOT/target/release/vpaint" ] \
         || fail "No release binary at target/release/vpaint; run without --no-build."
+    [ -f "$REPO_ROOT/target/release/libvpaint_plugin_ascii_wake.so" ] \
+        || fail "No ASCII Wake plugin at target/release; run without --no-build."
 fi
 
 if ! check_runtime_deps && [ "$RUN" -eq 1 ]; then

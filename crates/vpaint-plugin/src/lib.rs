@@ -149,6 +149,8 @@ pub const PARAM_KIND_COLOR: u32 = 4;
 pub const EFFECT_FLAG_PREVIEW_COMPOSITE: u32 = 1;
 /// Effect flag: offer preview-only effects (the Apply button is hidden).
 pub const EFFECT_FLAG_PREVIEW_ONLY: u32 = 2;
+/// Also expose the plugin through a generic top-level application menu.
+pub const EFFECT_FLAG_TOP_LEVEL_MENU: u32 = 4;
 
 /// Maximum number of parameters per v2 effect.
 pub const MAX_PARAMS_V2: usize = 64;
@@ -225,6 +227,7 @@ mod tests {
         assert_eq!(PARAM_KIND_COLOR, 4);
         assert_eq!(EFFECT_FLAG_PREVIEW_COMPOSITE, 1);
         assert_eq!(EFFECT_FLAG_PREVIEW_ONLY, 2);
+        assert_eq!(EFFECT_FLAG_TOP_LEVEL_MENU, 4);
         assert_eq!(size_of::<PluginDescV2>(), size_of::<PluginDesc>());
     }
 

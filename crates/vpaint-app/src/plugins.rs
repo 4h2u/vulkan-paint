@@ -19,9 +19,9 @@ use libloading::Library;
 use vpaint_core::{Rgba8, Surface};
 use vpaint_plugin::{
     ABI_VERSION, ABI_VERSION_V1, ABI_VERSION_V2, APPLY_OK, ApplyFn, EFFECT_FLAG_PREVIEW_COMPOSITE,
-    EFFECT_FLAG_PREVIEW_ONLY, EffectDescV2, MAX_PARAMS, MAX_PARAMS_V2, PARAM_KIND_BOOL,
-    PARAM_KIND_CHOICE, PARAM_KIND_COLOR, PARAM_KIND_FLOAT, PARAM_KIND_INT, ParamDescV2, PluginDesc,
-    PluginDescV2, VpaintEffect,
+    EFFECT_FLAG_PREVIEW_ONLY, EFFECT_FLAG_TOP_LEVEL_MENU, EffectDescV2, MAX_PARAMS, MAX_PARAMS_V2,
+    PARAM_KIND_BOOL, PARAM_KIND_CHOICE, PARAM_KIND_COLOR, PARAM_KIND_FLOAT, PARAM_KIND_INT,
+    ParamDescV2, PluginDesc, PluginDescV2, VpaintEffect,
 };
 
 /// Symbol name of the plugin entry point (NUL-terminated for `libloading`).
@@ -88,6 +88,7 @@ pub(crate) struct PluginEffect {
     pub(crate) apply: ApplyFn,
     pub(crate) preview_composite: bool,
     pub(crate) preview_only: bool,
+    pub(crate) top_level_menu: bool,
 }
 
 impl PluginEffect {
@@ -223,21 +224,60 @@ impl PluginHost {
             .unwrap_or_else(Self::default_dir)
     }
 
+    /// Installed prefix plugin directory for `<prefix>/lib/vpaint/vpaint`.
+    pub(crate) fn installed_share_dir() -> Option<PathBuf> {
+        let exe = std::env::current_exe().ok()?;
+        let exe_dir = exe.parent()?;
+        if exe_dir.file_name()?.to_str()? != "vpaint" {
+            return None;
+        }
+        let lib_dir = exe_dir.parent()?;
+        if lib_dir.file_name()?.to_str()? != "lib" {
+            return None;
+        }
+        Some(lib_dir.parent()?.join("share").join("vpaint").join("plugins"))
+    }
+
+    /// All plugin directories searched in the current mode. A normal install
+    /// ships plugins in `<prefix>/share/vpaint/plugins`; custom prefixes and
+    /// XDG_DATA_HOME must still find them.
+    pub(crate) fn default_dirs_in(portable_root: Option<&Path>) -> Vec<PathBuf> {
+        if let Some(root) = portable_root {
+            return vec![root.join("plugins")];
+        }
+        let mut dirs = vec![Self::default_dir()];
+        if let Some(installed) = Self::installed_share_dir() {
+            if !dirs.contains(&installed) {
+                dirs.push(installed);
+            }
+        }
+        dirs
+    }
+
     /// Loads every `.so` file from the default directory.
     pub(crate) fn load_default() -> Self {
         Self::load_default_in(None)
     }
 
-    /// Loads every `.so` file from the portable or default directory.
+    /// Loads every `.so` file from every applicable default directory.
     pub(crate) fn load_default_in(portable_root: Option<&Path>) -> Self {
-        Self::load_from_dir(&Self::default_dir_in(portable_root))
+        let mut host = Self::empty();
+        for dir in Self::default_dirs_in(portable_root) {
+            host.load_dir_into(&dir);
+        }
+        host
     }
 
     /// Loads every `.so` file from `dir` (missing directory = no plugins).
     pub(crate) fn load_from_dir(dir: &Path) -> Self {
         let mut host = Self::empty();
+        host.load_dir_into(dir);
+        host
+    }
+
+    fn load_dir_into(&mut self, dir: &Path) {
         let Ok(entries) = std::fs::read_dir(dir) else {
-            return host;
+            return;
         };
         let mut paths: Vec<PathBuf> = entries
             .filter_map(Result::ok)
@@ -252,14 +292,28 @@ impl PluginHost {
             .collect();
         paths.sort();
         for path in paths {
-            host.load_library(&path);
+            self.load_library(&path);
         }
-        host
     }
 
     /// Effects from all successfully loaded plugins.
     pub(crate) fn effects(&self) -> &[PluginEffect] {
         &self.effects
+    }
+
+    pub(crate) fn top_level_menus(&self) -> Vec<(String, Vec<(usize, String)>)> {
+        let mut menus: Vec<(String, Vec<(usize, String)>)> = Vec::new();
+        for (index, effect) in self.effects.iter().enumerate() {
+            if !effect.top_level_menu {
+                continue;
+            }
+            if let Some((_, entries)) = menus.iter_mut().find(|(name, _)| name == &effect.plugin) {
+                entries.push((index, effect.name.clone()));
+            } else {
+                menus.push((effect.plugin.clone(), vec![(index, effect.name.clone())]));
+            }
+        }
+        menus
     }
 
     /// Errors from loading/validation (for status/diagnostics).
@@ -341,7 +395,9 @@ unsafe fn validate_plugin(descriptor: *const c_void) -> Result<Vec<PluginEffect>
     let version = unsafe { *(descriptor as *const u32) };
     match version {
         v if v == ABI_VERSION_V1 => unsafe { validate_plugin_v1(descriptor.cast::<PluginDesc>()) },
-        v if v == ABI_VERSION_V2 => unsafe { validate_plugin_v2(descriptor.cast::<PluginDescV2>()) },
+        v if v == ABI_VERSION_V2 => unsafe {
+            validate_plugin_v2(descriptor.cast::<PluginDescV2>())
+        },
         _ => Err(format!(
             "ABI version {version} is not supported (supported: {ABI_VERSION_V1}, {ABI_VERSION_V2})."
         )),
@@ -446,6 +502,7 @@ unsafe fn validate_effect(
         apply,
         preview_composite: false,
         preview_only: false,
+        top_level_menu: false,
     })
 }
 
@@ -500,7 +557,8 @@ unsafe fn validate_effect_v2(
     let apply = effect
         .apply
         .ok_or_else(|| format!("Plugin {plugin_name}/{name}: apply function is missing."))?;
-    let known_flags = EFFECT_FLAG_PREVIEW_COMPOSITE | EFFECT_FLAG_PREVIEW_ONLY;
+    let known_flags =
+        EFFECT_FLAG_PREVIEW_COMPOSITE | EFFECT_FLAG_PREVIEW_ONLY | EFFECT_FLAG_TOP_LEVEL_MENU;
     if effect.flags & !known_flags != 0 {
         return Err(format!(
             "Plugin {plugin_name}/{name}: unknown effect flags 0x{:x}.",
@@ -546,9 +604,13 @@ unsafe fn validate_effect_v2(
                     return Err(format!("{prefix}: step must be finite and > 0."));
                 }
                 if raw.kind == PARAM_KIND_INT
-                    && (raw.default_value.fract() != 0.0 || raw.min.fract() != 0.0 || raw.max.fract() != 0.0)
+                    && (raw.default_value.fract() != 0.0
+                        || raw.min.fract() != 0.0
+                        || raw.max.fract() != 0.0)
                 {
-                    return Err(format!("{prefix}: integer bounds/default must be whole numbers."));
+                    return Err(format!(
+                        "{prefix}: integer bounds/default must be whole numbers."
+                    ));
                 }
                 PluginParam {
                     name: param_name,
@@ -615,7 +677,9 @@ unsafe fn validate_effect_v2(
                     || raw.default_value.fract() != 0.0
                     || !(0.0..=(0x00ff_ffff as f32)).contains(&raw.default_value)
                 {
-                    return Err(format!("{prefix}: color default must be packed RGB 0xRRGGBB."));
+                    return Err(format!(
+                        "{prefix}: color default must be packed RGB 0xRRGGBB."
+                    ));
                 }
                 PluginParam {
                     name: param_name,
@@ -639,6 +703,7 @@ unsafe fn validate_effect_v2(
         apply,
         preview_composite: effect.flags & EFFECT_FLAG_PREVIEW_COMPOSITE != 0,
         preview_only: effect.flags & EFFECT_FLAG_PREVIEW_ONLY != 0,
+        top_level_menu: effect.flags & EFFECT_FLAG_TOP_LEVEL_MENU != 0,
     })
 }
 
@@ -753,7 +818,9 @@ mod tests {
             effects: effects.as_ptr(),
         };
 
-        let collected = unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.expect("valid descriptor");
+        let collected =
+            unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }
+                .expect("valid descriptor");
         assert_eq!(collected.len(), 1);
         let effect = &collected[0];
         assert_eq!(effect.plugin, "Test-Plugin");
@@ -788,7 +855,10 @@ mod tests {
             effect_count: 1,
             effects: effects.as_ptr(),
         };
-        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
+        assert!(
+            unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }
+                .is_err()
+        );
 
         // No effect.
         let descriptor = PluginDesc {
@@ -797,7 +867,10 @@ mod tests {
             effect_count: 0,
             effects: effects.as_ptr(),
         };
-        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
+        assert!(
+            unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }
+                .is_err()
+        );
 
         // Effect array is NULL.
         let descriptor = PluginDesc {
@@ -806,7 +879,10 @@ mod tests {
             effect_count: 1,
             effects: std::ptr::null(),
         };
-        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
+        assert!(
+            unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }
+                .is_err()
+        );
 
         // Missing apply function.
         let broken = [effect(&effect_name, valid_params, 1, None)];
@@ -816,7 +892,10 @@ mod tests {
             effect_count: 1,
             effects: broken.as_ptr(),
         };
-        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
+        assert!(
+            unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }
+                .is_err()
+        );
 
         // Too many parameters.
         let broken = [effect(&effect_name, valid_params, 5, Some(IDENTITY_APPLY))];
@@ -826,7 +905,10 @@ mod tests {
             effect_count: 1,
             effects: broken.as_ptr(),
         };
-        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
+        assert!(
+            unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }
+                .is_err()
+        );
 
         // Ungeordnete Grenzen.
         let bad_params = [
@@ -842,7 +924,10 @@ mod tests {
             effect_count: 1,
             effects: broken.as_ptr(),
         };
-        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
+        assert!(
+            unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }
+                .is_err()
+        );
 
         // Default outside [min, max].
         let bad_params = [
@@ -858,7 +943,10 @@ mod tests {
             effect_count: 1,
             effects: broken.as_ptr(),
         };
-        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
+        assert!(
+            unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }
+                .is_err()
+        );
 
         // Invalid step (0).
         let bad_params = [
@@ -874,7 +962,10 @@ mod tests {
             effect_count: 1,
             effects: broken.as_ptr(),
         };
-        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
+        assert!(
+            unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }
+                .is_err()
+        );
 
         // Missing effect name (empty string).
         let empty_effect_name = CString::new("").expect("empty");
@@ -890,7 +981,10 @@ mod tests {
             effect_count: 1,
             effects: broken.as_ptr(),
         };
-        assert!(unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }.is_err());
+        assert!(
+            unsafe { validate_plugin((&descriptor as *const PluginDesc).cast::<c_void>()) }
+                .is_err()
+        );
     }
 
     #[test]
@@ -905,7 +999,8 @@ mod tests {
             .iter()
             .map(|name| CString::new(*name).unwrap())
             .collect();
-        let choice_ptrs: Vec<*const c_char> = choices.iter().map(|choice| choice.as_ptr()).collect();
+        let choice_ptrs: Vec<*const c_char> =
+            choices.iter().map(|choice| choice.as_ptr()).collect();
         let params = [
             ParamDescV2 {
                 name: names[0].as_ptr(),
@@ -963,7 +1058,9 @@ mod tests {
             param_count: params.len() as u32,
             params: params.as_ptr(),
             apply: Some(IDENTITY_APPLY),
-            flags: EFFECT_FLAG_PREVIEW_COMPOSITE | EFFECT_FLAG_PREVIEW_ONLY,
+            flags: EFFECT_FLAG_PREVIEW_COMPOSITE
+                | EFFECT_FLAG_PREVIEW_ONLY
+                | EFFECT_FLAG_TOP_LEVEL_MENU,
         }];
         let descriptor = PluginDescV2 {
             abi_version: ABI_VERSION_V2,
@@ -971,13 +1068,13 @@ mod tests {
             effect_count: effects.len() as u32,
             effects: effects.as_ptr(),
         };
-        let collected = unsafe {
-            validate_plugin((&descriptor as *const PluginDescV2).cast::<c_void>())
-        }
-        .expect("valid v2 descriptor");
+        let collected =
+            unsafe { validate_plugin((&descriptor as *const PluginDescV2).cast::<c_void>()) }
+                .expect("valid v2 descriptor");
         let effect = &collected[0];
         assert!(effect.preview_composite);
         assert!(effect.preview_only);
+        assert!(effect.top_level_menu);
         assert_eq!(effect.params.len(), 5);
         assert!(matches!(effect.params[1].kind, PluginParamKind::Int));
         assert_eq!(effect.params[1].sanitized(3.6), 4.0);
@@ -987,7 +1084,19 @@ mod tests {
         assert_eq!(labels, &["Shaded", "Edges", "Line art"]);
         assert_eq!(effect.params[3].sanitized(9.0), 2.0);
         assert_eq!(effect.params[4].sanitized(0.0), 0.0);
-        assert_eq!(effect.default_params(), vec![2.0, 3.0, 1.0, 1.0, 0x112233 as f32]);
+        assert_eq!(
+            effect.default_params(),
+            vec![2.0, 3.0, 1.0, 1.0, 0x112233 as f32]
+        );
+        let host = PluginHost {
+            libraries: Vec::new(),
+            effects: collected.clone(),
+            errors: Vec::new(),
+        };
+        let menus = host.top_level_menus();
+        assert_eq!(menus.len(), 1);
+        assert_eq!(menus[0].0, "Wake");
+        assert_eq!(menus[0].1[0].1, "ASCII");
     }
 
     #[test]
@@ -1013,6 +1122,7 @@ mod tests {
             apply: IDENTITY_APPLY,
             preview_composite: false,
             preview_only: false,
+            top_level_menu: false,
         };
         assert_eq!(effect.default_params(), vec![1.0]);
         assert_eq!(effect.sanitized_params(&[99.0]), vec![2.0]);
@@ -1037,6 +1147,7 @@ mod tests {
             apply: IDENTITY_APPLY,
             preview_composite: false,
             preview_only: false,
+            top_level_menu: false,
         };
         let input = vec![7u8; 2 * 3 * 4];
         let output = effect.apply_rgba(2, 3, &input, &[0.25]).expect("apply");
@@ -1049,6 +1160,7 @@ mod tests {
             apply: failing_apply,
             preview_composite: false,
             preview_only: false,
+            top_level_menu: false,
         };
         let error = failing
             .apply_rgba(2, 3, &input, &[0.5])
@@ -1085,6 +1197,20 @@ mod tests {
         let dir = PluginHost::default_dir();
         assert!(dir.ends_with(Path::new("vpaint").join("plugins")));
     }
+    #[test]
+    fn installed_share_plugin_dir_is_searched_outside_portable_mode() {
+        let dirs = PluginHost::default_dirs_in(None);
+        assert!(!dirs.is_empty());
+        let portable = PluginHost::default_dirs_in(Some(Path::new("/opt/vpaint")));
+        assert_eq!(portable, vec![PathBuf::from("/opt/vpaint/plugins")]);
+        // In a non-installed test binary there is no installed share dir; in
+        // an installed layout the path is added once.
+        let share = PluginHost::installed_share_dir();
+        if let Some(share) = share {
+            assert!(dirs.contains(&share));
+        }
+    }
+
     #[test]
     fn portable_plugin_dir_is_next_to_executable() {
         let root = Path::new("/opt/vpaint");

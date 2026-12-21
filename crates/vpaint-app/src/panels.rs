@@ -24,7 +24,6 @@ fn submenu_button<R>(
     response
 }
 
-
 #[derive(Clone, Copy)]
 enum LayerIcon {
     AddLayer,
@@ -76,9 +75,8 @@ fn layer_icon_button(
             egui::Stroke::NONE,
         ));
     };
-    let layer_rect = |offset: egui::Vec2| {
-        egui::Rect::from_center_size(c + offset, egui::vec2(13.0, 10.0))
-    };
+    let layer_rect =
+        |offset: egui::Vec2| egui::Rect::from_center_size(c + offset, egui::vec2(13.0, 10.0));
     let folder = |offset: egui::Vec2| {
         let body = egui::Rect::from_center_size(c + offset, egui::vec2(15.0, 10.0));
         painter.rect_stroke(body, 1.5, stroke, egui::StrokeKind::Inside);
@@ -94,7 +92,12 @@ fn layer_icon_button(
     };
     match icon {
         LayerIcon::AddLayer | LayerIcon::AddAdjustment => {
-            painter.rect_stroke(layer_rect(egui::vec2(-1.0, 1.0)), 1.5, stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                layer_rect(egui::vec2(-1.0, 1.0)),
+                1.5,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
             plus(egui::pos2(c.x + 6.0, c.y - 6.0));
         }
         LayerIcon::AddGroup => {
@@ -102,7 +105,12 @@ fn layer_icon_button(
             plus(egui::pos2(c.x + 6.0, c.y - 6.0));
         }
         LayerIcon::AddChild => {
-            painter.rect_stroke(layer_rect(egui::vec2(-2.0, 2.0)), 1.5, stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                layer_rect(egui::vec2(-2.0, 2.0)),
+                1.5,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
             painter.rect_stroke(
                 egui::Rect::from_center_size(c + egui::vec2(2.0, -2.0), egui::vec2(7.0, 5.0)),
                 1.0,
@@ -114,9 +122,18 @@ fn layer_icon_button(
         LayerIcon::Group => folder(egui::Vec2::ZERO),
         LayerIcon::Ungroup => {
             folder(egui::vec2(-2.0, 1.0));
-            line(egui::pos2(c.x + 3.0, c.y - 2.0), egui::pos2(c.x + 8.0, c.y - 7.0));
-            line(egui::pos2(c.x + 5.0, c.y - 7.0), egui::pos2(c.x + 8.0, c.y - 7.0));
-            line(egui::pos2(c.x + 8.0, c.y - 7.0), egui::pos2(c.x + 8.0, c.y - 4.0));
+            line(
+                egui::pos2(c.x + 3.0, c.y - 2.0),
+                egui::pos2(c.x + 8.0, c.y - 7.0),
+            );
+            line(
+                egui::pos2(c.x + 5.0, c.y - 7.0),
+                egui::pos2(c.x + 8.0, c.y - 7.0),
+            );
+            line(
+                egui::pos2(c.x + 8.0, c.y - 7.0),
+                egui::pos2(c.x + 8.0, c.y - 4.0),
+            );
         }
         LayerIcon::Duplicate => {
             painter.rect_stroke(
@@ -133,8 +150,14 @@ fn layer_icon_button(
             );
         }
         LayerIcon::Delete => {
-            line(egui::pos2(c.x - 7.0, c.y - 6.0), egui::pos2(c.x + 7.0, c.y - 6.0));
-            line(egui::pos2(c.x - 3.0, c.y - 8.0), egui::pos2(c.x + 3.0, c.y - 8.0));
+            line(
+                egui::pos2(c.x - 7.0, c.y - 6.0),
+                egui::pos2(c.x + 7.0, c.y - 6.0),
+            );
+            line(
+                egui::pos2(c.x - 3.0, c.y - 8.0),
+                egui::pos2(c.x + 3.0, c.y - 8.0),
+            );
             painter.rect_stroke(
                 egui::Rect::from_center_size(c + egui::vec2(0.0, 2.0), egui::vec2(11.0, 10.0)),
                 1.5,
@@ -150,7 +173,10 @@ fn layer_icon_button(
             line(egui::pos2(c.x, c.y - 7.0), egui::pos2(c.x, c.y + 2.0));
             line(egui::pos2(c.x - 4.0, c.y - 1.0), egui::pos2(c.x, c.y + 3.0));
             line(egui::pos2(c.x + 4.0, c.y - 1.0), egui::pos2(c.x, c.y + 3.0));
-            line(egui::pos2(c.x - 8.0, c.y + 7.0), egui::pos2(c.x + 8.0, c.y + 7.0));
+            line(
+                egui::pos2(c.x - 8.0, c.y + 7.0),
+                egui::pos2(c.x + 8.0, c.y + 7.0),
+            );
         }
         LayerIcon::Mask => {
             painter.circle_stroke(c, 7.0, stroke);
@@ -747,6 +773,26 @@ impl super::app::EditorApp {
                         ui.label("Native effect plugins (ABI v1/v2, in-process).");
                     });
 
+                    for (plugin_name, entries) in self.plugin_host.top_level_menus() {
+                        ui.menu_button(plugin_name, |ui| {
+                            for (index, effect_name) in entries {
+                                let enabled = self
+                                    .plugin_host
+                                    .effects()
+                                    .get(index)
+                                    .is_some_and(|effect| effect.preview_composite)
+                                    || !self.active_is_group();
+                                if ui
+                                    .add_enabled(enabled, crate::theme::CornerButton::new(effect_name))
+                                    .clicked()
+                                {
+                                    self.open_plugin_dialog(index);
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                    }
+
                     ui.menu_button("View", |ui| {
                         if crate::theme::button(ui, "Next Tab    Ctrl+Tab").clicked() {
                             self.select_next_tab();
@@ -942,8 +988,8 @@ impl super::app::EditorApp {
                             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         }
                         if drag_response.double_clicked() {
-                            let maximized = ctx
-                                .input(|input| input.viewport().maximized.unwrap_or(false));
+                            let maximized =
+                                ctx.input(|input| input.viewport().maximized.unwrap_or(false));
                             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                         }
                         if drag_response.hovered() {
@@ -958,10 +1004,14 @@ impl super::app::EditorApp {
                         {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
-                        let maximized = ctx
-                            .input(|input| input.viewport().maximized.unwrap_or(false));
+                        let maximized =
+                            ctx.input(|input| input.viewport().maximized.unwrap_or(false));
                         if crate::theme::icon_button(ui, if maximized { "▢" } else { "□" })
-                            .on_hover_text(if maximized { "Restore window" } else { "Maximize window" })
+                            .on_hover_text(if maximized {
+                                "Restore window"
+                            } else {
+                                "Maximize window"
+                            })
                             .clicked()
                         {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
@@ -1188,7 +1238,9 @@ impl super::app::EditorApp {
             let mut transparency = self.selection_fill_transparency.min(100);
             if ui
                 .add(egui::Slider::new(&mut transparency, 0..=100).suffix("%"))
-                .on_hover_text("Transparency of the filled selection marker (0% opaque, 100% invisible).")
+                .on_hover_text(
+                    "Transparency of the filled selection marker (0% opaque, 100% invisible).",
+                )
                 .changed()
             {
                 self.selection_fill_transparency = transparency;
@@ -2659,8 +2711,13 @@ impl super::app::EditorApp {
                 self.add_group();
             }
             let can_child = crate::app::can_add_child_to_path(self.doc.layers(), &path);
-            if layer_icon_button(ui, LayerIcon::AddChild, can_child, "New layer in active group")
-                .clicked()
+            if layer_icon_button(
+                ui,
+                LayerIcon::AddChild,
+                can_child,
+                "New layer in active group",
+            )
+            .clicked()
             {
                 self.add_layer_to_group();
             }
@@ -2828,66 +2885,78 @@ impl super::app::EditorApp {
                             ui.dnd_drag_source(row_id, row.path.clone(), |ui| {
                                 ui.set_min_width(ui.available_width());
                                 ui.horizontal(|ui| {
-                        if row.depth > 0 {
-                            ui.add_space(20.0);
-                        } else if row.is_group {
-                            let arrow = if row.group_collapsed { "▸" } else { "▾" };
-                            if crate::theme::small_button(ui, arrow)
-                                .on_hover_text("Expand/collapse group")
-                                .clicked()
-                            {
-                                self.toggle_group_collapsed(row.path[0]);
-                            }
-                        } else {
-                            ui.add_space(20.0);
-                        }
-                        // Thumbnail (max. 40 px box, aspect preserved) before checkbox/name.
-                        const THUMB_BOX: f32 = 40.0;
-                        if let Some(texture) = self.layer_thumbnails.get(row.id) {
-                            let size = texture.size();
-                            let (width, height) = (size[0] as f32, size[1] as f32);
-                            let scale = (THUMB_BOX / width.max(height)).min(1.0);
-                            let display =
-                                egui::vec2((width * scale).max(1.0), (height * scale).max(1.0));
-                            ui.add(egui::Image::new((texture.id(), display)))
-                                .on_hover_text("Layer preview");
-                        } else {
-                            let (rect, _) = ui.allocate_exact_size(
-                                egui::vec2(THUMB_BOX, THUMB_BOX),
-                                egui::Sense::hover(),
-                            );
-                            ui.painter()
-                                .rect_filled(rect, 2.0, egui::Color32::from_gray(54));
-                            ui.painter().rect_stroke(
-                                rect,
-                                2.0,
-                                egui::Stroke::new(1.0_f32, egui::Color32::from_gray(90)),
-                                egui::StrokeKind::Inside,
-                            );
-                        }
-                        let mut visible = row.visible;
-                        if ui
-                            .checkbox(&mut visible, "")
-                            .on_hover_text("Visible")
-                            .changed()
-                        {
-                            self.record_before_labeled("Layer: visibility");
-                            self.set_layer_visible_at(&row.path, visible);
-                        }
-                        let label = if row.is_group {
-                            format!("{}  [group · {} children]", row.name, row.child_count)
-                        } else {
-                            row.name.clone()
-                        };
-                        let response = crate::theme::selectable(ui, row.selected, label)
-                            .on_hover_text(if row.is_group {
-                                "Select group (bitmap actions disabled)"
-                            } else {
-                                "Select layer"
-                            });
-                        if response.clicked() {
-                            self.set_active_path(&row.path);
-                        }
+                                    if row.depth > 0 {
+                                        ui.add_space(20.0);
+                                    } else if row.is_group {
+                                        let arrow = if row.group_collapsed { "▸" } else { "▾" };
+                                        if crate::theme::small_button(ui, arrow)
+                                            .on_hover_text("Expand/collapse group")
+                                            .clicked()
+                                        {
+                                            self.toggle_group_collapsed(row.path[0]);
+                                        }
+                                    } else {
+                                        ui.add_space(20.0);
+                                    }
+                                    // Thumbnail (max. 40 px box, aspect preserved) before checkbox/name.
+                                    const THUMB_BOX: f32 = 40.0;
+                                    if let Some(texture) = self.layer_thumbnails.get(row.id) {
+                                        let size = texture.size();
+                                        let (width, height) = (size[0] as f32, size[1] as f32);
+                                        let scale = (THUMB_BOX / width.max(height)).min(1.0);
+                                        let display = egui::vec2(
+                                            (width * scale).max(1.0),
+                                            (height * scale).max(1.0),
+                                        );
+                                        ui.add(egui::Image::new((texture.id(), display)))
+                                            .on_hover_text("Layer preview");
+                                    } else {
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            egui::vec2(THUMB_BOX, THUMB_BOX),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            2.0,
+                                            egui::Color32::from_gray(54),
+                                        );
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            2.0,
+                                            egui::Stroke::new(
+                                                1.0_f32,
+                                                egui::Color32::from_gray(90),
+                                            ),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
+                                    let mut visible = row.visible;
+                                    if ui
+                                        .checkbox(&mut visible, "")
+                                        .on_hover_text("Visible")
+                                        .changed()
+                                    {
+                                        self.record_before_labeled("Layer: visibility");
+                                        self.set_layer_visible_at(&row.path, visible);
+                                    }
+                                    let label = if row.is_group {
+                                        format!(
+                                            "{}  [group · {} children]",
+                                            row.name, row.child_count
+                                        )
+                                    } else {
+                                        row.name.clone()
+                                    };
+                                    let response =
+                                        crate::theme::selectable(ui, row.selected, label)
+                                            .on_hover_text(if row.is_group {
+                                                "Select group (bitmap actions disabled)"
+                                            } else {
+                                                "Select layer"
+                                            });
+                                    if response.clicked() {
+                                        self.set_active_path(&row.path);
+                                    }
                                     if response.double_clicked() {
                                         // Double-clicking the layer name opens properties.
                                         self.open_layer_properties_for_path(&row.path);

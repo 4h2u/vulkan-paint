@@ -3202,6 +3202,14 @@ name = "vpaint-plugin"
 version = "0.1.0"
 
 [[package]]
+name = "vpaint-plugin-ascii-wake"
+version = "0.1.0"
+dependencies = [
+ "fontdue",
+ "vpaint-plugin",
+]
+
+[[package]]
 name = "vpaint-plugin-sepia"
 version = "0.1.0"
 dependencies = [

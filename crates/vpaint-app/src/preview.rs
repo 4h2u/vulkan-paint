@@ -241,7 +241,9 @@ pub(crate) fn build_plugin_preview(
         .ok_or_else(|| "Plugin returned an invalid preview buffer.".to_owned())?;
     if let Some(selection) = selection {
         let scaled = resample_selection(selection, width, height);
-        if let Some(masked) = crate::effects::compose_masked_effect(&small, &effected, scaled.as_ref()) {
+        if let Some(masked) =
+            crate::effects::compose_masked_effect(&small, &effected, scaled.as_ref())
+        {
             return Ok(masked);
         }
     }
@@ -283,7 +285,10 @@ impl PluginPreview {
             selection: selection.map(selection_signature),
         };
         if self.key.as_ref() == Some(&key) {
-            return self.texture.as_ref().map(|texture| (texture.id(), self.size));
+            return self
+                .texture
+                .as_ref()
+                .map(|texture| (texture.id(), self.size));
         }
         match build_plugin_preview(base, selection, effect, params) {
             Ok(preview) => {
@@ -466,6 +471,7 @@ mod tests {
             apply: invert,
             preview_composite: false,
             preview_only: false,
+            top_level_menu: false,
         };
         let base = gradient_surface(1024, 512);
         let preview = build_plugin_preview(&base, None, &effect, &[]).expect("preview");
@@ -475,8 +481,14 @@ mod tests {
         assert_eq!(preview, expected);
         let selection = Selection::rectangle(1024, 512, Rect::new(0, 0, 512, 512));
         let masked = build_plugin_preview(&base, Some(&selection), &effect, &[]).expect("masked");
-        assert_eq!(masked.get(Point::new(10, 10)), preview.get(Point::new(10, 10)));
-        assert_eq!(masked.get(Point::new(500, 10)), small.get(Point::new(500, 10)));
+        assert_eq!(
+            masked.get(Point::new(10, 10)),
+            preview.get(Point::new(10, 10))
+        );
+        assert_eq!(
+            masked.get(Point::new(500, 10)),
+            small.get(Point::new(500, 10))
+        );
     }
 
     #[test]
@@ -797,7 +809,9 @@ mod tests {
         };
         let result = apply_effect(&sparse, &outline);
         assert_eq!(result.get(Point::new(4, 4)), sparse.get(Point::new(4, 4)));
-        let ring = result.get(Point::new(4, 2)).expect("ring pixel in the canvas");
+        let ring = result
+            .get(Point::new(4, 2))
+            .expect("ring pixel in the canvas");
         assert!(ring.a > 0, "outline must expand alpha");
         assert!(ring.r > 0, "outline color must be visible");
         assert_eq!(

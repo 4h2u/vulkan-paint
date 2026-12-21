@@ -124,13 +124,21 @@ fn kde_service_menu_opens_images_and_projects_with_vpaint() {
     let contents = read_repo_file("packaging/vpaint-context.desktop");
     let keys = desktop_keys(&contents);
     assert_eq!(keys.get("Type"), Some(&"Service"));
-    assert_eq!(keys.get("X-KDE-ServiceTypes"), Some(&"KonqPopupMenu/Plugin"));
+    assert_eq!(
+        keys.get("X-KDE-ServiceTypes"),
+        Some(&"KonqPopupMenu/Plugin")
+    );
     assert_eq!(keys.get("X-KDE-Priority"), Some(&"TopLevel"));
     assert_eq!(keys.get("Actions"), Some(&"EditWithVpaint;"));
     assert_eq!(keys.get("Exec"), Some(&"vpaint %U"));
     assert_eq!(keys.get("Icon"), Some(&"vpaint"));
     let mime = keys.get("MimeType").expect("MimeType");
-    for expected in ["application/x-vpaint", "image/png", "image/jpeg", "image/webp"] {
+    for expected in [
+        "application/x-vpaint",
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+    ] {
         assert!(mime.contains(expected), "context menu missing {expected}");
     }
     assert!(contents.contains("[Desktop Action EditWithVpaint]"));
@@ -181,7 +189,11 @@ fn mime_and_svg_files_are_well_formed_xml() {
 
 #[test]
 fn scripts_are_syntactically_valid_shell_scripts() {
-    for script in ["scripts/install-local.sh", "scripts/uninstall-local.sh", "update.sh"] {
+    for script in [
+        "scripts/install-local.sh",
+        "scripts/uninstall-local.sh",
+        "update.sh",
+    ] {
         let path = repo_file(script);
         assert!(path.is_file(), "{script} missing");
         assert!(is_executable(&path), "{script} must be executable");
@@ -317,6 +329,11 @@ fn install_and_uninstall_in_a_temporary_prefix_preserves_foreign_files() {
         Path::new("../lib/vpaint/vpaint")
     );
     assert!(symlink.canonicalize().expect("resolve symlink").is_file());
+    let ascii_wake = prefix.join("share/vpaint/plugins/libvpaint_plugin_ascii_wake.so");
+    assert!(
+        is_executable(&ascii_wake),
+        "installed ASCII Wake plugin missing"
+    );
     if repo_root().join(".git").exists() && tool_available("git") {
         let marker = fs::read_to_string(prefix.join("lib/vpaint/installed.marker"))
             .expect("install marker for updater/startup check");
@@ -328,7 +345,10 @@ fn install_and_uninstall_in_a_temporary_prefix_preserves_foreign_files() {
             .output()
             .expect("git rev-parse");
         let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
-        assert!(marker.contains(&format!("commit={head}")), "marker commit matches HEAD");
+        assert!(
+            marker.contains(&format!("commit={head}")),
+            "marker commit matches HEAD"
+        );
         let installed_sha = Command::new("sha256sum")
             .arg(&binary)
             .output()
@@ -346,7 +366,10 @@ fn install_and_uninstall_in_a_temporary_prefix_preserves_foreign_files() {
             fs::read_to_string(prefix.join("lib/vpaint/source-checkout"))
                 .expect("source checkout path")
                 .trim(),
-            repo_root().canonicalize().expect("repo root").to_string_lossy()
+            repo_root()
+                .canonicalize()
+                .expect("repo root")
+                .to_string_lossy()
         );
         assert!(prefix.join("lib/vpaint/update.sh").is_file());
     }
@@ -388,6 +411,7 @@ fn install_and_uninstall_in_a_temporary_prefix_preserves_foreign_files() {
     assert!(!prefix.join("lib/vpaint/installed.marker").exists());
     assert!(!prefix.join("lib/vpaint/source-checkout").exists());
     assert!(!prefix.join("lib/vpaint/update.sh").exists());
+    assert!(!ascii_wake.exists());
     assert!(!prefix.join("share/applications/vpaint.desktop").exists());
     assert!(
         !prefix
@@ -395,7 +419,11 @@ fn install_and_uninstall_in_a_temporary_prefix_preserves_foreign_files() {
             .exists()
     );
     assert!(!prefix.join("share/mime/packages/vpaint.xml").exists());
-    assert!(!prefix.join("share/kio/servicemenus/vpaint-context.desktop").exists());
+    assert!(
+        !prefix
+            .join("share/kio/servicemenus/vpaint-context.desktop")
+            .exists()
+    );
     assert!(
         applications.join("foreign.desktop").is_file(),
         "foreign desktop removed"

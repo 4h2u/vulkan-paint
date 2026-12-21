@@ -26,7 +26,7 @@ Vulkan Paint (`vpaint`) is a Paint.NET-inspired raster editor with a native egui
 - **A complete little workshop** — painting, retouching, selections, text, paths, masks, effects and Line Art in one editor.
 - **Paint.NET-style workflow** — multi-document tabs, clipboard semantics, undo history, effects with live previews and keyboard shortcuts.
 - **Designed for Linux desktops** — X11/Wayland, local install script, desktop integration, AppImage/Flatpak/Arch packaging scripts.
-- **Extensible by design** — a native effect-plugin ABI, portable mode, and optional external tools such as `img2webp` and G'MIC.
+- **Extensible by design** — a native effect-plugin ABI, a bundled **ASCII Wake** top-level preview menu, portable mode, and optional external tools such as `img2webp` and G'MIC.
 
 ![Vulkan Paint editor showing a painted portrait, layer controls, color palette and selection settings](assets/vpaint-screenshot.jpg)
 

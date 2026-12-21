@@ -2,8 +2,9 @@
 
 ## Loading Plugins
 
-- Directory: `$XDG_DATA_HOME/vpaint/plugins` or
-  `~/.local/share/vpaint/plugins`
+- Directories: `$XDG_DATA_HOME/vpaint/plugins` (fallback
+  `~/.local/share/vpaint/plugins`) and, for normal installs,
+  `<prefix>/share/vpaint/plugins`; portable mode uses `<exe>/plugins`
 - Files: `*.so`, loaded at startup via `libloading`
 - A plugin exports:
   ```c
@@ -41,7 +42,7 @@ struct VpaintEffectV2 {
     uint32_t param_count;
     const VpaintParamV2* params;
     vpaint_apply_fn apply;
-    uint32_t flags;             /* PREVIEW_COMPOSITE=1, PREVIEW_ONLY=2 */
+    uint32_t flags;             /* COMPOSITE=1, PREVIEW_ONLY=2, TOP_LEVEL_MENU=4 */
 };
 
 struct VpaintPluginV2 {
@@ -58,12 +59,17 @@ struct VpaintPluginV2 {
 - `EFFECT_FLAG_PREVIEW_COMPOSITE` makes the live preview use the full
   composited document (wallpaper-style) instead of the active layer.
 - `EFFECT_FLAG_PREVIEW_ONLY` hides Apply; the effect is a preview-only mode.
+- `EFFECT_FLAG_TOP_LEVEL_MENU` adds a generic top-level menu named after the
+  plugin. Its entries open the same typed settings/live-preview dialog. No
+  descriptor layout changes and no effect on v1 plugins.
 - Host validation covers the kind, ranges, choice labels, parameter count,
   unknown flags, strings and null pointers.
 
 ## Host UI and live preview
 
 - **Plugins** menu lists dynamic effects.
+- Flagged v2 plugins additionally appear beside File/Edit/Image/Layer/Effects/
+  Plugins/View/Window/Help; **ASCII Wake** is the bundled example.
 - ABI v2 controls are rendered according to their kind: float/int sliders,
   checkboxes, choice combos and sRGB color pickers. ABI v1 parameters remain
   sliders.
@@ -82,6 +88,13 @@ struct VpaintPluginV2 {
 - `plugins/vpaint-plugin-v2-preview` (ABI v2, "Preview Sample"): typed
   float/bool/choice/color parameters, composite preview-only flag and
   live-preview contract.
+- `plugins/vpaint-plugin-ascii-wake` (ABI v2, "ASCII Wake"): static composite
+  wallpaper preview with Shaded/Edges/Hybrid styles, ASCII/Block/Ink ramps,
+  deterministic random glyphs, grading, palette edges and image/ink/background/
+  edge colors. It is preview-only and embeds a font; no Qt/KWin/Python process.
+  Pointer, audio, video, fluid, mosaic and animated shader effects are not part
+  of this static renderer. Normal `./install.sh` installs it under
+  `$PREFIX/share/vpaint/plugins`; uninstall removes that owned library.
 - Build: `cargo build -p vpaint-plugin-sepia` and/or
   `cargo build -p vpaint-plugin-v2-preview`.
 
@@ -91,6 +104,8 @@ struct VpaintPluginV2 {
   descriptors/pixels/errors/parameter clamping and the v2 typed descriptor,
   preview flags and apply function.
 - `scripts/test-all.sh` builds both sample plugins.
+- `tests/qa/tests/ascii_wake_plugin.rs` loads the real ASCII Wake `.so` and
+  checks typed descriptors, flags, odd/tiny images, alpha and in-place apply.
 - The host's own loader, validation and live-preview tests run in
   `vpaint-app`.
 

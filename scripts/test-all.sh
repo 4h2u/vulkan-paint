@@ -119,6 +119,7 @@ run_step check-workspace -- cargo check --workspace --all-targets
 # The QA plugin_abi test loads the real sample plugin from target/debug.
 run_step build-sepia-plugin -- cargo build -p vpaint-plugin-sepia
 run_step build-v2-preview-plugin -- cargo build -p vpaint-plugin-v2-preview
+run_step build-ascii-wake-plugin -- cargo build -p vpaint-plugin-ascii-wake
 run_step test-workspace -- cargo test --workspace --no-fail-fast
 run_step test-qa -- cargo test --manifest-path tests/qa/Cargo.toml --target-dir target --no-fail-fast
 
