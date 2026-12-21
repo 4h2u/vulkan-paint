@@ -8,23 +8,23 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum GpuError {
     /// The WGSL compositor shader could not be compiled by `wgpu`/`naga`.
-    #[error("WGSL-Compositor-Shader konnte nicht kompiliert werden: {0}")]
+    #[error("WGSL compositor shader could not be compiled: {0}")]
     Shader(String),
 
     /// The compute pipeline or one of its layouts could not be created.
-    #[error("Compute-Compositor-Pipeline konnte nicht erstellt werden: {0}")]
+    #[error("Compute compositor pipeline could not be created: {0}")]
     Pipeline(String),
 
     /// A GPU resource could not be obtained for an otherwise valid document.
-    #[error("GPU-Ressource fuer den Compositor nicht verfuegbar: {0}")]
+    #[error("GPU resource for the compositor is not available: {0}")]
     Resource(String),
 
     /// Reading an effect result back from the GPU into a `Surface` failed.
-    #[error("GPU-Effekt-Readback fehlgeschlagen: {0}")]
+    #[error("GPU effect readback failed: {0}")]
     Readback(String),
 
     /// The document size is not usable as a GPU texture size.
-    #[error("Ungueltige Bildgroesse {width}x{height}: {reason}")]
+    #[error("Invalid image size {width}x{height}: {reason}")]
     InvalidSize {
         width: u32,
         height: u32,

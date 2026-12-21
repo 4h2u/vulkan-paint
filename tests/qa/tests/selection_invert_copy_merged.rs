@@ -264,7 +264,7 @@ fn inverted_selection_drives_masked_effects_on_the_complement() {
 fn layered_document() -> Document {
     let mut doc = Document::new(6, 4);
     doc.active_layer_mut().surface = Surface::new(6, 4, Rgba8::opaque(10, 20, 30));
-    let top = doc.add_layer("Oben");
+    let top = doc.add_layer("Top");
     doc.layers_mut()[top].surface = Surface::new(6, 4, Rgba8::new(200, 100, 50, 128));
     doc.set_active_index(1);
     doc

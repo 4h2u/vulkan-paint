@@ -1,10 +1,10 @@
-//! Erweiterte Farbwahl: HSV↔RGB, Hex-Parsing/-Formatierung und Standardpalette.
+//! Extended color picking: HSV↔RGB, hex parse/format and the standard palette.
 //!
-//! UI-frei und headless testbar; die Panel-Integration liegt in `panels.rs`.
+//! UI-free and headless-testable; panel integration lives in `panels.rs`.
 
 use vpaint_core::Rgba8;
 
-/// HSV-Farbe: `h` in Grad (0..=360), `s`/`v` in 0..=1.
+/// HSV color: `h` in degrees (0..=360), `s`/`v` in 0..=1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Hsv {
     pub(crate) h: f32,
@@ -52,7 +52,7 @@ pub(crate) fn rgb_to_hsv(rgb: Rgba8) -> Hsv {
     Hsv { h, s, v: max }
 }
 
-/// HSV → RGB mit separatem Alpha (H wird auf 0..360 gewrappt, S/V geklemmt).
+/// HSV → RGB with a separate alpha (H is wrapped to 0..360, S/V are clamped).
 pub(crate) fn hsv_to_rgb(hsv: Hsv, alpha: u8) -> Rgba8 {
     let h = normalize_hue(hsv.h);
     let s = unit(hsv.s);
@@ -77,9 +77,9 @@ pub(crate) fn hsv_to_rgb(hsv: Hsv, alpha: u8) -> Rgba8 {
     Rgba8::new(channel(r), channel(g), channel(b), alpha)
 }
 
-/// Parst `#RRGGBB`, `RRGGBB`, `#RGB` oder `RGB` (case-insensitiv, getrimmt).
+/// Parses `#RRGGBB`, `RRGGBB`, `#RGB` or `RGB` (case-insensitive, trimmed).
 ///
-/// Gibt `None` bei ungültiger Länge/Zeichen zurück; Alpha ist immer 255.
+/// Returns `None` for an invalid length or character; alpha is always 255.
 pub(crate) fn parse_hex(input: &str) -> Option<Rgba8> {
     let text = input.trim();
     let text = text.strip_prefix('#').unwrap_or(text);
@@ -104,35 +104,35 @@ pub(crate) fn parse_hex(input: &str) -> Option<Rgba8> {
     }
 }
 
-/// Formatiert die RGB-Kanäle als `#RRGGBB` (Alpha wird separat behandelt).
+/// Formats the RGB channels as `#RRGGBB` (alpha is handled separately).
 pub(crate) fn format_hex(rgb: Rgba8) -> String {
     format!("#{:02X}{:02X}{:02X}", rgb.r, rgb.g, rgb.b)
 }
 
-/// 24 Farben: kuratierte japanische Palette (桜 Sakura, 紅 Beni/Bordeaux,
-/// 墨 Sumi-Tinte, 抹茶 Matcha, 藍 Indigo, 山吹 Yamabuki-Gold, 藤 Fuji-Lila,
-/// 和紙 Washi) plus die nötigen Grundfarben. Deckend.
+/// 24 colors: a curated Japanese palette (桜 Sakura, 紅 Beni/Bordeaux,
+/// 墨 Sumi ink, 抹茶 Matcha, 藍 Indigo, 山吹 Yamabuki gold, 藤 Fuji lilac,
+/// 和紙 Washi) plus the necessary base colors. Opaque.
 pub(crate) const PALETTE: [Rgba8; 24] = [
-    // Reihe 1: Neutraltöne und Rottöne.
+    // Row 1: neutrals and reds.
     Rgba8::new(0, 0, 0, 255),          // Schwarz
     Rgba8::new(0x3d, 0x27, 0x30, 255), // 墨 Sumi-Tinte
     Rgba8::new(128, 128, 128, 255),    // Grau
     Rgba8::new(192, 192, 192, 255),    // Silber
     Rgba8::new(0xfa, 0xf6, 0xee, 255), // 和紙 Washi
-    Rgba8::new(255, 255, 255, 255),    // Weiß
+    Rgba8::new(255, 255, 255, 255),    // White
     Rgba8::new(0xf6, 0xc1, 0xcf, 255), // 桜 Sakura
     Rgba8::new(0xe7, 0xa3, 0xb4, 255), // Rosé
     Rgba8::new(0xc7, 0x3e, 0x3a, 255), // 紅 Beni
     Rgba8::new(0x7a, 0x17, 0x3a, 255), // Bordeaux
     Rgba8::new(255, 0, 0, 255),        // Rot
     Rgba8::new(0xe9, 0x54, 0x2b, 255), // 朱 Shu (Vermilion)
-    // Reihe 2: Gold, Grün, Blau, Violett.
+    // Row 2: gold, green, blue, violet.
     Rgba8::new(0xd9, 0xa6, 0x2e, 255), // 山吹 Yamabuki-Gold
     Rgba8::new(255, 200, 0, 255),      // Goldgelb
     Rgba8::new(255, 128, 0, 255),      // Orange
     Rgba8::new(0x8a, 0x9a, 0x5b, 255), // 抹茶 Matcha
-    Rgba8::new(0, 128, 0, 255),        // Grün
-    Rgba8::new(0, 255, 0, 255),        // Leuchtgrün
+    Rgba8::new(0, 128, 0, 255),        // Green
+    Rgba8::new(0, 255, 0, 255),        // Bright green
     Rgba8::new(0, 128, 128, 255),      // Teal
     Rgba8::new(0, 255, 255, 255),      // Cyan
     Rgba8::new(0, 128, 255, 255),      // Himmelblau
@@ -141,7 +141,7 @@ pub(crate) const PALETTE: [Rgba8; 24] = [
     Rgba8::new(0x8a, 0x7b, 0xa8, 255), // 藤 Fuji-Lila
 ];
 
-/// Ziel des Farb-Pickers im Panel.
+/// Target of the color picker in the panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ColorTarget {
     #[default]
@@ -177,7 +177,7 @@ mod tests {
         assert!((rgb_to_hsv(GREEN).h - 120.0).abs() < 1e-4);
         assert!((rgb_to_hsv(BLUE).h - 240.0).abs() < 1e-4);
 
-        // Grau/Weiß/Schwarz: H = 0, S = 0.
+        // Gray/white/black: H = 0, S = 0.
         let gray = rgb_to_hsv(Rgba8::new(128, 128, 128, 255));
         assert_eq!((gray.h, gray.s), (0.0, 0.0));
         assert!((gray.v - 128.0 / 255.0).abs() < 1e-4);
@@ -246,7 +246,7 @@ mod tests {
             ),
             Rgba8::new(255, 0, 0, 200)
         );
-        // Sättigung/Wert/NaN werden geklemmt.
+        // Saturation/value/NaN are clamped.
         let clamped = hsv_to_rgb(
             Hsv {
                 h: f32::NAN,
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(parse_hex("#f00"), Some(red));
         assert_eq!(parse_hex(" f00 "), Some(red));
         assert_eq!(parse_hex("#00FF80"), Some(Rgba8::new(0, 255, 128, 255)));
-        // Alpha ist immer 255 (separater Regler).
+        // Alpha is always 255 (separate slider).
         assert_eq!(parse_hex("#000000").map(|c| c.a), Some(255));
 
         for invalid in [

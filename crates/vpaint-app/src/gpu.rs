@@ -1,9 +1,9 @@
-//! Brücke zwischen `vpaint-gpu` und egui/eframe.
+//! Bridge between `vpaint-gpu` and egui/eframe.
 //!
-//! eframe liefert den wgpu-RenderState; hier wird der `GpuEngine` erzeugt und
-//! die Display-Textur als native egui-Textur registriert bzw. bei
-//! Größenänderung aktualisiert. Fällt die GPU-Initialisierung aus, wird eine
-//! CPU-Komposition als egui-Textur angezeigt und der Fehler im UI gemeldet.
+//! eframe provides the wgpu render state; here the `GpuEngine` is created and
+//! the display texture is registered as a native egui texture, or updated when
+//! the size changes. If GPU init fails, a CPU composite is shown as an egui
+//! texture and the error is reported in the UI.
 
 use std::sync::Arc;
 
@@ -12,20 +12,20 @@ use vpaint_core::{Document, EffectSpec, Surface};
 use vpaint_gpu::GpuEngine;
 
 pub(crate) struct GpuBridge {
-    /// Vorhanden, sobald eframe einen wgpu-RenderState geliefert hat.
+    /// Present once eframe has provided a wgpu render state.
     state: Option<RenderState>,
-    /// Vorhanden, sobald `GpuEngine::new` erfolgreich war.
+    /// Present once `GpuEngine::new` succeeded.
     engine: Option<GpuEngine>,
-    /// Bei egui registrierte ID der GPU-Display-Textur.
+    /// egui-registered id of the GPU display texture.
     texture: Option<egui::TextureId>,
-    /// Größe der zuletzt registrierten GPU-Display-Textur.
+    /// Size of the last registered GPU display texture.
     texture_size: (u32, u32),
-    /// CPU-Fallback-Textur (nur genutzt, wenn keine GPU-Engine läuft).
+    /// CPU-fallback texture (used only when no GPU engine is running).
     cpu_texture: Option<egui::TextureHandle>,
     display_active: bool,
-    /// Klartextfehler für die Statusbar, falls GPU nicht nutzbar ist.
+    /// Plain-text error for the status bar when the GPU is unusable.
     pub(crate) error: Option<String>,
-    /// Backend-/Adapterbeschreibung für die Statusbar.
+    /// Backend/adapter description for the status bar.
     pub(crate) backend: String,
 }
 
@@ -39,13 +39,13 @@ impl GpuBridge {
             cpu_texture: None,
             display_active: false,
             error: None,
-            backend: "CPU-Fallback".to_owned(),
+            backend: "CPU fallback".to_owned(),
         };
 
         let Some(state) = cc.wgpu_render_state.clone() else {
             bridge.error = Some(
-                "eframe hat keinen wgpu-RenderState geliefert (Renderer nicht WGPU?); \
-                 Canvas läuft im CPU-Fallback."
+                "eframe did not provide a wgpu render state (renderer is not WGPU?); \
+                 the canvas is using the CPU fallback."
                     .to_owned(),
             );
             return bridge;
@@ -58,8 +58,8 @@ impl GpuBridge {
         );
         if info.backend != wgpu::Backend::Vulkan {
             bridge.error = Some(format!(
-                "wgpu nutzt {:?} statt Vulkan; erwartet war der Vulkan-Backend \
-                 (WGPU_BACKEND / Treiber prüfen).",
+                "wgpu is using {:?} instead of Vulkan; the Vulkan backend was expected \
+                 (check WGPU_BACKEND / the driver).",
                 info.backend
             ));
         }
@@ -71,22 +71,22 @@ impl GpuBridge {
             Ok(engine) => {
                 bridge.engine = Some(engine);
                 bridge.state = Some(state);
-                // Erste Komposition + Registrierung, damit der erste Frame
-                // bereits eine Textur hat.
+                // First composite plus registration, so the first frame
+                // already has a texture.
                 let _ = bridge.texture(&cc.egui_ctx, true, doc, None, None);
             }
             Err(err) => {
-                bridge.error = Some(format!("GpuEngine::new fehlgeschlagen: {err}"));
+                bridge.error = Some(format!("GpuEngine::new failed: {err}"));
             }
         }
         bridge
     }
 
-    /// Liefert die egui-Textur-ID des Canvas.
+    /// Returns the egui texture id of the canvas.
     ///
-    /// Bei `dirty == false` und unveränderter Größe wird die vorhandene Textur
-    /// ohne erneute Komposition zurückgegeben. Ändert sich die Dokumentgröße,
-    /// wird die registrierte native Textur per `update_...` ersetzt.
+    /// When `dirty == false` and the size is unchanged, the existing texture
+    /// is returned without compositing again. If the document size changes,
+    /// the registered native texture is replaced via `update_...`.
     pub(crate) fn texture(
         &mut self,
         ctx: &egui::Context,
@@ -130,8 +130,8 @@ impl GpuBridge {
                 return self.texture;
             }
             let (size, id) = {
-                // Erst komponieren (aktualisiert ggf. die Texturgröße),
-                // dann Größe und View getrennt abfragen.
+                // Composite first (may update the texture size),
+                // then query size and view separately.
                 engine.composite_with_partial(doc, partial);
                 let size = engine.size();
                 let view = engine.display_view();
@@ -161,7 +161,7 @@ impl GpuBridge {
             return Some(id);
         }
 
-        // CPU-Fallback: nur Neuaufbau, wenn nötig.
+        // CPU fallback: rebuild only when needed.
         if !dirty && self.cpu_texture.is_some() {
             return self.cpu_texture.as_ref().map(|handle| handle.id());
         }
@@ -181,27 +181,27 @@ impl GpuBridge {
         self.cpu_texture.as_ref().map(|handle| handle.id())
     }
 
-    /// `true`, wenn Komposition über Vulkan/wgpu läuft.
+    /// `true` when compositing runs through Vulkan/wgpu.
     pub(crate) fn is_gpu(&self) -> bool {
         self.engine.is_some()
     }
 
-    /// Adapter-/Backendbeschreibung für die Statusbar.
+    /// Adapter/backend description for the status bar.
     pub(crate) fn backend_info(&self) -> &str {
         &self.backend
     }
 
-    /// Fehlertext für die Statusbar, falls die GPU nicht nutzbar ist.
+    /// Error text for the status bar when the GPU is unusable.
     pub(crate) fn error_message(&self) -> Option<&str> {
         self.error.as_deref()
     }
 
-    /// Wendet einen punktweisen Effekt auf der GPU an.
+    /// Applies a pointwise effect on the GPU.
     ///
-    /// `None` bedeutet: es läuft keine GPU-Engine, der Aufrufer muss den
-    /// CPU-Pfad (`vpaint_core::apply_effect`) nehmen. `Some(Err(msg))` ist ein
-    /// echter GPU-Fehler; die UI kann dann auf die CPU-Referenz ausweichen und
-    /// die Meldung anzeigen.
+    /// `None` means no GPU engine is running, so the caller must take the
+    /// CPU path (`vpaint_core::apply_effect`). `Some(Err(msg))` is a real
+    /// GPU error; the UI can then fall back to the CPU reference and
+    /// show the message.
     pub(crate) fn apply_effect(
         &mut self,
         input: &Surface,
@@ -218,7 +218,7 @@ impl GpuBridge {
 
 #[cfg(test)]
 impl GpuBridge {
-    /// CPU-Stub ohne wgpu-RenderState für App-Unit-Tests.
+    /// CPU stub without a wgpu render state for app unit tests.
     pub(crate) fn test_stub() -> Self {
         Self {
             state: None,

@@ -107,7 +107,7 @@ unsafe fn c_string(pointer: *const c_char, max_bytes: usize) -> Result<String, S
 fn validate_descriptor(desc: &PluginDesc) -> Result<(), String> {
     if desc.abi_version != ABI_VERSION {
         return Err(format!(
-            "ABI-Version {} (erwartet {ABI_VERSION})",
+            "ABI version {} is not supported (expected {ABI_VERSION}).",
             desc.abi_version
         ));
     }
@@ -482,7 +482,7 @@ fn abi_and_loading_errors_are_rejected() {
     // Wrong ABI version: library loads, validation rejects it.
     let wrong = unsafe { load_plugin(&wrong_abi_plugin()) };
     let error = validate_descriptor(&wrong.desc).expect_err("wrong ABI must be rejected");
-    assert!(error.contains("ABI-Version 99"), "{error}");
+    assert!(error.contains("ABI version 99"), "{error}");
     // Missing entry symbol: loading the symbol fails.
     let missing = unsafe { Library::new(no_entry_plugin()) }.expect("library itself loads");
     let symbol = unsafe {

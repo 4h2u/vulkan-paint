@@ -111,9 +111,9 @@ fn complex_document() -> Document {
     selection.set_coverage(vpaint_core::Point::new(3, 2), 255);
     doc.set_selection(Some(selection));
 
-    let group = doc.add_group("Gruppe");
-    assert!(doc.add_layer_to_group(group, "Kind A").is_some());
-    assert!(doc.add_layer_to_group(group, "Kind B").is_some());
+    let group = doc.add_group("Group");
+    assert!(doc.add_layer_to_group(group, "Child A").is_some());
+    assert!(doc.add_layer_to_group(group, "Child B").is_some());
     doc.layers_mut()[group].children_mut()[0].surface =
         Surface::new(7, 5, pixel(200, 100, 50, 128));
     doc.layers_mut()[group].children_mut()[1].surface = Surface::new(7, 5, pixel(1, 2, 3, 0));
@@ -206,7 +206,7 @@ fn compression_reduces_memory_and_undo_redo_stay_transparent() {
         doc.snapshot()
     };
     let mut history = History::new(10);
-    for label in ["eins", "zwei", "drei"] {
+    for label in ["one", "two", "three"] {
         history.record_labeled(doc.snapshot(), label);
         doc.active_layer_mut().surface.fill(pixel(20, 0, 0, 255));
     }
@@ -232,15 +232,15 @@ fn compression_reduces_memory_and_undo_redo_stay_transparent() {
         history.memory_usage(),
         history.undo_len()
     );
-    assert_eq!(history.undo_label(), Some("drei"));
-    assert!(labels(&history).contains(&"drei".to_owned()));
+    assert_eq!(history.undo_label(), Some("three"));
+    assert!(labels(&history).contains(&"three".to_owned()));
 
     // Undo/redo decompress transparently and keep labels/counts.
-    assert_eq!(history.undo_label(), Some("drei"));
+    assert_eq!(history.undo_label(), Some("three"));
     history.undo(&doc).expect("undo over compressed entry");
-    assert_eq!(history.redo_label(), Some("drei"));
+    assert_eq!(history.redo_label(), Some("three"));
     history.redo(&doc).expect("redo over compressed entry");
-    assert_eq!(history.undo_label(), Some("drei"));
+    assert_eq!(history.undo_label(), Some("three"));
     // Undo restores one of the recorded (distinct) pixel states.
     let snapshot = history.undo(&doc).expect("undo again");
     doc.restore(snapshot);

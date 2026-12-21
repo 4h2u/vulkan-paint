@@ -1,16 +1,16 @@
-//! Native Effekt-Plugin-Host (ABI v1).
+//! Native effect plugin host (ABI v1).
 //!
-//! Plugins liegen als dynamische Bibliotheken in
-//! `$XDG_DATA_HOME/vpaint/plugins` (Fallback `~/.local/share/vpaint/plugins`);
-//! geladen werden Dateien mit der Endung `.so`. Der Host löst
-//! `vpaint_plugin_entry` auf, validiert den Deskriptor (ABI-Version, Strings,
-//! Parametergrenzen), kopiert alle Effekte in eigene, sichere Strukturen und
-//! hält die [`libloading::Library`] am Leben, solange Effekte genutzt werden.
+//! Plugins live as dynamic libraries in
+//! `$XDG_DATA_HOME/vpaint/plugins` (fallback `~/.local/share/vpaint/plugins`);
+//! files with the `.so` extension are loaded. The host resolves
+//! `vpaint_plugin_entry`, validates the descriptor (ABI version, strings,
+//! parameter bounds), copies every effect into its own safe structures and
+//! keeps the [`libloading::Library`] alive while effects are in use.
 //!
-//! Die Ausführung erfolgt in-process (dokumentiertes Risiko): ein fehlerhaftes
-//! Plugin kann den Prozess beenden. Der Host fängt daher nur Fehler über den
-//! Rückgabewert von `apply` sowie ungültige Deskriptoren ab und meldet sie als
-//! Status statt zu panicken.
+//! Execution is in-process (documented risk): a faulty
+//! plugin can terminate the process. The host therefore only catches errors via the
+//! return value of `apply` and invalid descriptors, and reports them as
+//! status instead of panicking.
 
 use std::ffi::c_char;
 use std::path::{Path, PathBuf};
@@ -19,16 +19,16 @@ use libloading::Library;
 use vpaint_core::{Rgba8, Surface};
 use vpaint_plugin::{ABI_VERSION, APPLY_OK, ApplyFn, MAX_PARAMS, PluginDesc, VpaintEffect};
 
-/// Symbolname des Plugin-Einstiegspunkts (NUL-terminiert für `libloading`).
+/// Symbol name of the plugin entry point (NUL-terminated for `libloading`).
 pub(crate) const PLUGIN_ENTRY_SYMBOL: &[u8] = b"vpaint_plugin_entry\0";
-/// Maximale Anzahl Effekte pro Plugin (Schutz vor fehlerhaften Deskriptoren).
+/// Maximum number of effects per plugin (protection against malformed descriptors).
 pub(crate) const MAX_EFFECTS_PER_PLUGIN: usize = 64;
-/// Maximale Länge eines Plugin-Namens (Bytes ohne NUL).
+/// Maximum length of a plugin name (bytes without NUL).
 pub(crate) const MAX_PLUGIN_NAME_BYTES: usize = 128;
-/// Maximale Länge eines Effekt-/Parameternamens (Bytes ohne NUL).
+/// Maximum length of an effect/parameter name (bytes without NUL).
 pub(crate) const MAX_NAME_BYTES: usize = 256;
 
-/// Ein validierter Plugin-Parameter (Slider).
+/// A validated plugin parameter (slider).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PluginParam {
     pub(crate) name: String,
@@ -39,7 +39,7 @@ pub(crate) struct PluginParam {
 }
 
 impl PluginParam {
-    /// Clampt einen Parameterwert auf `[min, max]`; NaN/Infinity -> Default.
+    /// Clamps a parameter value to `[min, max]`; NaN/Infinity -> default.
     pub(crate) fn sanitized(&self, value: f32) -> f32 {
         if value.is_finite() {
             value.clamp(self.min, self.max)
@@ -49,7 +49,7 @@ impl PluginParam {
     }
 }
 
-/// Ein geladener Plugin-Effekt mit kopierten Metadaten und Funktionszeiger.
+/// A loaded plugin effect with copied metadata and a function pointer.
 #[derive(Clone, Debug)]
 pub(crate) struct PluginEffect {
     pub(crate) plugin: String,
@@ -59,12 +59,12 @@ pub(crate) struct PluginEffect {
 }
 
 impl PluginEffect {
-    /// Anzeigename für Menü und Status: `Plugin: Effekt`.
+    /// Display name for the menu and status: `Plugin: effect`.
     pub(crate) fn label(&self) -> String {
         format!("{}: {}", self.plugin, self.name)
     }
 
-    /// Default-Werte aller Parameter (für „Zurücksetzen“).
+    /// Default values of every parameter (for “Reset”).
     pub(crate) fn default_params(&self) -> Vec<f32> {
         self.params
             .iter()
@@ -72,7 +72,7 @@ impl PluginEffect {
             .collect()
     }
 
-    /// Sanitisierte Parameterwerte (fehlende Werte -> Defaults).
+    /// Sanitized parameter values (missing values -> defaults).
     pub(crate) fn sanitized_params(&self, values: &[f32]) -> Vec<f32> {
         self.params
             .iter()
@@ -83,7 +83,7 @@ impl PluginEffect {
             .collect()
     }
 
-    /// Führt den Effekt auf einem RGBA8-Puffer aus und liefert den Ausgabepuffer.
+    /// Runs the effect on an RGBA8 buffer and returns the output buffer.
     pub(crate) fn apply_rgba(
         &self,
         width: u32,
@@ -126,17 +126,17 @@ impl PluginEffect {
     }
 }
 
-/// Ein Ladefehler mit Pfad und Begründung (wird als Status gemeldet).
+/// A load error with path and reason (reported as status).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PluginLoadError {
     pub(crate) path: PathBuf,
     pub(crate) message: String,
 }
 
-/// Geladene Plugins inklusive der Bibliotheken, die ihre Funktionszeiger halten.
+/// Loaded plugins, including the libraries that keep their function pointers alive.
 pub(crate) struct PluginHost {
-    // Reihenfolge: zuerst die Libraries, dann die Effekte; Drop-reihenfolge
-    // (Felder in Deklarationsreihenfolge) hält die Libraries bis zuletzt am Leben.
+    // Order: libraries first, then effects; drop order
+    // (fields in declaration order) keeps the libraries alive until the end.
     libraries: Vec<Library>,
     effects: Vec<PluginEffect>,
     errors: Vec<PluginLoadError>,
@@ -159,7 +159,7 @@ impl Default for PluginHost {
 }
 
 impl PluginHost {
-    /// Leerer Host (Tests/keine Plugins).
+    /// Empty host (tests / no plugins).
     pub(crate) fn empty() -> Self {
         Self {
             libraries: Vec::new(),
@@ -168,7 +168,7 @@ impl PluginHost {
         }
     }
 
-    /// Standardverzeichnis: `$XDG_DATA_HOME/vpaint/plugins`, sonst
+    /// Default directory: `$XDG_DATA_HOME/vpaint/plugins`, otherwise
     /// `~/.local/share/vpaint/plugins`.
     pub(crate) fn default_dir() -> PathBuf {
         if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
@@ -184,24 +184,24 @@ impl PluginHost {
         }
     }
 
-    /// Plugin-Verzeichnis: Portable-Modus (`<exe>/plugins`), sonst XDG/HOME.
+    /// Plugin directory: portable mode (`<exe>/plugins`), otherwise XDG/HOME.
     pub(crate) fn default_dir_in(portable_root: Option<&Path>) -> PathBuf {
         portable_root
             .map(|root| root.join("plugins"))
             .unwrap_or_else(Self::default_dir)
     }
 
-    /// Lädt alle `.so`-Dateien aus dem Standardverzeichnis.
+    /// Loads every `.so` file from the default directory.
     pub(crate) fn load_default() -> Self {
         Self::load_default_in(None)
     }
 
-    /// Lädt alle `.so`-Dateien aus dem Portable- bzw. Standardverzeichnis.
+    /// Loads every `.so` file from the portable or default directory.
     pub(crate) fn load_default_in(portable_root: Option<&Path>) -> Self {
         Self::load_from_dir(&Self::default_dir_in(portable_root))
     }
 
-    /// Lädt alle `.so`-Dateien aus `dir` (fehlendes Verzeichnis = keine Plugins).
+    /// Loads every `.so` file from `dir` (missing directory = no plugins).
     pub(crate) fn load_from_dir(dir: &Path) -> Self {
         let mut host = Self::empty();
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -225,24 +225,24 @@ impl PluginHost {
         host
     }
 
-    /// Effekte aller erfolgreich geladenen Plugins.
+    /// Effects from all successfully loaded plugins.
     pub(crate) fn effects(&self) -> &[PluginEffect] {
         &self.effects
     }
 
-    /// Fehler beim Laden/Validieren (für Status/Diagnose).
+    /// Errors from loading/validation (for status/diagnostics).
     pub(crate) fn errors(&self) -> &[PluginLoadError] {
         &self.errors
     }
 
-    /// `true`, wenn keine Effekte geladen wurden.
+    /// `true` when no effects were loaded.
     pub(crate) fn is_empty(&self) -> bool {
         self.effects.is_empty()
     }
 
     fn load_library(&mut self, path: &Path) {
-        // SAFETY: `Library::new` ist unsicher, weil beliebiger Code im
-        // Plugin-Konstruktor laufen kann; das ist dokumentiertes Plugin-Risiko.
+        // SAFETY: `Library::new` is unsafe because arbitrary code can run in
+        // the plugin constructor; that is the documented plugin risk.
         let library = match unsafe { Library::new(path) } {
             Ok(library) => library,
             Err(err) => {
@@ -254,9 +254,9 @@ impl PluginHost {
             }
         };
         let effects = (|| -> Result<Vec<PluginEffect>, String> {
-            // SAFETY: Symbolname ist NUL-terminiert und statisch; der Rückgabetyp
-            // entspricht dem ABI. Der Funktionszeiger wird nur innerhalb der
-            // Lebensdauer der Library aufgerufen.
+            // SAFETY: the symbol name is NUL-terminated and static; the return type
+            // matches the ABI. The function pointer is called only within the
+            // lifetime of the library.
             let entry = unsafe {
                 library.get::<unsafe extern "C" fn() -> *const PluginDesc>(PLUGIN_ENTRY_SYMBOL)
             }
@@ -277,10 +277,10 @@ impl PluginHost {
     }
 }
 
-/// Liest einen NUL-terminierten UTF-8-String mit Obergrenze (kein Panic).
+/// Reads a NUL-terminated UTF-8 string with a length cap (no panic).
 ///
 /// # Safety
-/// `ptr` muss entweder null oder auf `max_len` lesbare Bytes zeigen.
+/// `ptr` must be either null or point at `max_len` readable bytes.
 unsafe fn read_c_string(ptr: *const c_char, max_len: usize) -> Option<String> {
     if ptr.is_null() {
         return None;
@@ -297,11 +297,11 @@ unsafe fn read_c_string(ptr: *const c_char, max_len: usize) -> Option<String> {
     None
 }
 
-/// Validiert einen Plugin-Deskriptor und kopiert alle Effekte.
+/// Validates a plugin descriptor and copies every effect.
 ///
 /// # Safety
-/// `descriptor` muss null oder ein gültiger Zeiger auf einen [`PluginDesc`]
-/// mit statisch gültigen Zeigern sein.
+/// `descriptor` must be null or a valid pointer to a [`PluginDesc`]
+/// with statically valid pointers.
 unsafe fn validate_plugin(descriptor: *const PluginDesc) -> Result<Vec<PluginEffect>, String> {
     if descriptor.is_null() {
         return Err("vpaint_plugin_entry lieferte NULL.".to_owned());
@@ -336,10 +336,10 @@ unsafe fn validate_plugin(descriptor: *const PluginDesc) -> Result<Vec<PluginEff
     Ok(collected)
 }
 
-/// Validiert einen einzelnen Effekt-Deskriptor.
+/// Validates one effect descriptor.
 ///
 /// # Safety
-/// `effect` muss ein gültiger [`VpaintEffect`] mit statisch gültigen Zeigern sein.
+/// `effect` must be a valid [`VpaintEffect`] with statically valid pointers.
 unsafe fn validate_effect(
     plugin_name: &str,
     effect: &VpaintEffect,
@@ -348,11 +348,11 @@ unsafe fn validate_effect(
         .ok_or_else(|| format!("Plugin {plugin_name}: effect name missing or invalid."))?;
     let apply = effect
         .apply
-        .ok_or_else(|| format!("Plugin {plugin_name}/„{name}“: apply-Funktion fehlt."))?;
+        .ok_or_else(|| format!("Plugin {plugin_name}/{name}: apply function is missing."))?;
     let param_count = effect.param_count as usize;
     if param_count > MAX_PARAMS {
         return Err(format!(
-            "Plugin {plugin_name}/„{name}“: zu viele Parameter ({param_count} > {MAX_PARAMS})."
+            "Plugin {plugin_name}/{name}: too many parameters ({param_count} > {MAX_PARAMS})."
         ));
     }
     let mut params = Vec::with_capacity(param_count);
@@ -367,7 +367,7 @@ unsafe fn validate_effect(
         }
         if raw.min > raw.max {
             return Err(format!(
-                "Plugin {plugin_name}/„{name}“/„{param_name}“: min > max."
+                "Plugin {plugin_name}/{name}/{param_name}: min > max."
             ));
         }
         if !raw.default_value.is_finite() || !(raw.min..=raw.max).contains(&raw.default_value) {
@@ -396,12 +396,12 @@ unsafe fn validate_effect(
     })
 }
 
-/// Wandelt eine Surface in einen RGBA8-Puffer (straight alpha).
+/// Converts a surface into an RGBA8 buffer (straight alpha).
 pub(crate) fn surface_to_rgba(surface: &Surface) -> Vec<u8> {
     surface.as_bytes().to_vec()
 }
 
-/// Baut aus einem RGBA8-Puffer eine Surface; `None` bei falscher Größe.
+/// Builds a surface from an RGBA8 buffer; `None` for the wrong size.
 pub(crate) fn surface_from_rgba(width: u32, height: u32, bytes: &[u8]) -> Option<Surface> {
     if bytes.len() != width as usize * height as usize * 4 {
         return None;
@@ -535,7 +535,7 @@ mod tests {
 
         assert!(unsafe { validate_plugin(std::ptr::null()) }.is_err());
 
-        // Falsche ABI-Version.
+        // Wrong ABI version.
         let descriptor = PluginDesc {
             abi_version: ABI_VERSION + 1,
             name: plugin_name.as_ptr(),
@@ -544,7 +544,7 @@ mod tests {
         };
         assert!(unsafe { validate_plugin(&descriptor) }.is_err());
 
-        // Kein Effekt.
+        // No effect.
         let descriptor = PluginDesc {
             abi_version: ABI_VERSION,
             name: plugin_name.as_ptr(),
@@ -553,7 +553,7 @@ mod tests {
         };
         assert!(unsafe { validate_plugin(&descriptor) }.is_err());
 
-        // Effekt-Array NULL.
+        // Effect array is NULL.
         let descriptor = PluginDesc {
             abi_version: ABI_VERSION,
             name: plugin_name.as_ptr(),
@@ -562,7 +562,7 @@ mod tests {
         };
         assert!(unsafe { validate_plugin(&descriptor) }.is_err());
 
-        // Fehlende apply-Funktion.
+        // Missing apply function.
         let broken = [effect(&effect_name, valid_params, 1, None)];
         let descriptor = PluginDesc {
             abi_version: ABI_VERSION,
@@ -572,7 +572,7 @@ mod tests {
         };
         assert!(unsafe { validate_plugin(&descriptor) }.is_err());
 
-        // Zu viele Parameter.
+        // Too many parameters.
         let broken = [effect(&effect_name, valid_params, 5, Some(IDENTITY_APPLY))];
         let descriptor = PluginDesc {
             abi_version: ABI_VERSION,
@@ -598,7 +598,7 @@ mod tests {
         };
         assert!(unsafe { validate_plugin(&descriptor) }.is_err());
 
-        // Default außerhalb [min, max].
+        // Default outside [min, max].
         let bad_params = [
             param(&param_name, 0.0, 1.0, 2.0, 0.1),
             empty_param(),
@@ -614,7 +614,7 @@ mod tests {
         };
         assert!(unsafe { validate_plugin(&descriptor) }.is_err());
 
-        // Ungültiger Schritt (0).
+        // Invalid step (0).
         let bad_params = [
             param(&param_name, 0.0, 1.0, 0.5, 0.0),
             empty_param(),
@@ -630,7 +630,7 @@ mod tests {
         };
         assert!(unsafe { validate_plugin(&descriptor) }.is_err());
 
-        // Fehlender Effektname (leerer String).
+        // Missing effect name (empty string).
         let empty_effect_name = CString::new("").expect("empty");
         let broken = [effect(
             &empty_effect_name,
@@ -704,9 +704,9 @@ mod tests {
             .expect_err("apply must fail");
         assert!(error.contains("error code"));
 
-        // Falsche Puffergröße wird abgefangen.
+        // A wrong buffer size is caught.
         assert!(effect.apply_rgba(2, 3, &[0u8; 8], &[]).is_err());
-        // Leeres Bild wird abgefangen.
+        // An empty image is caught.
         assert!(effect.apply_rgba(0, 3, &[], &[]).is_err());
     }
 
@@ -726,11 +726,11 @@ mod tests {
         assert!(host.is_empty());
         assert!(host.effects().is_empty());
         assert!(host.errors().is_empty());
-        // Fehlendes Verzeichnis ist kein Fehler.
+        // A missing directory is not an error.
         let missing = PluginHost::load_from_dir(Path::new("/nonexistent/vpaint-test-plugins"));
         assert!(missing.is_empty());
         assert!(missing.errors().is_empty());
-        // Standardverzeichnis endet mit dem erwarteten Pfadsegment.
+        // The default directory ends with the expected path segment.
         let dir = PluginHost::default_dir();
         assert!(dir.ends_with(Path::new("vpaint").join("plugins")));
     }

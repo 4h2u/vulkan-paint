@@ -244,7 +244,7 @@ fn build_script_help_syntax_and_missing_tool_errors() {
         "DIST",
         "APPDIR",
         "ARCH",
-        "keine Werkzeuge heruntergeladen",
+        "No tools are downloaded",
     ] {
         assert!(stdout.contains(expected), "help missing {expected}");
     }
@@ -277,8 +277,8 @@ fn build_script_help_syntax_and_missing_tool_errors() {
         .expect("missing linuxdeploy");
     assert_eq!(missing_linuxdeploy.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&missing_linuxdeploy.stderr);
-    assert!(stderr.contains("linuxdeploy nicht gefunden"), "{stderr}");
-    assert!(stderr.contains("kein Auto-Download"), "{stderr}");
+    assert!(stderr.contains("linuxdeploy not found"), "{stderr}");
+    assert!(stderr.contains("no auto-download"), "{stderr}");
     // Missing appimagetool: fake linuxdeploy present.
     let fake_linuxdeploy = bin.join("linuxdeploy");
     make_executable(&fake_linuxdeploy);
@@ -291,8 +291,8 @@ fn build_script_help_syntax_and_missing_tool_errors() {
         .expect("missing appimagetool");
     assert_eq!(missing_appimagetool.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&missing_appimagetool.stderr);
-    assert!(stderr.contains("appimagetool nicht gefunden"), "{stderr}");
-    assert!(stderr.contains("kein Auto-Download"), "{stderr}");
+    assert!(stderr.contains("appimagetool not found"), "{stderr}");
+    assert!(stderr.contains("no auto-download"), "{stderr}");
     // Non-executable LINUXDEPLOY -> clear error.
     let not_exec = bin.join("not-executable");
     std::fs::write(&not_exec, b"#!/bin/sh\n").expect("write");
@@ -316,7 +316,7 @@ fn build_script_help_syntax_and_missing_tool_errors() {
         .expect("non-executable linuxdeploy");
     assert_eq!(non_executable.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&non_executable.stderr).contains("nicht ausführbar"),
+        String::from_utf8_lossy(&non_executable.stderr).contains("is not executable"),
         "{}",
         String::from_utf8_lossy(&non_executable.stderr)
     );
@@ -345,8 +345,8 @@ fn build_script_has_no_downloads_or_shell_injection() {
             "forbidden {forbidden}"
         );
     }
-    assert!(script.contains("keine Werkzeuge heruntergeladen"));
-    assert!(script.contains("kein Auto-Download"));
+    assert!(script.contains("No tools are downloaded"));
+    assert!(script.contains("no auto-download"));
     // Dist path / arch / AppDir and installed files.
     assert!(script.contains("DIST=${DIST:-\"$REPO_ROOT/dist\"}"));
     assert!(script.contains("APPDIR=${APPDIR:-\"$REPO_ROOT/build/AppDir\"}"));

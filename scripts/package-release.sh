@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Baut ein Release-Tarball von Vulkan Paint.
+# Builds a Vulkan Paint release tarball.
 #
-#   scripts/package-release.sh            # Release bauen + Tarball + SHA256
-#   scripts/package-release.sh --help     # Hilfe
-#   SKIP_BUILD=1 scripts/package-release.sh   # vorhandene Release-Binary nutzen
+#   scripts/package-release.sh            # build release + tarball + SHA256
+#   scripts/package-release.sh --help     # help
+#   SKIP_BUILD=1 scripts/package-release.sh   # use the existing release binary
 #
-# Erzeugt:
-#   dist/vpaint-<version>-x86_64-linux/          (entpacktes Layout)
+# Creates:
+#   dist/vpaint-<version>-x86_64-linux/          (unpacked layout)
 #   dist/vpaint-<version>-x86_64-linux.tar.gz
 #   dist/vpaint-<version>-x86_64-linux.tar.gz.sha256
 #
-# Es werden keine Dateien heruntergeladen; fehlende Werkzeuge/Dateien führen zu
-# klaren Fehlermeldungen. Alle Pfade werden gequotet (keine Shell-Injection).
+# No files are downloaded; missing tools/files produce
+# clear errors. All paths are quoted (no shell injection).
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -24,18 +24,18 @@ SKIP_BUILD=${SKIP_BUILD:-0}
 
 usage() {
     cat <<USAGE
-Nutzung: $0 [--help]
+Usage: $0 [--help]
 
-Baut die Release-Binary (cargo build --release -p vpaint-app) und packt
-dist/$APP_NAME-<version>-$TARGET_TRIPLE/ sowie .tar.gz und .sha256.
+Builds the release binary (cargo build --release -p vpaint-app) and packs
+dist/$APP_NAME-<version>-$TARGET_TRIPLE/ plus .tar.gz and .sha256.
 
-Umgebung:
+Environment:
   DIST         Zielverzeichnis (Default: dist/)
   CARGO        cargo-Binary (Default: cargo)
-  SKIP_BUILD   1 = vorhandene target/release/$APP_NAME nutzen
-  VERSION      Version überschreiben (Default: aus Cargo.toml)
+  SKIP_BUILD   1 = use the existing target/release/$APP_NAME
+  VERSION      Override the version (default: from Cargo.toml)
 
-Es werden keine Dateien heruntergeladen.
+No files are downloaded.
 USAGE
 }
 
@@ -44,27 +44,27 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
     exit 0
 fi
 if [ "$#" -gt 0 ]; then
-    echo "Fehler: unbekanntes Argument: $1" >&2
+    echo "Error: unknown argument: $1" >&2
     usage >&2
     exit 2
 fi
 
 fail() {
-    echo "Fehler: $*" >&2
+    echo "Error: $*" >&2
     exit 1
 }
 
-trap 'echo "Fehler: package-release.sh in Zeile $LINENO fehlgeschlagen." >&2' ERR
+trap 'echo "Error: package-release.sh failed at line $LINENO." >&2' ERR
 
-command -v "$CARGO" >/dev/null 2>&1 || fail "cargo nicht gefunden ($CARGO)."
-command -v tar >/dev/null 2>&1 || fail "tar nicht gefunden."
-command -v sha256sum >/dev/null 2>&1 || fail "sha256sum nicht gefunden."
+command -v "$CARGO" >/dev/null 2>&1 || fail "cargo not found ($CARGO)."
+command -v tar >/dev/null 2>&1 || fail "tar not found."
+command -v sha256sum >/dev/null 2>&1 || fail "sha256sum not found."
 
 VERSION=${VERSION:-$(awk -F'"' '/^version = / { print $2; exit }' "$REPO_ROOT/Cargo.toml")}
-[ -n "$VERSION" ] || fail "Version konnte nicht aus Cargo.toml gelesen werden."
+[ -n "$VERSION" ] || fail "Version could not be read from Cargo.toml."
 case "$VERSION" in
     *[!0-9A-Za-z.+_-]*)
-        fail "Ungültige Version: $VERSION (nur Buchstaben, Ziffern, . + _ - erlaubt)."
+        fail "Invalid version: $VERSION (only letters, digits, . + _ - are allowed)."
         ;;
 esac
 
@@ -77,17 +77,17 @@ for required in \
     "$REPO_ROOT/packaging/vpaint.thumbnailer" \
     "$REPO_ROOT/packaging/flatpak/org.vpaint.VulkanPaint.metainfo.xml"
 do
-    [ -f "$required" ] || fail "Paketdatei fehlt: $required"
+    [ -f "$required" ] || fail "Package file missing: $required"
 done
 
 if [ "$SKIP_BUILD" = "1" ]; then
     BIN="$REPO_ROOT/target/release/$APP_NAME"
-    [ -x "$BIN" ] || fail "SKIP_BUILD=1, aber Release-Binary fehlt: $BIN"
+    [ -x "$BIN" ] || fail "SKIP_BUILD=1, but the release binary is missing: $BIN"
 else
-    echo "[release] Baue Release-Binary ($CARGO build --release -p vpaint-app)…"
+    echo "[release] Building release binary ($CARGO build --release -p vpaint-app)…"
     ( cd "$REPO_ROOT" && "$CARGO" build --release -p vpaint-app )
     BIN="$REPO_ROOT/target/release/$APP_NAME"
-    [ -x "$BIN" ] || fail "Release-Binary nicht gefunden: $BIN"
+    [ -x "$BIN" ] || fail "Release binary not found: $BIN"
 fi
 
 STAGE="$DIST/$APP_NAME-$VERSION-$TARGET_TRIPLE"
@@ -116,11 +116,11 @@ install -m 0644 "$REPO_ROOT/packaging/vpaint.thumbnailer" \
 install -m 0644 "$REPO_ROOT/packaging/flatpak/org.vpaint.VulkanPaint.metainfo.xml" \
     "$STAGE/share/metainfo/org.vpaint.VulkanPaint.metainfo.xml"
 
-# Projekt-Lizenz: GPL-2.0-or-later sowie THIRD-PARTY.md übernehmen.
+# Project license: carry over GPL-2.0-or-later and THIRD-PARTY.md.
 if [ -f "$REPO_ROOT/LICENSE" ]; then
     install -m 0644 "$REPO_ROOT/LICENSE" "$STAGE/LICENSE"
 else
-    fail "LICENSE fehlt im Repository"
+    fail "LICENSE is missing from the repository"
 fi
 if [ -f "$REPO_ROOT/THIRD-PARTY.md" ]; then
     install -m 0644 "$REPO_ROOT/THIRD-PARTY.md" "$STAGE/THIRD-PARTY.md"
@@ -129,7 +129,7 @@ fi
 SELECTED_DOCS="HOTKEYS PACKAGING PORTABLE PLUGINS THUMBNAILER TABS EFFECTS"
 for doc in $SELECTED_DOCS; do
     source_doc="$REPO_ROOT/docs/$doc.md"
-    [ -f "$source_doc" ] || fail "Dokumentation fehlt: $source_doc"
+    [ -f "$source_doc" ] || fail "Documentation is missing: $source_doc"
     install -m 0644 "$source_doc" "$STAGE/share/doc/$APP_NAME/$doc.md"
 done
 

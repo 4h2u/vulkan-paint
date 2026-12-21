@@ -1,14 +1,14 @@
-//! Layer-Thumbnails für das Ebenen-Panel.
+//! Layer thumbnails for the layers panel.
 //!
-//! Der Cache hält pro `LayerId` eine egui-Textur. Aufgefrischt wird nur, wenn
-//! sich das Dokument geändert hat (GPU dirty / Load / New), nie pro Frame.
+//! The cache holds one egui texture per `LayerId`. It is refreshed only when
+//! the document changed (GPU dirty / load / new), never per frame.
 
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui;
 use vpaint_core::{Document, Layer, LayerId, Surface, surface::ResampleFilter};
 
-/// Maximale Kantenlänge eines Thumbnails in Pixeln.
+/// Maximum edge length of a thumbnail in pixels.
 pub(crate) const MAX_THUMBNAIL_SIZE: u32 = 48;
 
 /// Cache: Layer-ID → Thumbnail-Textur.
@@ -33,8 +33,8 @@ impl ThumbnailCache {
     }
 }
 
-/// Aspect-treue Thumbnail-Maße (längere Kante ≤ 48, beide ≥ 1).
-/// Eine leere Surface (0-Größe) liefert `(0, 0)`.
+/// Aspect-preserving thumbnail size (longer edge ≤ 48, both ≥ 1).
+/// An empty surface (0 size) returns `(0, 0)`.
 pub(crate) fn thumbnail_dimensions(width: u32, height: u32) -> (u32, u32) {
     if width == 0 || height == 0 {
         return (0, 0);
@@ -49,7 +49,7 @@ pub(crate) fn thumbnail_dimensions(width: u32, height: u32) -> (u32, u32) {
     (scaled_width.max(1), scaled_height.max(1))
 }
 
-/// Baut das Thumbnail als unmultipliziertes RGBA-Bild (bilinear verkleinert).
+/// Builds the thumbnail as unpremultiplied RGBA (bilinearly downscaled).
 pub(crate) fn thumbnail_image(surface: &Surface) -> Option<egui::ColorImage> {
     let (width, height) = thumbnail_dimensions(surface.width(), surface.height());
     if width == 0 || height == 0 {
@@ -66,13 +66,13 @@ pub(crate) fn thumbnail_image(surface: &Surface) -> Option<egui::ColorImage> {
     ))
 }
 
-/// Sammelt (Layer-ID, Surface) für alle sichtbaren Baumzeilen: Top-Level,
-/// Gruppen-Composite aus `render_layers()` und Gruppen-Kinder.
+/// Collects (layer id, surface) for every visible tree row: top-level,
+/// the group composite from `render_layers()`, and group children.
 fn thumbnail_sources<'a>(doc: &'a Document, rendered: &'a [Layer]) -> Vec<(LayerId, &'a Surface)> {
     let mut sources = Vec::with_capacity(doc.layers().len());
     for (top, layer) in doc.layers().iter().enumerate() {
         if layer.is_group() {
-            // Gruppen-Thumbnail = composite der Kinder (aus render_layers()).
+            // Group thumbnail = composite of the children (from render_layers()).
             if let Some(synthetic) = rendered.get(top) {
                 sources.push((layer.id, &synthetic.surface));
             }
@@ -86,9 +86,9 @@ fn thumbnail_sources<'a>(doc: &'a Document, rendered: &'a [Layer]) -> Vec<(Layer
     sources
 }
 
-/// Aktualisiert den Cache aus dem Dokument und entfernt veraltete IDs.
+/// Updates the cache from the document and drops stale ids.
 ///
-/// Nur aufrufen, wenn sich das Dokument geändert hat (GPU dirty, Load, New).
+/// Call only when the document changed (GPU dirty, load, new).
 pub(crate) fn refresh_thumbnail_cache(
     ctx: &egui::Context,
     doc: &Document,
@@ -143,7 +143,7 @@ mod tests {
         assert_eq!(thumbnail_dimensions(1, 1), (1, 1));
         assert_eq!(thumbnail_dimensions(1000, 1), (48, 1));
         assert_eq!(thumbnail_dimensions(16384, 8192), (48, 24));
-        // 0-Größe wird abgelehnt (Platzhalter im UI).
+        // 0 size is rejected (placeholder in the UI).
         assert_eq!(thumbnail_dimensions(0, 10), (0, 0));
         assert_eq!(thumbnail_dimensions(10, 0), (0, 0));
         assert_eq!(thumbnail_dimensions(0, 0), (0, 0));
@@ -161,12 +161,12 @@ mod tests {
             egui::Color32::from_rgba_unmultiplied(10, 20, 30, 255)
         );
 
-        // Kleine Bilder werden nicht hochskaliert.
+        // Small images are not upscaled.
         let small = Surface::new(40, 20, Rgba8::opaque(1, 2, 3));
         let image = thumbnail_image(&small).expect("thumbnail");
         assert_eq!(image.size, [40, 20]);
 
-        // 0-Größe -> None (kein Panic).
+        // 0 size -> None (no panic).
         let empty = Surface::new(0, 0, Rgba8::BLACK);
         assert!(thumbnail_image(&empty).is_none());
     }
@@ -189,10 +189,10 @@ mod tests {
         let id = doc.layers()[0].id;
         let texture = cache.get(id).expect("thumbnail for first layer");
         assert_eq!(texture.size(), [8, 8]);
-        // Gruppen-/Kind-Surfaces können größer sein: Thumbnail bleibt ≤ 48.
+        // Group/child surfaces can be larger: the thumbnail stays ≤ 48.
         assert!(cache.get(doc.layers()[1].id).is_some());
 
-        // Weniger Layer -> veraltete ID wird entfernt.
+        // Fewer layers -> the stale id is removed.
         let mut reduced = Document::new(8, 8);
         reduced.active_layer_mut().surface.fill(Rgba8::BLACK);
         refresh_thumbnail_cache(&ctx, &reduced, &mut cache);
@@ -200,7 +200,7 @@ mod tests {
         assert!(cache.get(doc.layers()[1].id).is_none());
         assert!(cache.get(reduced.layers()[0].id).is_some());
 
-        // Clear leert den Cache.
+        // Clear empties the cache.
         cache.clear();
         assert_eq!(cache.len(), 0);
     }

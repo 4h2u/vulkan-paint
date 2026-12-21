@@ -1,10 +1,10 @@
-//! Vulkan Paint — native Paint.NET-Alternative auf Rust, egui/eframe und
+//! Vulkan Paint — a native Paint.NET alternative on Rust, egui/eframe and
 //! Vulkan/wgpu.
 //!
-//! Start: `vpaint [PFAD]` öffnet ein Bild oder `.vpaint`-Projekt. Ohne Pfad
-//! startet ein leeres Dokument; Dateien können per Drag&Drop oder über das
-//! Datei-Menü geöffnet werden. „Öffnen“ ist ein Bildwähler mit Kacheln,
-//! Vorschau und Autovervollständigung (kein natives `rfd`).
+//! Start: `vpaint [PATH]` opens an image or a `.vpaint` project. Without a path
+//! an empty document starts; files can be opened by drag and drop or the
+//! File menu. “Open” is an image picker with tiles,
+//! preview and completion (no native `rfd`).
 
 mod acquire;
 mod ai_colorize;
@@ -108,7 +108,7 @@ fn main() -> ExitCode {
             output,
             size,
         }) => {
-            // Thumbnailer-Modus: kein GUI, kein Single-Instance-Socket.
+            // Thumbnailer mode: no GUI, no single-instance socket.
             return match thumbnail::render_thumbnail(&input, &output, size) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(message) => {
@@ -122,12 +122,12 @@ fn main() -> ExitCode {
 
     let instance_rx = match instance::acquire(&initial) {
         instance::InstanceAcquire::Secondary => {
-            // Argumente wurden an die laufende Instanz übergeben.
+            // Arguments were handed to the running instance.
             return ExitCode::SUCCESS;
         }
         instance::InstanceAcquire::Primary(listener) => {
             log::info!(
-                "Single-Instance-Socket: {}",
+                "Single-instance socket: {}",
                 listener.socket_path().display()
             );
             let (receiver, _socket) = listener.into_parts();
@@ -139,9 +139,9 @@ fn main() -> ExitCode {
     if let Err(err) = run(initial, instance_rx, portable) {
         eprintln!("vpaint: {err}");
         eprintln!(
-            "Hinweis: Vulkan Paint fordert explizit den Vulkan-Backend von wgpu an. \
-             Prüfe `vulkaninfo --summary` und installiere ggf. einen Vulkan-Treiber \
-             (AMD: RADV/Mesa, NVIDIA: proprietärer Treiber)."
+            "Note: Vulkan Paint explicitly requests wgpu's Vulkan backend. \
+             Check `vulkaninfo --summary` and install a Vulkan driver if needed \
+             (AMD: RADV/Mesa, NVIDIA: proprietary driver)."
         );
         return ExitCode::FAILURE;
     }
@@ -193,12 +193,12 @@ fn run(
     eframe::run_native(APP_NAME, native_options, creator)
 }
 
-/// wgpu-Konfiguration, die hart den Vulkan-Backend fordert.
+/// wgpu configuration that hard-requires the Vulkan backend.
 ///
-/// `WgpuSetupCreateNew::default()` übernimmt normalerweise `WGPU_BACKEND`; hier
-/// wird stattdessen explizit `Backends::VULKAN` gesetzt. Fehlt ein
-/// Vulkan-Treiber, schlägt der Start mit einer klaren Fehlermeldung fehl statt
-/// still auf OpenGL auszuweichen.
+/// `WgpuSetupCreateNew::default()` normally honors `WGPU_BACKEND`; here
+/// `Backends::VULKAN` is set explicitly instead. If a Vulkan driver is
+/// missing, startup fails with a clear error instead of silently
+/// falling back to OpenGL.
 fn vulkan_wgpu_config() -> WgpuConfiguration {
     let mut setup = WgpuSetupCreateNew::default();
     setup.instance_descriptor.backends = Backends::VULKAN;
@@ -208,8 +208,8 @@ fn vulkan_wgpu_config() -> WgpuConfiguration {
             label: Some("vulkan-paint device"),
             required_features: wgpu::Features::empty(),
             required_limits: wgpu::Limits {
-                // Dokumente dürfen bis 16384 px breit/hoch sein; eframe
-                // fordert sonst nur 8192 an.
+                // Documents may be up to 16384 px wide/tall; otherwise eframe
+                // only requests 8192.
                 max_texture_dimension_2d: limits.max_texture_dimension_2d.min(16384),
                 ..wgpu::Limits::default()
             },
@@ -281,7 +281,7 @@ where
                 });
             }
             flag if flag.starts_with('-') && flag != "-" => {
-                return Err(format!("Unbekannte Option `{flag}`"));
+                return Err(format!("Unknown option `{flag}`"));
             }
             path => open.push(PathBuf::from(path)),
         }
@@ -296,7 +296,7 @@ where
 fn print_help() {
     println!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"));
     println!();
-    println!("Aufruf: vpaint [OPTIONEN] [PFAD …]");
+    println!("Usage: vpaint [OPTIONS] [PATH …]");
     println!();
     println!("  PATH …                image (.png/.jpg/.jpeg/.webp/.bmp/.gif)");
     println!("                        or project (.vpaint) to open");
@@ -321,10 +321,10 @@ mod tests {
     #[test]
     fn parses_single_path() {
         assert_eq!(
-            parse_args(args(&["bild.png"])).unwrap().action,
-            Some(CliAction::Open(vec![PathBuf::from("bild.png")]))
+            parse_args(args(&["image.png"])).unwrap().action,
+            Some(CliAction::Open(vec![PathBuf::from("image.png")]))
         );
-        // Mehrere Pfade werden als Tabs geöffnet.
+        // Multiple paths are opened as tabs.
         assert_eq!(
             parse_args(args(&["a.png", "b.png"])).unwrap().action,
             Some(CliAction::Open(vec![
@@ -343,18 +343,18 @@ mod tests {
             Some(CliAction::Help)
         );
         assert_eq!(
-            parse_args(args(&["bild.png", "-V"])).unwrap().action,
+            parse_args(args(&["image.png", "-V"])).unwrap().action,
             Some(CliAction::Version)
         );
     }
 
     #[test]
     fn portable_flag_combines_with_paths_and_help() {
-        let cli = parse_args(args(&["--portable", "bild.png"])).unwrap();
+        let cli = parse_args(args(&["--portable", "image.png"])).unwrap();
         assert!(cli.portable);
         assert_eq!(
             cli.action,
-            Some(CliAction::Open(vec![PathBuf::from("bild.png")]))
+            Some(CliAction::Open(vec![PathBuf::from("image.png")]))
         );
         assert!(parse_args(args(&["--portable"])).unwrap().portable);
         assert!(
@@ -362,7 +362,7 @@ mod tests {
                 .unwrap()
                 .portable
         );
-        assert!(!parse_args(args(&["bild.png"])).unwrap().portable);
+        assert!(!parse_args(args(&["image.png"])).unwrap().portable);
     }
 
     #[test]

@@ -183,7 +183,7 @@ fn import_maps_layer_order_names_opacity_visibility_blends_dpi_and_pixels() {
                 blend: PDNB_MULTIPLY,
             },
             SyntheticLayer {
-                name: "Oben".to_owned(),
+                name: "Top".to_owned(),
                 colors: top.clone(),
                 opacity: 0,
                 visible: 1,
@@ -200,7 +200,7 @@ fn import_maps_layer_order_names_opacity_visibility_blends_dpi_and_pixels() {
 
     assert_layer(&doc, 0, width, height, "Background", &bottom);
     assert_layer(&doc, 1, width, height, "Mittel Ä", &middle);
-    assert_layer(&doc, 2, width, height, "Oben", &top);
+    assert_layer(&doc, 2, width, height, "Top", &top);
 
     let layers = doc.layers();
     assert!(layers[0].visible);
@@ -353,7 +353,7 @@ fn document_with_layers(count: usize) -> Document {
                     Rgba8::new(color[0], color[1], color[2], color[3]),
                 );
             }
-            let mut layer = Layer::new(index as u64 + 1, format!("Ebene {index} ä"), surface);
+            let mut layer = Layer::new(index as u64 + 1, format!("layer {index} ä"), surface);
             layer.opacity = 0.25 + index as f32 * 0.25;
             layer.visible = index % 2 == 0;
             layer.blend_mode = BlendMode::ALL[index % BlendMode::COUNT];
@@ -428,9 +428,9 @@ fn export_renders_groups_and_preserves_rendered_layer_metadata() {
     let dir = TempDir::new("pdn-groups");
     let mut doc = Document::new(5, 4);
     doc.active_layer_mut().surface = Surface::new(5, 4, Rgba8::opaque(10, 20, 30));
-    let group = doc.add_group("Gruppe");
-    assert!(doc.add_layer_to_group(group, "Kind A").is_some());
-    assert!(doc.add_layer_to_group(group, "Kind B").is_some());
+    let group = doc.add_group("Group");
+    assert!(doc.add_layer_to_group(group, "Child A").is_some());
+    assert!(doc.add_layer_to_group(group, "Child B").is_some());
     doc.layers_mut()[group].children_mut()[0].surface =
         Surface::new(5, 4, Rgba8::opaque(200, 100, 50));
     doc.layers_mut()[group].children_mut()[1].surface =
@@ -620,11 +620,11 @@ fn names_are_utf8_and_nul_is_sanitized_on_export() {
 
     // Export sanitizes embedded NULs (NUL-terminated PDN strings) and keeps names.
     let mut exported = Document::new(2, 2);
-    exported.layers_mut()[0].name = "Name\0mit NUL".to_owned();
+    exported.layers_mut()[0].name = "Name\0with NUL".to_owned();
     let path = dir.file("nul.pdn");
     save_pdn(&exported, &path).expect("save NUL name");
     let loaded = load_pdn(&path).expect("load NUL name");
     assert!(!loaded.layers()[0].name.contains('\0'));
     assert!(loaded.layers()[0].name.contains("Name"));
-    assert!(loaded.layers()[0].name.contains("mit NUL"));
+    assert!(loaded.layers()[0].name.contains("with NUL"));
 }

@@ -49,7 +49,7 @@ fn browser_entry_visible(name: &str, is_dir: bool, extensions: &[&str]) -> bool 
 
 fn browser_entries_for_dir(dir: &Path, extensions: &[&str]) -> Result<Vec<(String, bool)>, String> {
     let entries = std::fs::read_dir(dir)
-        .map_err(|err| format!("Verzeichnis nicht lesbar ({}): {err}", dir.display()))?;
+        .map_err(|err| format!("Directory not readable ({}): {err}", dir.display()))?;
     let mut result = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
@@ -119,7 +119,7 @@ fn filter_sort_and_entry_names_are_safe() {
     let dir = unique_temp_dir("entries");
     std::fs::create_dir_all(dir.join("Unterordner")).expect("mkdir");
     std::fs::create_dir_all(dir.join("anderer Ordner")).expect("mkdir");
-    for name in ["b.png", "A.PNG", "notiz.txt", "ohne_endung", "c.webp"] {
+    for name in ["b.png", "A.PNG", "note.txt", "no_extension", "c.webp"] {
         std::fs::write(dir.join(name), b"x").expect("write");
     }
     let entries = browser_entries_for_dir(&dir, dialog_extensions("open")).expect("read dir");
@@ -139,8 +139,8 @@ fn filter_sort_and_entry_names_are_safe() {
         pdf.iter()
             .all(|(name, _)| name.contains(' ') || name == "Unterordner")
     );
-    assert!(browser_entry_visible("BILD.PNG", false, &["png"]));
-    assert!(!browser_entry_visible("notiz.txt", false, &["png"]));
+    assert!(browser_entry_visible("IMAGE.PNG", false, &["png"]));
+    assert!(!browser_entry_visible("note.txt", false, &["png"]));
     // Entry names come from `file_name()`: no path separators or `..`.
     for (name, _) in &entries {
         assert!(
@@ -170,12 +170,12 @@ fn navigation_and_dialog_defaults() {
     assert_eq!(browser_file_name(Path::new("/tmp/a/b.png")), "b.png");
     assert_eq!(browser_file_name(Path::new("/")), "");
     // Dialog defaults (mirrors `open_dialog` for a fresh document).
-    assert_eq!(default_file_name("open", "Bild"), "");
-    assert_eq!(default_file_name("import_layer", "Bild"), "");
-    assert_eq!(default_file_name("save_as", "Bild"), "Bild.vpaint");
-    assert_eq!(default_file_name("export", "Bild"), "Bild.png");
-    assert_eq!(default_file_name("export_pdf", "Bild"), "Bild.pdf");
-    assert_eq!(default_file_name("save_pdn", "Bild"), "Bild.pdn");
+    assert_eq!(default_file_name("open", "Image"), "");
+    assert_eq!(default_file_name("import_layer", "Image"), "");
+    assert_eq!(default_file_name("save_as", "Image"), "Image.vpaint");
+    assert_eq!(default_file_name("export", "Image"), "Image.png");
+    assert_eq!(default_file_name("export_pdf", "Image"), "Image.pdf");
+    assert_eq!(default_file_name("save_pdn", "Image"), "Image.pdn");
     assert_eq!(dialog_extensions("export_pdf"), &["pdf"]);
     assert_eq!(dialog_extensions("save_pdn"), &["pdn"]);
     assert!(!dialog_extensions("open").contains(&"pdf"));
@@ -188,24 +188,24 @@ fn selection_paths_and_error_cases() {
     std::fs::create_dir_all(&dir).expect("mkdir");
     // Relative names stay inside the browser directory; absolute paths win
     // (documented: the path field also accepts absolute targets).
-    assert_eq!(browser_target_path(&dir, "bild.png"), dir.join("bild.png"));
+    assert_eq!(browser_target_path(&dir, "image.png"), dir.join("image.png"));
     assert_eq!(
         browser_target_path(Path::new("/tmp"), "/abs/c.png"),
         PathBuf::from("/abs/c.png")
     );
-    assert!(browser_target_path(&dir, "unter/bild.png").starts_with(&dir));
-    // Empty file names are rejected by the app (`Bitte einen Dateinamen angeben.`).
+    assert!(browser_target_path(&dir, "sub/image.png").starts_with(&dir));
+    // Empty file names are rejected by the app (`Please enter a file name.`).
     let trimmed = "   ".trim();
     assert!(trimmed.is_empty());
     // Missing/unreadable directories yield an error string, not a panic.
-    let missing = dir.join("gibt-es-nicht");
+    let missing = dir.join("does-not-exist");
     let error = browser_entries_for_dir(&missing, &["png"]).expect_err("missing dir");
-    assert!(error.contains("Verzeichnis nicht lesbar"), "{error}");
-    let file_as_dir = dir.join("datei.png");
+    assert!(error.contains("Directory not readable"), "{error}");
+    let file_as_dir = dir.join("file.png");
     std::fs::write(&file_as_dir, b"x").expect("write");
     assert!(browser_entries_for_dir(&file_as_dir, &["png"]).is_err());
     // Empty directory lists successfully with no entries.
-    let empty = dir.join("leer");
+    let empty = dir.join("empty");
     std::fs::create_dir_all(&empty).expect("mkdir empty");
     assert_eq!(
         browser_entries_for_dir(&empty, &["png"]).expect("empty dir"),

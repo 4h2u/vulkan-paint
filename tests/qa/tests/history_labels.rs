@@ -4,7 +4,7 @@
 //! pre-mutation snapshot; labels move with their snapshots through undo/redo,
 //! `undo_labels`/`redo_labels` are newest-first, the limit trims the oldest undo
 //! entries (default 64), `clear` empties both stacks and the default label is
-//! "Änderung". The panel jumps are headless mirrors of
+//! "Change". The panel jumps are headless mirrors of
 //! `undo_steps_for_entry`/`redo_steps_for_entry` (entry `i` = `i + 1` steps).
 
 use vpaint_core::{DEFAULT_HISTORY_LABEL, Document, History, Rgba8};
@@ -71,11 +71,11 @@ fn record_stores_default_and_custom_labels() {
     assert_eq!(DEFAULT_HISTORY_LABEL, "Change");
 
     doc.active_layer_mut().surface.fill(Rgba8::BLACK);
-    history.record_labeled(doc.snapshot(), "Pinselstrich");
-    assert_eq!(history.undo_label(), Some("Pinselstrich"));
+    history.record_labeled(doc.snapshot(), "Brush stroke");
+    assert_eq!(history.undo_label(), Some("Brush stroke"));
     assert_eq!(
         labels(history.undo_labels()),
-        vec!["Pinselstrich", DEFAULT_HISTORY_LABEL],
+        vec!["Brush stroke", DEFAULT_HISTORY_LABEL],
         "undo labels are newest first"
     );
     assert!(labels(history.redo_labels()).is_empty());
@@ -137,9 +137,9 @@ fn labels_stay_correct_across_a_mixed_undo_redo_sequence() {
     let mut doc = doc_with_color(Rgba8::WHITE);
     let mut history = History::new(16);
     for (color, label) in [
-        (Rgba8::BLACK, "eins"),
-        (Rgba8::RED, "zwei"),
-        (Rgba8::BLUE, "drei"),
+        (Rgba8::BLACK, "one"),
+        (Rgba8::RED, "two"),
+        (Rgba8::BLUE, "three"),
         (Rgba8::opaque(7, 8, 9), "vier"),
     ] {
         history.record_labeled(doc.snapshot(), label);
@@ -147,20 +147,20 @@ fn labels_stay_correct_across_a_mixed_undo_redo_sequence() {
     }
     let mut snapshot = history.undo(&doc).expect("undo vier");
     doc.restore(snapshot);
-    snapshot = history.undo(&doc).expect("undo drei");
+    snapshot = history.undo(&doc).expect("undo three");
     doc.restore(snapshot);
-    snapshot = history.redo(&doc).expect("redo drei");
+    snapshot = history.redo(&doc).expect("redo three");
     doc.restore(snapshot);
-    assert_eq!(labels(history.undo_labels()), vec!["drei", "zwei", "eins"]);
+    assert_eq!(labels(history.undo_labels()), vec!["three", "two", "one"]);
     assert_eq!(labels(history.redo_labels()), vec!["vier"]);
-    // Recorded snapshots are pre-mutation states: redoing 'drei' restores the
-    // state right after 'drei' was applied (blue).
+    // Recorded snapshots are pre-mutation states: redoing 'three' restores the
+    // state right after 'three' was applied (blue).
     assert_eq!(
         doc.active_layer()
             .surface
             .get(vpaint_core::Point::new(0, 0)),
         Some(Rgba8::BLUE),
-        "redo of 'drei' restores the state after 'drei'"
+        "redo of 'three' restores the state after 'three'"
     );
 }
 
@@ -172,17 +172,17 @@ fn labels_stay_correct_across_a_mixed_undo_redo_sequence() {
 fn limit_trims_the_oldest_undo_labels() {
     let mut doc = doc_with_color(Rgba8::WHITE);
     let mut history = History::new(3);
-    for label in ["eins", "zwei", "drei", "vier", "fünf"] {
+    for label in ["one", "two", "three", "four", "five"] {
         history.record_labeled(doc.snapshot(), label);
         doc.active_layer_mut().surface.fill(Rgba8::BLACK);
     }
     assert_eq!(history.limit(), 3);
     assert_eq!(history.undo_len(), 3);
-    assert_eq!(labels(history.undo_labels()), vec!["fünf", "vier", "drei"]);
+    assert_eq!(labels(history.undo_labels()), vec!["five", "four", "three"]);
     // The trimmed entries cannot be undone.
     assert_eq!(jump_undo(&mut doc, &mut history, 10), 3);
     assert!(!history.can_undo());
-    assert_eq!(labels(history.redo_labels()), vec!["drei", "vier", "fünf"]);
+    assert_eq!(labels(history.redo_labels()), vec!["three", "four", "five"]);
 }
 
 #[test]
@@ -219,9 +219,9 @@ fn set_limit_trims_immediately_and_keeps_at_least_one() {
 fn clear_empties_both_stacks_but_keeps_the_limit() {
     let mut doc = doc_with_color(Rgba8::WHITE);
     let mut history = History::new(7);
-    history.record_labeled(doc.snapshot(), "eins");
+    history.record_labeled(doc.snapshot(), "one");
     doc.active_layer_mut().surface.fill(Rgba8::BLACK);
-    history.record_labeled(doc.snapshot(), "zwei");
+    history.record_labeled(doc.snapshot(), "two");
     let snapshot = history.undo(&doc).expect("undo");
     doc.restore(snapshot);
     assert!(history.can_undo() && history.can_redo());
@@ -242,17 +242,17 @@ fn clear_empties_both_stacks_but_keeps_the_limit() {
 fn new_record_after_undo_clears_the_redo_labels() {
     let mut doc = doc_with_color(Rgba8::WHITE);
     let mut history = History::new(8);
-    history.record_labeled(doc.snapshot(), "eins");
+    history.record_labeled(doc.snapshot(), "one");
     doc.active_layer_mut().surface.fill(Rgba8::BLACK);
-    history.record_labeled(doc.snapshot(), "zwei");
-    let snapshot = history.undo(&doc).expect("undo zwei");
+    history.record_labeled(doc.snapshot(), "two");
+    let snapshot = history.undo(&doc).expect("undo two");
     doc.restore(snapshot);
-    assert_eq!(labels(history.redo_labels()), vec!["zwei"]);
+    assert_eq!(labels(history.redo_labels()), vec!["two"]);
 
     // A new edit invalidates the redo branch (and its labels).
-    history.record_labeled(doc.snapshot(), "drei");
+    history.record_labeled(doc.snapshot(), "three");
     assert!(labels(history.redo_labels()).is_empty());
-    assert_eq!(labels(history.undo_labels()), vec!["drei", "eins"]);
+    assert_eq!(labels(history.undo_labels()), vec!["three", "one"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -323,12 +323,12 @@ fn undo_and_redo_labels_are_utf8_safe_and_verbatim() {
     // Labels are stored verbatim (no trimming/escaping) and support non-ASCII.
     let mut doc = doc_with_color(Rgba8::WHITE);
     let mut history = History::new(4);
-    for label in ["Effekt: Ölfarbe", " Ebene: Sichtbarkeit ", "äöü🧪"] {
+    for label in ["Effect: Oil Paint", " Layer: visibility ", "äöü🧪"] {
         history.record_labeled(doc.snapshot(), label);
         doc.active_layer_mut().surface.fill(Rgba8::BLACK);
     }
     assert_eq!(
         labels(history.undo_labels()),
-        vec!["äöü🧪", " Ebene: Sichtbarkeit ", "Effekt: Ölfarbe"]
+        vec!["äöü🧪", " Layer: visibility ", "Effect: Oil Paint"]
     );
 }

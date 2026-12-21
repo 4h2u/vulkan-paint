@@ -252,7 +252,7 @@ impl History {
     }
 
     /// Record the pre-mutation snapshot with a custom label (for example
-    /// `"Brush stroke"` or `"Effekt: Glow"`).
+    /// `"Brush stroke"` or `"Effect: Glow"`).
     pub fn record_labeled(&mut self, before: DocumentSnapshot, label: impl Into<String>) {
         self.materialize_pending(before.clone());
         self.undo.push(Entry::plain(before, label.into()));
@@ -505,13 +505,13 @@ mod tests {
     fn undo_labels_are_newest_first() {
         let mut doc = Document::new(1, 1);
         let mut h = History::new(8);
-        for label in ["Layer", "Fill", "Effekt: Glow"] {
+        for label in ["Layer", "Fill", "Effect: Glow"] {
             h.record_labeled(doc.snapshot(), label);
             solid(&mut doc, Rgba8::BLACK);
         }
         assert_eq!(
             labels(h.undo_labels()),
-            vec!["Effekt: Glow", "Fill", "Layer"]
+            vec!["Effect: Glow", "Fill", "Layer"]
         );
         assert!(labels(h.redo_labels()).is_empty());
     }
@@ -574,14 +574,14 @@ mod tests {
     fn limit_keeps_the_newest_labels() {
         let mut doc = Document::new(1, 1);
         let mut h = History::new(2);
-        for label in ["alt1", "alt2", "neu1", "neu2"] {
+        for label in ["alt1", "alt2", "new1", "new2"] {
             h.record_labeled(doc.snapshot(), label);
             solid(&mut doc, Rgba8::BLACK);
         }
         assert_eq!(h.undo_len(), 2);
-        assert_eq!(labels(h.undo_labels()), vec!["neu2", "neu1"]);
+        assert_eq!(labels(h.undo_labels()), vec!["new2", "new1"]);
         h.set_limit(1);
-        assert_eq!(labels(h.undo_labels()), vec!["neu2"]);
+        assert_eq!(labels(h.undo_labels()), vec!["new2"]);
     }
 
     #[test]
@@ -604,13 +604,13 @@ mod tests {
     fn duplicate_labels_and_empty_labels_are_preserved() {
         let mut doc = Document::new(1, 1);
         let mut h = History::new(8);
-        h.record_labeled(doc.snapshot(), "Gleiches");
-        h.record_labeled(doc.snapshot(), "Gleiches");
+        h.record_labeled(doc.snapshot(), "Same");
+        h.record_labeled(doc.snapshot(), "Same");
         h.record_labeled(doc.snapshot(), "");
-        assert_eq!(labels(h.undo_labels()), vec!["", "Gleiches", "Gleiches"]);
+        assert_eq!(labels(h.undo_labels()), vec!["", "Same", "Same"]);
         doc.restore(h.undo(&doc).unwrap());
         doc.restore(h.undo(&doc).unwrap());
-        assert_eq!(labels(h.redo_labels()), vec!["Gleiches", ""]);
+        assert_eq!(labels(h.redo_labels()), vec!["Same", ""]);
     }
 
     #[test]

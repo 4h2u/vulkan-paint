@@ -1,4 +1,4 @@
-//! QA for the Hell/Dunkel theme (`task-331/332`): Dark default, settings
+//! QA for the light/dark theme (`task-331/332`): Dark default, settings
 //! roundtrip for Light, visuals selection and the Settings combo box, without
 //! touching documents or history.
 //!
@@ -38,8 +38,8 @@ impl Theme {
 
     const fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Dunkel",
-            Self::Light => "Hell",
+            Self::Dark => "Dark",
+            Self::Light => "Light",
         }
     }
 }
@@ -58,14 +58,14 @@ struct Settings {
 
 #[test]
 fn theme_metadata_and_serde_roundtrip() {
-    assert_eq!(Theme::default(), Theme::Dark, "Default ist dunkel");
+    assert_eq!(Theme::default(), Theme::Dark, "Default is dark");
     assert_eq!(Theme::ALL, [Theme::Dark, Theme::Light]);
     assert_eq!(
         Theme::ALL
             .iter()
             .map(|theme| theme.label())
             .collect::<Vec<_>>(),
-        vec!["Dunkel", "Hell"]
+        vec!["Dark", "Light"]
     );
     for (theme, json) in [(Theme::Dark, "\"dark\""), (Theme::Light, "\"light\"")] {
         let encoded = serde_json::to_string(&theme).unwrap();

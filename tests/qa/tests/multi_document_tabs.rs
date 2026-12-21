@@ -15,7 +15,7 @@ use std::process::Command;
 use vpaint_core::{Document, History, Point, Rgba8};
 
 const NEW_TAB_SIZE: (u32, u32) = (1280, 800);
-const NEW_TAB_NAME: &str = "Unbenannt";
+const NEW_TAB_NAME: &str = "Untitled";
 
 #[derive(Clone)]
 struct Session {
@@ -219,14 +219,14 @@ fn stash_load_keeps_document_and_history_separate() {
     assert!(!tabs.unused_empty());
 
     // Open a second tab: the active session is stashed, the new one is active.
-    tabs.open(empty_doc(6, 3, "B"), Some(PathBuf::from("/tmp/Bild.png")));
+    tabs.open(empty_doc(6, 3, "B"), Some(PathBuf::from("/tmp/Image.png")));
     assert_eq!(tabs.sessions.len(), 2);
     assert_eq!(tabs.active, 1);
     assert_eq!(tabs.doc.width(), 6);
-    assert_eq!(tabs.doc.name, "Bild");
+    assert_eq!(tabs.doc.name, "Image");
     assert_eq!(tabs.history.undo_len(), 0);
     assert!(!tabs.dirty);
-    assert_eq!(tabs.path.as_deref(), Some(Path::new("/tmp/Bild.png")));
+    assert_eq!(tabs.path.as_deref(), Some(Path::new("/tmp/Image.png")));
     // Tab 1 kept its own document/history/dirty marker.
     assert_eq!(tabs.sessions[0].doc.width(), 4);
     assert_eq!(tabs.sessions[0].history.undo_len(), 1);
@@ -258,19 +258,19 @@ fn stash_load_keeps_document_and_history_separate() {
 #[test]
 fn open_replace_unused_and_save_metadata() {
     // An unused empty tab is replaced instead of adding a second tab.
-    let mut tabs = Tabs::new(empty_doc(1, 1, "Unbenannt"));
+    let mut tabs = Tabs::new(empty_doc(1, 1, "Untitled"));
     assert!(tabs.unused_empty());
-    tabs.open(empty_doc(5, 5, "X"), Some(PathBuf::from("/tmp/neu.vpaint")));
+    tabs.open(empty_doc(5, 5, "X"), Some(PathBuf::from("/tmp/new.vpaint")));
     assert_eq!(tabs.sessions.len(), 1);
-    assert_eq!(tabs.doc.name, "neu");
-    assert_eq!(tabs.path.as_deref(), Some(Path::new("/tmp/neu.vpaint")));
+    assert_eq!(tabs.doc.name, "new");
+    assert_eq!(tabs.path.as_deref(), Some(Path::new("/tmp/new.vpaint")));
     // A used tab is stashed and a new tab is appended.
     tabs.doc.active_layer_mut().surface.fill(Rgba8::RED);
     tabs.dirty = true;
     tabs.open(empty_doc(3, 3, "Y"), None);
     assert_eq!(tabs.sessions.len(), 2);
     assert_eq!(tabs.active, 1);
-    // `+`/new empty tab: 1280x800, "Unbenannt", not dirty.
+    // `+`/new empty tab: 1280x800, "Untitled", not dirty.
     tabs.new_empty_tab();
     // The unused empty active tab (Y) is replaced rather than duplicated.
     assert_eq!(tabs.sessions.len(), 2);
@@ -279,11 +279,11 @@ fn open_replace_unused_and_save_metadata() {
     assert!(!tabs.dirty);
     assert!(tabs.path.is_none());
     // Save updates name/path/dirty in the active session.
-    tabs.save_metadata("Gespeichert", PathBuf::from("/tmp/Gespeichert.vpaint"));
-    assert_eq!(tabs.sessions[tabs.active].name, "Gespeichert");
+    tabs.save_metadata("Saved", PathBuf::from("/tmp/Saved.vpaint"));
+    assert_eq!(tabs.sessions[tabs.active].name, "Saved");
     assert_eq!(
         tabs.sessions[tabs.active].path.as_deref(),
-        Some(Path::new("/tmp/Gespeichert.vpaint"))
+        Some(Path::new("/tmp/Saved.vpaint"))
     );
     assert!(!tabs.sessions[tabs.active].dirty);
     // The earlier tab X is still dirty, so any_dirty stays true.

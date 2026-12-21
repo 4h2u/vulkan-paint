@@ -1,10 +1,10 @@
-//! Effekt-UI: Menüaktionen, Helligkeit/Kontrast-Dialog und Anwendung auf den
+//! Effect UI: menu actions, the brightness/contrast dialog and applying to the
 //! aktiven Layer.
 //!
-//! GPU zuerst (über [`crate::gpu::GpuBridge`]), sonst bzw. bei GPU-Fehler die
-//! CPU-Referenz aus `vpaint-core`. Das Ergebnis wird immer mit der aktuellen
-//! Auswahl maskiert (`apply_masked`), damit Effekte nur den ausgewählten
-//! Bereich ändern.
+//! GPU first (via [`crate::gpu::GpuBridge`]), otherwise or on a GPU error the
+//! CPU reference from `vpaint-core`. The result is always masked with the current
+//! selection (`apply_masked`), so effects change only the selected
+//! area.
 
 use eframe::egui;
 use vpaint_core::effects::{
@@ -96,14 +96,14 @@ use vpaint_core::effects::{
     sanitize_wave_amplitude, sanitize_wave_wavelength,
 };
 
-/// Erlaubter Bereich für den Helligkeits-Slider (0 = unverändert).
+/// Allowed range of the brightness slider (0 = unchanged).
 pub(crate) const BRIGHTNESS_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
-/// Erlaubter Bereich für den Kontrast-Slider (0 = unverändert).
+/// Allowed range of the contrast slider (0 = unchanged).
 pub(crate) const CONTRAST_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
-/// Maximaler Blur-Radius laut Core (`EffectSpec::GaussianBlur`).
+/// Maximum Blur-Radius laut Core (`EffectSpec::GaussianBlur`).
 pub(crate) const MAX_BLUR_RADIUS: f32 = MAX_GAUSSIAN_RADIUS;
 
-/// Parameter des Helligkeit/Kontrast-Dialogs.
+/// Parameters of the brightness/contrast dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BrightnessContrastParams {
     pub(crate) brightness: f32,
@@ -120,15 +120,15 @@ impl Default for BrightnessContrastParams {
 }
 
 impl BrightnessContrastParams {
-    /// Klemmt UI-Werte in die erlaubten Bereiche und ersetzt NaN/unendlich
-    /// durch den Neutralwert. So kann kein kaputter Slider-Zustand (z.B. nach
-    /// einem DragValue-Overflow) in den Core gelangen.
+    /// Clamps UI values into the allowed ranges and replaces NaN/infinity
+    /// with the neutral value. A broken slider state (for example after
+    /// a DragValue overflow) therefore cannot reach the core.
     pub(crate) fn sanitized(self) -> Self {
         let clean = |value: f32, range: std::ops::RangeInclusive<f32>| {
             if value.is_nan() {
                 0.0
             } else {
-                // `clamp` saturiert auch +/-unendlich auf die Grenzen.
+                // `clamp` also saturates +/-infinity to the bounds.
                 value.clamp(*range.start(), *range.end())
             }
         };
@@ -147,7 +147,7 @@ impl BrightnessContrastParams {
     }
 }
 
-/// Parameter des Gauß-Blur-Dialogs (Radius in Pixeln, 0 = aus/neutral).
+/// Parameters of the Gaussian-blur dialog (radius in pixels, 0 = off/neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BlurParams {
     pub(crate) radius: f32,
@@ -160,7 +160,7 @@ impl Default for BlurParams {
 }
 
 impl BlurParams {
-    /// Radius auf `[0, MAX_BLUR_RADIUS]` klemmen, NaN -> 0 (identisch zum Core).
+    /// Clamp the radius to `[0, MAX_BLUR_RADIUS]`; NaN -> 0 (same as the core).
     pub(crate) fn sanitized(self) -> Self {
         Self {
             radius: sanitize_gaussian_radius(self.radius),
@@ -174,14 +174,14 @@ impl BlurParams {
     }
 }
 
-/// Slider-Bereiche des Levels-Dialogs (Core clampt identisch).
+/// Slider ranges of the levels dialog (the core clamps identically).
 pub(crate) const LEVELS_BLACK_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 pub(crate) const LEVELS_WHITE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 pub(crate) const LEVELS_GAMMA_RANGE: std::ops::RangeInclusive<f32> = 0.1..=10.0;
 /// Posterize-Stufen: 2..=32 (Core clampt identisch).
 pub(crate) const POSTERIZE_LEVELS_RANGE: std::ops::RangeInclusive<u32> = 2..=32;
 
-/// Parameter des Levels-Dialogs (Schwarz-/Weißpunkt 0..1, Gamma 0.1..10).
+/// Parameters of the levels dialog (black/white point 0..1, gamma 0.1..10).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LevelsParams {
     pub(crate) black: f32,
@@ -225,7 +225,7 @@ impl LevelsParams {
     }
 }
 
-/// Parameter des Posterize-Dialogs (Stufen 2..=32).
+/// Parameters of the posterize dialog (levels 2..=32).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PosterizeParams {
     pub(crate) levels: u32,
@@ -254,14 +254,14 @@ impl PosterizeParams {
     }
 }
 
-/// Pixelate-Blockgröße (Core clampt 2..=64).
+/// Pixelate block size (the core clamps 2..=64).
 pub(crate) const PIXELATE_SIZE_RANGE: std::ops::RangeInclusive<u32> = 2..=64;
-/// Sobel-Stärke (0 = aus/neutral).
+/// Sobel strength (0 = off/neutral).
 pub(crate) const EDGE_STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=4.0;
 /// Threshold-Level (0..=1).
 pub(crate) const THRESHOLD_LEVEL_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 
-/// Parameter des Pixelate-Dialogs (Blockgröße n×n, 2..=64).
+/// Parameters of the pixelate dialog (block size n×n, 2..=64).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PixelateParams {
     pub(crate) size: u32,
@@ -289,8 +289,8 @@ impl PixelateParams {
     }
 }
 
-/// Parameter des Kanten-Dialogs (Sobel-Stärke 0..=4; 0 ergibt ein schwarzes
-/// Bild, weil die Kanten-Magnitude dann 0 ist — kein No-op).
+/// Parameters of the edge dialog (Sobel strength 0..=4; 0 yields a black
+/// image because the edge magnitude is then 0 — not a no-op).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct EdgeDetectParams {
     pub(crate) strength: f32,
@@ -321,7 +321,7 @@ impl EdgeDetectParams {
     }
 }
 
-/// Parameter des Schwellenwert-Dialogs (Level 0..=1, Default 0.5).
+/// Parameters of the threshold dialog (level 0..=1, default 0.5).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ThresholdParams {
     pub(crate) level: f32,
@@ -352,25 +352,25 @@ impl ThresholdParams {
     }
 }
 
-/// Rausch-Stärke (0..=1).
+/// Noise strength (0..=1).
 pub(crate) const NOISE_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
-/// Schärfe-Stärke (0..=10).
+/// Sharpen strength (0..=10).
 pub(crate) const SHARPEN_STRENGTH_RANGE: std::ops::RangeInclusive<f32> =
     0.0..=LAPLACIAN_SHARPEN_AMOUNT_MAX;
-/// Default-Stärke des Scharfzeichnens.
+/// Default sharpen strength.
 pub(crate) const SHARPEN_DEFAULT_STRENGTH: f32 = LAPLACIAN_SHARPEN_DEFAULT_AMOUNT;
-/// Prägen: Winkelbereich (0..=360).
+/// Emboss: angle range (0..=360).
 pub(crate) const EMBOSS_ANGLE_RANGE: std::ops::RangeInclusive<f32> =
     0.0..=DIRECTIONAL_EMBOSS_ANGLE_MAX;
-/// Prägen: Stärkebereich (0..=10).
+/// Emboss: strength range (0..=10).
 pub(crate) const EMBOSS_STRENGTH_RANGE: std::ops::RangeInclusive<f32> =
     0.0..=DIRECTIONAL_EMBOSS_STRENGTH_MAX;
-/// Default-Winkel des Prägens.
+/// Default emboss angle.
 pub(crate) const EMBOSS_DEFAULT_ANGLE: f32 = DIRECTIONAL_EMBOSS_DEFAULT_ANGLE;
-/// Default-Stärke des Prägens.
+/// Default emboss strength.
 pub(crate) const EMBOSS_DEFAULT_STRENGTH: f32 = DIRECTIONAL_EMBOSS_DEFAULT_STRENGTH;
 
-/// Parameter des Rauschen-Dialogs (Stärke 0..=1, optional monochrom).
+/// Parameters of the noise dialog (strength 0..=1, optionally monochrome).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct NoiseParams {
     pub(crate) amount: f32,
@@ -403,7 +403,7 @@ impl NoiseParams {
     }
 }
 
-/// Parameter des Scharfzeichnen-Dialogs (Stärke 0..=10; 0 = neutral).
+/// Parameters of the sharpen dialog (strength 0..=10; 0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SharpenParams {
     pub(crate) amount: f32,
@@ -435,7 +435,7 @@ impl SharpenParams {
     }
 }
 
-/// Parameter des Prägen-Dialogs (Winkel 0..=360, Stärke 0..=10).
+/// Parameters of the emboss dialog (angle 0..=360, strength 0..=10).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct EmbossParams {
     pub(crate) angle: f32,
@@ -468,12 +468,12 @@ impl EmbossParams {
     }
 }
 
-/// X-Positionen (Pixel) der fünf Curves-Kontrollpunkte.
+/// X positions (pixels) of the five curves control points.
 pub(crate) const CURVES_X: [u8; 5] = [0, 64, 128, 192, 255];
-/// Identitätskurve: y = x an allen fünf Stützstellen.
+/// Identity curve: y = x at all five knots.
 pub(crate) const CURVES_IDENTITY: [u8; 5] = [0, 64, 128, 192, 255];
 
-/// Parameter des Kurven-Dialogs: fünf y-Werte an x = 0/64/128/192/255.
+/// Parameters of the curves dialog: five y values at x = 0/64/128/192/255.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CurvesParams {
     pub(crate) points: [u8; 5],
@@ -488,7 +488,7 @@ impl Default for CurvesParams {
 }
 
 impl CurvesParams {
-    /// `true`, wenn die Kurve die Identität ist (kein Effekt, kein Undo).
+    /// `true` when the curve is the identity (no effect, no undo).
     pub(crate) fn is_identity(&self) -> bool {
         self.points == CURVES_IDENTITY
     }
@@ -506,14 +506,14 @@ impl CurvesParams {
 
 /// Glow-Radius (0..=64).
 pub(crate) const GLOW_RADIUS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=64.0;
-/// Glow-Intensität (0..=4; 0 = neutral).
+/// Glow intensity (0..=4; 0 = neutral).
 pub(crate) const GLOW_INTENSITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=GLOW_INTENSITY_MAX;
-/// Default-Radius des Glow-Dialogs.
+/// Default radius of the glow dialog.
 pub(crate) const GLOW_DEFAULT_RADIUS: f32 = GLOW_RADIUS_DEFAULT;
-/// Default-Intensität des Glow-Dialogs.
+/// Default intensity of the glow dialog.
 pub(crate) const GLOW_DEFAULT_INTENSITY: f32 = GLOW_INTENSITY_DEFAULT;
 
-/// Parameter des Glow-Dialogs (Radius 0..=64, Intensität 0..=4).
+/// Parameters of the glow dialog (radius 0..=64, intensity 0..=4).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GlowParams {
     pub(crate) radius: f32,
@@ -556,14 +556,14 @@ impl GlowParams {
     }
 }
 
-/// Kleinste Oil-Paint-Pinselgröße.
+/// Smallest oil-paint brush size.
 pub(crate) const OIL_BRUSH_SIZE_MIN: u32 = OIL_PAINT_MIN_BRUSH_SIZE;
-/// Größte Oil-Paint-Pinselgröße.
+/// Largest oil-paint brush size.
 pub(crate) const OIL_BRUSH_SIZE_MAX: u32 = OIL_PAINT_MAX_BRUSH_SIZE;
-/// Default-Pinselgröße des Oil-Paint-Dialogs.
+/// Default brush size of the oil-paint dialog.
 pub(crate) const OIL_BRUSH_SIZE_DEFAULT: u32 = OIL_PAINT_DEFAULT_BRUSH_SIZE;
 
-/// Parameter des Ölfarbe-Dialogs (Kuwahara-Fenster über `brush_size`).
+/// Parameters of the oil-paint dialog (Kuwahara window via `brush_size`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OilPaintParams {
     pub(crate) brush_size: u32,
@@ -593,17 +593,17 @@ impl OilPaintParams {
     }
 }
 
-/// Bewegungsunschärfe: Distanz 0..=64.
+/// Motion blur: distance 0..=64.
 pub(crate) const MOTION_BLUR_DISTANCE_RANGE: std::ops::RangeInclusive<f32> =
     0.0..=MOTION_BLUR_MAX_DISTANCE;
-/// Bewegungsunschärfe: Winkel 0..=360 Grad.
+/// Motion blur: angle 0..=360 degrees.
 pub(crate) const MOTION_BLUR_ANGLE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=360.0;
-/// Default-Distanz der Bewegungsunschärfe.
+/// Default motion-blur distance.
 pub(crate) const MOTION_BLUR_DEFAULT_DISTANCE: f32 = CORE_MOTION_BLUR_DEFAULT_DISTANCE;
-/// Default-Winkel der Bewegungsunschärfe.
+/// Default motion-blur angle.
 pub(crate) const MOTION_BLUR_DEFAULT_ANGLE: f32 = CORE_MOTION_BLUR_DEFAULT_ANGLE;
 
-/// Parameter des Bewegungsunschärfe-Dialogs.
+/// Parameters of the motion-blur dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MotionBlurParams {
     pub(crate) distance: f32,
@@ -649,13 +649,13 @@ impl MotionBlurParams {
     }
 }
 
-/// Bleistiftskizze: Stärke 0..=4.
+/// Pencil sketch: strength 0..=4.
 pub(crate) const PENCIL_STRENGTH_RANGE: std::ops::RangeInclusive<f32> =
     0.0..=PENCIL_SKETCH_STRENGTH_MAX;
-/// Default-Stärke der Bleistiftskizze.
+/// Default pencil-sketch strength.
 pub(crate) const PENCIL_DEFAULT_STRENGTH: f32 = PENCIL_SKETCH_DEFAULT_STRENGTH;
 
-/// Parameter des Bleistiftskizze-Dialogs.
+/// Parameters of the pencil-sketch dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PencilSketchParams {
     pub(crate) strength: f32,
@@ -687,13 +687,13 @@ impl PencilSketchParams {
     }
 }
 
-/// Farbton-Bereich (−180..=180 Grad).
+/// Hue range (−180..=180 degrees).
 pub(crate) const HUE_RANGE: std::ops::RangeInclusive<f32> =
     -HUE_SATURATION_HUE_LIMIT..=HUE_SATURATION_HUE_LIMIT;
-/// Sättigungs-/Helligkeitsbereich (−1..=1).
+/// Saturation/lightness range (−1..=1).
 pub(crate) const SATURATION_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
 
-/// Parameter des Farbton/Sättigung-Dialogs (alle 0 = neutral).
+/// Parameters of the hue/saturation dialog (all 0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct HueSaturationParams {
     pub(crate) hue: f32,
@@ -743,11 +743,11 @@ impl HueSaturationParams {
     }
 }
 
-/// Belichtungsbereich in EV (−5..=5).
+/// Exposure range in EV (−5..=5).
 pub(crate) const EXPOSURE_RANGE: std::ops::RangeInclusive<f32> =
     -EXPOSURE_AMOUNT_MAX..=EXPOSURE_AMOUNT_MAX;
 
-/// Parameter „Belichtung“ (0 = neutral).
+/// “Exposure” parameters (0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ExposureParams {
     pub(crate) amount: f32,
@@ -777,11 +777,11 @@ impl ExposureParams {
     }
 }
 
-/// Temperatur-/Farbton-Bereich (−1..=1).
+/// Temperature/tint range (−1..=1).
 pub(crate) const TEMPERATURE_TINT_RANGE: std::ops::RangeInclusive<f32> =
     -TEMPERATURE_TINT_MAX..=TEMPERATURE_TINT_MAX;
 
-/// Parameter „Temperatur/Farbton“ (0/0 = neutral).
+/// “Temperature/tint” parameters (0/0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TemperatureTintParams {
     pub(crate) temperature: f32,
@@ -819,10 +819,10 @@ impl TemperatureTintParams {
     }
 }
 
-/// Entsättigungsbereich (0..=1).
+/// Desaturate range (0..=1).
 pub(crate) const DESATURATE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 
-/// Parameter „Entsättigen“ (0 = neutral).
+/// “Desaturate” parameters (0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DesaturateParams {
     pub(crate) amount: f32,
@@ -852,12 +852,12 @@ impl DesaturateParams {
     }
 }
 
-/// Vignette-Bereich für Stärke und Radius (0..=1).
+/// Vignette range for strength and radius (0..=1).
 pub(crate) const VIGNETTE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
-/// Default-Radius der Vignette.
+/// Default vignette radius.
 pub(crate) const VIGNETTE_DEFAULT_RADIUS: f32 = CORE_VIGNETTE_DEFAULT_RADIUS;
 
-/// Parameter des Vignette-Dialogs (amount 0 = neutral).
+/// Parameters of the vignette dialog (amount 0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct VignetteParams {
     pub(crate) amount: f32,
@@ -894,12 +894,12 @@ impl VignetteParams {
     }
 }
 
-/// Tuscheskizze-Stärkebereich (0..=4).
+/// Ink-sketch strength range (0..=4).
 pub(crate) const INK_SKETCH_STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=4.0;
-/// Default-Stärke der Tuscheskizze.
+/// Default ink-sketch strength.
 pub(crate) const INK_SKETCH_DEFAULT_STRENGTH: f32 = CORE_INK_SKETCH_DEFAULT_STRENGTH;
 
-/// Parameter „Tuscheskizze“ (0 = neutral).
+/// “Ink sketch” parameters (0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct InkSketchParams {
     pub(crate) strength: f32,
@@ -934,12 +934,12 @@ impl InkSketchParams {
 /// Wolken-Skalenbereich in Pixeln pro Feature (4..=256).
 pub(crate) const CLOUDS_SCALE_RANGE: std::ops::RangeInclusive<f32> =
     CLOUDS_MIN_SCALE..=CLOUDS_MAX_SCALE;
-/// Default-Featuregröße der Wolken.
+/// Default cloud feature size.
 pub(crate) const CLOUDS_DEFAULT_SCALE: f32 = CORE_CLOUDS_DEFAULT_SCALE;
-/// Default-Seed der Wolken.
+/// Default cloud seed.
 pub(crate) const CLOUDS_DEFAULT_SEED: u32 = 0;
 
-/// Parameter „Wolken“ (deterministisch pro scale/seed).
+/// “Clouds” parameters (deterministic per scale/seed).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CloudsParams {
     pub(crate) scale: f32,
@@ -972,14 +972,14 @@ impl CloudsParams {
     }
 }
 
-/// Grenze für Schatten-Offsets in Pixeln.
+/// Limit for shadow offsets in pixels.
 pub(crate) const DROP_SHADOW_OFFSET_LIMIT: i32 = DROP_SHADOW_MAX_OFFSET;
 /// Schatten-Radiusbereich (0..=64).
 pub(crate) const DROP_SHADOW_RADIUS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=64.0;
 /// Schatten-Deckkraftbereich (0..=1).
 pub(crate) const DROP_SHADOW_OPACITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
 
-/// Parameter des Schlagschatten-Dialogs.
+/// Parameters of the drop-shadow dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DropShadowParams {
     pub(crate) offset_x: i32,
@@ -1032,7 +1032,7 @@ impl DropShadowParams {
         }
     }
 
-    /// `true`, wenn kein sichtbarer Schatten entsteht (Deckkraft/Alpha 0).
+    /// `true` when no visible shadow is produced (opacity/alpha 0).
     pub(crate) fn is_noop(&self) -> bool {
         let params = self.sanitized();
         params.opacity < 1e-6 || params.color.a == 0
@@ -1050,13 +1050,13 @@ impl DropShadowParams {
     }
 }
 
-/// Radialer Weichzeichner: Winkelbereich (0..=360).
+/// Radial blur: angle range (0..=360).
 pub(crate) const RADIAL_BLUR_ANGLE_RANGE: std::ops::RangeInclusive<f32> =
     0.0..=RADIAL_BLUR_ANGLE_MAX;
-/// Default-Winkel des radialen Weichzeichners.
+/// Default angle of the radial blur.
 pub(crate) const RADIAL_BLUR_DEFAULT_ANGLE: f32 = CORE_RADIAL_BLUR_DEFAULT_ANGLE;
 
-/// Parameter „Radialer Weichzeichner“ (0 = neutral).
+/// “Radial blur” parameters (0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RadialBlurParams {
     pub(crate) angle_degrees: f32,
@@ -1088,12 +1088,12 @@ impl RadialBlurParams {
     }
 }
 
-/// Zoom-Weichzeichner: Stärkebereich (0..=1).
+/// Zoom blur: strength range (0..=1).
 pub(crate) const ZOOM_BLUR_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=ZOOM_BLUR_AMOUNT_MAX;
-/// Default-Stärke des Zoom-Weichzeichners.
+/// Default zoom-blur strength.
 pub(crate) const ZOOM_BLUR_DEFAULT_AMOUNT: f32 = CORE_ZOOM_BLUR_DEFAULT_AMOUNT;
 
-/// Parameter „Zoom-Weichzeichner“ (0 = neutral).
+/// “Zoom blur” parameters (0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ZoomBlurParams {
     pub(crate) amount: f32,
@@ -1125,11 +1125,11 @@ impl ZoomBlurParams {
     }
 }
 
-/// Ausbeulen: Stärkebereich (−1..=1).
+/// Bulge: strength range (−1..=1).
 pub(crate) const BULGE_AMOUNT_RANGE: std::ops::RangeInclusive<f32> =
     -BULGE_AMOUNT_MAX..=BULGE_AMOUNT_MAX;
 
-/// Parameter „Ausbeulen“ (0 = neutral).
+/// “Bulge” parameters (0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BulgeParams {
     pub(crate) amount: f32,
@@ -1161,13 +1161,13 @@ impl BulgeParams {
     }
 }
 
-/// Verdrehen: Winkelbereich (−360..=360).
+/// Twist: angle range (−360..=360).
 pub(crate) const TWIST_ANGLE_RANGE: std::ops::RangeInclusive<f32> =
     -TWIST_ANGLE_MAX..=TWIST_ANGLE_MAX;
-/// Default-Winkel des Verdrehens (NaN-Fallback des Cores).
+/// Default twist angle (the core's NaN fallback).
 pub(crate) const TWIST_DEFAULT_ANGLE: f32 = CORE_TWIST_DEFAULT_ANGLE;
 
-/// Parameter „Verdrehen“ (0 = neutral).
+/// “Twist” parameters (0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TwistParams {
     pub(crate) angle_degrees: f32,
@@ -1199,15 +1199,15 @@ impl TwistParams {
     }
 }
 
-/// Gewichtsbereich für Schwarzweiß (0..=2).
+/// Weight range for black and white (0..=2).
 pub(crate) const BLACK_AND_WHITE_WEIGHT_RANGE: std::ops::RangeInclusive<f32> =
     0.0..=BLACK_AND_WHITE_WEIGHT_MAX;
-/// Rec.601-Defaults für die RGB-Gewichte.
+/// Rec.601 defaults for the RGB weights.
 pub(crate) const BLACK_AND_WHITE_DEFAULT_RED: f32 = CORE_BLACK_AND_WHITE_DEFAULT_RED;
 pub(crate) const BLACK_AND_WHITE_DEFAULT_GREEN: f32 = CORE_BLACK_AND_WHITE_DEFAULT_GREEN;
 pub(crate) const BLACK_AND_WHITE_DEFAULT_BLUE: f32 = CORE_BLACK_AND_WHITE_DEFAULT_BLUE;
 
-/// Parameter des Schwarzweiß-Dialogs (RGB-Gewichte).
+/// Parameters of the black-and-white dialog (RGB weights).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BlackAndWhiteParams {
     pub(crate) red: f32,
@@ -1247,10 +1247,10 @@ impl BlackAndWhiteParams {
 /// Median-Radiusbereich (1..=5).
 pub(crate) const MEDIAN_RADIUS_RANGE: std::ops::RangeInclusive<u32> =
     MEDIAN_BLUR_MIN_RADIUS..=MEDIAN_BLUR_MAX_RADIUS;
-/// Default-Radius des Median-Filters.
+/// Default radius of the median filter.
 pub(crate) const MEDIAN_DEFAULT_RADIUS: u32 = MEDIAN_BLUR_DEFAULT_RADIUS;
 
-/// Parameter des Median-Dialogs.
+/// Parameters of the median dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MedianBlurParams {
     pub(crate) radius: u32,
@@ -1278,15 +1278,15 @@ impl MedianBlurParams {
     }
 }
 
-/// Oberflächen-Weichzeichner: Radiusbereich (1..=5).
+/// Surface blur: radius range (1..=5).
 pub(crate) const SURFACE_BLUR_RADIUS_RANGE: std::ops::RangeInclusive<u32> =
     SURFACE_BLUR_MIN_RADIUS..=SURFACE_BLUR_MAX_RADIUS;
-/// Default-Radius des Oberflächen-Weichzeichners.
+/// Default surface-blur radius.
 pub(crate) const SURFACE_BLUR_DEFAULT_RADIUS: u32 = CORE_SURFACE_BLUR_DEFAULT_RADIUS;
-/// Default-Schwelle (0..=255).
+/// Default-threshold (0..=255).
 pub(crate) const SURFACE_BLUR_DEFAULT_THRESHOLD: u8 = CORE_SURFACE_BLUR_DEFAULT_THRESHOLD;
 
-/// Parameter des Oberflächen-Weichzeichner-Dialogs.
+/// Parameters of the surface-blur dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SurfaceBlurParams {
     pub(crate) radius: u32,
@@ -1319,12 +1319,12 @@ impl SurfaceBlurParams {
     }
 }
 
-/// Stärkebereich der Rote-Augen-Entfernung (0..=1).
+/// Strength range of red-eye removal (0..=1).
 pub(crate) const RED_EYE_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
-/// Default-Stärke der Rote-Augen-Entfernung.
+/// Default red-eye removal strength.
 pub(crate) const RED_EYE_DEFAULT_AMOUNT: f32 = CORE_RED_EYE_DEFAULT_AMOUNT;
 
-/// Parameter „Rote Augen entfernen“ (0 = neutral).
+/// “Red-eye removal” parameters (0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RedEyeParams {
     pub(crate) amount: f32,
@@ -1356,20 +1356,20 @@ impl RedEyeParams {
     }
 }
 
-/// Fragment: Kopienbereich (2..=50).
+/// Fragment: copy range (2..=50).
 pub(crate) const FRAGMENT_COUNT_RANGE: std::ops::RangeInclusive<u32> =
     FRAGMENT_BLUR_MIN_FRAGMENTS..=FRAGMENT_BLUR_MAX_FRAGMENTS;
 /// Fragment: Abstandsbereich in Pixeln (0..=100).
 pub(crate) const FRAGMENT_DISTANCE_RANGE: std::ops::RangeInclusive<f32> =
     0.0..=FRAGMENT_BLUR_MAX_DISTANCE;
-/// Fragment: Winkelbereich (0..=360).
+/// Fragment: angle range (0..=360).
 pub(crate) const FRAGMENT_ROTATION_RANGE: std::ops::RangeInclusive<f32> = 0.0..=360.0;
-/// Defaults für den Fragment-Dialog.
+/// Defaults for the fragment dialog.
 pub(crate) const FRAGMENT_DEFAULT_COUNT: u32 = FRAGMENT_BLUR_DEFAULT_FRAGMENTS;
 pub(crate) const FRAGMENT_DEFAULT_DISTANCE: f32 = FRAGMENT_BLUR_DEFAULT_DISTANCE;
 pub(crate) const FRAGMENT_DEFAULT_ROTATION: f32 = FRAGMENT_BLUR_DEFAULT_ROTATION;
 
-/// Parameter des Fragment-Dialogs.
+/// Parameters of the fragment dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FragmentBlurParams {
     pub(crate) fragments: u32,
@@ -1410,20 +1410,20 @@ impl FragmentBlurParams {
     }
 }
 
-/// Kacheln: Kachelgrößenbereich (2..=200).
+/// Tiles: tile-size range (2..=200).
 pub(crate) const TILE_SIZE_RANGE: std::ops::RangeInclusive<u32> = TILE_MIN_SIZE..=TILE_MAX_SIZE;
-/// Kacheln: Stärkebereich (−20..=20).
+/// Tiles: strength range (−20..=20).
 pub(crate) const TILE_INTENSITY_RANGE: std::ops::RangeInclusive<f32> =
     TILE_MIN_INTENSITY..=TILE_MAX_INTENSITY;
-/// Kacheln: Winkelbereich (−45..=45).
+/// Tiles: angle range (−45..=45).
 pub(crate) const TILE_ROTATION_RANGE: std::ops::RangeInclusive<f32> =
     TILE_MIN_ROTATION..=TILE_MAX_ROTATION;
-/// Defaults für den Kacheln-Dialog.
+/// Defaults for the tiles dialog.
 pub(crate) const TILE_DEFAULT_SIZE: u32 = CORE_TILE_DEFAULT_SIZE;
 pub(crate) const TILE_DEFAULT_INTENSITY: f32 = CORE_TILE_DEFAULT_INTENSITY;
 pub(crate) const TILE_DEFAULT_ROTATION: f32 = CORE_TILE_DEFAULT_ROTATION;
 
-/// Parameter des Kacheln-Dialogs.
+/// Parameters of the tiles dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TileParams {
     pub(crate) tile_size: u32,
@@ -1464,10 +1464,10 @@ impl TileParams {
     }
 }
 
-/// Farbbalance: Bereich je Achse (−1..=1).
+/// Color balance: range per axis (−1..=1).
 pub(crate) const COLOR_BALANCE_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
 
-/// Parameter des Farbbalance-Dialogs (Cyan/Rot, Magenta/Grün, Gelb/Blau).
+/// Parameters of the color-balance dialog (cyan/red, magenta/green, yellow/blue).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ColorBalanceParams {
     pub(crate) cyan_red: f32,
@@ -1519,10 +1519,10 @@ impl ColorBalanceParams {
     }
 }
 
-/// Lichter & Schatten: Bereich je Regler (−1..=1).
+/// Highlights and shadows: range per slider (−1..=1).
 pub(crate) const HIGHLIGHTS_SHADOWS_RANGE: std::ops::RangeInclusive<f32> = -1.0..=1.0;
 
-/// Parameter des Lichter-&-Schatten-Dialogs.
+/// Parameters of the highlights-and-shadows dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct HighlightsShadowsParams {
     pub(crate) highlights: f32,
@@ -1560,20 +1560,20 @@ impl HighlightsShadowsParams {
     }
 }
 
-/// Julia-Fraktal: Zoombereich (0,1..=8).
+/// Julia fractal: zoom range (0.1..=8).
 pub(crate) const JULIA_ZOOM_RANGE: std::ops::RangeInclusive<f32> =
     FRACTAL_MIN_ZOOM..=FRACTAL_MAX_ZOOM;
-/// Julia-Fraktal: Winkelbereich (0..=360).
+/// Julia fractal: angle range (0..=360).
 pub(crate) const JULIA_ANGLE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=360.0;
-/// Julia-Fraktal: Iterationsbereich (16..=256).
+/// Julia fractal: iteration range (16..=256).
 pub(crate) const JULIA_ITERATIONS_RANGE: std::ops::RangeInclusive<u32> =
     JULIA_MIN_ITERATIONS..=JULIA_MAX_ITERATIONS;
-/// Defaults für den Julia-Dialog.
+/// Defaults for the Julia dialog.
 pub(crate) const JULIA_DEFAULT_ZOOM: f32 = CORE_FRACTAL_DEFAULT_ZOOM;
 pub(crate) const JULIA_DEFAULT_ANGLE: f32 = CORE_JULIA_DEFAULT_ANGLE;
 pub(crate) const JULIA_DEFAULT_ITERATIONS: u32 = CORE_JULIA_DEFAULT_ITERATIONS;
 
-/// Parameter des Julia-Fraktal-Dialogs.
+/// Parameters of the Julia fractal dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct JuliaFractalParams {
     pub(crate) zoom: f32,
@@ -1610,18 +1610,18 @@ impl JuliaFractalParams {
     }
 }
 
-/// Mandelbrot: Zoombereich (0,1..=8).
+/// Mandelbrot: zoom range (0.1..=8).
 pub(crate) const MANDELBROT_ZOOM_RANGE: std::ops::RangeInclusive<f32> =
     FRACTAL_MIN_ZOOM..=FRACTAL_MAX_ZOOM;
 /// Mandelbrot: Mittelpunktbereich je Achse (−2,5..=2,5).
 pub(crate) const MANDELBROT_CENTER_RANGE: std::ops::RangeInclusive<f32> =
     MANDELBROT_MIN_CENTER..=MANDELBROT_MAX_CENTER;
-/// Defaults für den Mandelbrot-Dialog.
+/// Defaults for the Mandelbrot dialog.
 pub(crate) const MANDELBROT_DEFAULT_ZOOM: f32 = CORE_FRACTAL_DEFAULT_ZOOM;
 pub(crate) const MANDELBROT_DEFAULT_CENTER_X: f32 = CORE_MANDELBROT_CENTER_X;
 pub(crate) const MANDELBROT_DEFAULT_CENTER_Y: f32 = CORE_MANDELBROT_CENTER_Y;
 
-/// Parameter des Mandelbrot-Dialogs.
+/// Parameters of the Mandelbrot dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MandelbrotParams {
     pub(crate) zoom: f32,
@@ -1658,13 +1658,13 @@ impl MandelbrotParams {
     }
 }
 
-/// Linse: Stärkebereich (−1..=1).
+/// Lens: strength range (−1..=1).
 pub(crate) const LENS_AMOUNT_RANGE: std::ops::RangeInclusive<f32> =
     -LENS_AMOUNT_MAX..=LENS_AMOUNT_MAX;
-/// Default-Stärke der Linse.
+/// Default lens strength.
 pub(crate) const LENS_DEFAULT_AMOUNT: f32 = 0.0;
 
-/// Parameter des Linse-Dialogs (0 = neutral).
+/// Parameters of the lens dialog (0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LensParams {
     pub(crate) amount: f32,
@@ -1701,11 +1701,11 @@ pub(crate) const DENTS_SCALE_RANGE: std::ops::RangeInclusive<f32> =
     DENTS_MIN_SCALE..=DENTS_MAX_SCALE;
 /// Dellen: Tiefenbereich (0..=32).
 pub(crate) const DENTS_DEPTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=DENTS_MAX_DEPTH;
-/// Defaults für den Dellen-Dialog.
+/// Defaults for the dents dialog.
 pub(crate) const DENTS_DEFAULT_SCALE: f32 = CORE_DENTS_DEFAULT_SCALE;
 pub(crate) const DENTS_DEFAULT_DEPTH: f32 = CORE_DENTS_DEFAULT_DEPTH;
 
-/// Parameter des Dellen-Dialogs (Tiefe 0 = neutral).
+/// Parameters of the dents dialog (depth 0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DentsParams {
     pub(crate) scale: f32,
@@ -1742,16 +1742,16 @@ impl DentsParams {
     }
 }
 
-/// Bevel: Winkelbereich (0..=360).
+/// Bevel: angle range (0..=360).
 pub(crate) const BEVEL_ANGLE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=BEVEL_ANGLE_MAX;
-/// Bevel: Stärkebereich (0..=2).
+/// Bevel: strength range (0..=2).
 pub(crate) const BEVEL_STRENGTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=BEVEL_STRENGTH_MAX;
-/// Default-Winkel des Bevels.
+/// Default bevel angle.
 pub(crate) const BEVEL_DEFAULT_ANGLE: f32 = CORE_BEVEL_DEFAULT_ANGLE;
-/// Default-Stärke des Bevels.
+/// Default bevel strength.
 pub(crate) const BEVEL_DEFAULT_STRENGTH: f32 = CORE_BEVEL_DEFAULT_STRENGTH;
 
-/// Parameter des Bevel-Dialogs (Stärke 0 = neutral).
+/// Parameters of the bevel dialog (strength 0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BevelParams {
     pub(crate) angle_degrees: f32,
@@ -1788,11 +1788,11 @@ impl BevelParams {
     }
 }
 
-/// Polare Inversion: Stärkebereich (−4..=4).
+/// Polar inversion: strength range (−4..=4).
 pub(crate) const POLAR_INVERSION_AMOUNT_RANGE: std::ops::RangeInclusive<f32> =
     -POLAR_INVERSION_AMOUNT_MAX..=POLAR_INVERSION_AMOUNT_MAX;
 
-/// Parameter „Polare Inversion“ (0 = neutral).
+/// “Polar inversion” parameters (0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PolarInversionParams {
     pub(crate) amount: f32,
@@ -1822,10 +1822,10 @@ impl PolarInversionParams {
     }
 }
 
-/// Weichzeichnen: Stärkebereich (0..=1).
+/// Soften: strength range (0..=1).
 pub(crate) const SOFTEN_AMOUNT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=SOFTEN_AMOUNT_MAX;
 
-/// Parameter „Weichzeichnen“ (0 = neutral).
+/// “Soften” parameters (0 = neutral).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SoftenParams {
     pub(crate) amount: f32,
@@ -1855,17 +1855,17 @@ impl SoftenParams {
     }
 }
 
-/// Rauschen entfernen: Radiusbereich (1..=5).
+/// Reduce noise: radius range (1..=5).
 pub(crate) const REDUCE_NOISE_RADIUS_RANGE: std::ops::RangeInclusive<u32> =
     REDUCE_NOISE_MIN_RADIUS..=REDUCE_NOISE_MAX_RADIUS;
-/// Rauschen entfernen: Stärkebereich (0..=1).
+/// Reduce noise: strength range (0..=1).
 pub(crate) const REDUCE_NOISE_STRENGTH_RANGE: std::ops::RangeInclusive<f32> =
     0.0..=REDUCE_NOISE_STRENGTH_MAX;
-/// Defaults für den Rauschen-entfernen-Dialog.
+/// Defaults for the reduce-noise dialog.
 pub(crate) const REDUCE_NOISE_DEFAULT_RADIUS: u32 = CORE_REDUCE_NOISE_DEFAULT_RADIUS;
 pub(crate) const REDUCE_NOISE_DEFAULT_STRENGTH: f32 = CORE_REDUCE_NOISE_DEFAULT_STRENGTH;
 
-/// Parameter des Dialogs „Rauschen entfernen“.
+/// Parameters of the “Reduce noise” dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ReduceNoiseParams {
     pub(crate) radius: u32,
@@ -1902,7 +1902,7 @@ impl ReduceNoiseParams {
     }
 }
 
-/// Schwelle der Solarisation. `1` lässt das Bild unverändert.
+/// Solarize threshold. `1` leaves the image unchanged.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SolarizeParams {
     pub(crate) threshold: f32,
@@ -1934,7 +1934,7 @@ impl SolarizeParams {
     }
 }
 
-/// Leuchtkraft. `0` ist die Identität.
+/// Glow amount. `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct VibranceParams {
     pub(crate) amount: f32,
@@ -1966,7 +1966,7 @@ impl VibranceParams {
     }
 }
 
-/// Einfärben. `amount == 0` behält die Quelle.
+/// Colorize. `amount == 0` keeps the source.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ColorizeParams {
     pub(crate) hue: f32,
@@ -2281,7 +2281,7 @@ impl SelectiveChromaParams {
     }
 }
 
-/// Abtastzeilen. Stärke `0` ist die Identität.
+/// Scanlines. Strength `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScanlinesParams {
     pub(crate) spacing: u32,
@@ -2318,7 +2318,7 @@ impl ScanlinesParams {
     }
 }
 
-/// Chromatische Aberration in Pixeln. `0` ist die Identität.
+/// Chromatic aberration in pixels. `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ChromaticParams {
     pub(crate) offset: f32,
@@ -2350,7 +2350,7 @@ impl ChromaticParams {
     }
 }
 
-/// Milchglas. Radius `0` ist die Identität.
+/// Frosted glass. Radius `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FrostedParams {
     pub(crate) radius: u32,
@@ -2387,7 +2387,7 @@ impl FrostedParams {
     }
 }
 
-/// Welle. Amplitude `0` ist die Identität.
+/// Wave. Amplitude `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct WaveParams {
     pub(crate) wavelength: u32,
@@ -2424,7 +2424,7 @@ impl WaveParams {
     }
 }
 
-/// Kaleidoskop. Stärke `0` ist die Identität.
+/// Kaleidoscope. Strength `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct KaleidoscopeParams {
     pub(crate) tile: u32,
@@ -2461,7 +2461,7 @@ impl KaleidoscopeParams {
     }
 }
 
-/// Rasterpunkte. Stärke `0` ist die Identität.
+/// Halftone dots. Strength `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct HalftoneParams {
     pub(crate) cell: u32,
@@ -2498,7 +2498,7 @@ impl HalftoneParams {
     }
 }
 
-/// Duoton. Stärke `0` ist die Identität.
+/// Duotone. Strength `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DuotoneParams {
     pub(crate) shadow_r: u8,
@@ -2550,7 +2550,7 @@ impl DuotoneParams {
     }
 }
 
-/// Bandschnitt. Versatz `0` ist die Identität.
+/// Band shift. Offset `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SliceParams {
     pub(crate) band: u32,
@@ -2591,7 +2591,7 @@ impl SliceParams {
     }
 }
 
-/// Wärme. Stärke `0` ist die Identität.
+/// Warmth. Strength `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ThermalParams {
     pub(crate) amount: f32,
@@ -2623,7 +2623,7 @@ impl ThermalParams {
     }
 }
 
-/// Spiegeln. Achse 0 ist waagerecht, alles andere senkrecht. Stärke `0` ist die Identität.
+/// Mirror. Axis 0 is horizontal, anything else is vertical. Strength `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MirrorParams {
     pub(crate) axis: u32,
@@ -2652,7 +2652,7 @@ impl MirrorParams {
     }
 }
 
-/// Versatz mit Umbruch. `0/0` ist die Identität.
+/// Offset with wrap. `0/0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct OffsetParams {
     pub(crate) dx: i32,
@@ -2681,7 +2681,7 @@ impl OffsetParams {
     }
 }
 
-/// Scherung. `0` ist die Identität.
+/// Shear. `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ShearParams {
     pub(crate) amount: i32,
@@ -2707,7 +2707,7 @@ impl ShearParams {
     }
 }
 
-/// Ringwelle. Amplitude `0` ist die Identität.
+/// Ring wave. Amplitude `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RippleParams {
     pub(crate) wavelength: u32,
@@ -2738,7 +2738,7 @@ impl RippleParams {
     }
 }
 
-/// Rasterdither. Stärke `0` ist die Identität.
+/// Ordered dither. Strength `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BayerParams {
     pub(crate) levels: u32,
@@ -2767,7 +2767,7 @@ impl BayerParams {
     }
 }
 
-/// Blockversatz. Versatz `0` ist die Identität.
+/// Block shift. Offset `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BlockShiftParams {
     pub(crate) cell: u32,
@@ -2799,7 +2799,7 @@ impl BlockShiftParams {
     }
 }
 
-/// Split-Ton. Stärke `0` ist die Identität.
+/// Split tone. Strength `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SplitToneParams {
     pub(crate) shadow_r: u8,
@@ -2844,7 +2844,7 @@ impl SplitToneParams {
     }
 }
 
-/// Bleichen. Stärke `0` ist die Identität.
+/// Bleach. Strength `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BleachParams {
     pub(crate) amount: f32,
@@ -2870,7 +2870,7 @@ impl BleachParams {
     }
 }
 
-/// Cyanotypie. Stärke `0` ist die Identität.
+/// Cyanotype. Strength `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CyanotypeParams {
     pub(crate) amount: f32,
@@ -2896,7 +2896,7 @@ impl CyanotypeParams {
     }
 }
 
-/// Nachtsicht. Stärke `0` ist die Identität.
+/// Night vision. Strength `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct NightParams {
     pub(crate) amount: f32,
@@ -2959,13 +2959,13 @@ impl NeonfyParams {
     }
 }
 
-/// Breitenbereich der Kontur (1..=64).
+/// Outline width range (1..=64).
 pub(crate) const OUTLINE_WIDTH_RANGE: std::ops::RangeInclusive<u32> =
     OUTLINE_MIN_WIDTH..=OUTLINE_MAX_WIDTH;
-/// Default-Breite der Kontur.
+/// Default outline width.
 pub(crate) const OUTLINE_DEFAULT_WIDTH: u32 = CORE_OUTLINE_DEFAULT_WIDTH;
 
-/// Parameter des Kontur-Dialogs.
+/// Parameters of the outline dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct OutlineParams {
     pub(crate) width: u32,
@@ -2989,7 +2989,7 @@ impl OutlineParams {
         }
     }
 
-    /// `true`, wenn die Kontur unsichtbar ist (Farbe mit Alpha 0).
+    /// `true` when the outline is invisible (color with alpha 0).
     pub(crate) fn is_noop(&self) -> bool {
         self.sanitized().color.a == 0
     }
@@ -3003,11 +3003,11 @@ impl OutlineParams {
     }
 }
 
-/// Maskierte Anwendung: außerhalb der Auswahl bleibt `base` erhalten, innerhalb
-/// wird per Coverage zwischen `base` und `effected` gemischt.
+/// Masked apply: outside the selection `base` is kept, inside
+/// coverage blends between `base` and `effected`.
 ///
-/// Gibt `None` bei abweichenden Größen zurück (dann darf nichts angewendet
-/// werden), statt in die Core-Funktion mit inkonsistenten Puffern zu laufen.
+/// Returns `None` for mismatched sizes (nothing may be applied
+/// then), instead of entering the core function with inconsistent buffers.
 pub(crate) fn compose_masked_effect(
     base: &Surface,
     effected: &Surface,
@@ -3019,11 +3019,11 @@ pub(crate) fn compose_masked_effect(
     Some(apply_masked(base, effected, selection))
 }
 
-/// `true`, wenn der Effekt das Bild garantiert nicht ändert.
+/// `true` when the effect is guaranteed not to change the image.
 ///
-/// Für Blur zählt neben dem Core-`is_identity` auch ein Radius `< 0.5`:
-/// der Kernel-Radius wird gerundet, also ist `round(radius) == 0` byte-exakt
-/// identisch und darf keinen Undo-Schritt erzeugen.
+/// For blur, a radius `< 0.5` also counts besides the core `is_identity`:
+/// the kernel radius is rounded, so `round(radius) == 0` is byte-exact
+/// identity and must not record an undo step.
 pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
     match spec {
         EffectSpec::GaussianBlur { radius } => *radius < 0.5,
@@ -3062,14 +3062,14 @@ pub(crate) fn effect_is_noop(spec: &EffectSpec) -> bool {
 }
 
 impl EditorApp {
-    /// Wendet `spec` auf den aktiven Layer an.
+    /// Applies `spec` to the active layer.
     ///
-    /// Ablauf: Eingabe klonen (Snapshot bleibt unangetastet), GPU-Effekt über
-    /// [`crate::gpu::GpuBridge::apply_effect`] versuchen, sonst/bei Fehler die
-    /// CPU-Referenz nutzen, mit der aktuellen Auswahl maskieren, DANN
-    /// `record_before` und den Layer ersetzen.
-    /// Berechnet das maskierte Effekt-Ergebnis für eine Surface (GPU-first,
-    /// CPU-Fallback). `None` bei Größen-Mismatch.
+    /// Flow: clone the input (the snapshot stays untouched), try the GPU effect via
+    /// [`crate::gpu::GpuBridge::apply_effect`], otherwise or on error use the
+    /// CPU reference, mask with the current selection, THEN
+    /// `record_before` and replace the layer.
+    /// Computes the masked effect result for a surface (GPU first,
+    /// CPU fallback). `None` on a size mismatch.
     pub(crate) fn compute_effect_surface_for(
         &mut self,
         base: &Surface,
@@ -3090,8 +3090,8 @@ impl EditorApp {
     }
 
     pub(crate) fn apply_effect_to_active_layer(&mut self, spec: EffectSpec) {
-        // Eine laufende Live-Vorschau zuerst verwerfen: Basis wiederherstellen,
-        // damit genau ein History-Schritt aus dem echten Ausgangszustand entsteht.
+        // Drop a running live preview first: restore the base
+        // so exactly one history step is created from the real starting state.
         self.discard_live_effect_preview();
         if !effect_is_noop(&spec) {
             self.last_effect = Some(spec);
@@ -3130,10 +3130,10 @@ impl EditorApp {
             return;
         };
 
-        // Keine Pixeländerung (z. B. Auto-Level auf bereits gestreckter Ebene):
-        // keinen leeren History-Schritt erzeugen.
+        // No pixel change (for example auto-level on an already stretched layer):
+        // do not create an empty history step.
         if result == base {
-            self.error = gpu_error.map(|message| format!("{message} (CPU-Fallback genutzt)"));
+            self.error = gpu_error.map(|message| format!("{message} (used CPU fallback)"));
             self.status = format!("Effect \"{}\": no change.", spec.label());
             return;
         }
@@ -3144,7 +3144,7 @@ impl EditorApp {
         self.gpu_dirty = true;
         match gpu_error {
             Some(message) => {
-                self.error = Some(format!("{message} (CPU-Fallback genutzt)"));
+                self.error = Some(format!("{message} (used CPU fallback)"));
             }
             None => self.error = None,
         }
@@ -3583,8 +3583,8 @@ impl EditorApp {
         self.show_neonfy_dialog = true;
     }
 
-    /// Zeichnet alle offenen Effekt-Dialoge (Helligkeit/Kontrast, Gauß-Blur,
-    /// Levels, Posterize, Pixelate, Kanten, Schwellenwert, Rauschen, Schärfen,
+    /// Draws every open effect dialog (brightness/contrast, Gaussian blur,
+    /// levels, posterize, pixelate, edges, threshold, noise, sharpen,
     /// Relief).
     pub(crate) fn show_effect_dialogs(&mut self, ctx: &egui::Context) {
         if self.show_brightness_contrast {
@@ -3816,8 +3816,8 @@ impl EditorApp {
         }
     }
 
-    /// Direkt-Effekte (Invert/Graustufen/Sepia): bei aktiver Vorschau erst
-    /// einen Bestätigungs-Dialog mit Thumbnail zeigen, sonst sofort anwenden.
+    /// Direct effects (invert/grayscale/sepia): with preview on, first
+    /// show a confirmation dialog with a thumbnail, otherwise apply immediately.
     pub(crate) fn request_direct_effect(&mut self, spec: EffectSpec) {
         if self.show_effect_preview && !self.doc.active_layer().is_group() {
             self.pending_direct_effect = Some(spec);
@@ -3826,7 +3826,7 @@ impl EditorApp {
         }
     }
 
-    /// CPU-Vorschau-Toggle + Thumbnail (max. 256 px) für einen Effekt-Dialog.
+    /// CPU preview toggle + thumbnail (max 256 px) for an effect dialog.
     pub(crate) fn effect_preview_section(&mut self, ui: &mut egui::Ui, spec: EffectSpec) {
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.show_effect_preview, "Live preview on canvas");
@@ -3846,8 +3846,8 @@ impl EditorApp {
             "Live preview active: the canvas shows the current effect — no history entry until \"Apply\" is pressed.",
         );
 
-        // Optionale Mini-Vorschau aus dem Basis-Dokument (stabile Surface,
-        // damit der Thumbnail-Cache greift).
+        // Optional mini preview from the base document (stable surface,
+        // so the thumbnail cache hits).
         let (base_surface, base_selection) = match &self.live_effect_preview {
             Some(preview) => (
                 &preview.base.active_layer().surface,
@@ -3879,7 +3879,7 @@ impl EditorApp {
         }
     }
 
-    /// Bestätigungs-Dialog für Direkt-Effekte mit Vorschau.
+    /// Confirmation dialog for direct effects with preview.
     fn show_direct_effect_window(&mut self, ctx: &egui::Context) {
         let Some(spec) = self.pending_direct_effect else {
             return;
@@ -3929,7 +3929,7 @@ impl EditorApp {
         }
     }
 
-    /// Helligkeit/Kontrast-Dialog (offen über das Effekte-Menü).
+    /// Brightness/contrast dialog (opened from the Effects menu).
     fn show_brightness_contrast_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -3996,7 +3996,7 @@ impl EditorApp {
         }
     }
 
-    /// Gauß-Weichzeichner-Dialog (Radius 0..=64, 0 = aus/kein Undo).
+    /// Gaussian blur dialog (radius 0..=64, 0 = off/no undo).
     fn show_blur_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -4030,8 +4030,8 @@ impl EditorApp {
                         .integer(),
                 );
                 ui.label(
-                    "0 = aus (kein Undo-Schritt). Kernel: r = round(Radius), \
-                     σ = max(Radius/2, 0.5); der Rand wird fortgesetzt (edge repeat).",
+                    "0 = off (no undo step). Kernel: r = round(radius), \
+                     σ = max(radius/2, 0.5); the edge is extended (edge repeat).",
                 );
                 ui.label(
                     "Note: GPU effects read the result back; applying can take a moment on very \
@@ -4061,7 +4061,7 @@ impl EditorApp {
         }
     }
 
-    /// Levels-Dialog: Schwarzpunkt, Weißpunkt, Gamma.
+    /// Levels dialog: black point, white point, gamma.
     fn show_levels_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -4142,7 +4142,7 @@ impl EditorApp {
         }
     }
 
-    /// Posterize-Dialog: Anzahl Stufen (2..=32).
+    /// Posterize dialog: number of levels (2..=32).
     fn show_posterize_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -4204,7 +4204,7 @@ impl EditorApp {
         }
     }
 
-    /// Pixelate-Dialog: Blockgröße n×n (2..=64).
+    /// Pixelate dialog: block size n×n (2..=64).
     fn show_pixelate_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -4238,8 +4238,8 @@ impl EditorApp {
                         .integer(),
                 );
                 ui.label(
-                    "Mittelt die RGB-Werte je Block (n×n); Alpha bleibt erhalten, \
-                     Randblöcke werden beschnitten.",
+                    "Averages RGB per block (n×n); alpha is preserved and \
+                     edge blocks are clipped.",
                 );
                 ui.label(
                     "Note: GPU effects read the result back; applying can take a moment on very \
@@ -4269,7 +4269,7 @@ impl EditorApp {
         }
     }
 
-    /// Kanten-Dialog: Sobel-Stärke 0..=4.
+    /// Edges dialog: Sobel strength 0..=4.
     fn show_edge_detect_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -4303,9 +4303,9 @@ impl EditorApp {
                         .fixed_decimals(2),
                 );
                 ui.label(
-                    "Sobel-Kantenerkennung auf Rec.601-Luma. Achtung: Stärke 0 \
-                     ergibt ein schwarzes Bild (Kanten-Magnitude 0). Alpha bleibt \
-                     erhalten.",
+                    "Sobel edge detection on Rec.601 luma. Warning: strength 0 \
+                     yields a black image (edge magnitude 0). Alpha is \
+                     preserved.",
                 );
                 ui.label(
                     "Note: GPU effects read the result back; applying can take a moment on very \
@@ -4402,7 +4402,7 @@ impl EditorApp {
         }
     }
 
-    /// Rauschen-Dialog: Stärke 0..=1, optional monochrom.
+    /// Noise dialog: strength 0..=1, optionally monochrome.
     fn show_noise_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -4440,8 +4440,8 @@ impl EditorApp {
                     "Monochrome (one noise value for R/G/B)",
                 );
                 ui.label(
-                    "Deterministisches additives RGB-Rauschen; Stärke 0 = keine \
-                     Änderung (kein Undo-Schritt). Alpha bleibt erhalten.",
+                    "Deterministic additive RGB noise; strength 0 = no \
+                     change (no undo step). Alpha is preserved.",
                 );
                 ui.label(
                     "Note: GPU effects read the result back; applying can take a moment on very \
@@ -4471,7 +4471,7 @@ impl EditorApp {
         }
     }
 
-    /// Schärfen-Dialog: 3×3-Schärfe-Kernel, Stärke 0..=2 (0 = neutral).
+    /// Sharpen dialog: 3×3 sharpen kernel, strength 0..=2 (0 = neutral).
     fn show_sharpen_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -4543,7 +4543,7 @@ impl EditorApp {
         }
     }
 
-    /// Prägen-Dialog: Winkel 0..=360, Stärke 0..=10 (nie No-Op).
+    /// Emboss dialog: angle 0..=360, strength 0..=10 (never a no-op).
     fn show_emboss_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -4621,7 +4621,7 @@ impl EditorApp {
         }
     }
 
-    /// Kurven-Dialog: interaktiver Graph mit fünf ziehbaren Kontrollpunkten.
+    /// Curves dialog: interactive graph with five draggable control points.
     fn show_curves_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -4669,7 +4669,7 @@ impl EditorApp {
                         grid_stroke,
                     );
                 }
-                // Identitäts-Referenz (Diagonale).
+                // Identity reference (diagonal).
                 painter.line_segment(
                     [
                         egui::pos2(rect.left(), rect.bottom()),
@@ -4702,7 +4702,7 @@ impl EditorApp {
                     );
                 }
 
-                // Interaktion: Klick/Drag setzt den nächstgelegenen Punkt.
+                // Interaction: click/drag sets the nearest point.
                 if (response.drag_started() || response.clicked())
                     && let Some(pos) = response.interact_pointer_pos()
                 {
@@ -4767,7 +4767,7 @@ impl EditorApp {
         }
     }
 
-    /// Glow-Dialog: Radius 0..=64, Intensität 0..=4.
+    /// Glow dialog: radius 0..=64, intensity 0..=4.
     fn show_glow_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -4835,7 +4835,7 @@ impl EditorApp {
         }
     }
 
-    /// Ölfarbe-Dialog (Kuwahara-Effekt, Pinselgröße 1..=8).
+    /// Oil-paint dialog (Kuwahara effect, brush size 1..=8).
     fn show_oil_paint_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -4897,7 +4897,7 @@ impl EditorApp {
         }
     }
 
-    /// Bewegungsunschärfe-Dialog (Distanz 0..=64, Winkel 0..=360°).
+    /// Motion-blur dialog (distance 0..=64, angle 0..=360°).
     fn show_motion_blur_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -4931,7 +4931,7 @@ impl EditorApp {
                         &mut self.motion_blur_params.distance,
                         MOTION_BLUR_DISTANCE_RANGE,
                     )
-                    .text("Distanz")
+                    .text("Distance")
                     .fixed_decimals(1),
                 );
                 crate::theme::note_slider(ui.ctx());
@@ -4947,7 +4947,7 @@ impl EditorApp {
                 ui.label(
                     "Smear along the direction (cos, sin); distance < 0.5 = no change (no undo step).",
                 );
-                ui.label("Alpha bleibt byte-identisch.");
+                ui.label("Alpha stays byte-identical.");
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
@@ -4972,7 +4972,7 @@ impl EditorApp {
         }
     }
 
-    /// Bleistiftskizze-Dialog (Stärke 0..=4).
+    /// Pencil-sketch dialog (strength 0..=4).
     fn show_pencil_sketch_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5010,7 +5010,7 @@ impl EditorApp {
                     .fixed_decimals(2),
                 );
                 ui.label("Sobel edges on the luma, output as a bright sketch; never a no-op.");
-                ui.label("Alpha bleibt byte-identisch.");
+                ui.label("Alpha stays byte-identical.");
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
                 }
@@ -5035,7 +5035,7 @@ impl EditorApp {
         }
     }
 
-    /// Farbton/Sättigung-Dialog (Hue −180..=180, Sättigung/Helligkeit −1..=1).
+    /// Hue/saturation dialog (hue −180..=180, saturation/lightness −1..=1).
     fn show_hue_saturation_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5088,7 +5088,7 @@ impl EditorApp {
                 if self.hue_saturation_params.is_identity() {
                     ui.label("Neutral: no change (no undo step).");
                 } else {
-                    ui.label("Alpha bleibt byte-identisch.");
+                    ui.label("Alpha stays byte-identical.");
                 }
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     cancel = true;
@@ -5114,7 +5114,7 @@ impl EditorApp {
         }
     }
 
-    /// Belichtungs-Dialog (EV −5..=5).
+    /// Exposure dialog (EV −5..=5).
     fn show_exposure_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5178,7 +5178,7 @@ impl EditorApp {
         }
     }
 
-    /// Temperatur/Farbton-Dialog (je −1..=1).
+    /// Temperature/tint dialog (each −1..=1).
     fn show_temperature_tint_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5256,7 +5256,7 @@ impl EditorApp {
         }
     }
 
-    /// Entsättigungs-Dialog (0..=1).
+    /// Desaturate dialog (0..=1).
     fn show_desaturate_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5319,7 +5319,7 @@ impl EditorApp {
         }
     }
 
-    /// Vignette-Dialog (Stärke/Radius 0..=1).
+    /// Vignette dialog (strength/radius 0..=1).
     fn show_vignette_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5391,7 +5391,7 @@ impl EditorApp {
         }
     }
 
-    /// Tuscheskizze-Dialog (Stärke 0..=4).
+    /// Ink-sketch dialog (strength 0..=4).
     fn show_ink_sketch_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5490,7 +5490,7 @@ impl EditorApp {
                 crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.clouds_params.scale, CLOUDS_SCALE_RANGE)
-                        .text("Skala (px)")
+                        .text("Scale (px)")
                         .logarithmic(true)
                         .fixed_decimals(0),
                 );
@@ -5534,7 +5534,7 @@ impl EditorApp {
         }
     }
 
-    /// Schlagschatten-Dialog (Offset, Radius, Deckkraft, Farbe+Alpha).
+    /// Drop-shadow dialog (offset, radius, opacity, color+alpha).
     fn show_drop_shadow_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5646,7 +5646,7 @@ impl EditorApp {
         }
     }
 
-    /// Kontur-Dialog (Breite 1..=64, Farbe+Alpha).
+    /// Outline dialog (width 1..=64, color+alpha).
     fn show_outline_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5734,7 +5734,7 @@ impl EditorApp {
         }
     }
 
-    /// Radialer Weichzeichner (Winkel 0..=360).
+    /// Radial blur (angle 0..=360).
     fn show_radial_blur_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5803,7 +5803,7 @@ impl EditorApp {
         }
     }
 
-    /// Zoom-Weichzeichner (Stärke 0..=1).
+    /// Zoom blur (strength 0..=1).
     fn show_zoom_blur_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5868,7 +5868,7 @@ impl EditorApp {
         }
     }
 
-    /// Ausbeulen (Stärke −1..=1).
+    /// Bulge (strength −1..=1).
     fn show_bulge_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5933,7 +5933,7 @@ impl EditorApp {
         }
     }
 
-    /// Verdrehen (Winkel −360..=360).
+    /// Twist (angle −360..=360).
     fn show_twist_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -6002,7 +6002,7 @@ impl EditorApp {
         }
     }
 
-    /// Schwarzweiß mit frei wählbaren RGB-Gewichten (0..=2).
+    /// Black and white with freely chosen RGB weights (0..=2).
     fn show_black_and_white_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -6145,7 +6145,7 @@ impl EditorApp {
         }
     }
 
-    /// Oberflächen-Weichzeichner (Radius 1..=5, Schwelle 0..=255).
+    /// Surface blur (radius 1..=5, threshold 0..=255).
     fn show_surface_blur_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -6212,7 +6212,7 @@ impl EditorApp {
         }
     }
 
-    /// Rote Augen entfernen (Stärke 0..=1).
+    /// Red-eye removal (strength 0..=1).
     fn show_red_eye_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -6277,7 +6277,7 @@ impl EditorApp {
         }
     }
 
-    /// Fragment (Kopien 2..=50, Abstand 0..=100, Winkel 0..=360).
+    /// Fragment (copies 2..=50, distance 0..=100, angle 0..=360).
     fn show_fragment_blur_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -6319,7 +6319,7 @@ impl EditorApp {
                         &mut self.fragment_blur_params.distance,
                         FRAGMENT_DISTANCE_RANGE,
                     )
-                    .text("Abstand (px)")
+                    .text("Distance (px)")
                     .step_by(0.1)
                     .fixed_decimals(1),
                 );
@@ -6364,7 +6364,7 @@ impl EditorApp {
         }
     }
 
-    /// Kacheln (Kachelgröße 2..=200, Stärke −20..=20, Winkel −45..=45).
+    /// Tiles (tile size 2..=200, strength −20..=20, angle −45..=45).
     fn show_tile_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -6445,7 +6445,7 @@ impl EditorApp {
         }
     }
 
-    /// Farbbalance (drei Achsen −1..=1).
+    /// Color balance (three axes -1..=1).
     fn show_color_balance_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -6528,7 +6528,7 @@ impl EditorApp {
         }
     }
 
-    /// Lichter & Schatten (zwei Regler −1..=1).
+    /// Highlights & shadows (two sliders -1..=1).
     fn show_highlights_shadows_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -6606,7 +6606,7 @@ impl EditorApp {
         }
     }
 
-    /// Julia-Fraktal (Zoom 0,1..=8, Winkel 0..=360, Iterationen 16..=256).
+    /// Julia fractal (zoom 0.1..=8, angle 0..=360, iterations 16..=256).
     fn show_julia_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -6655,7 +6655,7 @@ impl EditorApp {
                         &mut self.julia_params.iterations,
                         JULIA_ITERATIONS_RANGE,
                     )
-                    .text("Iterationen"),
+                    .text("Iterations"),
                 );
                 ui.label(
                     "Julia set around the image center; grayscale from escape_iter/iterations, alpha stays byte-identical.",
@@ -6767,7 +6767,7 @@ impl EditorApp {
         }
     }
 
-    /// Linse (Stärke −1..=1).
+    /// Lens (strength −1..=1).
     fn show_lens_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -6863,14 +6863,14 @@ impl EditorApp {
                 crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.dents_params.scale, DENTS_SCALE_RANGE)
-                        .text("Skala (px)")
+                        .text("Scale (px)")
                         .logarithmic(true)
                         .fixed_decimals(0),
                 );
                 crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.dents_params.depth, DENTS_DEPTH_RANGE)
-                        .text("Tiefe")
+                        .text("Depth")
                         .step_by(0.1)
                         .fixed_decimals(1),
                 );
@@ -6904,7 +6904,7 @@ impl EditorApp {
         }
     }
 
-    /// Bevel (Winkel 0..=360, Stärke 0..=2).
+    /// Bevel (angle 0..=360, strength 0..=2).
     fn show_bevel_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -6980,7 +6980,7 @@ impl EditorApp {
         }
     }
 
-    /// Polare Inversion (Stärke −4..=4).
+    /// Polar inversion (strength −4..=4).
     fn show_polar_inversion_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -7048,7 +7048,7 @@ impl EditorApp {
         }
     }
 
-    /// Weichzeichnen (Stärke 0..=1).
+    /// Soften (strength 0..=1).
     fn show_soften_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -7111,7 +7111,7 @@ impl EditorApp {
         }
     }
 
-    /// Rauschen entfernen (Radius 1..=5, Stärke 0..=1).
+    /// Reduce noise (radius 1..=5, strength 0..=1).
     fn show_reduce_noise_window(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -7829,7 +7829,7 @@ impl EditorApp {
                         &mut self.scanlines_params.spacing,
                         SCANLINE_MIN_SPACING..=SCANLINE_MAX_SPACING,
                     )
-                    .text("Abstand"),
+                    .text("Spacing"),
                 );
                 crate::theme::note_slider(ui.ctx());
                 ui.add(
@@ -8038,7 +8038,7 @@ impl EditorApp {
                         &mut self.halftone_params.cell,
                         HALFTONE_MIN_CELL..=HALFTONE_MAX_CELL,
                     )
-                    .text("Zelle"),
+                    .text("Cell"),
                 );
                 crate::theme::note_slider(ui.ctx());
                 ui.add(
@@ -8391,7 +8391,7 @@ impl EditorApp {
                         &mut self.block_shift_params.cell,
                         BLOCK_MIN_CELL..=BLOCK_MAX_CELL,
                     )
-                    .text("Zelle"),
+                    .text("Cell"),
                 );
                 crate::theme::note_slider(ui.ctx());
                 ui.add(
@@ -8995,7 +8995,7 @@ mod tests {
             BlurParams::default().into_spec(),
             EffectSpec::GaussianBlur { radius: 0.0 }
         );
-        // Radius 0 = neutral: kein Undo-Schritt in der UI.
+        // Radius 0 = neutral: no undo step in the UI.
         assert!(BlurParams::default().into_spec().is_identity());
 
         let nan = BlurParams { radius: f32::NAN };
@@ -9020,7 +9020,7 @@ mod tests {
         };
         assert_eq!(infinite.sanitized().radius, MAX_BLUR_RADIUS);
 
-        // Radius < 0.5 rundet auf Kernel 0 -> byte-identisch, also kein Undo.
+        // Radius < 0.5 rounds to kernel 0 -> byte-identical, so no undo.
         assert!(effect_is_noop(&BlurParams { radius: 0.3 }.into_spec()));
         assert!(!effect_is_noop(&BlurParams { radius: 0.5 }.into_spec()));
         assert!(effect_is_noop(
@@ -9071,13 +9071,13 @@ mod tests {
         assert_eq!(PosterizeParams { levels: 0 }.sanitized().levels, 2);
         assert_eq!(PosterizeParams { levels: 1 }.sanitized().levels, 2);
         assert_eq!(PosterizeParams { levels: 999 }.sanitized().levels, 32);
-        // Posterize quantisiert immer -> kein NoOp, auch nicht mit Default.
+        // Posterize always quantizes -> not a no-op, not even at the default.
         assert!(!effect_is_noop(&PosterizeParams::default().into_spec()));
     }
 
     #[test]
     fn pixelate_edge_threshold_params_clamp_and_noop() {
-        // Pixelate: Blockgröße 2..=64, Default 8.
+        // Pixelate: block size 2..=64, default 8.
         assert_eq!(PixelateParams::default().size, 8);
         assert_eq!(PixelateParams { size: 0 }.sanitized().size, 2);
         assert_eq!(PixelateParams { size: 1 }.sanitized().size, 2);
@@ -9089,8 +9089,8 @@ mod tests {
             other => panic!("expected Pixelate, got {other:?}"),
         }
 
-        // Kanten: Stärke 0..=4, NaN -> Default 1. Stärke 0 ist KEIN No-op:
-        // die Sobel-Magnitude ist dann 0, das Bild wird schwarz.
+        // Edges: strength 0..=4, NaN -> default 1. Strength 0 is NOT a no-op:
+        // the Sobel magnitude is then 0 and the image turns black.
         assert_eq!(EdgeDetectParams::default().strength, 1.0);
         assert_eq!(
             EdgeDetectParams { strength: f32::NAN }.sanitized().strength,
@@ -9120,7 +9120,7 @@ mod tests {
 
     #[test]
     fn noise_sharpen_emboss_params_clamp_and_noop() {
-        // Rauschen: Stärke 0..=1, Core-Default 0.25, farbig (monochrome=false); NaN -> 0.
+        // Noise: strength 0..=1, core default 0.25, colored (monochrome=false); NaN -> 0.
         let noise_default = NoiseParams::default();
         assert_eq!(noise_default.amount, NOISE_DEFAULT_AMOUNT);
         assert!(!noise_default.monochrome); // Core-Default: farbig
@@ -9163,7 +9163,7 @@ mod tests {
             }
             other => panic!("expected Noise, got {other:?}"),
         }
-        // amount 0 = neutral; Default ist eine echte Änderung.
+        // amount 0 = neutral; the default is a real change.
         assert!(effect_is_noop(
             &NoiseParams {
                 amount: 0.0,
@@ -9173,7 +9173,7 @@ mod tests {
         ));
         assert!(!effect_is_noop(&NoiseParams::default().into_spec()));
 
-        // Scharfzeichnen: Stärke 0..=10, Default 1.0, NaN -> 0, 0 = neutral.
+        // Sharpen: strength 0..=10, default 1.0, NaN -> 0, 0 = neutral.
         assert_eq!(SharpenParams::default().amount, SHARPEN_DEFAULT_STRENGTH);
         assert_eq!(SharpenParams { amount: f32::NAN }.sanitized().amount, 0.0);
         assert_eq!(SharpenParams { amount: -3.0 }.sanitized().amount, 0.0);
@@ -9182,7 +9182,7 @@ mod tests {
         assert!(effect_is_noop(&SharpenParams { amount: 0.0 }.into_spec()));
         assert!(!effect_is_noop(&SharpenParams::default().into_spec()));
 
-        // Prägen: Winkel 0..=360 (NaN->45), Stärke 0..=10 (NaN->1), nie No-Op.
+        // Emboss: angle 0..=360 (NaN->45), strength 0..=10 (NaN->1), never a no-op.
         let emboss = EmbossParams::default();
         assert_eq!(emboss.angle, EMBOSS_DEFAULT_ANGLE);
         assert_eq!(emboss.strength, EMBOSS_DEFAULT_STRENGTH);
@@ -9208,7 +9208,7 @@ mod tests {
         .sanitized();
         assert_eq!(clamped.angle, 0.0);
         assert_eq!(clamped.strength, 0.0);
-        // Auch Stärke 0 bleibt ein Effekt (grau), nie Identity.
+        // Even strength 0 stays an effect (gray), never identity.
         assert!(!effect_is_noop(
             &EmbossParams {
                 angle: 0.0,
@@ -9241,7 +9241,7 @@ mod tests {
             other => panic!("expected Curves, got {other:?}"),
         }
 
-        // Ein veränderter Punkt ist kein No-op mehr.
+        // A changed point is no longer a no-op.
         let mut custom = params;
         custom.points[2] = 200;
         assert!(!custom.is_identity());
@@ -9251,7 +9251,7 @@ mod tests {
             other => panic!("expected Curves, got {other:?}"),
         }
 
-        // Reset stellt die Identität wieder her.
+        // Reset restores the identity.
         custom.reset();
         assert!(custom.is_identity());
         assert_eq!(custom.points, CURVES_IDENTITY);
@@ -9284,7 +9284,7 @@ mod tests {
         assert_eq!(out_of_range.intensity, *GLOW_INTENSITY_RANGE.end());
         assert!(effect_is_noop(&out_of_range.into_spec()));
 
-        // Intensität 0 = Identität; Radius 64/Intensität 4 = voller Effekt.
+        // Intensity 0 = identity; radius 64/intensity 4 = full effect.
         assert!(effect_is_noop(
             &GlowParams {
                 radius: 8.0,
@@ -9312,10 +9312,10 @@ mod tests {
         let defaults = OilPaintParams::default();
         assert_eq!(defaults.brush_size, OIL_BRUSH_SIZE_DEFAULT);
         assert_eq!(defaults.sanitized(), defaults);
-        // Pinselgröße ist nie Identität (1..=8).
+        // Brush size is never identity (1..=8).
         assert!(!effect_is_noop(&defaults.into_spec()));
 
-        // 0 -> 1, zu groß -> 8.
+        // 0 -> 1, too large -> 8.
         assert_eq!(
             OilPaintParams { brush_size: 0 }.sanitized().brush_size,
             OIL_BRUSH_SIZE_MIN
@@ -9462,7 +9462,7 @@ mod tests {
         assert_eq!(clamped.lightness, *SATURATION_RANGE.end());
         assert!(!clamped.is_identity());
 
-        // Jede einzelne Änderung ist ein Effekt.
+        // Every individual change is an effect.
         for params in [
             HueSaturationParams {
                 hue: 45.0,
@@ -9570,7 +9570,7 @@ mod tests {
     }
     #[test]
     fn exposure_temperature_desaturate_params_and_noop() {
-        // Belichtung: Default 0, Clamp −5..=5, NaN -> 0, 0 = NoOp.
+        // Exposure: default 0, clamp −5..=5, NaN -> 0, 0 = no-op.
         let exposure = ExposureParams::default();
         assert_eq!(exposure.amount, 0.0);
         assert!(exposure.is_noop());
@@ -9587,7 +9587,7 @@ mod tests {
             other => panic!("expected Exposure, got {other:?}"),
         }
 
-        // Temperatur/Farbton: beide 0 = NoOp, Clamp/NaN.
+        // Temperature/tint: both 0 = no-op, clamp/NaN.
         let neutral = TemperatureTintParams::default();
         assert!(neutral.is_noop());
         assert!(effect_is_noop(&neutral.into_spec()));
@@ -9625,7 +9625,7 @@ mod tests {
         }
         assert!(!effect_is_noop(&spec));
 
-        // Entsättigen: 0..=1, NaN -> 0, 0 = NoOp.
+        // Desaturate: 0..=1, NaN -> 0, 0 = no-op.
         assert!(DesaturateParams::default().is_noop());
         assert!(effect_is_noop(&DesaturateParams::default().into_spec()));
         assert_eq!(
@@ -9644,7 +9644,7 @@ mod tests {
         }
         assert!(!effect_is_noop(&spec));
 
-        // Alpha invertieren ist nie ein NoOp.
+        // Inverting alpha is never a no-op.
         assert!(!effect_is_noop(&EffectSpec::InvertAlpha));
     }
     #[test]
@@ -9683,7 +9683,7 @@ mod tests {
         assert!(!clamped.is_noop());
         assert!(!effect_is_noop(&clamped.into_spec()));
 
-        // Stärke > 0 mit beliebigem Radius ist ein Effekt.
+        // Strength > 0 at any radius is an effect.
         let spec = VignetteParams {
             amount: 0.75,
             radius: 0.25,
@@ -9700,7 +9700,7 @@ mod tests {
     }
     #[test]
     fn ink_sketch_and_clouds_params() {
-        // Tuscheskizze: Default 1.0, NaN -> 1.0, Clamp 0..=4, 0 = NoOp.
+        // Ink sketch: default 1.0, NaN -> 1.0, clamp 0..=4, 0 = no-op.
         let defaults = InkSketchParams::default();
         assert_eq!(defaults.strength, INK_SKETCH_DEFAULT_STRENGTH);
         assert!(!defaults.is_noop());
@@ -9727,7 +9727,7 @@ mod tests {
             other => panic!("expected InkSketch, got {other:?}"),
         }
 
-        // Wolken: Default 64/0, NaN-Skala -> 64, Clamp 4..=256, Seed bleibt.
+        // Clouds: default 64/0, NaN scale -> 64, clamp 4..=256, seed stays.
         assert_eq!(CloudsParams::default().scale, CLOUDS_DEFAULT_SCALE);
         assert_eq!(CloudsParams::default().seed, CLOUDS_DEFAULT_SEED);
         assert_eq!(
@@ -9781,7 +9781,7 @@ mod tests {
         assert!(!defaults.is_noop());
         assert!(!effect_is_noop(&defaults.into_spec()));
 
-        // Offsets/Radius/Deckkraft klemmen; NaN-Fälle.
+        // Offsets/radius/opacity are clamped; NaN cases.
         let clamped = DropShadowParams {
             offset_x: 99_999,
             offset_y: -99_999,
@@ -9805,7 +9805,7 @@ mod tests {
         assert_eq!(nan.radius, 0.0);
         assert_eq!(nan.opacity, 1.0);
 
-        // Deckkraft 0 oder Schattenfarbe mit Alpha 0 = kein Schatten.
+        // Opacity 0 or a shadow color with alpha 0 = no shadow.
         assert!(
             DropShadowParams {
                 opacity: 0.0,
@@ -9854,7 +9854,7 @@ mod tests {
         assert!(!effect_is_noop(&defaults.into_spec()));
         assert_eq!(defaults.sanitized(), defaults);
 
-        // 0 -> 1, zu groß -> 64, Alpha 0 = unsichtbar.
+        // 0 -> 1, too large -> 64, alpha 0 = invisible.
         assert_eq!(
             OutlineParams {
                 width: 0,
@@ -9961,7 +9961,7 @@ mod tests {
     }
     #[test]
     fn bulge_and_twist_params_clamp_and_noop() {
-        // Ausbeulen: Default 0.5, NaN -> 0, Clamp −1..=1, 0 = NoOp.
+        // Bulge: default 0.5, NaN -> 0, clamp −1..=1, 0 = no-op.
         let defaults = BulgeParams::default();
         assert_eq!(defaults.amount, BULGE_DEFAULT_AMOUNT);
         assert!(!defaults.is_noop());
@@ -9983,7 +9983,7 @@ mod tests {
             other => panic!("expected Bulge, got {other:?}"),
         }
 
-        // Verdrehen: Default 30°, NaN -> 30, Clamp −360..=360, 0 = NoOp.
+        // Twist: default 30°, NaN -> 30, clamp −360..=360, 0 = no-op.
         let defaults = TwistParams::default();
         assert_eq!(defaults.angle_degrees, TWIST_DEFAULT_ANGLE);
         assert!(!defaults.is_noop());
@@ -10024,7 +10024,7 @@ mod tests {
     }
     #[test]
     fn black_and_white_and_median_params() {
-        // Schwarzweiß: Rec.601-Defaults, NaN -> Defaults, Clamp 0..=2, nie NoOp.
+        // Black and white: Rec.601 defaults, NaN -> defaults, clamp 0..=2, never a no-op.
         let defaults = BlackAndWhiteParams::default();
         assert_eq!(defaults.red, BLACK_AND_WHITE_DEFAULT_RED);
         assert_eq!(defaults.green, BLACK_AND_WHITE_DEFAULT_GREEN);
@@ -10048,7 +10048,7 @@ mod tests {
         assert_eq!(clamped.red, 0.0);
         assert_eq!(clamped.green, *BLACK_AND_WHITE_WEIGHT_RANGE.end());
         assert_eq!(clamped.blue, 0.0);
-        // Selbst alle Gewichte 0 ist kein NoOp (Rec.601-Fallback im Core).
+        // Even all weights at 0 is not a no-op (Rec.601 fallback in the core).
         assert!(!effect_is_noop(&clamped.into_spec()));
         let spec = BlackAndWhiteParams {
             red: 0.5,
@@ -10084,7 +10084,7 @@ mod tests {
     }
     #[test]
     fn surface_blur_and_red_eye_params() {
-        // Oberflächen-Weichzeichner: Default 2/32, Clamp 1..=5, nie NoOp.
+        // Surface blur: default 2/32, clamp 1..=5, never a no-op.
         let defaults = SurfaceBlurParams::default();
         assert_eq!(defaults.radius, SURFACE_BLUR_DEFAULT_RADIUS);
         assert_eq!(defaults.threshold, SURFACE_BLUR_DEFAULT_THRESHOLD);
@@ -10120,7 +10120,7 @@ mod tests {
             other => panic!("expected SurfaceBlur, got {other:?}"),
         }
 
-        // Rote Augen: Default/NaN 1.0, Clamp 0..=1, 0 = NoOp.
+        // Red eye: default/NaN 1.0, clamp 0..=1, 0 = no-op.
         let defaults = RedEyeParams::default();
         assert_eq!(defaults.amount, RED_EYE_DEFAULT_AMOUNT);
         assert!(!defaults.is_noop());
@@ -10144,7 +10144,7 @@ mod tests {
     }
     #[test]
     fn fragment_and_tile_params_clamp_and_noop() {
-        // Fragment: Defaults 8/8/0, Clamps, NaN-Fälle, Abstand 0 = NoOp.
+        // Fragment: defaults 8/8/0, clamps, NaN cases, distance 0 = no-op.
         let defaults = FragmentBlurParams::default();
         assert_eq!(defaults.fragments, FRAGMENT_DEFAULT_COUNT);
         assert_eq!(defaults.distance, FRAGMENT_DEFAULT_DISTANCE);
@@ -10206,7 +10206,7 @@ mod tests {
             other => panic!("expected FragmentBlur, got {other:?}"),
         }
 
-        // Kacheln: Defaults 40/8/30, Clamps, NaN-Fälle, Stärke 0 = NoOp.
+        // Tiles: defaults 40/8/30, clamps, NaN cases, strength 0 = no-op.
         let defaults = TileParams::default();
         assert_eq!(defaults.tile_size, TILE_DEFAULT_SIZE);
         assert_eq!(defaults.intensity, TILE_DEFAULT_INTENSITY);
@@ -10219,7 +10219,7 @@ mod tests {
             rotation_degrees: 999.0,
         }
         .sanitized();
-        // 0 ist der Sentinel für den Default (40), nicht die Untergrenze.
+        // 0 is the sentinel for the default (40), not the lower bound.
         assert_eq!(clamped.tile_size, TILE_DEFAULT_SIZE);
         assert_eq!(clamped.intensity, *TILE_INTENSITY_RANGE.start());
         assert_eq!(clamped.rotation_degrees, *TILE_ROTATION_RANGE.end());
@@ -10558,7 +10558,7 @@ mod tests {
     }
     #[test]
     fn polar_inversion_and_soften_params() {
-        // Polare Inversion: Default 0 = NoOp, NaN -> 0, Clamp ±4.
+        // Polar inversion: default 0 = no-op, NaN -> 0, clamp ±4.
         let defaults = PolarInversionParams::default();
         assert_eq!(defaults.amount, 0.0);
         assert!(defaults.is_noop());
@@ -10582,7 +10582,7 @@ mod tests {
         }
         assert!(!effect_is_noop(&spec));
 
-        // Weichzeichnen: Default 0 = NoOp, NaN -> 0, Clamp 0..=1.
+        // Soften: default 0 = no-op, NaN -> 0, clamp 0..=1.
         let defaults = SoftenParams::default();
         assert!(defaults.is_noop());
         assert!(effect_is_noop(&defaults.into_spec()));
@@ -10605,7 +10605,7 @@ mod tests {
         assert_eq!(defaults.strength, REDUCE_NOISE_DEFAULT_STRENGTH);
         assert!(!defaults.is_noop());
         assert!(!effect_is_noop(&defaults.into_spec()));
-        // NaN-Stärke -> Default; Radius 0 -> 1; Clamps.
+        // NaN strength -> default; radius 0 -> 1; clamps.
         let nan = ReduceNoiseParams {
             radius: 0,
             strength: f32::NAN,

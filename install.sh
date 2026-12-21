@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
-# Automatischer Vulkan-Paint-Installer: holt Build-Abhängigkeiten, baut das
-# Release-Binary und installiert lokal.
+# Automatic Vulkan Paint installer: fetches build dependencies, builds the
+# release binary and installs it locally.
 #
-#   ./install.sh                 # Abhängigkeiten holen, bauen, nach ~/.local installieren
-#   ./install.sh --run           # bauen, installieren, danach starten
-#   ./install.sh --no-build      # vorhandenes Release-Binary installieren
+#   ./install.sh                 # fetch dependencies, build, install to ~/.local
+#   ./install.sh --run           # build, install, then start
+#   ./install.sh --no-build      # install an existing release binary
 #   PREFIX=/tmp/vpaint ./install.sh
-#   ./install.sh --uninstall     # installierte Dateien entfernen
+#   ./install.sh --uninstall     # remove the installed files
 #
-# Kein Root nötig; Rust/Toolchain und Cargo-Crates werden user-local geholt.
-# Systempakete (Vulkan-Loader, C-Linker) werden geprüft, aber nicht mit sudo
-# installiert.
+# No root required; Rust/toolchain and Cargo crates are fetched user-local.
+# System packages (Vulkan loader, C linker) are checked, but not installed with sudo.
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -20,9 +19,9 @@ CARGO_HOME=${CARGO_HOME:-"$HOME/.cargo"}
 RUSTUP_HOME=${RUSTUP_HOME:-"$HOME/.rustup"}
 export CARGO_HOME RUSTUP_HOME
 
-# Gepinnte Rustup-Bootstrap-Version mit unabhängig im Repo hinterlegten
-# SHA-256-Werten (x86_64/aarch64 Linux). So verlässt sich die Prüfung nicht
-# allein auf eine Checksumme von derselben Download-Origin.
+# Pinned rustup bootstrap version with SHA-256 values stored independently
+# in the repo (x86_64/aarch64 Linux). The check therefore does not rely
+# only on a checksum from the same download origin.
 RUSTUP_VERSION=1.29.3
 case "$(uname -m)" in
     x86_64)
@@ -34,27 +33,27 @@ case "$(uname -m)" in
         RUSTUP_SHA256=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
         ;;
     *)
-        echo "Fehler: Nicht unterstützte Architektur: $(uname -m) (x86_64/aarch64)." >&2
+        echo "Error: unsupported architecture: $(uname -m) (x86_64/aarch64)." >&2
         exit 1
         ;;
 esac
 
 usage() {
     cat <<USAGE
-Nutzung: $0 [--run] [--no-build] [--uninstall] [--help]
+Usage: $0 [--run] [--no-build] [--uninstall] [--help]
 
-  --run         Nach der Installation vpaint starten.
-  --no-build    Keinen Release-Build ausführen (vorhandenes Binary installieren).
-  --uninstall   Die installierten Dateien wieder entfernen.
-  --help        Diese Hilfe anzeigen.
+  --run         Start vpaint after installation.
+  --no-build    Do not run a release build (install an existing binary).
+  --uninstall   Remove the installed files.
+  --help        Show this help.
 
-Umgebung:
-  PREFIX        Installationspräfix (Default: \$HOME/.local)
+Environment:
+  PREFIX        Installation prefix (default: \$HOME/.local)
 USAGE
 }
 
-die() {
-    echo "Fehler: $*" >&2
+fail() {
+    echo "Error: $*" >&2
     exit 1
 }
 
@@ -69,7 +68,7 @@ for arg in "$@"; do
         --no-build) NO_BUILD=1 ;;
         --uninstall) UNINSTALL=1 ;;
         *)
-            echo "Fehler: unbekanntes Argument: $arg" >&2
+            echo "Error: unknown argument: $arg" >&2
             usage >&2
             exit 2
             ;;
@@ -77,36 +76,36 @@ for arg in "$@"; do
 done
 
 if ! command -v realpath >/dev/null 2>&1; then
-    die "realpath (GNU coreutils) wird benötigt, um PREFIX sicher zu prüfen."
+    fail "realpath (GNU coreutils) is required to validate PREFIX safely."
 fi
-PREFIX=$(realpath -m -- "$PREFIX") || die "Ungültiges Installationspräfix."
+PREFIX=$(realpath -m -- "$PREFIX") || fail "Invalid installation prefix."
 case "$PREFIX" in
-    ""|"/") die "Ungültiges Installationspräfix (Wurzelverzeichnis): '$PREFIX'." ;;
+    ""|"/") fail "Invalid installation prefix (root directory): '$PREFIX'." ;;
 esac
 
 if [ "$UNINSTALL" -eq 1 ]; then
     exec "$REPO_ROOT/scripts/install-local.sh" --uninstall
 fi
 
-# Architektur/System prüfen; die Rustup-Downloads sind pro Plattform getrennt.
+# Check architecture/OS; the rustup downloads are split per platform.
 case "$(uname -s)" in
     Linux) ;;
-    *) die "Dieser Installer unterstützt nur Linux." ;;
+    *) fail "This installer supports Linux only." ;;
 esac
 
-# Die gepinnte Toolchain ist Pflicht; ein fehlendes Feld darf nicht zu einem
-# stillen Wechsel auf eine andere Rust-Version führen.
+# The pinned toolchain is required; a missing field must not silently
+# switch to a different Rust version.
 [ -f "$REPO_ROOT/rust-toolchain.toml" ] \
-    || die "rust-toolchain.toml fehlt; gepinnte Rust-Version nicht bestimmbar."
+    || fail "rust-toolchain.toml is missing; pinned Rust version cannot be determined."
 CHANNEL=$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
     "$REPO_ROOT/rust-toolchain.toml" | head -n 1 || true)
-[ -n "$CHANNEL" ] || die "Kein channel in rust-toolchain.toml gefunden."
+[ -n "$CHANNEL" ] || fail "No channel found in rust-toolchain.toml."
 case "$CHANNEL" in
-    ""|*[!A-Za-z0-9._-]*) die "Ungültiger Toolchain-Name in rust-toolchain.toml." ;;
+    ""|*[!A-Za-z0-9._-]*) fail "Invalid toolchain name in rust-toolchain.toml." ;;
 esac
 
 
-# Cargo aus einer user-local-Installation bevorzugen, falls vorhanden.
+# Prefer Cargo from a user-local install when it is present.
 if [ -d "$CARGO_HOME/bin" ]; then
     PATH="$CARGO_HOME/bin:$PATH"
     export PATH
@@ -116,19 +115,19 @@ download_file() {
     url=$1
     destination=$2
     command -v curl >/dev/null 2>&1 \
-        || die "curl wird für den sicheren Rustup-Download benötigt (wget wird dafür nicht akzeptiert: kein erzwungener HTTPS-Redirect-Schutz)."
+        || fail "curl is required for the secure rustup download (wget is not accepted: no enforced HTTPS redirect protection)."
     curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
         --connect-timeout 15 --max-time 300 --retry 2 --retry-delay 1 \
         -fsSL "$url" -o "$destination"
 }
 
 install_rustup() {
-    echo "[install] Rustup nicht gefunden; hole gepinntes rustup-init $RUSTUP_VERSION (user-local, SHA-256-geprüft)…"
+    echo "[install] rustup not found; fetching pinned rustup-init $RUSTUP_VERSION (user-local, SHA-256 checked)…"
     command -v curl >/dev/null 2>&1 \
-        || die "curl wird für den sicheren Rustup-Download benötigt."
+        || fail "curl is required for the secure rustup download."
 
-    command -v sha256sum >/dev/null 2>&1 || die "sha256sum wird zur Prüfsummenverifikation benötigt."
-    command -v awk >/dev/null 2>&1 || die "awk wird zur Prüfsummenverifikation benötigt."
+    command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required for checksum verification."
+    command -v awk >/dev/null 2>&1 || fail "awk is required for checksum verification."
 
     temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/vpaint-rustup.XXXXXX")
     cleanup_rustup() {
@@ -138,14 +137,14 @@ install_rustup() {
     }
     trap cleanup_rustup EXIT
 
-    # Versionierte Archiv-URL; der Hash ist im Repo gepinnt und wird nicht von
-    # derselben Origin nachgeladen.
+    # Versioned archive URL; the hash is pinned in the repo and is not taken from
+    # the same origin.
     base="https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$RUSTUP_TARGET"
     download_file "$base/rustup-init" "$temp_dir/rustup-init"
 
     actual=$(sha256sum "$temp_dir/rustup-init" | awk '{ print tolower($1); exit }')
     if [ "$actual" != "$RUSTUP_SHA256" ]; then
-        die "rustup-init-Prüfsumme stimmt nicht überein (erwartet $RUSTUP_SHA256, erhalten $actual)."
+        fail "rustup-init checksum does not match (expected $RUSTUP_SHA256, got $actual)."
     fi
 
     chmod 700 "$temp_dir/rustup-init"
@@ -169,30 +168,30 @@ ensure_rust() {
         export PATH
     fi
 
-    # Die gepinnte Toolchain wird über rustup aufgelöst; System-Cargo ohne
-    # Rustup wird nicht stillschweigend akzeptiert.
+    # The pinned toolchain is resolved through rustup; system Cargo without
+    # rustup is not accepted silently.
     if ! rustup run "$CHANNEL" cargo --version >/dev/null 2>&1; then
-        echo "[install] Hole Rust-Toolchain $CHANNEL…"
+        echo "[install] Fetching Rust toolchain $CHANNEL…"
         rustup toolchain install "$CHANNEL" --profile minimal
     fi
     rustup run "$CHANNEL" cargo --version >/dev/null 2>&1 \
-        || die "Cargo für Toolchain $CHANNEL ist nicht verfügbar."
+        || fail "Cargo for toolchain $CHANNEL is not available."
     [ -f "$REPO_ROOT/Cargo.lock" ] \
-        || die "Cargo.lock fehlt; Release-Build mit --locked nicht möglich."
+        || fail "Cargo.lock is missing; a --locked release build is not possible."
 }
 
 ensure_build_deps() {
-    # Der C-Linker wird von Rust zum Verlinken des Binärs benötigt.
+    # Rust needs the C linker to link the binary.
     if ! command -v cc >/dev/null 2>&1 \
         && ! command -v gcc >/dev/null 2>&1 \
         && ! command -v clang >/dev/null 2>&1; then
-        die "Kein C-Linker (cc/gcc/clang) gefunden. Installiere z. B. build-essential/gcc."
+        fail "No C linker (cc/gcc/clang) found. Install build-essential/gcc, for example."
     fi
 }
 
 check_runtime_deps() {
-    # Vulkan kann zur Build-Zeit fehlen (z. B. CI), ist zur Laufzeit aber
-    # Pflicht. Wir installieren keine Systempakete und nutzen kein sudo.
+    # Vulkan may be missing at build time (for example in CI) but is required
+    # at runtime. We do not install system packages and do not use sudo.
     if command -v ldconfig >/dev/null 2>&1; then
         local vulkan_cache
         vulkan_cache=$(ldconfig -p 2>/dev/null || true)
@@ -205,10 +204,10 @@ check_runtime_deps() {
     if [ -n "$vulkan_path" ]; then
         return 0
     fi
-    echo "Hinweis: Vulkan-Loader (libvulkan.so.1) wurde nicht gefunden." >&2
-    echo "  Geprüft wird nur der Loader; ein funktionierender ICD/GPU-Treiber wird erst beim App-Start verwendet." >&2
+    echo "Note: Vulkan loader (libvulkan.so.1) was not found." >&2
+    echo "  Only the loader is checked; a working ICD/GPU driver is used only when the app starts." >&2
     echo "  Debian/Ubuntu: sudo apt install libvulkan1 mesa-vulkan-drivers" >&2
-    echo "  Arch:          sudo pacman -S vulkan-icd-loader (plus GPU-Treiber)" >&2
+    echo "  Arch:          sudo pacman -S vulkan-icd-loader (plus a GPU driver)" >&2
     echo "  Fedora:        sudo dnf install vulkan-loader" >&2
     return 1
 }
@@ -216,17 +215,17 @@ check_runtime_deps() {
 if [ "$NO_BUILD" -eq 0 ]; then
     ensure_rust
     ensure_build_deps
-    echo "[install] Hole Cargo-Abhängigkeiten (--locked)…"
+    echo "[install] Fetching Cargo dependencies (--locked)…"
     (cd "$REPO_ROOT" && rustup run "$CHANNEL" cargo fetch --locked)
-    echo "[install] Baue Release-Binary (cargo build --release --locked -p vpaint-app)…"
+    echo "[install] Building release binary (cargo build --release --locked -p vpaint-app)…"
     (cd "$REPO_ROOT" && rustup run "$CHANNEL" cargo build --release --locked -p vpaint-app)
 else
     [ -x "$REPO_ROOT/target/release/vpaint" ] \
-        || die "Kein Release-Binary unter target/release/vpaint; starte ohne --no-build."
+        || fail "No release binary at target/release/vpaint; run without --no-build."
 fi
 
 if ! check_runtime_deps && [ "$RUN" -eq 1 ]; then
-    die "vpaint kann ohne Vulkan-Loader nicht gestartet werden."
+    fail "vpaint cannot be started without the Vulkan loader."
 fi
 
 PREFIX="$PREFIX" "$REPO_ROOT/scripts/install-local.sh"

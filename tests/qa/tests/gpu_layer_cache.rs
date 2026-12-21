@@ -44,7 +44,7 @@ fn layered_document(width: u32, height: u32, layers: usize) -> Document {
         })
         .collect();
     if surfaces.is_empty() {
-        surfaces.push(Layer::new(1, "Hintergrund", pattern(width, height, 0)));
+        surfaces.push(Layer::new(1, "Background", pattern(width, height, 0)));
     }
     Document::from_layers(width, height, "gpu-cache", surfaces).expect("document")
 }
@@ -134,7 +134,7 @@ fn added_layers_are_uploaded_and_removed_layers_are_pruned() {
     );
 
     // Add one layer -> exactly one new upload, cache grows by one.
-    let added = doc.add_layer("Neu");
+    let added = doc.add_layer("New");
     doc.layers_mut()[added].surface = pattern(5, 3, 99);
     engine.composite(&doc);
     assert_eq!(engine.last_layer_uploads(), 1);
@@ -216,9 +216,9 @@ fn group_composites_use_the_synthetic_render_texture() {
     // textures (group children are composited into the synthetic group surface).
     let mut doc = Document::new(6, 5);
     doc.active_layer_mut().surface = pattern(6, 5, 1);
-    let group = doc.add_group("Gruppe");
-    assert!(doc.add_layer_to_group(group, "Kind A").is_some());
-    assert!(doc.add_layer_to_group(group, "Kind B").is_some());
+    let group = doc.add_group("Group");
+    assert!(doc.add_layer_to_group(group, "Child A").is_some());
+    assert!(doc.add_layer_to_group(group, "Child B").is_some());
     doc.layers_mut()[group].children_mut()[0].surface = pattern(6, 5, 2);
     doc.layers_mut()[group].children_mut()[1].surface = pattern(6, 5, 3);
 

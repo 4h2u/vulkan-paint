@@ -1,4 +1,4 @@
-//! Zentraler Canvas: GPU-Textur, Zoom/Pan, Pointer-Mapping und Tool-Eingabe.
+//! Central canvas: GPU texture, zoom/pan, pointer mapping and tool input.
 
 use eframe::egui;
 use vpaint_core::{SelectionCombineMode, Tool, brush::BrushKind, geom::Rect};
@@ -10,10 +10,10 @@ fn midpoint(a: egui::Pos2, b: egui::Pos2) -> egui::Pos2 {
 }
 
 impl EditorApp {
-    /// Baut die Flächen-Runs neu, wenn sich die Maske geändert hat.
+    /// Rebuilds the fill runs when the mask has changed.
     ///
-    /// Die Auswahl-Referenz und der Cache dürfen nicht gleichzeitig geborgt
-    /// werden, deshalb wird der neue Cache erst nach dem Ende des Borrows
+    /// The selection reference and the cache must not be borrowed at once,
+    /// so the new cache is built only after the borrow ends
     /// eingesetzt.
     fn sync_selection_fill_cache(&mut self) {
         enum Update {
@@ -93,8 +93,8 @@ impl EditorApp {
         ) * self.zoom;
         let image_rect = egui::Rect::from_min_size(rect.min + self.offset, doc_size);
 
-        // Washi-Arbeitsfläche, Seigaiha + Kirschzweig hinter dem Bild,
-        // Doppelrahmen mit Eck-Marken um das Dokument (nur Sakura dekoriert).
+        // Washi work surface, seigaiha + cherry branch behind the image,
+        // double frame with corner marks around the document (only Sakura decorates).
         crate::theme::paint_canvas_backdrop(
             ctx,
             painter,
@@ -105,8 +105,8 @@ impl EditorApp {
         );
 
         if image_rect.intersects(rect) {
-            // Transparenz-Hintergrund: optional Schachbrett (Repeat-Textur),
-            // sonst einfarbiges „Papier“.
+            // Transparency background: optional checkerboard (repeat texture),
+            // otherwise a solid “paper”.
             if self.checkerboard {
                 let cell = crate::app::checker_screen_cell_size(self.checker_size, self.zoom);
                 let uv = egui::Rect::from_min_size(
@@ -142,8 +142,8 @@ impl EditorApp {
             );
         }
 
-        // Dokumentraster: zoom-skaliert, an der Bild-Origin verankert und auf
-        // die sichtbare Bildfläche geclippt.
+        // Document grid: scaled with zoom, anchored at the image origin and
+        // clipped to the visible image area.
         if self.show_grid && image_rect.intersects(rect) {
             let screen_step = self.grid_size.max(1) as f32 * self.zoom;
             if screen_step >= 3.0 {
@@ -176,8 +176,8 @@ impl EditorApp {
             }
         }
 
-        // Aktive Auswahl: erst die Fläche (Akzentfarbe, schwaches Alpha), dann
-        // die Kontur darüber. Beides ist auf die sichtbare Bildfläche geclippt.
+        // Active selection: first the fill (accent color, weak alpha), then
+        // the outline on top. Both are clipped to the visible image area.
         if self.doc.selection().is_some() {
             let clip = image_rect.intersect(rect);
             if clip.width() > 0.0 && clip.height() > 0.0 {
@@ -212,7 +212,7 @@ impl EditorApp {
             self.selection_fill_cache = crate::selection_fill::SelectionFillCache::default();
         }
 
-        // Vorschau der Auswahl, während aufgezogen wird.
+        // Preview of the selection while it is being dragged.
         if let Some(DragState::Select { start, current }) = &self.drag {
             let preview = self.screen_rect(Rect::from_points(*start, *current));
             let accent = self.accent_color();
@@ -227,7 +227,7 @@ impl EditorApp {
             );
         }
 
-        // Vorschau der Lasso-Auswahl.
+        // Preview of the lasso selection.
         if let Some(DragState::Lasso { points, current }) = &self.drag {
             let mut screen: Vec<egui::Pos2> =
                 points.iter().map(|p| self.doc_to_screen(*p)).collect();
@@ -241,8 +241,8 @@ impl EditorApp {
             }
         }
 
-        // Vorschau des Freiform-Polygons (Punkte + Cursor, geschlossene Kontur
-        // sobald genug Punkte vorhanden sind).
+        // Preview of the freeform polygon (points + cursor, closed outline
+        // once there are enough points).
         if self.tool == Tool::FreeformShape && !self.freeform_points.is_empty() {
             let color = self.color;
             let stroke = egui::Stroke::new(
@@ -275,7 +275,7 @@ impl EditorApp {
             }
         }
 
-        // Vorschau der Shape-Tools (Rechteck/Ellipse/Linie).
+        // Preview of the shape tools (rectangle/ellipse/line).
         if let Some(DragState::Shape { start, current }) = &self.drag {
             let from = self.doc_to_screen(*start);
             let to = self.doc_to_screen(*current);
@@ -339,7 +339,7 @@ impl EditorApp {
             );
         }
 
-        // Live-Vorschau des Gradient-Drags (Linie + Farbpunkte).
+        // Live preview of the gradient drag (line + color points).
         if let Some(DragState::Gradient { start, current }) = &self.drag {
             let from = self.doc_to_screen(*start);
             let to = self.doc_to_screen(*current);
@@ -371,7 +371,7 @@ impl EditorApp {
             );
         }
 
-        // Kopierstempel: Anker-Marker + Source-Crosshair (Quelle des Strichs).
+        // Clone stamp: anchor marker + source crosshair (source of the stroke).
         if self.tool == Tool::CloneStamp {
             if let Some(anchor) = self.clone_source_anchor {
                 let anchor_screen = self.doc_to_screen(anchor);
@@ -500,8 +500,8 @@ impl EditorApp {
         }
     }
 
-    /// Sichtbarer Paste/Move-Modus: Rahmen, acht Skalierungsgriffe und
-    /// Rotationsgriff oberhalb der aktuell transformierten Auswahl.
+    /// Visible paste/move mode: frame, eight scale handles and a
+    /// rotation handle above the selection currently being transformed.
     fn draw_paste_transform(&self, painter: &egui::Painter) {
         let Some(state) = self.paste_transform.as_ref() else {
             return;
@@ -549,9 +549,9 @@ impl EditorApp {
         );
     }
 
-    /// Zeichnet die 18-px-Lineale oben/links samt Ticks, Labels und Mausmarker.
-    /// Verlängert das obere Lineal über die rechte Settings-Leiste, damit
-    /// die Leiste unter dem Lineal beginnt und es nicht abschneidet.
+    /// Draws the 18 px rulers at the top/left, with ticks, labels and the mouse marker.
+    /// Extends the top ruler across the right settings bar so
+    /// the bar starts under the ruler and does not clip it.
     pub(crate) fn side_ruler_extension(&self, ctx: &egui::Context) {
         if !self.show_rulers {
             return;
@@ -705,7 +705,7 @@ impl EditorApp {
             );
         }
 
-        // Mauspositions-Marker auf beiden Linealen.
+        // Mouse-position marker on both rulers.
         if let Some(cursor) = self.cursor_doc {
             let marker = colors.marker;
             let x = image_rect.left() + cursor.x as f32 * self.zoom;
@@ -742,8 +742,8 @@ impl EditorApp {
             self.pan_by(response.drag_delta());
         }
 
-        // Senkrecht: Zwei-Finger-Zoom. Waagerecht: Fläche mitschieben.
-        // Ein einzelner Mausrad-Tick schwenkt, nachdem klar ist, dass kein Strom folgt.
+        // Vertical: two-finger zoom. Horizontal: pan the surface.
+        // A single mouse-wheel tick pans once it is clear that no gesture stream follows.
         let now = ctx.input(|i| i.time);
         let (zoom_delta, point, line) = if response.hovered() {
             ctx.input(|i| {
@@ -898,7 +898,7 @@ impl EditorApp {
             return;
         }
 
-        // Pinsel/Radierer: Links = Primärfarbe, Rechts (nur Pinsel) = Zweitfarbe.
+        // Brush/eraser: left = primary color, right (brush only) = secondary color.
         let brush_kind = match self.tool {
             Tool::Brush => Some(BrushKind::Paint),
             Tool::Eraser => Some(BrushKind::Erase),
@@ -953,7 +953,7 @@ impl EditorApp {
                 } else if response.clicked_by(primary)
                     && selection_mode == SelectionCombineMode::Replace
                 {
-                    // Klick ohne Ziehen hebt die Auswahl auf (nur im Replace-Modus).
+                    // A click without a drag clears the selection (replace mode only).
                     self.deselect();
                 }
                 if response.clicked_by(secondary) {
@@ -1033,7 +1033,7 @@ impl EditorApp {
                 if response.drag_stopped_by(primary) {
                     self.commit_gradient();
                 } else if point_inside && response.clicked_by(primary) {
-                    // Klick ohne Ziehen: Punkt-Füllung mit der Startfarbe.
+                    // A click without a drag: point fill with the start color.
                     self.paint_gradient_drag(doc_point, doc_point);
                 }
             }
@@ -1043,7 +1043,7 @@ impl EditorApp {
                     && alt
                     && (response.drag_started_by(primary) || response.clicked_by(primary))
                 {
-                    // Alt+Klick setzt nur die Quelle, es wird nicht gemalt.
+                    // Alt+click only sets the source; nothing is painted.
                     self.set_clone_source(doc_point);
                 } else if point_inside && response.drag_started_by(primary) {
                     self.begin_clone_stroke(doc_point);
@@ -1053,14 +1053,14 @@ impl EditorApp {
                 if response.drag_stopped_by(primary) {
                     self.end_clone_stroke();
                 } else if point_inside && response.clicked_by(primary) && !alt {
-                    // Klick ohne Ziehen = ein Stempel-Tupfer.
+                    // A click without a drag = one stamp dab.
                     self.begin_clone_stroke(doc_point);
                     self.end_clone_stroke();
                 }
             }
             Tool::Recolor => {
                 if point_inside && response.clicked_by(primary) {
-                    // Erster Klick sampelt die Ziel-Farbe.
+                    // The first click samples the target color.
                     self.sample_recolor_target(doc_point);
                 }
                 if point_inside && response.drag_started_by(primary) {
@@ -1244,7 +1244,7 @@ impl EditorApp {
             Tool::Brush | Tool::Eraser => {}
         }
 
-        // Rechtsklick pipettiert bei allen Werkzeugen außer Pinsel/Radierer.
+        // Right-click picks a color for every tool except brush/eraser.
         if !self.tool.is_selection()
             && !matches!(
                 self.tool,
@@ -1362,9 +1362,9 @@ impl EditorApp {
         let primary = egui::PointerButton::Primary;
         if response.drag_started_by(primary) {
             let current = response.interact_pointer_pos();
-            // `drag_started` wird erst nach der Bewegungs-Schwelle gemeldet.
-            // Hit-Test und Startwinkel/-distanz gehören deshalb zum ursprünglichen
-            // Press-Punkt; Move beginnt dagegen ohne Sprung am aktuellen Punkt.
+            // `drag_started` is reported only after the movement threshold.
+            // Hit testing and the start angle/distance therefore belong to the original
+            // press point; move starts at the current point without a jump.
             let Some(pointer) = ctx.input(|input| input.pointer.press_origin()).or(current) else {
                 return;
             };
@@ -1506,8 +1506,8 @@ impl EditorApp {
         self.apply_paste_transform();
     }
 
-    /// Beendet Strich/Drag, wenn die Maustaste außerhalb des Canvas losgelassen
-    /// wurde (dann feuert `drag_stopped` ggf. nicht).
+    /// Ends a stroke/drag when the mouse button is released outside the canvas
+    /// (`drag_stopped` may not fire then).
     fn finish_released(&mut self, ctx: &egui::Context) {
         let primary_down = ctx.input(|i| i.pointer.primary_down());
         let secondary_down = ctx.input(|i| i.pointer.secondary_down());
@@ -1548,7 +1548,7 @@ impl EditorApp {
         }
     }
 
-    /// Effektiver Auswahl-Kombinationsmodus inkl. Shift/Alt-Modifikatoren.
+    /// Effective selection combine mode, including Shift/Alt modifiers.
     fn current_selection_mode(&self, ctx: &egui::Context) -> SelectionCombineMode {
         let modifiers = ctx.input(|i| i.modifiers);
         crate::selection_ui::mode_with_modifiers(self.selection_mode, &modifiers)

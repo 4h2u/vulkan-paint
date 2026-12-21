@@ -1,14 +1,14 @@
-//! Portable-Modus: Einstellungen, Plugins und Crash-Logs liegen neben der
-//! ausführbaren Datei statt in den XDG-Verzeichnissen. Aktivierung über
-//! `--portable` oder `VPAINT_PORTABLE=1`.
+//! Portable mode: settings, plugins and crash logs live next to the
+//! executable instead of in the XDG directories. Enabled via
+//! `--portable` or `VPAINT_PORTABLE=1`.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-/// Umgebungsvariable zur Aktivierung des Portable-Modus.
+/// Environment variable that enables portable mode.
 pub(crate) const PORTABLE_ENV: &str = "VPAINT_PORTABLE";
 
-/// Aufgelöste Pfade im Portable-Modus (alle unter dem Exe-Verzeichnis).
+/// Resolved paths in portable mode (all under the executable directory).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PortablePaths {
     pub(crate) root: PathBuf,
@@ -17,7 +17,7 @@ pub(crate) struct PortablePaths {
     pub(crate) crashes: PathBuf,
 }
 
-/// Pfade für ein gegebenes Exe-Verzeichnis/Exe-Pfad.
+/// Paths for a given executable directory or executable path.
 pub(crate) fn portable_paths(exe: &Path) -> PortablePaths {
     let root = match exe.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
@@ -31,7 +31,7 @@ pub(crate) fn portable_paths(exe: &Path) -> PortablePaths {
     }
 }
 
-/// `true`, wenn die Env-Variable den Portable-Modus aktiviert.
+/// `true` when the environment variable enables portable mode.
 pub(crate) fn env_enabled(value: Option<&OsStr>) -> bool {
     let Some(value) = value else {
         return false;
@@ -41,12 +41,12 @@ pub(crate) fn env_enabled(value: Option<&OsStr>) -> bool {
     !text.is_empty() && text != "0" && !text.eq_ignore_ascii_case("false")
 }
 
-/// Kombinierte Erkennung aus CLI-Flag und Umgebung.
+/// Combined detection from the CLI flag and the environment.
 pub(crate) fn enabled(cli_flag: bool, env: Option<&OsStr>) -> bool {
     cli_flag || env_enabled(env)
 }
 
-/// Aktuelle Portable-Pfade (Exe-Pfad canonicalisiert, Fallback roh).
+/// Current portable paths (executable path canonicalized, fallback raw).
 pub(crate) fn current(cli_flag: bool) -> Option<PortablePaths> {
     let env = std::env::var_os(PORTABLE_ENV);
     if !enabled(cli_flag, env.as_deref()) {
@@ -71,7 +71,7 @@ mod tests {
         );
         assert_eq!(paths.plugins, PathBuf::from("/opt/vpaint/plugins"));
         assert_eq!(paths.crashes, PathBuf::from("/opt/vpaint/crashes"));
-        // Relativer Exe-Name ohne Elternpfad → aktuelles Verzeichnis.
+        // A relative executable name with no parent path → the current directory.
         let fallback = portable_paths(Path::new("vpaint"));
         assert_eq!(fallback.root, PathBuf::from("."));
     }

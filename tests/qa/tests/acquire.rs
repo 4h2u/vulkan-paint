@@ -110,7 +110,7 @@ fn make_executable(path: &Path) {
 
 #[test]
 fn command_resolver_priority_arguments_and_no_shell() {
-    let png = Path::new("/tmp/mein foto.png");
+    let png = Path::new("/tmp/my photo.png");
     let commands = screenshot_commands(png);
     let programs: Vec<&str> = commands
         .iter()
@@ -120,10 +120,10 @@ fn command_resolver_priority_arguments_and_no_shell() {
         programs,
         vec!["spectacle", "gnome-screenshot", "grim", "scrot"]
     );
-    assert_eq!(commands[0].1, vec!["-b", "-n", "-o", "/tmp/mein foto.png"]);
-    assert_eq!(commands[1].1, vec!["-f", "/tmp/mein foto.png"]);
-    assert_eq!(commands[2].1, vec!["/tmp/mein foto.png"]);
-    assert_eq!(commands[3].1, vec!["/tmp/mein foto.png"]);
+    assert_eq!(commands[0].1, vec!["-b", "-n", "-o", "/tmp/my photo.png"]);
+    assert_eq!(commands[1].1, vec!["-f", "/tmp/my photo.png"]);
+    assert_eq!(commands[2].1, vec!["/tmp/my photo.png"]);
+    assert_eq!(commands[3].1, vec!["/tmp/my photo.png"]);
     // Path with shell metacharacters stays one literal argument.
     let tricky = Path::new("/tmp/a;rm -rf /.png");
     for (_, args) in screenshot_commands(tricky) {
@@ -138,7 +138,7 @@ fn command_resolver_priority_arguments_and_no_shell() {
     let path_var = dir.display().to_string();
     let (program, args) = find_screenshot_command_in(png, Some(&path_var)).expect("resolver");
     assert_eq!(program, "grim", "grim comes before scrot");
-    assert_eq!(args, vec!["/tmp/mein foto.png"]);
+    assert_eq!(args, vec!["/tmp/my photo.png"]);
     // Adding a higher-priority tool wins.
     make_executable(&dir.join("spectacle"));
     let (program, _) = find_screenshot_command_in(png, Some(&path_var)).expect("resolver");
@@ -220,15 +220,15 @@ fn temp_png_paths_and_missing_tool_errors_are_safe() {
                 Ok(status) if status.success() => return Ok(()),
                 Ok(status) => errors.push(format!("{program}: Exit {status}")),
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                    errors.push(format!("{program}: nicht installiert"));
+                    errors.push(format!("{program}: not installed"));
                 }
                 Err(err) => errors.push(format!("{program}: {err}")),
             }
         }
         Err(format!(
-            "Screenshot fehlgeschlagen ({}).",
+            "Screenshot failed ({}).",
             if errors.is_empty() {
-                "unbekannter Fehler".to_owned()
+                "unknown error".to_owned()
             } else {
                 errors.join("; ")
             }
@@ -239,8 +239,8 @@ fn temp_png_paths_and_missing_tool_errors_are_safe() {
         vec![],
     )];
     let error = capture_with(&missing).expect_err("no screenshot tool in PATH");
-    assert!(error.contains("Screenshot fehlgeschlagen"), "{error}");
-    assert!(error.contains("nicht installiert"), "{error}");
+    assert!(error.contains("Screenshot failed"), "{error}");
+    assert!(error.contains("not installed"), "{error}");
     // A tool that exits non-zero is reported as an exit status.
     let fake = unique_temp_dir("failing");
     let script = fake.join("vpaint-qa-fail");

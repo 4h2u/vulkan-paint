@@ -1,4 +1,4 @@
-//! Cross-crate contract tests for "Bild als Ebene importieren".
+//! Cross-crate contract tests for "Import image as layer".
 //!
 //! The editor helpers (`centered_surface`, `insert_imported_layer`,
 //! `import_layer_name`, `import_layer_from_path`) live in the `vpaint-app` bin
@@ -202,7 +202,7 @@ fn oversized_images_are_clipped_at_the_document_bounds() {
 #[test]
 fn imported_layer_is_inserted_above_the_active_top_level_entry() {
     for active in 0..3 {
-        let mut doc = document_with_layers(&["Unten", "Oben"]);
+        let mut doc = document_with_layers(&["Bottom", "Top"]);
         doc.set_active_index(active);
         let names_before: Vec<String> = doc
             .layers()
@@ -233,8 +233,8 @@ fn imported_layer_is_inserted_above_the_active_top_level_entry() {
 
 #[test]
 fn importing_with_a_group_child_active_places_the_layer_above_the_group() {
-    let mut doc = document_with_layers(&["Unten"]);
-    let group = doc.add_group("Gruppe");
+    let mut doc = document_with_layers(&["Bottom"]);
+    let group = doc.add_group("Group");
     assert!(doc.add_layer_to_group(group, "Kind").is_some());
     assert!(doc.set_active_path(&[group, 0]));
     let index = reference_insert(&mut doc, Surface::transparent(8, 6), "Import");
@@ -250,7 +250,7 @@ fn importing_with_a_group_child_active_places_the_layer_above_the_group() {
 
 #[test]
 fn imported_layer_can_be_undone_and_keeps_existing_layers() {
-    let mut doc = document_with_layers(&["Unten", "Oben"]);
+    let mut doc = document_with_layers(&["Bottom", "Top"]);
     doc.set_active_index(1);
     let before = doc.snapshot();
     let existing: Vec<Surface> = doc
@@ -310,7 +310,7 @@ fn import_layer_names_come_from_the_file_stem() {
 #[test]
 fn failed_imports_do_not_mutate_the_document() {
     let dir = common::TempDir::new("import-errors");
-    let mut doc = document_with_layers(&["Unten"]);
+    let mut doc = document_with_layers(&["Bottom"]);
     let before = doc.snapshot();
     for path in [dir.file("missing.png"), dir.file("broken.png")] {
         if path.ends_with("broken.png") {
@@ -336,8 +336,8 @@ fn failed_imports_do_not_mutate_the_document() {
 
 #[test]
 fn ui_import_entry_is_unconditionally_enabled_with_headless_contract() {
-    // The File menu entry "Als Ebene importieren…" is always enabled (only the
-    // MRU "Liste leeren" entry is gated), opens the import dialog and routes the
+    // The File menu entry "Import as layer…" is always enabled (only the
+    // MRU "Clear list" entry is gated), opens the import dialog and routes the
     // chosen path through the import action. The dialog/path logic is UI code;
     // the headless contract is the placement pipeline verified above.
     let surface = pattern_surface(2, 2, 1);
@@ -352,12 +352,12 @@ fn ui_import_entry_is_unconditionally_enabled_with_headless_contract() {
     // A valid image file of any supported format imports (PNG here; the io
     // format matrix is covered in `tests/image_formats.rs`).
     let dir = common::TempDir::new("import-png");
-    let png = dir.file("bild.png");
+    let png = dir.file("image.png");
     save_image(
-        &Document::from_surface(pattern_surface(2, 2, 1), "bild"),
+        &Document::from_surface(pattern_surface(2, 2, 1), "image"),
         &png,
     )
     .expect("save png");
     let loaded = load_image(&png).expect("load png");
-    assert_eq!(loaded.name, "bild");
+    assert_eq!(loaded.name, "image");
 }

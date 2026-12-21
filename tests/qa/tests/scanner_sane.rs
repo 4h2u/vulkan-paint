@@ -73,14 +73,14 @@ fn available_in(program: &str, path_var: &str) -> bool {
 fn validate_png_file(path: &Path) -> Result<(), String> {
     const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     let metadata = std::fs::metadata(path)
-        .map_err(|err| format!("Scan-Datei fehlt ({}): {err}", path.display()))?;
+        .map_err(|err| format!("Scan file missing ({}): {err}", path.display()))?;
     if metadata.len() == 0 {
-        return Err(format!("Scan-Datei ist leer: {}", path.display()));
+        return Err(format!("Scan file is empty: {}", path.display()));
     }
     let bytes = std::fs::read(path)
-        .map_err(|err| format!("Scan-Datei nicht lesbar ({}): {err}", path.display()))?;
+        .map_err(|err| format!("Scan file not readable ({}): {err}", path.display()))?;
     if !bytes.starts_with(&PNG_SIGNATURE) {
-        return Err(format!("Scan-Datei ist kein PNG: {}", path.display()));
+        return Err(format!("Scan file is not a PNG: {}", path.display()));
     }
     Ok(())
 }
@@ -88,7 +88,7 @@ fn validate_png_file(path: &Path) -> Result<(), String> {
 fn load_scanned_png(path: &Path) -> Result<Document, String> {
     validate_png_file(path)?;
     let mut document = vpaint_io::load_image(path)
-        .map_err(|err| format!("Scan-PNG konnte nicht geladen werden: {err:#}"))?;
+        .map_err(|err| format!("Scan PNG could not be loaded: {err:#}"))?;
     document.name = "Scan".to_owned();
     Ok(document)
 }
@@ -97,7 +97,7 @@ fn load_scanned_png(path: &Path) -> Result<Document, String> {
 fn capture_scan_mirror(path_var: &str, png: &Path, dpi: u32) -> Result<Document, String> {
     if !available_in("scanimage", path_var) {
         return Err(
-            "scanimage nicht gefunden. Installiere „sane-utils“ (scanimage) und prüfe die Scanner-Verbindung."
+            "scanimage not found. Install \"sane-utils\" (scanimage) and check the scanner connection."
                 .to_owned(),
         );
     }
@@ -110,9 +110,9 @@ fn capture_scan_mirror(path_var: &str, png: &Path, dpi: u32) -> Result<Document,
         Ok(status) if status.success() => load_scanned_png(png),
         Ok(status) => Err(format!("scanimage: Exit {status}")),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            Err("scanimage nicht gefunden. Installiere „sane-utils“.".to_owned())
+            Err("scanimage not found. Install \"sane-utils\".".to_owned())
         }
-        Err(err) => Err(format!("scanimage konnte nicht gestartet werden: {err}")),
+        Err(err) => Err(format!("scanimage could not be started: {err}")),
     };
     let _ = std::fs::remove_file(png);
     outcome
@@ -166,13 +166,13 @@ fn png_validation_and_load_name() {
     let document = load_scanned_png(&good).expect("load scan");
     assert_eq!((document.width(), document.height()), (7, 5));
     assert_eq!(document.name, "Scan");
-    let empty = dir.join("leer.png");
+    let empty = dir.join("empty.png");
     std::fs::write(&empty, b"").expect("write empty");
     assert!(validate_png_file(&empty).is_err());
     let text = dir.join("text.png");
-    std::fs::write(&text, b"kein png").expect("write text");
+    std::fs::write(&text, b"not png").expect("write text");
     assert!(validate_png_file(&text).is_err());
-    assert!(load_scanned_png(&dir.join("fehlt.png")).is_err());
+    assert!(load_scanned_png(&dir.join("missing.png")).is_err());
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
 
@@ -213,7 +213,7 @@ fn fake_scanimage_success_errors_and_temp_cleanup() {
     make_executable(&scanimage, "#!/bin/sh\nexit 0\n");
     let png3 = root.join("scan-3.png");
     let error = capture_scan_mirror(&scan_path, &png3, 75).expect_err("missing png");
-    assert!(error.contains("Scan-Datei fehlt"), "{error}");
+    assert!(error.contains("Scan file missing"), "{error}");
     assert!(!png3.exists());
     // Exit 0 with a non-PNG file -> validation error + cleanup.
     make_executable(
@@ -222,7 +222,7 @@ fn fake_scanimage_success_errors_and_temp_cleanup() {
     );
     let png4 = root.join("scan-4.png");
     let error = capture_scan_mirror(&scan_path, &png4, 600).expect_err("bad png");
-    assert!(error.contains("kein PNG"), "{error}");
+    assert!(error.contains("not a PNG"), "{error}");
     assert!(!png4.exists(), "temp PNG must be removed on invalid PNG");
     std::fs::remove_dir_all(&root).expect("cleanup");
 }

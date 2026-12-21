@@ -76,7 +76,7 @@ fn grouped_document() -> Document {
     Document::from_layers(
         width,
         height,
-        "Gruppenprojekt",
+        "Group project",
         vec![background, group, top],
     )
     .expect("document")
@@ -103,7 +103,7 @@ fn v2_group_roundtrip_preserves_tree_metadata_and_pixels() {
     save_project(&doc, &path).expect("save v2");
     let loaded = load_project(&path).expect("load v2");
 
-    assert_eq!(loaded.name, "Gruppenprojekt");
+    assert_eq!(loaded.name, "Group project");
     assert_eq!(loaded.size(), doc.size());
     assert_eq!(loaded.layer_count(), 3);
     assert_eq!(loaded.total_layer_count(), doc.total_layer_count());

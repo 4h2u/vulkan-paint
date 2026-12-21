@@ -1,8 +1,8 @@
-//! Zwischenablage: Konvertierung zwischen Layer-Surfaces und RGBA-Bilddaten
-//! sowie Copy/Paste-Helfer.
+//! Clipboard: conversion between layer surfaces and RGBA image data,
+//! plus copy/paste helpers.
 //!
-//! Die eigentliche System-Zwischenablage läuft über `arboard`; die Konvertierung
-//! und das Maskieren/Clippen sind hier als testbare, UI-freie Helfer umgesetzt.
+//! The actual system clipboard goes through `arboard`; conversion
+//! and masking/clipping live here as testable, UI-free helpers.
 
 use std::borrow::Cow;
 use std::io::Cursor;
@@ -13,7 +13,7 @@ use vpaint_core::{
     geom::{Point, Rect},
 };
 
-/// RGBA8-Bild für die Zwischenablage (testbar, ohne System-Zugriff).
+/// RGBA8 image for the clipboard (testable, no system access).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClipboardImage {
     pub(crate) width: usize,
@@ -22,13 +22,13 @@ pub(crate) struct ClipboardImage {
     pub(crate) bytes: Vec<u8>,
 }
 
-/// vkpaint-interne Entsprechung von Paint.NETs `MaskedBitmap`: Das externe
-/// RGBA-Bild bleibt interoperabel, während die ursprüngliche Coverage-Geometrie
-/// für ein erneutes Einfügen in derselben Anwendung erhalten bleibt.
+/// vkpaint's internal equivalent of Paint.NET's `MaskedBitmap`: the external
+/// RGBA image stays interoperable, while the original coverage geometry
+/// is kept for a later paste in the same application.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClipboardCopy {
     pub(crate) image: ClipboardImage,
-    /// `None` entspricht Copy ohne Auswahl: volle Layer bei Dokumentursprung.
+    /// `None` is a copy without a selection: the full layer at the document origin.
     pub(crate) selection: Option<Selection>,
 }
 
@@ -63,9 +63,9 @@ fn contains_rect(outer: Rect, inner: Rect) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
-/// Paint.NETs Paste-Offset aus `PasteImageAction.PerformActionImpl`:
-/// sichtbare Masken bleiben am Ort; unsichtbare werden minimal in Viewport und
-/// Dokument geholt. Es gibt weder aktive-Auswahl-Positionierung noch Centering.
+/// Paint.NET paste offset from `PasteImageAction.PerformActionImpl`:
+/// visible masks stay in place; invisible ones are brought just into the viewport
+/// and the document. There is no active-selection positioning and no centering.
 pub(crate) fn paste_offset(source: Rect, document: Rect, visible: Rect) -> Point {
     if contains_rect(visible, source) {
         return Point::ZERO;
@@ -106,9 +106,9 @@ pub(crate) fn paste_offset(source: Rect, document: Rect, visible: Rect) -> Point
     Point::new(dx, dy)
 }
 
-/// Rekonstruiert die Paste-Selection in Ziel-Dokumentgröße. Interne Masken
-/// werden mit demselben Offset wie die Pixel verschoben; externe Bilder sind
-/// ein Rechteck über ihren vollständigen Bounds.
+/// Rebuilds the paste selection at the destination document size. Internal masks
+/// are shifted by the same offset as the pixels; external images are
+/// a rectangle over their full bounds.
 pub(crate) fn pasted_selection(
     copied: Option<&ClipboardCopy>,
     image: &ClipboardImage,
@@ -145,8 +145,8 @@ pub(crate) fn pasted_selection(
     selection
 }
 
-/// Kopiert eine Selection ohne Versatz in die Ziel-Dokumentgröße. Dies ist der
-/// Selection-only-Pfad; Pixel werden nicht gespeichert oder verändert.
+/// Copies a selection with no offset into the destination document size. This is the
+/// selection-only path; pixels are neither stored nor changed.
 pub(crate) fn selection_in_document(source: &Selection, width: u32, height: u32) -> Selection {
     if source.width() == width && source.height() == height {
         return source.clone();
@@ -194,7 +194,7 @@ impl ClipboardImage {
                 .is_some_and(|pixels| pixels.checked_mul(4) == Some(self.bytes.len()))
     }
 
-    /// Konvertiert in `arboard::ImageData` (Kopie der Bytes, owned).
+    /// Converts to `arboard::ImageData` (owned copy of the bytes).
     pub(crate) fn to_arboard(&self) -> Option<arboard::ImageData<'static>> {
         if !self.validate() {
             return None;
@@ -206,7 +206,7 @@ impl ClipboardImage {
         })
     }
 
-    /// Konvertiert aus `arboard::ImageData`, validiert die Länge.
+    /// Converts from `arboard::ImageData` and validates the length.
     pub(crate) fn from_arboard(image: &arboard::ImageData<'_>) -> Option<Self> {
         if !Self::dimensions_within_budget(image.width, image.height)
             || image
@@ -281,8 +281,8 @@ impl ClipboardImage {
     }
 }
 
-/// Akzeptiert einen lokalen Pfad oder eine file://-URI aus Text/Drop-Metadaten.
-/// HTTP(S)-URLs werden bewusst nicht stillschweigend aus dem Netz geladen.
+/// Accepts a local path or a file:// URI from text/drop metadata.
+/// HTTP(S) URLs are deliberately not fetched from the network.
 pub(crate) fn local_path_from_text(text: &str) -> Option<PathBuf> {
     let text = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     let encoded = if let Some(uri) = text.strip_prefix("file://") {
@@ -318,13 +318,13 @@ pub(crate) fn local_path_from_text(text: &str) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf8(bytes).ok()?))
 }
 
-/// Kopiert eine Surface (optional auf Selection-Bounds beschränkt und mit der
-/// Coverage multipliziert) in ein [`ClipboardImage`].
+/// Copies a surface (optionally limited to the selection bounds and with the
+/// coverage multiplied) into a [`ClipboardImage`].
 ///
-/// * Ohne Selection: die ganze Surface.
-/// * Mit Selection: Bounding-Box; Alpha jedes Pixels wird mit der Coverage
-///   multipliziert (weiche Kanten bleiben erhalten).
-/// * Leere Selection oder leere Surface: `None` (nichts zu kopieren).
+/// * Without a selection: the whole surface.
+/// * With a selection: the bounding box; each pixel's alpha is multiplied by the coverage
+///   multiplied (soft edges are preserved).
+/// * Empty selection or empty surface: `None` (nothing to copy).
 pub(crate) fn copy_surface(
     surface: &Surface,
     selection: Option<&Selection>,
@@ -351,8 +351,8 @@ pub(crate) fn copy_surface(
     ClipboardImage::new(width, height, bytes)
 }
 
-/// Wandelt ein Clipboard-Bild in eine kompakte Surface um (1 px Bild = 1 px
-/// Surface, kein Dokument-Rahmen). Basis für Paste und New-Image.
+/// Turns a clipboard image into a compact surface (1 px image = 1 px
+/// surface, no document frame). Basis for paste and new-image.
 pub(crate) fn image_to_surface(image: &ClipboardImage) -> Option<Surface> {
     if !image.validate() {
         return None;
@@ -373,8 +373,8 @@ pub(crate) fn image_to_surface(image: &ClipboardImage) -> Option<Surface> {
     Some(surface)
 }
 
-/// Baut aus einem Clipboard-Bild eine neue, transparente Dokument-Surface und
-/// kopiert das Bild oben links hinein (größere Bilder werden geclippt).
+/// Builds a new transparent document surface from a clipboard image and
+/// copies the image into the top left (larger images are clipped).
 pub(crate) fn paste_surface(
     image: &ClipboardImage,
     doc_width: u32,
@@ -401,7 +401,7 @@ pub(crate) fn paste_surface(
     Some(surface)
 }
 
-/// Erzeugt ein neues Dokument aus einem Clipboard-Bild (1:1, neue Ebene).
+/// Creates a new document from a clipboard image (1:1, new layer).
 pub(crate) fn document_from_image(image: &ClipboardImage) -> Option<Document> {
     if !image.validate() {
         return None;
@@ -428,7 +428,7 @@ mod tests {
         assert!(ClipboardImage::new(2, 0, Vec::new()).is_none());
         assert!(ClipboardImage::new(2, 2, vec![0; 15]).is_none());
         assert!(ClipboardImage::new(2, 2, vec![0; 17]).is_none());
-        // Overflow-sicher.
+        // Overflow-safe.
         assert!(ClipboardImage::new(usize::MAX, 2, vec![0; 8]).is_none());
     }
 
@@ -438,8 +438,8 @@ mod tests {
             2,
             1,
             vec![
-                255, 0, 0, 255, // rot
-                0, 255, 0, 128, // halbtransparent grün
+                255, 0, 0, 255, // red
+                0, 255, 0, 128, // half-transparent green
             ],
         )
         .expect("valid");
@@ -448,7 +448,7 @@ mod tests {
         assert_eq!(arboard.height, 1);
         let back = ClipboardImage::from_arboard(&arboard).expect("back");
         assert_eq!(back, image);
-        // Ungültige Länge wird abgelehnt.
+        // An invalid length is rejected.
         let broken = arboard::ImageData {
             width: 4,
             height: 4,
@@ -465,7 +465,7 @@ mod tests {
         assert_eq!((image.width, image.height), (3, 2));
         assert_eq!(image.bytes.len(), 3 * 2 * 4);
         assert_eq!(&image.bytes[0..4], &[1, 2, 3, 255]);
-        // Zweites Pixel behält Straight-Alpha.
+        // The second pixel keeps straight alpha.
         assert_eq!(&image.bytes[4..8], &[10, 20, 30, 40]);
     }
 
@@ -476,10 +476,10 @@ mod tests {
         let selection = Selection::rectangle(6, 6, Rect::new(2, 2, 2, 2));
         let image = copy_surface(&surface, Some(&selection)).expect("copy");
         assert_eq!((image.width, image.height), (2, 2));
-        // Erstes Pixel ist das weiße Surface-Pixel.
+        // The first pixel is the white surface pixel.
         assert_eq!(&image.bytes[0..4], &[255, 255, 255, 255]);
 
-        // Ellipse liefert weiche Coverage -> Alpha zwischen 0 und 255 an Kanten.
+        // An ellipse yields soft coverage -> alpha between 0 and 255 at the edges.
         let ellipse = Selection::ellipse(6, 6, Rect::new(1, 1, 4, 4));
         let soft = copy_surface(&surface, Some(&ellipse)).expect("copy ellipse");
         let has_partial_alpha = soft
@@ -488,7 +488,7 @@ mod tests {
             .0
             .iter()
             .any(|pixel| pixel[3] > 0 && pixel[3] < 255);
-        assert!(has_partial_alpha, "erwartete weiche Alpha-Kante");
+        assert!(has_partial_alpha, "expected a soft alpha edge");
     }
 
     #[test]
@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn paste_clips_oversized_images() {
-        // 4x4-Bild, davon nur ein Pixel rot, Rest blau; Canvas 2x3.
+        // 4x4 image, only one pixel red, the rest blue; canvas 2x3.
         let mut bytes = Vec::new();
         for y in 0..4 {
             for x in 0..4 {

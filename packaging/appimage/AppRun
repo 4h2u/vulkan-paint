@@ -1,5 +1,5 @@
 #!/bin/sh
-# AppImage-Einstiegspunkt: startet das enthaltene vpaint-Binary mit allen
+# AppImage entry point: starts the bundled vpaint binary with all
 # Argumenten (Dateipfade, --portable, --thumbnail …).
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

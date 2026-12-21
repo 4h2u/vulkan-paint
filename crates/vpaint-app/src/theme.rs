@@ -1,6 +1,6 @@
-//! „Sakura Editorial / Tokyo Atelier": Washi-Papier-Flächen, Bordeau-Tusche,
-//! sichtbare japanische Motive (Seigaiha-Wellen, Kirschzweig, Ensō, Katze,
-//! Illustration) und vertikale Kanji-Akzente hinter den Bedienelementen.
+//! “Sakura Editorial / Tokyo Atelier”: washi-paper surfaces, bordeaux ink,
+//! visible Japanese motifs (Seigaiha waves, cherry branch, Ensō, cat,
+//! illustration) and vertical kanji accents behind the controls.
 
 use eframe::egui;
 
@@ -13,7 +13,7 @@ pub(crate) const BURGUNDY: egui::Color32 = egui::Color32::from_rgb(0x7a, 0x17, 0
 pub(crate) const ROSE: egui::Color32 = egui::Color32::from_rgb(0xe7, 0xa3, 0xb4);
 pub(crate) const INK: egui::Color32 = egui::Color32::from_rgb(0x3d, 0x27, 0x30);
 
-/// Erweiterte japanische Palette für Akzente und die Farbpalette.
+/// Extended Japanese palette for accents and the color palette.
 pub(crate) const SAKURA: egui::Color32 = egui::Color32::from_rgb(0xf6, 0xc1, 0xcf);
 pub(crate) const MATCHA: egui::Color32 = egui::Color32::from_rgb(0x8a, 0x9a, 0x5b);
 pub(crate) const YAMABUKI: egui::Color32 = egui::Color32::from_rgb(0xd9, 0xa6, 0x2e);
@@ -75,7 +75,7 @@ fn flat_widget(fill: egui::Color32, fg: egui::Color32) -> egui::style::WidgetVis
     }
 }
 
-/// Flacht die egui-Visuals ab und setzt den Theme-Akzent. `dark_mode` bleibt.
+/// Flattens the egui visuals and sets the theme accent. `dark_mode` is kept.
 pub(crate) fn apply(visuals: &mut egui::Visuals, theme: Theme, accent: egui::Color32) {
     let text = text_color(theme);
     let surface = surface_fill(theme);
@@ -95,8 +95,8 @@ pub(crate) fn apply(visuals: &mut egui::Visuals, theme: Theme, accent: egui::Col
     visuals.selection.bg_fill = egui::Color32::TRANSPARENT;
     visuals.selection.stroke = egui::Stroke::new(2.0_f32, accent);
     visuals.widgets.noninteractive = flat_widget(surface, text);
-    // gray_out mischt auf weak_bg_fill. Dieselbe Farbe wie der Text lässt
-    // schwache und deaktivierte Schrift weiß, statt sie auszugrauen.
+    // gray_out mixes onto weak_bg_fill. The same color as the text leaves
+    // weak and disabled text white instead of graying it out.
     visuals.widgets.noninteractive.weak_bg_fill = text;
     visuals.widgets.inactive = flat_widget(track, text);
     visuals.widgets.hovered = flat_widget(track, accent);
@@ -121,7 +121,7 @@ pub(crate) fn surface_frame(style: &egui::Style, theme: Theme) -> egui::Frame {
         .stroke(egui::Stroke::NONE)
 }
 
-/// Rechte Leiste auf dieselbe Fläche wie die Werkzeugleiste, nicht auf panel_fill.
+/// Right bar on the same surface as the toolbar, not on panel_fill.
 pub(crate) fn use_toolbar_fill(ui: &mut egui::Ui, theme: Theme) {
     let fill = toolbar_fill(theme);
     let visuals = ui.visuals_mut();
@@ -141,9 +141,9 @@ const SAKURA_CAT: &[u8] = include_bytes!("../../../assets/sakura-cat.png");
 const SAKURA_SEIGAIHA: &[u8] = include_bytes!("../../../assets/sakura-seigaiha.png");
 const SAKURA_ILLUSTRATION: &[u8] = include_bytes!("../../../assets/sakura-illustration.png");
 
-/// Registriert die gebündelten UI-Schriften und setzt die gewählte Familie als
-/// primären Proportional-Font. Shippori Mincho bleibt als japanischer Fallback
-/// erhalten, damit 朝/桜/設定 nie als Tofu erscheinen.
+/// Registers the bundled UI fonts and sets the chosen family as the
+/// primary proportional font. Shippori Mincho stays as the Japanese fallback
+/// so 朝/桜/設定 never appear as tofu.
 pub(crate) fn install_ui_font(
     ctx: &egui::Context,
     ui_font: UiFont,
@@ -252,7 +252,7 @@ fn motif_texture(
     motif_texture_opts(ctx, name, bytes, egui::TextureOptions::LINEAR)
 }
 
-/// Seigaiha-Wellen als kachelnde Textur (einmal decodiert, Repeat-Wrap).
+/// Seigaiha waves as a tiled texture (decoded once, repeat wrap).
 fn seigaiha_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     motif_texture_opts(
         ctx,
@@ -265,7 +265,7 @@ fn seigaiha_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     )
 }
 
-/// Kachelnde Seigaiha-Welle in einem Rect (hinter allem anderen malen).
+/// Tiling Seigaiha wave in a rect (paint behind everything else).
 pub(crate) fn paint_seigaiha(
     painter: &egui::Painter,
     ctx: &egui::Context,
@@ -301,8 +301,8 @@ fn motif_image(ui: &egui::Ui, name: &'static str, bytes: &[u8], rect: egui::Rect
         .paint_at(ui, rect);
 }
 
-/// Vertikal gesetzte Kanji als Design-Akzent an einer Panel-Kante.
-/// `top_down`: Zeichenfluss von oben nach unten (um -90° gedrehte Zeile).
+/// Vertically set kanji as a design accent on a panel edge.
+/// `top_down`: glyph flow from top to bottom (a line rotated by -90°).
 fn vertical_kanji(ui: &egui::Ui, text: &str, right_edge: bool, color: egui::Color32) {
     let rect = ui.max_rect();
     if rect.height() < 140.0 || rect.width() < 40.0 {
@@ -330,7 +330,7 @@ fn vertical_kanji(ui: &egui::Ui, text: &str, right_edge: bool, color: egui::Colo
     ui.painter().add(egui::Shape::Text(shape));
 }
 
-/// Dekoriert ausschließlich App-Chrome. Der Canvas ruft dies bewusst nie auf.
+/// Decorates app chrome only. The canvas deliberately never calls this.
 pub(crate) fn paint_panel_motif(ui: &mut egui::Ui, theme: Theme, settings_panel: bool) {
     if theme != Theme::Sakura {
         return;
@@ -340,7 +340,7 @@ pub(crate) fn paint_panel_motif(ui: &mut egui::Ui, theme: Theme, settings_panel:
         return;
     }
     let accent = ui_accent(ui);
-    // Seigaiha-Wellenband am oberen Panelrand (deutlich sichtbar).
+    // Seigaiha wave band at the top panel edge (clearly visible).
     let band = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 84.0));
     paint_seigaiha(ui.painter(), ui.ctx(), band, 72.0, 58);
     if settings_panel {
@@ -358,7 +358,7 @@ pub(crate) fn paint_panel_motif(ui: &mut egui::Ui, theme: Theme, settings_panel:
             egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 110),
         );
 
-        // Ukiyo-e-Illustration als schmale Kolonne am rechten Rand.
+        // Ukiyo-e illustration as a narrow column at the right edge.
         let ill_width = (rect.width() * 0.34).clamp(72.0, 150.0);
         let ill_size = egui::vec2(ill_width, ill_width * 768.0 / 520.0);
         let ill_rect = egui::Rect::from_min_size(
@@ -414,8 +414,8 @@ fn bounded_heading_right(rect: egui::Rect, max_width: f32) -> f32 {
     rect.left() + available.min(limit)
 }
 
-/// Editorial-Überschrift: englischer Titel in Bordeau, Kanji-Untertitel in Rosé,
-/// darunter eine feine Rosé-Linie mit kurzem Bordeau-Ansatz (Washi-Komposition).
+/// Editorial heading: English title in bordeaux, kanji subtitle in rose,
+/// with a fine rose line and a short bordeaux start underneath (washi composition).
 pub(crate) fn jp_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
     let accent = ui_accent(ui);
     ui.horizontal(|ui| {
@@ -439,7 +439,7 @@ pub(crate) fn jp_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
     ui.add_space(5.0);
 }
 
-/// Brand-Zeichen rechts in der Menüzeile: rote Sonne mit 桜, Titel + Untertitel.
+/// Brand mark on the right of the menu bar: red sun with 桜, title + subtitle.
 pub(crate) fn paint_brand(ui: &mut egui::Ui, theme: Theme) {
     if theme != Theme::Sakura {
         return;
@@ -477,7 +477,7 @@ pub(crate) fn paint_brand(ui: &mut egui::Ui, theme: Theme) {
     );
 }
 
-/// Feine Chrom-Linie an der Ober- oder Unterkante des aktuellen Panels.
+/// Fine chrome line on the top or bottom edge of the current panel.
 pub(crate) fn chrome_rule(ui: &egui::Ui, theme: Theme, bottom: bool) {
     if theme != Theme::Sakura {
         return;
@@ -492,7 +492,7 @@ pub(crate) fn chrome_rule(ui: &egui::Ui, theme: Theme, bottom: bool) {
         .hline(rect.x_range(), y, egui::Stroke::new(1.0_f32, ui_accent(ui)));
 }
 
-/// Lineal-Farben je Theme (Sakura: Papier/Rosé/Bordeau statt Dunkelgrau).
+/// Ruler colors per theme (Sakura: paper/rose/bordeaux instead of dark gray).
 pub(crate) struct RulerColors {
     pub(crate) background: egui::Color32,
     pub(crate) border: egui::Color32,
@@ -527,7 +527,7 @@ pub(crate) fn ruler_colors(theme: Theme, accent: egui::Color32) -> RulerColors {
     }
 }
 
-/// Papier-Füllung hinter transparenten Dokumenten (ohne Schachbrett).
+/// Paper fill behind transparent documents (without the checkerboard).
 pub(crate) fn canvas_paper_fill(theme: Theme) -> egui::Color32 {
     match theme {
         Theme::Sakura => WASHI,
@@ -536,9 +536,9 @@ pub(crate) fn canvas_paper_fill(theme: Theme) -> egui::Color32 {
     }
 }
 
-/// Canvas-Umfeld: Washi-Fläche, leise Seigaiha-Welle + Kirschzweig hinter dem
-/// Bild, dazu ein doppelter Bordeau/Rosé-Rahmen mit Eck-Marken ums Dokument.
-/// Wird vor dem Bild gemalt; Bild und Werkzeug-Overlays bleiben unberührt.
+/// Canvas surround: washi surface, a quiet seigaiha wave + cherry branch behind the
+/// image, plus a double bordeaux/rose frame with corner marks around the document.
+/// Painted before the image; the image and tool overlays stay untouched.
 pub(crate) fn paint_canvas_backdrop(
     ctx: &egui::Context,
     painter: &egui::Painter,
@@ -553,7 +553,7 @@ pub(crate) fn paint_canvas_backdrop(
     }
     painter.rect_filled(rect, 0.0, WASHI);
     paint_seigaiha(painter, ctx, rect, 96.0, 30);
-    // Kirschzweig aus der rechten oberen Ecke des Arbeitsbereichs.
+    // Cherry branch from the top-right corner of the work area.
     if let Some(texture) = motif_texture(ctx, "sakura-branch", SAKURA_BRANCH) {
         let width = (rect.width() * 0.30).clamp(140.0, 360.0);
         let size = egui::vec2(width, width * 2.0 / 3.0);
@@ -584,7 +584,7 @@ pub(crate) fn paint_canvas_backdrop(
             egui::Stroke::new(1.0_f32, accent.gamma_multiply(0.75)),
             egui::StrokeKind::Inside,
         );
-        // Eck-Marken (Kakejiku-Ecken): kurze Akzent-Winkel außerhalb des Rahmens.
+        // Corner marks (kakejiku corners): short accent angles outside the frame.
         let tick = 10.0;
         let stroke = egui::Stroke::new(2.5_f32, accent);
         for (c, dx, dy) in [
@@ -622,12 +622,12 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: impl Into<String>) {
     );
 }
 
-/// Seitenleisten: Body und Buttons auf der Größe der Ebenen-Namen, Small nicht mehr 9 px.
+/// Side bars: body and buttons at the layer-name size, Small no longer 9 px.
 pub(crate) fn enlarge_panel_text(ui: &mut egui::Ui) {
     enlarge_layers_text(ui);
 }
 
-/// Ebenen-Leiste: Buttons und Namen eine Stufe größer als der Rest.
+/// Layers bar: buttons and names one step larger than the rest.
 pub(crate) fn enlarge_layers_text(ui: &mut egui::Ui) {
     let style = ui.style_mut();
     style
@@ -641,8 +641,8 @@ pub(crate) fn enlarge_layers_text(ui: &mut egui::Ui) {
         .insert(egui::TextStyle::Button, egui::FontId::proportional(18.0));
 }
 
-/// Reglerknopf ist bei egui Füllung = Schiene, Rand = Textfarbe. Danach nur
-/// Kreise mit genau dieser Kombination auf die einfarbige Akzentfarbe setzen.
+/// In egui the slider knob is fill = rail, stroke = text color. After that, only
+/// circles with exactly that combination are set to the solid accent color.
 const SLIDER_DRAWN: &str = "vpaint_slider_drawn";
 
 /// Marks that this frame painted at least one slider, so the accent pass may run.
@@ -700,12 +700,12 @@ pub(crate) fn small_button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>)
     ui.add(CornerButton::new(text).small())
 }
 
-/// Kompakter Icon-Button: gleiche Höhe wie `small_button`, aber größere Glyphe.
+/// Compact icon button: same height as `small_button`, but a larger glyph.
 pub(crate) fn icon_button(ui: &mut egui::Ui, glyph: &str) -> egui::Response {
     ui.add(CornerButton::new(egui::RichText::new(glyph).size(17.0)).icon())
 }
 
-/// Gruppen-Unterüberschrift in der Werkzeugleiste, lesbar in allen Themes.
+/// Group subheading in the toolbar, readable in every theme.
 pub(crate) fn tool_group_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
     let accent = ui_accent(ui);
     ui.horizontal(|ui| {
@@ -717,7 +717,7 @@ pub(crate) fn tool_group_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
 pub(crate) const FOLD_SECS: f32 = 0.22;
 pub(crate) const RAIL_WIDTH: f32 = 48.0;
 
-/// 0 = zu, 1 = offen. Kubisch auslaufend, damit das Zuklappen nicht schnappt.
+/// 0 = closed, 1 = open. Cubic ease-out so closing does not snap.
 pub(crate) fn fold_amount(ctx: &egui::Context, id: &str, open: bool) -> f32 {
     ctx.animate_bool_with_time_and_easing(
         egui::Id::new(id),
@@ -753,8 +753,8 @@ pub(crate) fn selectable_value<Value: PartialEq>(
     response
 }
 
-/// Moderner Ghost-/Chip-Button: abgerundet, ohne L-Kante; sanfter Hover-Fill,
-/// Akzent-Fill beim Drücken und Fokusring.
+/// Modern ghost/chip button: rounded, no L-edge; a soft hover fill,
+/// accent fill when pressed, and a focus ring.
 pub(crate) struct CornerButton {
     text: egui::WidgetText,
     small: bool,
@@ -786,7 +786,7 @@ fn is_sakura_ui(ui: &egui::Ui) -> bool {
     ui.visuals().extreme_bg_color == field_fill(Theme::Sakura)
 }
 
-/// (Ruhe-Fill, Hover-Fill, Text) für moderne Chips.
+/// (rest fill, hover fill, text) for modern chips.
 fn chip_colors(
     ui: &egui::Ui,
     selected: bool,
@@ -827,8 +827,8 @@ fn chip_colors(
     }
 }
 
-/// Gibt einem egui-Untermenü-Button (z. B. „Recently Opened“) denselben
-/// Chip-Look wie [`CornerButton`], inklusive Hover- und Offen-Zustand.
+/// Gives an egui submenu button (for example “Recently Opened”) the same
+/// chip look as [`CornerButton`], including hover and open states.
 pub(crate) fn style_menu_submenu_button(ui: &mut egui::Ui) {
     let (base, hover, normal_text) = chip_colors(ui, false, false, false);
     let accent = ui_accent(ui);
@@ -927,7 +927,7 @@ impl egui::Widget for CornerButton {
     }
 }
 
-/// Auswahl als moderner Pill/Chip statt Unterstreichung.
+/// Selection as a modern pill/chip instead of an underline.
 struct UnderlineSelect {
     selected: bool,
     text: egui::WidgetText,

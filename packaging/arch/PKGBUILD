@@ -19,8 +19,8 @@ sha256sums=('SKIP')
 
 build() {
     cd "$srcdir/$pkgname-$pkgver"
-    # Alle Abhängigkeiten müssen bereits im Cargo-Cache liegen (kein
-    # Netzwerkzugriff während des Paketbaus).
+    # All dependencies must already be in the Cargo cache (no
+    # network access during the package build).
     cargo build --release --offline -p vpaint-app
 }
 

@@ -1,4 +1,4 @@
-//! Anwendungszustand des Editors und eframe-Integration.
+//! Editor application state and eframe integration.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -42,7 +42,7 @@ use crate::{
 pub(crate) const MIN_ZOOM: f32 = 0.05;
 pub(crate) const MAX_ZOOM: f32 = 32.0;
 
-/// Auswählbares Speicherformat im Save-As-/Export-Dialog.
+/// Selectable save format in the Save As / Export dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SaveFormat {
     Png,
@@ -109,14 +109,14 @@ impl SaveFormat {
     }
 }
 
-/// Ersetzt die Endung eines Dateinamens (behält den restlichen Namen bei).
+/// Replaces a file name's extension (keeps the rest of the name).
 pub(crate) fn save_filename_with_format(name: &str, format: SaveFormat) -> String {
     let mut path = std::path::PathBuf::from(name);
     path.set_extension(format.extension());
     path.to_string_lossy().into_owned()
 }
 
-/// Einfacher Datei-Dialog ohne native Dateiauswahl (kein `rfd`).
+/// Simple file dialog without a native file picker (no `rfd`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FileDialog {
     Open,
@@ -136,7 +136,7 @@ impl FileDialog {
             Self::Export => "Export as image",
             Self::ImportLayer => "Import image as layer",
             Self::ExportPdf => "Export as PDF",
-            Self::SavePdn => "Als Paint.NET (.pdn) speichern",
+            Self::SavePdn => "Save as Paint.NET (.pdn)",
             Self::ImportFont => "Add custom font",
         }
     }
@@ -161,7 +161,7 @@ impl FileDialog {
         }
     }
 
-    /// Dateiendungen, die der Datei-Browser für diesen Dialog anzeigt.
+    /// Extensions the file browser shows for this dialog.
     pub(crate) fn extensions(self) -> &'static [&'static str] {
         match self {
             Self::Open => &[
@@ -176,7 +176,7 @@ impl FileDialog {
         }
     }
 
-    /// Kacheln, Orte und Vorschau. Speichern/Export bleiben die Liste.
+    /// Tiles, places and preview. Save/export stay as a list.
     pub(crate) fn shows_image_wizard(self) -> bool {
         matches!(self, Self::Open | Self::ImportLayer)
     }
@@ -194,7 +194,7 @@ impl FileDialog {
     }
 }
 
-/// Aktion, die wegen ungespeicherter Änderungen noch bestätigt werden muss.
+/// Action that still needs confirmation because of unsaved changes.
 #[derive(Clone, Debug)]
 pub(crate) enum PendingAction {
     OpenInActiveTab(PathBuf),
@@ -202,8 +202,8 @@ pub(crate) enum PendingAction {
     Quit,
 }
 
-/// Ein oversized Paste wartet auf Expand/Keep/Cancel. Position und interne
-/// Maskengeometrie wurden bereits aus der ursprünglichen Sicht berechnet.
+/// An oversized paste waits for Expand/Keep/Cancel. Position and internal
+/// mask geometry were already computed from the original view.
 #[derive(Clone)]
 pub(crate) struct PendingPaste {
     pub(crate) image: crate::clipboard::ClipboardImage,
@@ -219,8 +219,8 @@ pub(crate) enum PasteCanvasChoice {
     Cancel,
 }
 
-/// Sofort aktive Paste/Move-Transformation. Die bereits eingefügten Pixel und
-/// deren Auswahl bleiben sichtbar; jede Geste rendert aus den Originaldaten neu.
+/// Immediately active paste/move transform. The already pasted pixels and
+/// their selection stay visible; every gesture re-renders from the original data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PasteGeometryKey {
     angle: u32,
@@ -486,7 +486,7 @@ impl PasteTransform {
     }
 }
 
-/// Aktive Magic-Wand-Transaktion fuer Live-Tolerance ohne neue Klicks.
+/// Active magic-wand transaction for live tolerance without new clicks.
 #[derive(Clone)]
 pub(crate) struct MagicWandLive {
     pub(crate) seed: Point,
@@ -502,7 +502,7 @@ pub(crate) enum SelectionPreviewKind {
 }
 
 /// Ausgangszustand eines modalen Selection-Live-Dialogs. Vorschauen erzeugen
-/// noch keine History; Apply/Cancel entscheiden über die Transaktion.
+/// no history yet; Apply/Cancel decide the transaction.
 #[derive(Clone)]
 pub(crate) struct SelectionPreview {
     pub(crate) kind: SelectionPreviewKind,
@@ -510,8 +510,8 @@ pub(crate) struct SelectionPreview {
     pub(crate) previous_dirty: bool,
 }
 
-/// Abgeschlossener Recolor-Stroke, aus dem Tolerance/Target live neu berechnet
-/// werden können. Der ursprüngliche History-Snapshot bleibt unverändert.
+/// Finished recolor stroke from which tolerance/target can be recomputed
+/// live. The original history snapshot stays unchanged.
 #[derive(Clone)]
 pub(crate) struct RecolorLive {
     pub(crate) layer_path: Vec<usize>,
@@ -541,7 +541,7 @@ pub(crate) enum PasteTransformDrag {
     },
 }
 
-/// Laufender Pinselstrich.
+/// In-progress brush stroke.
 pub(crate) struct Stroke {
     pub(crate) last: Point,
     pub(crate) kind: BrushKind,
@@ -552,31 +552,31 @@ pub(crate) struct Stroke {
     pub(crate) liquify: bool,
 }
 
-/// Laufender Recolor-Strich (Ziel-Farbe ist gesampelt).
+/// In-progress recolor stroke (the target color has been sampled).
 pub(crate) struct RecolorStroke {
     pub(crate) last: Point,
-    /// Snapshot vor dem ersten tatsächlich ändernden Dab (lazy History).
+    /// Snapshot before the first dab that actually changes pixels (lazy history).
     pub(crate) before: Option<DocumentSnapshot>,
     pub(crate) live: RecolorLive,
 }
 
-/// Default-Toleranz des Recolor-Werkzeugs (0..=255).
+/// Default tolerance of the recolor tool (0..=255).
 pub(crate) const DEFAULT_RECOLOR_TOLERANCE: u8 = 24;
 
-/// Laufender Kopierstempel-Strich: Quelle ist ein Snapshot der aktiven Ebene
-/// zu Strichbeginn (kein Feedback durch die eigenen Stempel).
+/// In-progress clone-stamp stroke: the source is a snapshot of the active layer
+/// at stroke start (no feedback from the stamp's own dabs).
 pub(crate) struct CloneStroke {
     pub(crate) source: Surface,
-    /// Source-Anker minus erster Zielpunkt; bleibt für den Strich konstant.
+    /// Source anchor minus the first destination point; constant for the stroke.
     pub(crate) offset: Point,
-    /// Letzter gemalter Zielpunkt.
+    /// Last painted target point.
     pub(crate) last: Point,
-    /// Snapshot vor dem ersten tatsächlich ändernden Stempel (für History);
-    /// bleibt `None`, sobald der Undo-Schritt bereits geschrieben wurde.
+    /// Snapshot before the first stamp that actually changes pixels (for history);
+    /// stays `None` once the undo step has already been written.
     pub(crate) before: Option<DocumentSnapshot>,
 }
 
-/// Laufende Drag-Operation auf dem Canvas.
+/// In-progress drag operation on the canvas.
 pub(crate) enum DragState {
     Select {
         start: Point,
@@ -591,7 +591,7 @@ pub(crate) enum DragState {
         path: Vec<usize>,
         base: Surface,
         recorded: bool,
-        /// Bei aktiver Auswahl: geliftete Pixel statt ganzem Ebenen-Move.
+        /// With an active selection: lifted pixels instead of a whole-layer move.
         lifted: Option<crate::ops::LiftedSelection>,
         work: Surface,
         last_dx: i32,
@@ -606,12 +606,12 @@ pub(crate) enum DragState {
         start: Point,
         current: Point,
     },
-    /// Zuschneiden auf das gezogene Rechteck.
+    /// Crop to the dragged rectangle.
     Crop {
         start: Point,
         current: Point,
     },
-    /// MoveSelection: Maske verschieben (ein History-Schritt beim Loslassen).
+    /// MoveSelection: move the mask (one history step on release).
     MoveSelection {
         start: Point,
         current: Point,
@@ -633,7 +633,7 @@ pub(crate) struct Guide {
     pub(crate) position: f32,
 }
 
-/// Umschaltbare UI-Panels (F5–F9).
+/// Toggleable UI panels (F5–F9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PanelKind {
     Tools,
@@ -673,7 +673,7 @@ impl PanelKind {
     }
 }
 
-/// Ein Dokument-Tab: Dokument, History und Ansichts-/Datei-Metadaten.
+/// One document tab: document, history and view/file metadata.
 #[derive(Clone)]
 pub(crate) struct DocumentSession {
     pub(crate) doc: Document,
@@ -686,19 +686,19 @@ pub(crate) struct DocumentSession {
     pub(crate) name: String,
 }
 
-/// Live-Effektvorschau: Basis-Dokument + zuletzt angewendete Spec.
+/// Live effect preview: base document + last applied spec.
 pub(crate) struct LiveEffectPreview {
-    /// Zustand vor der Vorschau; wird bei Apply/Cancel wiederhergestellt.
+    /// State before the preview; restored on Apply/Cancel.
     pub(crate) base: Document,
     pub(crate) last_spec: EffectSpec,
     pub(crate) last_update: std::time::Instant,
 }
 
-/// Mindestabstand zwischen zwei Live-Vorschau-Updates.
+/// Minimum gap between two live-preview updates.
 pub(crate) const LIVE_EFFECT_PREVIEW_INTERVAL: std::time::Duration =
     std::time::Duration::from_millis(50);
 
-/// `true`, wenn seit `last_update` genug Zeit für ein Update vergangen ist.
+/// `true` when enough time has passed since `last_update` for an update.
 pub(crate) fn live_effect_preview_due(
     last_update: std::time::Instant,
     now: std::time::Instant,
@@ -706,7 +706,7 @@ pub(crate) fn live_effect_preview_due(
     now.duration_since(last_update) >= LIVE_EFFECT_PREVIEW_INTERVAL
 }
 
-/// Parameter des Text-Dialogs; Rasterisierung siehe [`crate::text`].
+/// Parameters of the text dialog; rasterization is in [`crate::text`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TextParams {
     pub(crate) text: String,
@@ -715,7 +715,7 @@ pub(crate) struct TextParams {
     pub(crate) bold: bool,
     pub(crate) italic: bool,
     pub(crate) align: crate::text::TextAlign,
-    /// Schriftfamilie (Systemfamilie oder „DejaVu Sans“).
+    /// Font family (system family or “DejaVu Sans”).
     pub(crate) family: String,
 }
 
@@ -734,7 +734,7 @@ impl Default for TextParams {
 }
 
 impl TextParams {
-    /// Klemmt die Größe in den unterstützten Bereich, ersetzt NaN.
+    /// Clamps the size into the supported range and replaces NaN.
     pub(crate) fn sanitized(&self) -> Self {
         let size = if self.size.is_nan() {
             32.0
@@ -758,17 +758,17 @@ impl TextParams {
     }
 }
 
-/// Zustand des Dialogs „Bild skalieren…“.
+/// State of the “Resize image…” dialog.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ResizeDialogState {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) keep_aspect: bool,
     pub(crate) filter: ResampleFilter,
-    /// Auflösung (DPI) für das skalierte Bild.
+    /// Resolution (DPI) for the scaled image.
     pub(crate) dpi_x: f32,
     pub(crate) dpi_y: f32,
-    /// Breite/Höhe beim Öffnen des Dialogs; Basis für den Seitenverhältnis-Lock.
+    /// Width/height when the dialog opens; basis for the aspect-ratio lock.
     aspect: f32,
 }
 
@@ -787,7 +787,7 @@ impl ResizeDialogState {
         }
     }
 
-    /// Wie [`Self::new`], setzt zusätzlich die DPI-Werte (sanitized).
+    /// Like [`Self::new`], and also sets the DPI values (sanitized).
     pub(crate) fn with_dpi(width: u32, height: u32, dpi_x: f32, dpi_y: f32) -> Self {
         let mut state = Self::new(width, height);
         state.set_dpi(dpi_x, dpi_y);
@@ -799,12 +799,12 @@ impl ResizeDialogState {
         self.dpi_y = sanitize_dpi(dpi_y);
     }
 
-    /// Gültige Bildkante: 1..=`vpaint_io::MAX_IMAGE_DIMENSION`.
+    /// Valid image edge: 1..=`vpaint_io::MAX_IMAGE_DIMENSION`.
     pub(crate) fn clamp_dimension(value: u32) -> u32 {
         value.clamp(1, vpaint_io::MAX_IMAGE_DIMENSION)
     }
 
-    /// Breite setzen; bei aktivem Lock wird die Höhe aus dem Seitenverhältnis
+    /// Set the width; with the lock on, the height follows from the aspect ratio
     /// nachgezogen.
     pub(crate) fn width_changed(&mut self, width: u32) {
         self.width = Self::clamp_dimension(width);
@@ -814,7 +814,7 @@ impl ResizeDialogState {
         }
     }
 
-    /// Höhe setzen; bei aktivem Lock wird die Breite nachgezogen.
+    /// Set the height; with the lock on, the width is updated to match.
     pub(crate) fn height_changed(&mut self, height: u32) {
         self.height = Self::clamp_dimension(height);
         if self.keep_aspect {
@@ -823,8 +823,8 @@ impl ResizeDialogState {
         }
     }
 
-    /// Seitenverhältnis-Lock umschalten; beim Einschalten wird die aktuelle
-    /// Breite beibehalten und die Höhe angepasst.
+    /// Toggle the aspect-ratio lock; when turning it on, the current
+    /// width is kept and the height is adjusted.
     pub(crate) fn set_keep_aspect(&mut self, keep: bool) {
         self.keep_aspect = keep;
         if keep {
@@ -848,7 +848,7 @@ impl ResizeDialogState {
     }
 }
 
-/// Zustand des Dialogs „Ebenen-Eigenschaften“.
+/// State of the “Layer properties” dialog.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LayerPropertiesState {
     pub(crate) path: Vec<usize>,
@@ -881,13 +881,13 @@ impl LayerPropertiesState {
         }
     }
 
-    /// Getrimmter, auf 128 Zeichen begrenzter Name; `None`, wenn er leer wäre.
+    /// Trimmed name limited to 128 characters; `None` if it would be empty.
     pub(crate) fn sanitized_name(&self) -> Option<String> {
         sanitize_layer_name(&self.name)
     }
 }
 
-/// Ebenen-Name: trimmen, auf 128 Zeichen begrenzen; leer -> `None`.
+/// Layer name: trim and limit to 128 characters; empty -> `None`.
 pub(crate) fn sanitize_layer_name(input: &str) -> Option<String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -896,7 +896,7 @@ pub(crate) fn sanitize_layer_name(input: &str) -> Option<String> {
     Some(trimmed.chars().take(128).collect())
 }
 
-/// Menschenlesbarer aktiver Pfad, z. B. `Ebene 2` oder `Gruppe 2 / Kind 1`.
+/// Human-readable active path, for example `Layer 2` or `Layer 2 / child 1`.
 pub(crate) fn format_active_path(path: &[usize]) -> String {
     match path {
         [] => "(none)".to_owned(),
@@ -906,13 +906,13 @@ pub(crate) fn format_active_path(path: &[usize]) -> String {
     }
 }
 
-/// Zeilen des read-only Dialogs „Bild → Informationen…“.
+/// Rows of the read-only “Image → Information…” dialog.
 pub(crate) fn image_info_rows(doc: &Document, gpu_backend: &str) -> Vec<(&'static str, String)> {
     let selection = match doc.selection() {
         None => "no selection".to_owned(),
         Some(selection) => match selection.bounds() {
             Some(bounds) => format!(
-                "{}×{} bei ({}, {})",
+                "{}×{} at ({}, {})",
                 bounds.width, bounds.height, bounds.x, bounds.y
             ),
             None => "empty selection".to_owned(),
@@ -936,13 +936,13 @@ pub(crate) fn image_info_rows(doc: &Document, gpu_backend: &str) -> Vec<(&'stati
     ]
 }
 
-// ------------------------------------------------------------ Ebenen-Baum
+// ------------------------------------------------------------ Layer tree
 
-/// Eine Zeile des Ebenen-Panels (Top-Level oben zuerst, Kinder eingerückt).
+/// One row of the layers panel (top-level first at the top, children indented).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LayerTreeRow {
     pub(crate) path: Vec<usize>,
-    /// Stabile Layer-ID (auch für Gruppen-Kinder) für den Thumbnail-Cache.
+    /// Stable layer id (also for group children) for the thumbnail cache.
     pub(crate) id: LayerId,
     pub(crate) depth: u8,
     pub(crate) name: String,
@@ -953,9 +953,9 @@ pub(crate) struct LayerTreeRow {
     pub(crate) child_count: usize,
 }
 
-/// Baut die flache Zeilenliste des Baums für das UI (headless testbar).
+/// Builds the flat row list of the tree for the UI (headless-testable).
 ///
-/// `collapsed_groups` enthält die Top-Level-Indizes eingeklappter Gruppen.
+/// `collapsed_groups` holds the top-level indexes of collapsed groups.
 pub(crate) fn layer_tree_rows(
     doc: &Document,
     collapsed_groups: &BTreeSet<usize>,
@@ -996,7 +996,7 @@ pub(crate) fn layer_tree_rows(
     rows
 }
 
-/// Löst einen Pfad (`[top]` oder `[top, child]`) unveränderlich auf.
+/// Resolves a path (`[top]` or `[top, child]`) immutably.
 pub(crate) fn layer_at_path<'a>(doc: &'a Document, path: &[usize]) -> Option<&'a Layer> {
     match path {
         [top] => doc.layers().get(*top),
@@ -1005,7 +1005,7 @@ pub(crate) fn layer_at_path<'a>(doc: &'a Document, path: &[usize]) -> Option<&'a
     }
 }
 
-/// Löst einen Pfad (`[top]` oder `[top, child]`) veränderlich auf.
+/// Resolves a path (`[top]` or `[top, child]`) mutably.
 pub(crate) fn layer_at_path_mut<'a>(
     doc: &'a mut Document,
     path: &[usize],
@@ -1021,12 +1021,12 @@ pub(crate) fn layer_at_path_mut<'a>(
     }
 }
 
-/// `true`, wenn die aktive Top-Level-Ebene ein Bitmap-Layer ist (keine Gruppe).
+/// `true` when the active top-level layer is a bitmap layer (not a group).
 pub(crate) fn can_group_path(layers: &[Layer], path: &[usize]) -> bool {
     matches!(path, [top] if layers.get(*top).is_some_and(|layer| !layer.is_group()))
 }
 
-/// `true`, wenn die aktive Top-Level-Ebene eine Gruppe ist, die sich auflösen lässt.
+/// `true` when the active top-level layer is a group that can be ungrouped.
 pub(crate) fn can_ungroup_path(layers: &[Layer], path: &[usize]) -> bool {
     match path {
         [top] => layers.get(*top).is_some_and(|layer| {
@@ -1036,19 +1036,19 @@ pub(crate) fn can_ungroup_path(layers: &[Layer], path: &[usize]) -> bool {
     }
 }
 
-/// `true`, wenn die aktive Auswahl eine (Top-Level-)Gruppe ist, die ein Kind aufnehmen kann.
+/// `true` when the active selection is a (top-level) group that can take a child.
 pub(crate) fn can_add_child_to_path(layers: &[Layer], path: &[usize]) -> bool {
     matches!(path, [top] if layers.get(*top).is_some_and(Layer::is_group))
 }
 
-/// `true`, wenn die aktive Top-Level-Bitmap in eine vorhandene Gruppe verschoben werden kann.
+/// `true` when the active top-level bitmap can be moved into an existing group.
 pub(crate) fn can_move_into_group_path(layers: &[Layer], path: &[usize]) -> bool {
     matches!(path, [top]
         if layers.get(*top).is_some_and(|layer| !layer.is_group())
             && layers.iter().any(Layer::is_group))
 }
 
-/// `true`, wenn die Auswahl gelöscht werden darf (nicht die letzte Top-Level-Ebene).
+/// `true` when the selection may be deleted (not the last top-level layer).
 pub(crate) fn can_delete_path(layers: &[Layer], path: &[usize]) -> bool {
     match path {
         [top] => layers.len() > 1 && *top < layers.len(),
@@ -1059,13 +1059,13 @@ pub(crate) fn can_delete_path(layers: &[Layer], path: &[usize]) -> bool {
     }
 }
 
-/// Duplizieren wird nur für Top-Level-Einträge unterstützt (Kinder nicht).
+/// Duplicate is supported only for top-level entries (not children).
 pub(crate) fn can_duplicate_path(path: &[usize]) -> bool {
     path.len() == 1
 }
 
-/// `true`, wenn der aktive Knoten innerhalb seiner Ebene nach oben verschoben
-/// werden kann (`delta = +1`, höherer Index = weiter oben).
+/// `true` when the active node can be moved up within its level
+/// (`delta = +1`, a higher index is further up).
 pub(crate) fn can_move_path_up(layers: &[Layer], path: &[usize]) -> bool {
     match path {
         [top] => *top + 1 < layers.len(),
@@ -1076,8 +1076,8 @@ pub(crate) fn can_move_path_up(layers: &[Layer], path: &[usize]) -> bool {
     }
 }
 
-/// `true`, wenn der aktive Knoten innerhalb seiner Ebene nach unten verschoben
-/// werden kann (`delta = -1`).
+/// `true` when the active node can be moved down within its level
+/// (`delta = -1`).
 pub(crate) fn can_move_path_down(layers: &[Layer], path: &[usize]) -> bool {
     match path {
         [top] => *top > 0 && *top < layers.len(),
@@ -1086,11 +1086,11 @@ pub(crate) fn can_move_path_down(layers: &[Layer], path: &[usize]) -> bool {
     }
 }
 
-/// Prüft, ob Merge Down für den aktiven Pfad möglich ist.
+/// Checks whether merge down is possible for the active path.
 ///
-/// `None` = möglich. `Some(grund)` = nicht möglich, weil die Auswahl ein
-/// Gruppenkind ist, die aktive Ebene die unterste ist, oder obere/untere
-/// Sichtbarkeit unterschiedlich ist (dann liefert `Document::merge_down`
+/// `None` = possible. `Some(reason)` = not possible because the selection is a
+/// group child, the active layer is the bottommost, or top/bottom
+/// visibility differs (then `Document::merge_down`
 /// `false`, WYSIWYG).
 pub(crate) fn can_merge_down_path(layers: &[Layer], path: &[usize]) -> Option<&'static str> {
     if path.len() > 1 {
@@ -1109,7 +1109,7 @@ pub(crate) fn can_merge_down_path(layers: &[Layer], path: &[usize]) -> Option<&'
     None
 }
 
-/// Tasten, die ein Werkzeug auswählen (Paint.NET-Mapping v1.51).
+/// Keys that select a tool (Paint.NET mapping v1.51).
 pub(crate) const TOOL_SHORTCUT_KEYS: [egui::Key; 20] = [
     egui::Key::B,
     egui::Key::E,
@@ -1133,7 +1133,7 @@ pub(crate) const TOOL_SHORTCUT_KEYS: [egui::Key; 20] = [
     egui::Key::Q,
 ];
 
-/// Zeichen einer Werkzeug-Taste (für Gruppen-Cycle).
+/// Character of a tool key (for the group cycle).
 pub(crate) fn tool_key_char(key: egui::Key) -> Option<char> {
     let shortcut = match key {
         egui::Key::B => 'b',
@@ -1161,7 +1161,7 @@ pub(crate) fn tool_key_char(key: egui::Key) -> Option<char> {
     Some(shortcut)
 }
 
-/// Deutscher Anzeigename einer Form-Option (für Statusmeldungen).
+/// Display name of a shape option (for status messages).
 pub(crate) fn shape_style_label(style: ShapeStyle) -> &'static str {
     match style {
         ShapeStyle::Filled => "filled",
@@ -1169,9 +1169,9 @@ pub(crate) fn shape_style_label(style: ShapeStyle) -> &'static str {
     }
 }
 
-// ------------------------------------------------- Canvas-Größe / Rotation
+// ------------------------------------------------- Canvas size / rotation
 
-/// 3×3-Raster der Canvas-Anker (Zeile × Spalte) für den Dialog.
+/// 3×3 grid of canvas anchors (row × column) for the dialog.
 pub(crate) const CANVAS_ANCHOR_GRID: [[CanvasAnchor; 3]; 3] = [
     [
         CanvasAnchor::TopLeft,
@@ -1190,7 +1190,7 @@ pub(crate) const CANVAS_ANCHOR_GRID: [[CanvasAnchor; 3]; 3] = [
     ],
 ];
 
-/// Index im 3×3-Raster (`row * 3 + col`), falls der Anchor enthalten ist.
+/// Index in the 3×3 grid (`row * 3 + col`), if the anchor is present.
 #[cfg(test)]
 pub(crate) fn canvas_anchor_grid_index(anchor: CanvasAnchor) -> Option<usize> {
     CANVAS_ANCHOR_GRID
@@ -1199,29 +1199,29 @@ pub(crate) fn canvas_anchor_grid_index(anchor: CanvasAnchor) -> Option<usize> {
         .position(|candidate| *candidate == anchor)
 }
 
-/// Deutscher Anzeigename eines Canvas-Ankers.
+/// Display name of a canvas anchor.
 pub(crate) fn canvas_anchor_label(anchor: CanvasAnchor) -> &'static str {
     match anchor {
-        CanvasAnchor::TopLeft => "Oben links",
+        CanvasAnchor::TopLeft => "Top left",
         CanvasAnchor::Top => "Top",
-        CanvasAnchor::TopRight => "Oben rechts",
+        CanvasAnchor::TopRight => "Top right",
         CanvasAnchor::Left => "Left",
         CanvasAnchor::Center => "Middle",
         CanvasAnchor::Right => "Right",
-        CanvasAnchor::BottomLeft => "Unten links",
+        CanvasAnchor::BottomLeft => "Bottom left",
         CanvasAnchor::Bottom => "Bottom",
-        CanvasAnchor::BottomRight => "Unten rechts",
+        CanvasAnchor::BottomRight => "Bottom right",
     }
 }
 
-/// Grenzen der Auswahl-Skalierung im Dialog (Prozent).
+/// Bounds of selection scaling in the dialog (percent).
 pub(crate) const SELECTION_TRANSFORM_MIN_PERCENT: f32 = 10.0;
 pub(crate) const SELECTION_TRANSFORM_MAX_PERCENT: f32 = 400.0;
-/// Grenzen der Auswahl-Rotation im Dialog (Grad).
+/// Bounds of selection rotation in the dialog (degrees).
 pub(crate) const SELECTION_TRANSFORM_MIN_ANGLE: f32 = -180.0;
 pub(crate) const SELECTION_TRANSFORM_MAX_ANGLE: f32 = 180.0;
 
-/// Zustand des Dialogs „Auswahl transformieren…“.
+/// State of the “Transform selection…” dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SelectionTransformDialogState {
     pub(crate) scale_x_percent: f32,
@@ -1265,7 +1265,7 @@ impl SelectionTransformDialogState {
         }
     }
 
-    /// `true`, wenn die Transformation das Original nicht ändert.
+    /// `true` when the transform does not change the original.
     pub(crate) fn is_identity(&self) -> bool {
         let state = self.sanitized();
         (state.scale_x_percent - 100.0).abs() < 1e-6
@@ -1274,13 +1274,13 @@ impl SelectionTransformDialogState {
     }
 }
 
-/// Zustand des Dialogs „Canvas-Größe…“.
+/// State of the “Canvas size…” dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CanvasSizeDialogState {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) anchor: CanvasAnchor,
-    /// Hintergrundfarbe für neu hinzukommende Fläche.
+    /// Background color for newly added area.
     pub(crate) fill: Rgba8,
 }
 
@@ -1309,10 +1309,10 @@ impl CanvasSizeDialogState {
     }
 }
 
-/// `true`, wenn der aktive Pfad auf eine Bitmap-Ebene zeigt (Layer-Transformation
-/// wie Drehen/Spiegeln erlaubt); Gruppen sind gesperrt.
-/// `true`, wenn der aktive Pfad auf eine Bitmap-Ebene zeigt (Malen, Gradient,
-/// Effekte, Layer-Transformationen erlaubt); Gruppen sind gesperrt.
+/// `true` when the active path points at a bitmap layer (layer transforms
+/// such as rotate/flip are allowed); groups are locked.
+/// `true` when the active path points at a bitmap layer (painting, gradient,
+/// effects and layer transforms allowed); groups are locked.
 pub(crate) fn can_paint_bitmap_layer(layers: &[Layer], path: &[usize]) -> bool {
     match path {
         [top] => layers.get(*top).is_some_and(|layer| !layer.is_group()),
@@ -1323,33 +1323,33 @@ pub(crate) fn can_paint_bitmap_layer(layers: &[Layer], path: &[usize]) -> bool {
     }
 }
 
-/// Layer-Transformationen (Drehen/Spiegeln) brauchen ebenfalls eine Bitmap-Ebene.
+/// Layer transforms (rotate/flip) also need a bitmap layer.
 pub(crate) fn can_transform_layer(layers: &[Layer], path: &[usize]) -> bool {
     can_paint_bitmap_layer(layers, path)
 }
 
-/// Deutscher Anzeigename eines Farbverlaufs-Typs.
+/// Display name of a gradient type.
 pub(crate) fn gradient_kind_label(kind: GradientKind) -> &'static str {
     match kind {
         GradientKind::Linear => "Linear",
-        GradientKind::LinearReflected => "Linear gespiegelt",
-        GradientKind::Diamond => "Raute",
+        GradientKind::LinearReflected => "Linear Reflected",
+        GradientKind::Diamond => "Diamond",
         GradientKind::Radial => "Radial",
-        GradientKind::Conical => "Kegel",
+        GradientKind::Conical => "Conical",
         GradientKind::SpiralClockwise => "Spiral clockwise",
         GradientKind::SpiralAnticlockwise => "Spiral counterclockwise",
     }
 }
 
-/// `true`, wenn der Gradient-Drag zu einem Punkt degeneriert ist (der Core
-/// füllt dann mit der Startfarbe).
+/// `true` when the gradient drag degenerates to a point (the core
+/// then fills with the start color).
 pub(crate) fn gradient_is_degenerate(from: Point, to: Point) -> bool {
     from == to
 }
 
-// -------------------------------------------------------- Kopierstempel
+// -------------------------------------------------------- Clone stamp
 
-/// Offset eines Kopierstempel-Strichs: Source-Anker minus erster Zielpunkt.
+/// Offset of a clone-stamp stroke: source anchor minus the first destination point.
 pub(crate) fn clone_stroke_offset(anchor: Point, first_destination: Point) -> Point {
     Point::new(
         anchor.x - first_destination.x,
@@ -1357,44 +1357,44 @@ pub(crate) fn clone_stroke_offset(anchor: Point, first_destination: Point) -> Po
     )
 }
 
-/// Quellposition im Dokument für einen Zielpunkt (`destination + offset`).
+/// Source position in the document for a destination point (`destination + offset`).
 pub(crate) fn clone_source_position(destination: Point, offset: Point) -> Point {
     Point::new(destination.x + offset.x, destination.y + offset.y)
 }
 
-/// `true`, wenn per Alt+Klick eine Quelle gesetzt wurde.
+/// `true` when a source was set with Alt+click.
 pub(crate) fn clone_source_ready(anchor: Option<Point>) -> bool {
     anchor.is_some()
 }
 
-// -------------------------------------------------------- Recolor-Ziel
+// -------------------------------------------------------- Recolor Target
 
-/// Sampelt die Pixel-Farbe an `point` aus einer Surface (None außerhalb).
+/// Samples the pixel color at `point` from a surface (None outside).
 pub(crate) fn recolor_target_at(surface: &Surface, point: Point) -> Option<Rgba8> {
     surface.get(point)
 }
 
 // -------------------------------------------------------- History-Labels
 
-/// History-Label für Pinsel-/Radierer-Striche.
+/// History label for brush/eraser strokes.
 pub(crate) fn brush_history_label(kind: BrushKind) -> &'static str {
     match kind {
         BrushKind::Paint => "Brush stroke",
-        BrushKind::Erase => "Radierer",
+        BrushKind::Erase => "Eraser",
     }
 }
 
-/// History-Label für einen Effekt: „Effekt: <Name>“.
+/// History label for an effect: “Effect: <name>”.
 pub(crate) fn effect_history_label(spec: &EffectSpec) -> String {
     format!("Effect: {}", spec.label())
 }
 
-/// Freiform-Füllung: `true` bei ShapeStyle::Filled.
+/// Freeform fill: `true` for ShapeStyle::Filled.
 pub(crate) fn freeform_fill_enabled(style: ShapeStyle) -> bool {
     style == ShapeStyle::Filled
 }
 
-/// Freiform-Konturbreite (auf 1..=64 geklemmt).
+/// Freeform stroke width (clamped to 1..=64).
 pub(crate) fn freeform_stroke_width(width: f32) -> f32 {
     if width.is_finite() {
         width.clamp(1.0, 64.0)
@@ -1403,7 +1403,7 @@ pub(crate) fn freeform_stroke_width(width: f32) -> f32 {
     }
 }
 
-/// Krümmung des Kurven-Werkzeugs: NaN -> 0, geklemmt auf −2..=2.
+/// Bend of the curve tool: NaN -> 0, clamped to −2..=2.
 pub(crate) fn sanitize_curve_bend(bend: f32) -> f32 {
     if bend.is_finite() {
         bend.clamp(-2.0, 2.0)
@@ -1412,7 +1412,7 @@ pub(crate) fn sanitize_curve_bend(bend: f32) -> f32 {
     }
 }
 
-/// Kontrollpunkt der quadratischen Bézierkurve (gleiche Formel wie Core).
+/// Control point of the quadratic Bézier (same formula as the core).
 pub(crate) fn curve_control_point(from: Point, to: Point, bend: f32) -> (f32, f32) {
     let mid_x = (from.x as f32 + to.x as f32) * 0.5;
     let mid_y = (from.y as f32 + to.y as f32) * 0.5;
@@ -1428,7 +1428,7 @@ pub(crate) fn curve_control_point(from: Point, to: Point, bend: f32) -> (f32, f3
     (mid_x + normal_x * reach, mid_y + normal_y * reach)
 }
 
-/// Vorschau-Polyline der Bézierkurve (inkl. Endpunkte, mind. 16 Segmente).
+/// Preview polyline of the Bézier (including endpoints, at least 16 segments).
 pub(crate) fn curve_preview_points(from: Point, to: Point, bend: f32) -> Vec<Point> {
     let (control_x, control_y) = curve_control_point(from, to, bend);
     let from_x = from.x as f32;
@@ -1449,12 +1449,12 @@ pub(crate) fn curve_preview_points(from: Point, to: Point, bend: f32) -> Vec<Poi
         .collect()
 }
 
-/// Schwellwert der Auswahl-Kontur (mindestens halbe Coverage).
+/// Threshold of the selection outline (at least half coverage).
 pub(crate) const SELECTION_OUTLINE_THRESHOLD: u8 = 128;
 
-/// Kontur einer Auswahl als Bildschirm-Segmente (Marching-Ants-Basis).
+/// Outline of a selection as screen segments (marching-ants basis).
 ///
-/// `to_screen` bildet Pixel-Ecken-Koordinaten auf Bildschirmpositionen ab.
+/// `to_screen` maps pixel-corner coordinates to screen positions.
 pub(crate) fn selection_outline_screen(
     selection: &vpaint_core::selection::Selection,
     to_screen: impl Fn(Point) -> egui::Pos2,
@@ -1466,28 +1466,28 @@ pub(crate) fn selection_outline_screen(
         .collect()
 }
 
-/// Anzahl Undo-Schritte für einen Klick auf den `index`-ten Eintrag
-/// (0 = neuester Eintrag der Liste).
+/// Number of undo steps for a click on the `index`-th entry
+/// (0 = newest entry in the list).
 pub(crate) fn undo_steps_for_entry(index: usize) -> usize {
     index.saturating_add(1)
 }
 
-/// Anzahl Redo-Schritte für einen Klick auf den `index`-ten Eintrag
-/// (0 = nächster Redo-Schritt).
+/// Number of redo steps for a click on the `index`-th entry
+/// (0 = next redo step).
 pub(crate) fn redo_steps_for_entry(index: usize) -> usize {
     index.saturating_add(1)
 }
 
-// ------------------------------------------------------- Datei-Browser
+// ------------------------------------------------------- File browser
 
-/// Ein Eintrag der Datei-Browser-Liste.
+/// One entry of the file-browser list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BrowserEntry {
     pub(crate) name: String,
     pub(crate) is_dir: bool,
 }
 
-/// Home-Verzeichnis (Fallback: aktuelles Verzeichnis).
+/// Home directory (fallback: the current directory).
 pub(crate) fn home_dir() -> std::path::PathBuf {
     std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
@@ -1495,8 +1495,8 @@ pub(crate) fn home_dir() -> std::path::PathBuf {
         .unwrap_or_default()
 }
 
-/// `true`, wenn ein Verzeichniseintrag im Browser sichtbar ist: Ordner immer,
-/// Dateien nur mit einer der Dialog-Endungen (case-insensitiv).
+/// `true` when a directory entry is visible in the browser: folders always,
+/// files only with one of the dialog extensions (case-insensitive).
 pub(crate) fn browser_entry_visible(name: &str, is_dir: bool, extensions: &[&str]) -> bool {
     if is_dir {
         return true;
@@ -1512,9 +1512,9 @@ pub(crate) fn browser_entry_visible(name: &str, is_dir: bool, extensions: &[&str
         .any(|allowed| allowed.eq_ignore_ascii_case(extension))
 }
 
-/// Liest ein Verzeichnis für den Browser: Ordner zuerst, dann passende Dateien,
-/// jeweils case-insensitiv nach Namen sortiert. Fehlende Rechte/Verzeichnisse
-/// werden als Fehlertext geliefert (kein Panic).
+/// Reads a directory for the browser: folders first, then matching files,
+/// each sorted case-insensitively by name. Missing permissions/directories
+/// are returned as error text (no panic).
 pub(crate) fn browser_entries_for_dir(
     dir: &std::path::Path,
     extensions: &[&str],
@@ -1544,19 +1544,19 @@ pub(crate) fn browser_entries_for_dir(
     Ok(result)
 }
 
-/// Dateiname aus einem Pfad (leer, wenn keiner vorhanden).
+/// File name from a path (empty when none is present).
 pub(crate) fn browser_file_name(path: &std::path::Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
-/// Übergeordnetes Verzeichnis (None in der Wurzel).
+/// Parent directory (None at the root).
 pub(crate) fn browser_parent_dir(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     dir.parent().map(std::path::Path::to_path_buf)
 }
 
-/// Zielpfad aus Browser-Verzeichnis und Dateiname; absolute Namen gewinnen.
+/// Target path from the browser directory and file name; absolute names win.
 pub(crate) fn browser_target_path(dir: &std::path::Path, filename: &str) -> std::path::PathBuf {
     let path = std::path::Path::new(filename);
     if path.is_absolute() {
@@ -1566,9 +1566,9 @@ pub(crate) fn browser_target_path(dir: &std::path::Path, filename: &str) -> std:
     }
 }
 
-// --------------------------------------------------------------- DPI/Werte
+// --------------------------------------------------------------- DPI/Values
 
-/// DPI-Wert: NaN/Inf -> 96, geklemmt auf 1..=1000.
+/// DPI value: NaN/Inf -> 96, clamped to 1..=1000.
 pub(crate) fn sanitize_dpi(value: f32) -> f32 {
     if value.is_finite() {
         value.clamp(1.0, 1000.0)
@@ -1586,7 +1586,7 @@ fn format_dpi_value(value: f32) -> String {
     }
 }
 
-/// Statusbar-Text für die Auflösung, z. B. `96×96 DPI`.
+/// Status-bar text for the resolution, for example `96×96 DPI`.
 pub(crate) fn format_dpi(dpi_x: f32, dpi_y: f32) -> String {
     format!(
         "{}×{} DPI",
@@ -1597,18 +1597,18 @@ pub(crate) fn format_dpi(dpi_x: f32, dpi_y: f32) -> String {
 
 // ------------------------------------------------------------- PDF-Export
 
-/// Default-Rand für PDF-Export in Punkten (0,5 Zoll).
+/// Default margin for PDF export in points (0.5 inch).
 pub(crate) const DEFAULT_PDF_MARGIN_PT: f32 = 36.0;
-/// Default-Rand für den Druckdialog in pt.
+/// Default margin for the print dialog in pt.
 pub(crate) const DEFAULT_PRINT_MARGIN_PT: f32 = 18.0;
-/// Kopien-Grenzen des Druckdialogs.
+/// Copy limits of the print dialog.
 pub(crate) const MIN_PRINT_COPIES: u32 = 1;
 pub(crate) const MAX_PRINT_COPIES: u32 = 99;
-/// Rand-Grenzen des Druckdialogs in pt.
+/// Margin limits of the print dialog in pt.
 pub(crate) const MIN_PRINT_MARGIN_PT: f32 = 0.0;
 pub(crate) const MAX_PRINT_MARGIN_PT: f32 = 100.0;
 
-/// Zustand des Druckdialogs.
+/// State of the print dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PrintDialogState {
     pub(crate) page: vpaint_io::PdfPageSize,
@@ -1636,7 +1636,7 @@ impl PrintDialogState {
     }
 }
 
-/// Druckrand: NaN -> Default, geklemmt auf 0..=100 pt.
+/// Print margin: NaN -> default, clamped to 0..=100 pt.
 pub(crate) fn sanitize_print_margin(margin: f32) -> f32 {
     if margin.is_finite() {
         margin.clamp(MIN_PRINT_MARGIN_PT, MAX_PRINT_MARGIN_PT)
@@ -1645,12 +1645,12 @@ pub(crate) fn sanitize_print_margin(margin: f32) -> f32 {
     }
 }
 
-/// Kopien: geklemmt auf 1..=99.
+/// Copies: clamped to 1..=99.
 pub(crate) fn sanitize_print_copies(copies: u32) -> u32 {
     copies.clamp(MIN_PRINT_COPIES, MAX_PRINT_COPIES)
 }
 
-/// Befehl zum Drucken über CUPS (`lp`), getrennte Argumente — keine Shell.
+/// Command to print via CUPS (`lp`), separate arguments — no shell.
 pub(crate) fn print_command(copies: u32, pdf: &std::path::Path) -> (String, Vec<String>) {
     (
         "lp".to_owned(),
@@ -1662,12 +1662,12 @@ pub(crate) fn print_command(copies: u32, pdf: &std::path::Path) -> (String, Vec<
     )
 }
 
-/// Befehl für die PDF-Vorschau (`xdg-open`), getrennte Argumente.
+/// Command for the PDF preview (`xdg-open`), separate arguments.
 pub(crate) fn preview_command(pdf: &std::path::Path) -> (String, Vec<String>) {
     ("xdg-open".to_owned(), vec![pdf.display().to_string()])
 }
 
-/// Eindeutiger Temp-Pfad für ein Druck-PDF.
+/// Unique temp path for a print PDF.
 pub(crate) fn unique_temp_pdf_path() -> std::path::PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1675,7 +1675,7 @@ pub(crate) fn unique_temp_pdf_path() -> std::path::PathBuf {
         .unwrap_or(0);
     std::env::temp_dir().join(format!("vpaint-print-{}-{nanos}.pdf", std::process::id()))
 }
-/// Maximaler PDF-Rand in Punkten.
+/// Maximum PDF-Rand in Punkten.
 pub(crate) const MAX_PDF_MARGIN_PT: f32 = 144.0;
 
 /// Rand (pt) klemmn; NaN -> Default.
@@ -1687,7 +1687,7 @@ pub(crate) fn sanitize_pdf_margin(margin: f32) -> f32 {
     }
 }
 
-/// Baut die `PdfOptions` aus den Dialogwerten; „Bildgröße“ nutzt keinen Rand.
+/// Builds `PdfOptions` from the dialog values; “image size” uses no margin.
 pub(crate) fn pdf_options(page: vpaint_io::PdfPageSize, margin: f32) -> vpaint_io::PdfOptions {
     let margin_pt = match page {
         vpaint_io::PdfPageSize::ImageSize => 0.0,
@@ -1696,7 +1696,7 @@ pub(crate) fn pdf_options(page: vpaint_io::PdfPageSize, margin: f32) -> vpaint_i
     vpaint_io::PdfOptions { page, margin_pt }
 }
 
-/// Anzeigename des PDF-Seitenformats.
+/// Display name of the PDF page size.
 pub(crate) fn pdf_page_label(page: vpaint_io::PdfPageSize) -> &'static str {
     match page {
         vpaint_io::PdfPageSize::A4 => "A4",
@@ -1705,14 +1705,14 @@ pub(crate) fn pdf_page_label(page: vpaint_io::PdfPageSize) -> &'static str {
     }
 }
 
-/// Export-Button aktiv? Pfad vorhanden und Dokument nicht leer.
+/// Export button enabled? A path is present and the document is not empty.
 pub(crate) fn pdf_export_ready(path: Option<&Path>, doc: &Document) -> bool {
     path.is_some_and(|path| !path.as_os_str().is_empty()) && doc.width() > 0 && doc.height() > 0
 }
 
-// --------------------------------------------------- Schachbrett (Transparenz)
+// --------------------------------------------------- Checkerboard (transparency)
 
-/// 2×2-Bild für das Schachbrett (hell/dunkel).
+/// 2×2 image for the checkerboard (light/dark).
 fn checkerboard_image() -> egui::ColorImage {
     let light = egui::Color32::from_gray(190);
     let dark = egui::Color32::from_gray(135);
@@ -1739,7 +1739,7 @@ fn checkerboard_image() -> egui::ColorImage {
     )
 }
 
-/// Registriert die wiederholende 2×2-Schachbrett-Textur.
+/// Registers the repeating 2×2 checkerboard texture.
 pub(crate) fn checkerboard_texture(ctx: &egui::Context) -> egui::TextureHandle {
     ctx.load_texture(
         "vpaint-checkerboard",
@@ -1753,17 +1753,17 @@ pub(crate) fn checkerboard_texture(ctx: &egui::Context) -> egui::TextureHandle {
     )
 }
 
-/// Bildschirmgröße einer Schachbrett-Zelle: `checker_size` skaliert mit dem Zoom
-/// (mind. 0,5 px, damit die UV-Rechnung definiert bleibt).
+/// Screen size of a checkerboard cell: `checker_size` scales with zoom
+/// (at least 0.5 px, so the UV math stays defined).
 pub(crate) fn checker_screen_cell_size(checker_size: u32, zoom: f32) -> f32 {
     (checker_size.clamp(1, 128) as f32 * zoom.clamp(0.01, 64.0)).max(0.5)
 }
 
-/// Dicke der Lineal-Bänder in Bildschirmpixeln.
+/// Thickness of the ruler bands in screen pixels.
 pub(crate) const RULER_THICKNESS: f32 = 18.0;
 
 /// Settings-Dialog-Resetwerte:
-/// (Undo-Limit, Checkerboard, Zellgröße, Grid an, Rasterweite, Lineale an,
+/// (undo limit, checkerboard, cell size, grid on, grid spacing, rulers on,
 /// Undo-Speicher MiB).
 pub(crate) fn reset_settings_values() -> (usize, bool, u32, bool, u32, bool, u32) {
     (
@@ -1777,7 +1777,7 @@ pub(crate) fn reset_settings_values() -> (usize, bool, u32, bool, u32, bool, u32
     )
 }
 
-/// Undo-Speicherlimit in Bytes (MiB-Wert geklemmt auf 64..=8192).
+/// Undo memory limit in bytes (MiB value clamped to 64..=8192).
 pub(crate) fn undo_memory_limit_bytes(mb: u32) -> u64 {
     u64::from(mb.clamp(
         crate::settings::MIN_UNDO_MEMORY_MB,
@@ -1786,27 +1786,27 @@ pub(crate) fn undo_memory_limit_bytes(mb: u32) -> u64 {
         * 1024
 }
 
-/// Formatiert Bytes als MiB mit einer Nachkommastelle ("3.5 MiB").
+/// Formats bytes as MiB with one decimal place ("3.5 MiB").
 pub(crate) fn format_mib(bytes: u64) -> String {
     format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
 }
 
-/// Text fürs Verlauf-Panel: "N komprimiert" (komprimierte Undo-Snapshots).
+/// Text for the history panel: "N compressed" (compressed undo snapshots).
 pub(crate) fn history_compressed_text(count: usize) -> String {
     format!("{count} compressed")
 }
 
-/// Text fürs Verlauf-Panel: "3.5 / 1024 MiB" (Limit 0 = unbegrenzt).
+/// Text for the history panel: "3.5 / 1024 MiB" (limit 0 = unlimited).
 pub(crate) fn history_memory_text(used_bytes: u64, limit_bytes: u64) -> String {
     if limit_bytes == 0 {
-        format!("{} / unbegrenzt", format_mib(used_bytes))
+        format!("{} / unlimited", format_mib(used_bytes))
     } else {
         format!("{} / {}", format_mib(used_bytes), format_mib(limit_bytes))
     }
 }
 
-/// Dokumentpositionen der Rasterlinien (Vielfache von `grid_size`) im Bereich
-/// `start_doc..=end_doc`; begrenzt, damit extreme Zoomstufen nicht endlos laufen.
+/// Document positions of the grid lines (multiples of `grid_size`) in
+/// `start_doc..=end_doc`; bounded so extreme zoom levels do not run forever.
 pub(crate) fn grid_lines_doc(start_doc: i32, end_doc: i32, grid_size: u32) -> Vec<i32> {
     let step = grid_size.max(1) as i32;
     let start = start_doc.min(end_doc);
@@ -1823,8 +1823,8 @@ pub(crate) fn grid_lines_doc(start_doc: i32, end_doc: i32, grid_size: u32) -> Ve
     lines
 }
 
-/// „Schöne“ Lineal-Schrittweite in Dokumentpixeln, so dass zwischen zwei
-/// beschrifteten Ticks mindestens `min_px` Bildschirmpixel liegen.
+/// “Nice” ruler step in document pixels, so that between two
+/// labeled ticks there are at least `min_px` screen pixels.
 pub(crate) fn ruler_step_doc(zoom: f32, min_px: f32) -> u32 {
     const STEPS: [u32; 14] = [
         1, 2, 5, 10, 20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000,
@@ -1845,19 +1845,19 @@ pub(crate) fn ruler_step_doc(zoom: f32, min_px: f32) -> u32 {
         .unwrap_or(*STEPS.last().unwrap_or(&20_000))
 }
 
-/// Ticks (Dokumentkoordinaten) im sichtbaren Bereich für die Lineale.
+/// Ticks (document coordinates) in the visible range for the rulers.
 pub(crate) fn ruler_ticks(start_doc: i32, end_doc: i32, step: u32) -> Vec<i32> {
     grid_lines_doc(start_doc, end_doc, step)
 }
 
-/// Label eines Lineal-Ticks (Dokumentpixel).
+/// Label of a ruler tick (document pixels).
 pub(crate) fn ruler_label(value: i32) -> String {
     value.to_string()
 }
 
 // ------------------------------------------------------------ Kurven-Graph
 
-/// Bildschirmpositionen der fünf Kurven-Kontrollpunkte im Graph-Rechteck.
+/// Screen positions of the five curve control points in the graph rectangle.
 pub(crate) fn curve_graph_points(rect: egui::Rect, points: &[u8; 5]) -> [egui::Pos2; 5] {
     std::array::from_fn(|index| {
         let x = rect.left() + (f32::from(crate::effects::CURVES_X[index]) / 255.0) * rect.width();
@@ -1866,13 +1866,13 @@ pub(crate) fn curve_graph_points(rect: egui::Rect, points: &[u8; 5]) -> [egui::P
     })
 }
 
-/// y-Wert (0..=255) aus einer Graph-y-Position (außerhalb geklemmt).
+/// y value (0..=255) from a graph y position (clamped outside).
 pub(crate) fn curve_graph_value_from_y(rect: egui::Rect, y: f32) -> u8 {
     let normalized = ((rect.bottom() - y) / rect.height().max(f32::EPSILON)).clamp(0.0, 1.0);
     (normalized * 255.0).round() as u8
 }
 
-/// Nächstgelegener Kontrollpunkt (nach x-Abstand) für Klick/Drag im Graphen.
+/// Nearest control point (by x distance) for click/drag in the graph.
 pub(crate) fn curves_nearest_index(rect: egui::Rect, pos: egui::Pos2) -> usize {
     let fraction = ((pos.x - rect.left()) / rect.width().max(f32::EPSILON)).clamp(0.0, 1.0);
     let mut best_index = 0usize;
@@ -1888,7 +1888,7 @@ pub(crate) fn curves_nearest_index(rect: egui::Rect, pos: egui::Pos2) -> usize {
     best_index
 }
 
-/// Winkel auf `-180..=180` klemmen, auf 0,1° runden; NaN/Inf -> 0.
+/// Clamp the angle to `-180..=180`, round to 0.1°; NaN/Inf -> 0.
 pub(crate) fn sanitize_rotation_degrees(degrees: f32) -> f32 {
     if degrees.is_finite() {
         (degrees.clamp(-180.0, 180.0) * 10.0).round() / 10.0
@@ -1897,12 +1897,12 @@ pub(crate) fn sanitize_rotation_degrees(degrees: f32) -> f32 {
     }
 }
 
-/// `0°` (nach Rundung) ist ein No-op: kein Undo-Schritt.
+/// `0°` (after rounding) is a no-op: no undo step.
 pub(crate) fn rotation_is_noop(degrees: f32) -> bool {
     sanitize_rotation_degrees(degrees).abs() < 0.05
 }
 
-/// Skalierung des Ebenen-Transform-Dialogs: NaN->1, 0.1..=4, auf 0.01 gerundet.
+/// Scale of the layer-transform dialog: NaN->1, 0.1..=4, rounded to 0.01.
 pub(crate) fn sanitize_layer_scale(scale: f32) -> f32 {
     if !scale.is_finite() {
         return 1.0;
@@ -1910,7 +1910,7 @@ pub(crate) fn sanitize_layer_scale(scale: f32) -> f32 {
     (scale.clamp(0.1, 4.0) * 100.0).round() / 100.0
 }
 
-/// `true`, wenn Winkel und Skalierung nach Sanitizing neutral sind (kein Undo).
+/// `true` when angle and scale are neutral after sanitizing (no undo).
 pub(crate) fn layer_transform_is_noop(angle: f32, scale: f32) -> bool {
     sanitize_rotation_degrees(angle) == 0.0 && (sanitize_layer_scale(scale) - 1.0).abs() < 1e-6
 }
@@ -1927,41 +1927,41 @@ pub(crate) struct EditorApp {
     pub(crate) brush_preset_name: String,
     pub(crate) color: Rgba8,
     pub(crate) color2: Rgba8,
-    /// Ziel des Farb-Pickers (Primär/Sekundär).
+    /// Target of the color picker (primary/secondary).
     pub(crate) color_target: crate::color_ui::ColorTarget,
-    /// Hex-Eingabefeld (wird bei externen Änderungen nachgezogen).
+    /// Hex input field (updated when external changes arrive).
     pub(crate) color_hex_input: String,
-    /// Letzte Hex-Eingabe war ungültig (Farbe bleibt unverändert).
+    /// The last hex input was invalid (the color stays unchanged).
     pub(crate) color_hex_invalid: bool,
 
-    /// Form-Optionen für Rechteck/Ellipse/Linie.
+    /// Shape options for rectangle/ellipse/line.
     pub(crate) shape_style: ShapeStyle,
     pub(crate) shape_stroke_width: f32,
-    /// Eckenradius des abgerundeten Rechtecks, in Pixeln.
+    /// Corner radius of the rounded rectangle, in pixels.
     pub(crate) shape_corner_radius: f32,
-    /// Krümmung des Kurven-Werkzeugs (−2..=2, 0 = Gerade).
+    /// Bend of the curve tool (−2..=2, 0 = straight).
     pub(crate) curve_bend: f32,
-    /// Farbverlaufs-Typ für das Gradient-Tool (G).
+    /// Gradient type for the gradient tool (G).
     pub(crate) gradient_kind: GradientKind,
-    /// Text-Werkzeug: Dialog, Parameter und Klickposition.
+    /// Text tool: dialog, parameters and click position.
     pub(crate) show_text_dialog: bool,
     pub(crate) text_params: TextParams,
     pub(crate) text_position: Point,
 
-    /// Eingeklappte Gruppen im Ebenen-Panel (Top-Level-Indizes).
+    /// Collapsed groups in the layers panel (top-level indexes).
     pub(crate) collapsed_groups: BTreeSet<usize>,
 
-    /// Effekt-Vorschau (CPU-Thumbnail) aktiv?
+    /// Effect preview (CPU thumbnail) enabled?
     pub(crate) show_effect_preview: bool,
     pub(crate) effect_preview: crate::preview::EffectPreview,
-    /// Direkt-Effekt (Invert/Graustufen/Sepia), der auf Bestätigung wartet.
+    /// Direct effect (invert/grayscale/sepia) waiting for confirmation.
     pub(crate) pending_direct_effect: Option<EffectSpec>,
-    /// Geladene native Effekt-Plugins (ABI v1).
+    /// Loaded native effect plugins (ABI v1).
     pub(crate) plugin_host: crate::plugins::PluginHost,
-    /// Offener Plugin-Dialog: Effektindex + aktuelle Parameter.
+    /// Open plugin dialog: effect index + current parameters.
     pub(crate) plugin_dialog: Option<usize>,
     pub(crate) plugin_params: Vec<f32>,
-    /// Einstellungen: Undo-Limit, Schachbrett und Dialog.
+    /// Settings: undo limit, checkerboard and dialog.
     pub(crate) show_settings_dialog: bool,
     pub(crate) show_visualizer_dialog: bool,
     pub(crate) visualizer: crate::visualizer::VisualizerSettings,
@@ -1971,42 +1971,42 @@ pub(crate) struct EditorApp {
     pub(crate) undo_limit: usize,
     pub(crate) checkerboard: bool,
     pub(crate) checker_size: u32,
-    /// Dokumentraster und Lineale.
+    /// Document grid and rulers.
     pub(crate) show_grid: bool,
     pub(crate) grid_size: u32,
     pub(crate) show_rulers: bool,
-    /// Manuell gewählte Theme-Akzentfarbe.
+    /// Manually chosen theme accent color.
     pub(crate) theme_accent: [u8; 3],
     /// Hell/Dunkel-Theme.
     pub(crate) theme: crate::settings::Theme,
-    /// UI-Schriftfamilie.
+    /// UI font family.
     pub(crate) ui_font: crate::settings::UiFont,
-    /// Importierte Custom-Font-Dateien (TTF/OTF).
+    /// Imported custom font files (TTF/OTF).
     pub(crate) custom_fonts: Vec<PathBuf>,
-    /// Aktive Custom-Font-Datei; None = eingebaute UiFont.
+    /// Active custom font file; None = built-in UiFont.
     pub(crate) custom_font: Option<PathBuf>,
-    /// Panel-Sichtbarkeit (F5–F8), persistiert.
+    /// Panel visibility (F5–F8), persisted.
     pub(crate) show_tools_panel: bool,
     pub(crate) show_history_panel: bool,
     pub(crate) show_layers_panel: bool,
     pub(crate) show_colors_panel: bool,
-    /// Rechte Einstellungsleiste (F9), unabhängig von F7/F8 und vom Alt+X-Dialog.
+    /// Right settings bar (F9), independent of F7/F8 and the Alt+X dialog.
     pub(crate) show_side_panel: bool,
     pub(crate) window_design: crate::settings::WindowDesign,
     pub(crate) panel_geometry: [crate::settings::PanelWindowRect; 5],
-    /// Aktuelle Seite jedes Einzelpanel-Rads; nicht persistiert.
+    /// Current page of each single-panel wheel; not persisted.
     pub(crate) radial_pages: [usize; 5],
     pub(crate) radial_outer_radius: f32,
     pub(crate) radial_radii: [f32; 5],
-    /// Aktuelle und Zielrotation jedes Radial-Rads (nicht persistiert).
+    /// Current and target rotation of each radial wheel (not persisted).
     pub(crate) radial_rotation: [f32; 5],
     pub(crate) radial_rotation_target: [f32; 5],
-    /// Zuletzt in die Radiale synchronisierte Auswahl.
+    /// Selection last synced into the radial menus.
     pub(crate) radial_synced_tool: Tool,
     pub(crate) radial_synced_path: Vec<usize>,
-    /// Persistente Außenbreite des Bild-Picker-Dialogs (nicht in Settings).
+    /// Persistent outer width of the image-picker dialog (not in settings).
     pub(crate) picker_dialog_width: f32,
-    /// Laufender Resize-Drag eines Radial-Rads (links vom Rand ziehen).
+    /// Active resize drag of a radial dial (drag left from its edge).
     pub(crate) radial_resize_panel: Option<PanelKind>,
     pub(crate) radial_resize_start_radius: f32,
     pub(crate) radial_resize_start_distance: f32,
@@ -2033,42 +2033,42 @@ pub(crate) struct EditorApp {
     pub(crate) edit_layer_mask: bool,
     pub(crate) adjustment_choice: usize,
     pub(crate) adjustment_edit: bool,
-    /// Breite der rechten Leiste, solange sie offen ist. Nicht persistiert.
+    /// Width of the right bar while it is open. Not persisted.
     pub(crate) side_open_width: f32,
-    /// Speicherlimit der History in MiB.
+    /// History memory limit in MiB.
     pub(crate) undo_memory_mb: u32,
-    /// 2×2-Schachbrett-Textur (Repeat) hinter transparenten Pixeln.
+    /// 2×2 checkerboard texture (repeat) behind transparent pixels.
     pub(crate) checker_texture: egui::TextureHandle,
-    /// Thumbnail-Cache pro Layer-ID (Refresh nur bei Dokumentänderungen).
+    /// Thumbnail cache per layer id (refresh only on document changes).
     pub(crate) layer_thumbnails: crate::thumbs::ThumbnailCache,
-    /// PDF-Export: Seitenformat, Rand (pt), gewählter Zielpfad und Dialog.
+    /// PDF export: page size, margin (pt), chosen target path and dialog.
     pub(crate) show_pdf_dialog: bool,
     /// Scanner-Dialog (Acquire → Scanner…).
     pub(crate) show_scanner_dialog: bool,
     pub(crate) scan_dpi: u32,
-    /// Druckdialog (A4/Letter/Bildgröße, Rand, Kopien).
+    /// Print dialog (A4/Letter/image size, margin, copies).
     pub(crate) show_print_dialog: bool,
     pub(crate) print_state: PrintDialogState,
     pub(crate) pdf_page: vpaint_io::PdfPageSize,
     pub(crate) pdf_margin: f32,
     pub(crate) pdf_path: Option<PathBuf>,
-    /// MRU-Dateien (neueste zuerst, max. 10).
+    /// MRU files (newest first, max 10).
     pub(crate) recent_files: Vec<PathBuf>,
-    /// Zuletzt in vkpaint geöffnete Ordner, neueste zuerst (max. 6).
+    /// Folders recently opened in vkpaint, newest first (max 6).
     pub(crate) recent_dirs: Vec<PathBuf>,
-    /// Zuletzt persistierte Einstellungen (Change-Erkennung für Autosave).
+    /// Last persisted settings (change detection for autosave).
     saved_settings: PersistedSettings,
     pub(crate) settings_dirty: bool,
     last_settings_save: Instant,
 
     pub(crate) zoom: f32,
-    /// Bildschirmoffset der Dokument-Origin relativ zu `canvas_rect.min`.
+    /// Screen offset of the document origin relative to `canvas_rect.min`.
     pub(crate) offset: egui::Vec2,
-    /// Einzelner Mausrad-Tick, der noch Pan oder Trackpad-Zoom werden kann.
+    /// A single mouse-wheel tick that may still become pan or trackpad zoom.
     pub(crate) scroll_hold: Option<(f64, (f32, f32))>,
     pub(crate) canvas_rect: egui::Rect,
-    /// Gecachte Dokument-Rechtecke der Auswahlfläche. Ungültig, sobald sich
-    /// die Maskenbytes ändern (Checksumme in `selection_fill`).
+    /// Cached document rectangles of the selection fill. Invalid as soon as
+    /// the mask bytes change (checksum in `selection_fill`).
     pub(crate) selection_fill_cache: crate::selection_fill::SelectionFillCache,
     /// Transparency of the selected-area tint in percent (0..=100).
     pub(crate) selection_fill_transparency: u8,
@@ -2079,23 +2079,23 @@ pub(crate) struct EditorApp {
 
     pub(crate) dirty: bool,
     pub(crate) gpu_dirty: bool,
-    /// Dirty-Rect für partielle Layer-Uploads (nur Pinsel/Radierer/Kopierstempel
-    /// auf einer aktiven Top-Level-Bitmap-Ebene).
+    /// Dirty rect for partial layer uploads (only brush/eraser/clone stamp
+    /// on an active top-level bitmap layer).
     pub(crate) gpu_partial_upload: Option<(LayerId, Rect)>,
     pub(crate) path: Option<PathBuf>,
 
     pub(crate) stroke: Option<Stroke>,
-    /// Alt+Klick-Quelle des Kopierstempels (Dokumentkoordinaten).
+    /// Alt+click source of the clone stamp (document coordinates).
     pub(crate) clone_source_anchor: Option<Point>,
-    /// Laufender Kopierstempel-Strich.
+    /// In-progress clone-stamp stroke.
     pub(crate) clone_stroke: Option<CloneStroke>,
-    /// Recolor-Werkzeug: gesampelte Ziel-Farbe, Toleranz und laufender Strich.
+    /// Recolor tool: sampled target color, tolerance and in-progress stroke.
     pub(crate) recolor_target: Option<Rgba8>,
     pub(crate) recolor_tolerance: u8,
     pub(crate) recolor_stroke: Option<RecolorStroke>,
-    /// Bleistift: letzter Punkt des 1-px-Strichs.
+    /// Pencil: last point of the 1 px stroke.
     pub(crate) pencil_last: Option<Point>,
-    /// Freiform-Polygon: gesammelte Klickpunkte + Cursor für die Vorschau.
+    /// Freeform polygon: collected click points + cursor for the preview.
     pub(crate) freeform_points: Vec<Point>,
     pub(crate) freeform_cursor: Option<Point>,
     pub(crate) path_points: Vec<Point>,
@@ -2103,29 +2103,29 @@ pub(crate) struct EditorApp {
     pub(crate) path_text: String,
     pub(crate) path_text_size: f32,
     pub(crate) path_offset: f32,
-    /// Letzte Werkzeug-Taste für den Paint.NET-Gruppen-Cycle (<1 s).
+    /// Last tool key for the Paint.NET group cycle (<1 s).
     pub(crate) last_tool_shortcut: Option<(char, std::time::Instant)>,
-    /// Zuletzt angewendeter Effekt für „Letzten Effekt wiederholen“ (Ctrl+F).
+    /// Last applied effect for “Repeat last effect” (Ctrl+F).
     pub(crate) last_effect: Option<EffectSpec>,
-    /// Zuletzt genutzte Effekt-Menüeinträge, neueste zuerst (max. 5).
+    /// Recently used effect-menu entries, newest first (max 5).
     pub(crate) recent_effects: Vec<crate::effect_menu::EffectMenuId>,
-    /// Aktive Live-Vorschau (Canvas) mit Basis-Dokument.
+    /// Active live preview (canvas) with the base document.
     pub(crate) live_effect_preview: Option<LiveEffectPreview>,
-    /// Dialog „Ebenen-Eigenschaften“ und „Bild-Informationen“.
+    /// “Layer properties” and “Image information” dialogs.
     pub(crate) show_layer_properties_dialog: bool,
     pub(crate) layer_properties: LayerPropertiesState,
     pub(crate) show_image_info_dialog: bool,
     pub(crate) drag: Option<DragState>,
-    /// Zuletzt intern kopiertes Bild inklusive ursprünglicher Auswahlgeometrie.
+    /// Last internally copied image, including the original selection geometry.
     pub(crate) copied_from: Option<crate::clipboard::ClipboardCopy>,
-    /// Selection-only Copy/Paste; unabhängig von der Bild-Zwischenablage.
+    /// Selection-only copy/paste; independent of the image clipboard.
     pub(crate) copied_selection: Option<vpaint_core::Selection>,
-    /// Oversized Paste wartet auf eine Canvas-Entscheidung.
+    /// Oversized paste waiting for a canvas decision.
     pub(crate) pending_paste: Option<PendingPaste>,
-    /// Sichtbarer Paste/Move-Modus mit Transform-Handles.
+    /// Visible paste/move mode with transform handles.
     pub(crate) paste_transform: Option<PasteTransform>,
     pub(crate) paste_drag: Option<PasteTransformDrag>,
-    /// Move/Deselect direkt nach Paste bleibt im selben History-Schritt.
+    /// Move/deselect right after paste stays in the same history step.
     pub(crate) paste_move_pending: bool,
     pub(crate) cursor_doc: Option<Point>,
 
@@ -2134,15 +2134,15 @@ pub(crate) struct EditorApp {
 
     pub(crate) dialog: Option<FileDialog>,
     pub(crate) path_input: String,
-    /// Datei-Browser-Zustand (Verzeichnis, Einträge, Dateiname, Fehler).
+    /// File-browser state (directory, entries, file name, error).
     pub(crate) browser_dir: std::path::PathBuf,
     pub(crate) browser_entries: Vec<BrowserEntry>,
     pub(crate) browser_filename: String,
     pub(crate) browser_error: Option<String>,
-    /// Filter der Kachelansicht (Teilstring, ohne Großschreibung).
+    /// Filter of the tile view (substring, case-insensitive).
     pub(crate) browser_query: String,
     pub(crate) browser_show_hidden: bool,
-    /// Dateiname-Feld beim Öffnen des Dialogs fokussieren.
+    /// Focus the file-name field when the dialog opens.
     pub(crate) browser_focus_name: bool,
     pub(crate) browser_view: crate::picker::BrowserView,
     pub(crate) picker: crate::picker::PickerCache,
@@ -2194,63 +2194,63 @@ pub(crate) struct EditorApp {
     pub(crate) pending: Option<PendingAction>,
     pub(crate) show_about: bool,
     pub(crate) show_shortcuts: bool,
-    /// Helligkeit/Kontrast-Dialog offen (Effekte-Menü).
+    /// Brightness/contrast dialog open (Effects menu).
     pub(crate) show_brightness_contrast: bool,
     pub(crate) effect_params: BrightnessContrastParams,
-    /// Gauß-Blur-Dialog offen (Effekte-Menü).
+    /// Gaussian-blur dialog open (Effects menu).
     pub(crate) show_blur_dialog: bool,
     pub(crate) blur_params: BlurParams,
-    /// Dialog „Bild skalieren…“ offen (Bild-Menü).
+    /// “Resize image…” dialog open (Image menu).
     pub(crate) show_resize_dialog: bool,
     pub(crate) resize_state: ResizeDialogState,
-    /// Levels-Dialog offen (Effekte-Menü).
+    /// Levels dialog open (Effects menu).
     pub(crate) show_levels_dialog: bool,
     pub(crate) levels_params: LevelsParams,
-    /// Posterize-Dialog offen (Effekte-Menü).
+    /// Posterize dialog open (Effects menu).
     pub(crate) show_posterize_dialog: bool,
     pub(crate) posterize_params: PosterizeParams,
-    /// Pixelate-Dialog offen (Effekte-Menü).
+    /// Pixelate dialog open (Effects menu).
     pub(crate) show_pixelate_dialog: bool,
     pub(crate) pixelate_params: PixelateParams,
-    /// Kanten-Dialog offen (Effekte-Menü).
+    /// Edges dialog open (Effects menu).
     pub(crate) show_edge_detect_dialog: bool,
     pub(crate) edge_detect_params: EdgeDetectParams,
-    /// Schwellenwert-Dialog offen (Effekte-Menü).
+    /// Threshold dialog open (Effects menu).
     pub(crate) show_threshold_dialog: bool,
     pub(crate) threshold_params: ThresholdParams,
-    /// Rauschen-Dialog offen (Effekte-Menü).
+    /// Noise dialog open (Effects menu).
     pub(crate) show_noise_dialog: bool,
     pub(crate) noise_params: NoiseParams,
-    /// Schärfen-Dialog offen (Effekte-Menü).
+    /// Sharpen dialog open (Effects menu).
     pub(crate) show_sharpen_dialog: bool,
     pub(crate) sharpen_params: SharpenParams,
-    /// Relief-Dialog offen (Effekte-Menü).
+    /// Emboss dialog open (Effects menu).
     pub(crate) show_emboss_dialog: bool,
     pub(crate) emboss_params: EmbossParams,
-    /// Kurven-Dialog offen (Effekte-Menü).
+    /// Curves dialog open (Effects menu).
     pub(crate) show_curves_dialog: bool,
     pub(crate) curves_params: CurvesParams,
-    /// Aktuell gezogener Kurven-Kontrollpunkt.
+    /// Curve control point currently being dragged.
     pub(crate) curves_drag: Option<usize>,
-    /// Glow-Dialog offen (Effekte-Menü).
+    /// Glow dialog open (Effects menu).
     pub(crate) show_glow_dialog: bool,
     pub(crate) glow_params: GlowParams,
-    /// Ölfarbe-Dialog offen (Effekte-Menü).
+    /// Oil-paint dialog open (Effects menu).
     pub(crate) show_oil_paint_dialog: bool,
     pub(crate) oil_paint_params: OilPaintParams,
-    /// Bewegungsunschärfe-Dialog offen (Effekte-Menü).
+    /// Motion-blur dialog open (Effects menu).
     pub(crate) show_motion_blur_dialog: bool,
     pub(crate) motion_blur_params: MotionBlurParams,
-    /// Bleistiftskizze-Dialog offen (Effekte-Menü).
+    /// Pencil-sketch dialog open (Effects menu).
     pub(crate) show_pencil_sketch_dialog: bool,
     pub(crate) pencil_sketch_params: PencilSketchParams,
-    /// Farbton/Sättigung-Dialog offen (Effekte-Menü).
+    /// Hue/saturation dialog open (Effects menu).
     pub(crate) show_hue_saturation_dialog: bool,
     pub(crate) hue_saturation_params: HueSaturationParams,
-    /// Vignette-Dialog (Effekte-Menü).
+    /// Vignette dialog (Effects menu).
     pub(crate) show_vignette_dialog: bool,
     pub(crate) vignette_params: VignetteParams,
-    /// Tuscheskizze/Wolken (Effekte-Menü).
+    /// Ink sketch/clouds (Effects menu).
     pub(crate) show_ink_sketch_dialog: bool,
     pub(crate) ink_sketch_params: InkSketchParams,
     pub(crate) show_xdog_dialog: bool,
@@ -2263,61 +2263,61 @@ pub(crate) struct EditorApp {
     pub(crate) contour_params: crate::lineart_ui::ContourParams,
     pub(crate) show_clouds_dialog: bool,
     pub(crate) clouds_params: CloudsParams,
-    /// Schlagschatten-Dialog (Effekte-Menü).
+    /// Drop-shadow dialog (Effects menu).
     pub(crate) show_drop_shadow_dialog: bool,
     pub(crate) drop_shadow_params: DropShadowParams,
-    /// Kontur-Dialog (Effekte-Menü).
+    /// Outline dialog (Effects menu).
     pub(crate) show_outline_dialog: bool,
     pub(crate) outline_params: OutlineParams,
-    /// Radialer/Zoom-Weichzeichner (Effekte-Menü).
+    /// Radial/zoom blur (Effects menu).
     pub(crate) show_radial_blur_dialog: bool,
     pub(crate) radial_blur_params: RadialBlurParams,
     pub(crate) show_zoom_blur_dialog: bool,
     pub(crate) zoom_blur_params: ZoomBlurParams,
-    /// Ausbeulen/Verdrehen (Effekte-Menü).
+    /// Bulge/twist (Effects menu).
     pub(crate) show_bulge_dialog: bool,
     pub(crate) bulge_params: BulgeParams,
     pub(crate) show_twist_dialog: bool,
     pub(crate) twist_params: TwistParams,
-    /// Schwarzweiß/Median (Effekte-Menü).
+    /// Black and white/median (Effects menu).
     pub(crate) show_black_and_white_dialog: bool,
     pub(crate) black_and_white_params: BlackAndWhiteParams,
     pub(crate) show_median_dialog: bool,
     pub(crate) median_params: MedianBlurParams,
-    /// Oberflächen-Weichzeichner/Rote Augen (Effekte-Menü).
+    /// Surface blur/red eye (Effects menu).
     pub(crate) show_surface_blur_dialog: bool,
     pub(crate) surface_blur_params: SurfaceBlurParams,
     pub(crate) show_red_eye_dialog: bool,
     pub(crate) red_eye_params: RedEyeParams,
-    /// Fragment/Kacheln (Effekte-Menü).
+    /// Fragment/tiles (Effects menu).
     pub(crate) show_fragment_blur_dialog: bool,
     pub(crate) fragment_blur_params: FragmentBlurParams,
     pub(crate) show_tile_dialog: bool,
     pub(crate) tile_params: TileParams,
-    /// Farbbalance/Lichter & Schatten (Effekte-Menü).
+    /// Color balance/highlights & shadows (Effects menu).
     pub(crate) show_color_balance_dialog: bool,
     pub(crate) color_balance_params: ColorBalanceParams,
     pub(crate) show_highlights_shadows_dialog: bool,
     pub(crate) highlights_shadows_params: HighlightsShadowsParams,
-    /// Julia-Fraktal/Mandelbrot (Effekte-Menü).
+    /// Julia fractal/Mandelbrot (Effects menu).
     pub(crate) show_julia_dialog: bool,
     pub(crate) julia_params: JuliaFractalParams,
     pub(crate) show_mandelbrot_dialog: bool,
     pub(crate) mandelbrot_params: MandelbrotParams,
-    /// Linse/Dellen (Effekte-Menü).
+    /// Lens/dents (Effects menu).
     pub(crate) show_lens_dialog: bool,
     pub(crate) lens_params: LensParams,
     pub(crate) show_dents_dialog: bool,
     pub(crate) dents_params: DentsParams,
-    /// Bevel-Dialog (Effekte-Menü).
+    /// Bevel dialog (Effects menu).
     pub(crate) show_bevel_dialog: bool,
     pub(crate) bevel_params: BevelParams,
-    /// Polare Inversion/Weichzeichnen (Effekte-Menü).
+    /// Polar inversion/soften (Effects menu).
     pub(crate) show_polar_inversion_dialog: bool,
     pub(crate) polar_inversion_params: PolarInversionParams,
     pub(crate) show_soften_dialog: bool,
     pub(crate) soften_params: SoftenParams,
-    /// Rauschen entfernen (Effekte-Menü).
+    /// Reduce noise (Effects menu).
     pub(crate) show_reduce_noise_dialog: bool,
     pub(crate) reduce_noise_params: ReduceNoiseParams,
     pub(crate) show_solarize_dialog: bool,
@@ -2381,51 +2381,51 @@ pub(crate) struct EditorApp {
     pub(crate) night_params: NightParams,
     pub(crate) show_neonfy_dialog: bool,
     pub(crate) neonfy_params: NeonfyParams,
-    /// Belichtung/Temperatur/Entsättigen (Effekte-Menü).
+    /// Exposure/temperature/desaturate (Effects menu).
     pub(crate) show_exposure_dialog: bool,
     pub(crate) exposure_params: ExposureParams,
     pub(crate) show_temperature_tint_dialog: bool,
     pub(crate) temperature_tint_params: TemperatureTintParams,
     pub(crate) show_desaturate_dialog: bool,
     pub(crate) desaturate_params: DesaturateParams,
-    /// Feather-Dialog offen (Auswahl weichzeichnen).
+    /// Feather dialog open (soften selection).
     pub(crate) show_feather_dialog: bool,
     pub(crate) feather_radius: f32,
-    /// Dialog „Auswahl transformieren…“.
+    /// “Transform selection…” dialog.
     pub(crate) show_selection_transform_dialog: bool,
     pub(crate) selection_transform_state: SelectionTransformDialogState,
-    /// Zauberstab-Parameter (Toleranz 0..=255, Contiguous oder global).
+    /// Magic-wand parameters (tolerance 0..=255, contiguous or global).
     pub(crate) magic_wand_tolerance: u8,
     pub(crate) magic_wand_contiguous: bool,
-    /// Letzter Magic-Wand-Klick fuer Live-Updates von Tolerance/Contiguous.
+    /// Last magic-wand click for live updates of tolerance/contiguous.
     pub(crate) magic_wand_live: Option<MagicWandLive>,
     pub(crate) selection_preview: Option<SelectionPreview>,
     pub(crate) recolor_live: Option<RecolorLive>,
-    /// Dialog „Canvas-Größe…“ offen (Bild-Menü).
+    /// “Canvas size…” dialog open (Image menu).
     pub(crate) show_canvas_size_dialog: bool,
     pub(crate) canvas_size_state: CanvasSizeDialogState,
-    /// Dialog „Drehen…“ (freie Rotation) offen.
+    /// “Rotate…” dialog (free rotation) open.
     pub(crate) show_rotate_dialog: bool,
     pub(crate) rotate_degrees: f32,
-    /// Dialog „Ebene drehen/skalieren…“ (ein History-Schritt).
+    /// “Rotate/scale layer…” dialog (one history step).
     pub(crate) show_layer_transform_dialog: bool,
     pub(crate) layer_transform_angle: f32,
     pub(crate) layer_transform_scale: f32,
-    /// Modus zum Kombinieren neuer Auswahlen mit der bestehenden.
+    /// Mode for combining new selections with the existing one.
     pub(crate) selection_mode: SelectionCombineMode,
 
-    /// Verhindert, dass ein Slider-Drag viele History-Einträge erzeugt.
+    /// Prevents a slider drag from creating many history entries.
     pub(crate) opacity_edit: bool,
-    /// Erlaubt das Schließen des Fensters (nach bestätigtem Verwerfen).
+    /// Allows the window to close (after a confirmed discard).
     pub(crate) allow_close: bool,
     pub(crate) window_title: String,
-    /// Alle offenen Dokument-Tabs; die aktiven Felder (doc/history/...) spiegeln
-    /// die Session `active_session`.
+    /// All open document tabs; the active fields (doc/history/...) mirror
+    /// session `active_session`.
     pub(crate) sessions: Vec<DocumentSession>,
     pub(crate) active_session: usize,
-    /// Pfad-Batches weiterer Instanzen (Single-Instance-Socket).
+    /// Path batches from further instances (single-instance socket).
     pub(crate) instance_rx: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
-    /// Portable-Modus: Pfade neben der ausführbaren Datei.
+    /// Portable mode: paths next to the executable.
     pub(crate) portable: Option<crate::portable::PortablePaths>,
 }
 
@@ -2486,7 +2486,7 @@ impl EditorApp {
         app
     }
 
-    /// Baut den App-Zustand aus bereits geladenen Teilen (testbar ohne GPU).
+    /// Builds app state from already loaded parts (testable without a GPU).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_loaded(
         doc: Document,
@@ -2939,7 +2939,7 @@ impl EditorApp {
         app
     }
 
-    /// Test-Konstruktor ohne echten wgpu-RenderState (CPU-Stub).
+    /// Test constructor without a real wgpu render state (CPU stub).
     #[cfg(test)]
     pub(crate) fn test_new(doc: Document) -> Self {
         let ctx = egui::Context::default();
@@ -2953,14 +2953,14 @@ impl EditorApp {
             PersistedSettings::default(),
             &ctx,
         );
-        // Tests laden keine Plugins aus dem echten Benutzerverzeichnis.
+        // Tests do not load plugins from the real user directory.
         app.plugin_host = crate::plugins::PluginHost::empty();
         app
     }
 
-    // --------------------------------------------------------- Einstellungen
+    // --------------------------------------------------------- Settings
 
-    /// Aktuelle Einstellungen aus dem App-Zustand (wird persistiert).
+    /// Current settings from app state (persisted).
     pub(crate) fn current_settings(&self) -> PersistedSettings {
         PersistedSettings {
             version: crate::settings::SETTINGS_VERSION,
@@ -3151,7 +3151,7 @@ impl EditorApp {
         .ok_or_else(|| "Softproof produced invalid pixels".to_owned())
     }
 
-    /// Merkt eine geöffnete/gespeicherte Datei in der MRU-Liste.
+    /// Remembers an opened/saved file in the MRU list.
     pub(crate) fn remember_recent(&mut self, path: &Path) {
         crate::settings::push_recent(&mut self.recent_files, path);
         if let Some(parent) = path.parent() {
@@ -3160,7 +3160,7 @@ impl EditorApp {
         self.settings_dirty = true;
     }
 
-    /// Merkt einen in vkpaint geöffneten Ordner im eigenen Verlauf (max. 6).
+    /// Remembers a folder opened in vkpaint in its own history (max 6).
     pub(crate) fn remember_recent_dir(&mut self, dir: &Path) {
         if dir.as_os_str().is_empty() || !dir.is_dir() {
             return;
@@ -3179,7 +3179,7 @@ impl EditorApp {
         }
     }
 
-    /// Schreibt geänderte Einstellungen gebündelt (max. ~1×/Sekunde).
+    /// Writes changed settings in a batch (max about once per second).
     fn persist_settings_if_needed(&mut self) {
         let current = self.current_settings();
         if current != self.saved_settings {
@@ -3209,7 +3209,7 @@ impl EditorApp {
         self.offset = egui::vec2(offset.0, offset.1);
     }
 
-    /// Sichtbarkeit eines Panels.
+    /// Visibility of a panel.
     pub(crate) fn panel_visible(&self, panel: PanelKind) -> bool {
         match panel {
             PanelKind::Tools => self.show_tools_panel,
@@ -3231,22 +3231,22 @@ impl EditorApp {
         self.status = format!(
             "{}: {}",
             panel.label(),
-            if visible { "sichtbar" } else { "ausgeblendet" }
+            if visible { "visible" } else { "hidden" }
         );
     }
 
-    /// F5–F8: Panel ein-/ausblenden.
+    /// F5–F8: toggle a panel.
     pub(crate) fn toggle_panel(&mut self, panel: PanelKind) {
         let visible = !self.panel_visible(panel);
         self.set_panel_visible(panel, visible);
     }
 
-    /// Ctrl+Shift+F5–F8: Panel sicher einblenden (Reset).
+    /// Ctrl+Shift+F5–F8: reliably show a panel (reset).
     pub(crate) fn show_panel(&mut self, panel: PanelKind) {
         self.set_panel_visible(panel, true);
     }
 
-    /// F9: rechte Einstellungsleiste ein-/ausblenden. Nicht der Alt+X-Dialog.
+    /// F9: show/hide the right settings bar. Not the Alt+X dialog.
     pub(crate) fn toggle_side_panel(&mut self) {
         self.set_side_panel_visible(!self.show_side_panel);
     }
@@ -3255,7 +3255,7 @@ impl EditorApp {
         self.show_side_panel = visible;
         self.status = format!(
             "Settings panel: {}",
-            if visible { "sichtbar" } else { "ausgeblendet" }
+            if visible { "visible" } else { "hidden" }
         );
     }
 
@@ -3314,7 +3314,7 @@ impl EditorApp {
         self.settings_dirty = true;
     }
 
-    /// Setzt die Groesse genau eines radialen Rads (Edge-Drag).
+    /// Sets the size of exactly one radial wheel (edge drag).
     pub(crate) fn set_radial_panel_radius(&mut self, panel: PanelKind, radius: f32) {
         let radius = if radius.is_finite() {
             radius.clamp(
@@ -3335,7 +3335,7 @@ impl EditorApp {
         self.settings_dirty = true;
     }
 
-    /// Dreht das Rad so, dass das geklickte Segment oben zentriert wird.
+    /// Rotates the wheel so the clicked segment is centered at the top.
     pub(crate) fn rotate_radial_to_slot(
         &mut self,
         panel: PanelKind,
@@ -3382,7 +3382,7 @@ impl EditorApp {
         self.status = "Radial settings reset".to_owned();
     }
 
-    /// Window → Show/Hide All Panels: die vier Docks plus die Einstellungsleiste.
+    /// Window → Show/Hide All Panels: the four docks plus the settings bar.
     pub(crate) fn set_all_panels_visible(&mut self, visible: bool) {
         for panel in PanelKind::ALL {
             match panel {
@@ -3396,17 +3396,17 @@ impl EditorApp {
         self.show_side_panel = visible;
         self.status = format!(
             "Panels: {}",
-            if visible { "sichtbar" } else { "ausgeblendet" }
+            if visible { "visible" } else { "hidden" }
         );
     }
 
-    /// Passt das Dokument beim nächsten Frame ins Canvas ein (Ctrl+B).
+    /// Fits the document into the canvas on the next frame (Ctrl+B).
     pub(crate) fn zoom_to_window(&mut self) {
         self.fit_pending = true;
         self.status = "Zoom to window".to_owned();
     }
 
-    /// Zoomt auf die aktive Auswahl (Ctrl+Shift+B).
+    /// Zooms to the active selection (Ctrl+Shift+B).
     pub(crate) fn add_guide(&mut self, vertical: bool, position: f32) {
         let limit = if vertical {
             self.doc.width()
@@ -3466,12 +3466,12 @@ impl EditorApp {
         true
     }
 
-    /// Verschiebt die Canvas-Ansicht (Pan-Tool/H-Mittelmaustaste).
+    /// Pans the canvas view (pan tool / H / middle mouse button).
     pub(crate) fn pan_by(&mut self, delta: egui::Vec2) {
         self.offset += delta;
     }
 
-    /// Erhöht/verkleinert den Zoom um den Mauszeiger (Zoom-Tool Z).
+    /// Increases/decreases zoom around the pointer (zoom tool Z).
     pub(crate) fn zoom_tool_at(&mut self, pointer: egui::Pos2, factor: f32) {
         let rect = self.canvas_rect;
         self.zoom_at(pointer, rect, factor);
@@ -3504,7 +3504,7 @@ impl EditorApp {
 
     // -------------------------------------------------------------- Dialoge
 
-    /// Öffnet „Bild skalieren…“ mit der aktuellen Dokumentgröße.
+    /// Opens “Resize image…” with the current document size.
     pub(crate) fn open_resize_dialog(&mut self) {
         let (dpi_x, dpi_y) = self.doc.dpi();
         self.resize_state =
@@ -3512,7 +3512,7 @@ impl EditorApp {
         self.show_resize_dialog = true;
     }
 
-    /// Öffnet den Feather-Dialog für die aktuelle Auswahl.
+    /// Opens the feather dialog for the current selection.
     pub(crate) fn open_feather_dialog(&mut self) {
         self.cancel_selection_preview();
         if self.doc.selection().is_none() {
@@ -3527,26 +3527,26 @@ impl EditorApp {
         self.show_feather_dialog = true;
     }
 
-    /// Öffnet „Canvas-Größe…“ mit der aktuellen Dokumentgröße.
+    /// Opens “Canvas size…” with the current document size.
     pub(crate) fn open_canvas_size_dialog(&mut self) {
         self.canvas_size_state = CanvasSizeDialogState::new(self.doc.width(), self.doc.height());
         self.show_canvas_size_dialog = true;
     }
 
-    /// Öffnet „Drehen…“ mit 0°.
+    /// Opens “Rotate…” at 0°.
     pub(crate) fn open_rotate_dialog(&mut self) {
         self.rotate_degrees = 0.0;
         self.show_rotate_dialog = true;
     }
 
-    /// Öffnet „Ebene drehen/skalieren…“ mit neutralen Werten.
+    /// Opens “Rotate/scale layer…” with neutral values.
     pub(crate) fn open_layer_transform_dialog(&mut self) {
         self.layer_transform_angle = 0.0;
         self.layer_transform_scale = 1.0;
         self.show_layer_transform_dialog = true;
     }
 
-    /// Öffnet „Eigenschaften…“ für die aktive Ebene/Gruppe.
+    /// Opens “Properties…” for the active layer/group.
     pub(crate) fn open_layer_properties_dialog(&mut self) {
         let path = self.active_path();
         if let Some(layer) = layer_at_path(&self.doc, &path) {
@@ -3555,7 +3555,7 @@ impl EditorApp {
         }
     }
 
-    /// Öffnet „Eigenschaften…“ für eine konkrete Baumzeile (Doppelklick).
+    /// Opens “Properties…” for a concrete tree row (double-click).
     pub(crate) fn open_layer_properties_for_path(&mut self, path: &[usize]) {
         if let Some(layer) = layer_at_path(&self.doc, path) {
             self.layer_properties = LayerPropertiesState::from_layer(path, layer);
@@ -3567,15 +3567,15 @@ impl EditorApp {
         self.show_image_info_dialog = true;
     }
 
-    /// Erneuert die Ebenen-Thumbnails (nur bei Dokumentänderungen aufrufen).
+    /// Refreshes the layer thumbnails (call only on document changes).
     pub(crate) fn refresh_layer_thumbnails(&mut self, ctx: &egui::Context) {
         crate::thumbs::refresh_thumbnail_cache(ctx, &self.doc, &mut self.layer_thumbnails);
     }
 
-    /// Merkt sich den Dirty-Rect einer Pinsel-/Kopierstempel-Operation.
+    /// Remembers the dirty rect of a brush/clone-stamp operation.
     ///
-    /// Nur für die aktive **Top-Level-Bitmap**-Ebene; Gruppen und Gruppen-Kinder
-    /// deaktivieren partielle Uploads (Full-Upload), ebenso ein Ebenenwechsel.
+    /// Only for the active **top-level bitmap** layer; groups and group children
+    /// disable partial uploads (full upload), as does a layer change.
     pub(crate) fn accumulate_partial_upload(&mut self, rect: Option<Rect>) {
         let Some(rect) = rect else {
             return;
@@ -3605,12 +3605,12 @@ impl EditorApp {
         });
     }
 
-    /// Setzt den Partial-Upload zurück (jede Nicht-Pinsel-Mutation).
+    /// Resets the partial upload (every non-brush mutation).
     pub(crate) fn clear_partial_upload(&mut self) {
         self.gpu_partial_upload = None;
     }
 
-    /// Entnimmt und validiert den Partial-Upload für den nächsten Textur-Aufbau.
+    /// Takes and validates the partial upload for the next texture build.
     pub(crate) fn take_partial_upload(&mut self) -> Option<(LayerId, Rect)> {
         let pending = self.gpu_partial_upload.take()?;
         let path = self.active_path();
@@ -3624,7 +3624,7 @@ impl EditorApp {
         Some(pending)
     }
 
-    /// Öffnet den Text-Dialog an einer Canvas-Position (Klick mit T).
+    /// Opens the text dialog at a canvas position (click with T).
     pub(crate) fn open_text_dialog(&mut self, position: Point) {
         if !crate::ops::document_contains_point(position, self.doc.width(), self.doc.height()) {
             self.status = "Text: click inside the canvas needed.".to_owned();
@@ -3638,9 +3638,9 @@ impl EditorApp {
         self.show_text_dialog = true;
     }
 
-    /// Schließt alle transienten (nicht-modalen) Dialoge; `true`, wenn einer
-    /// offen war. Genutzt von Esc.
-    /// `true`, solange ein Effekt-Dialog (inkl. Direkt-Effekt) offen ist.
+    /// Closes every transient (non-modal) dialog; `true` when one
+    /// was open. Used by Esc.
+    /// `true` while an effect dialog (including a direct effect) is open.
     pub(crate) fn any_effect_dialog_open(&self) -> bool {
         self.show_brightness_contrast
             || self.show_blur_dialog
@@ -3724,7 +3724,7 @@ impl EditorApp {
             || self.pending_direct_effect.is_some()
     }
 
-    /// Verwirft die Live-Vorschau und stellt das Basis-Dokument wieder her.
+    /// Drops the live preview and restores the base document.
     pub(crate) fn discard_live_effect_preview(&mut self) {
         if let Some(preview) = self.live_effect_preview.take() {
             let old_size = (self.doc.width(), self.doc.height());
@@ -3735,15 +3735,15 @@ impl EditorApp {
         }
     }
 
-    /// Zentraler Hook nach dem Zeichnen: ohne offenen Effekt-Dialog wird eine
-    /// verbliebene Live-Vorschau zurückgesetzt (Esc/Fenster schließen).
+    /// Central hook after drawing: without an open effect dialog a
+    /// leftover live preview is reset (Esc/window close).
     pub(crate) fn finish_live_effect_preview(&mut self) {
         if !self.any_effect_dialog_open() && self.live_effect_preview.is_some() {
             self.discard_live_effect_preview();
         }
     }
 
-    /// Wendet `spec` als Live-Vorschau auf einer Kopie des Basis-Dokuments an.
+    /// Applies `spec` as a live preview on a copy of the base document.
     pub(crate) fn update_live_effect_preview(&mut self, spec: EffectSpec) {
         if !self.show_effect_preview || self.doc.active_layer().is_group() {
             self.discard_live_effect_preview();
@@ -4000,7 +4000,7 @@ impl EditorApp {
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         if let Some(focused) = ctx.memory(|memory| memory.focused()) {
-            // Native TextEdit/DragValue behalten ihr eigenes Copy/Cut/Paste.
+            // Native TextEdit/DragValue keeps its own copy/cut/paste.
             if egui::widgets::text_edit::TextEditState::load(ctx, focused).is_some() {
                 return;
             }
@@ -4068,8 +4068,8 @@ impl EditorApp {
                 zoom_out: cmd && key(egui::Key::Minus),
                 copy: (cmd && !shift && key(egui::Key::C)) || clipboard.copy,
                 cut: (cmd && !shift && key(egui::Key::X)) || clipboard.cut,
-                // Auch Text-Paste läuft über V-Release; kein zusätzlicher
-                // Key-Press-Pfad, sonst würde ein einzelnes Ctrl+V doppelt wirken.
+                // Text paste also goes through V-release; no extra
+                // key-press path, or a single Ctrl+V would fire twice.
                 paste: clipboard.paste,
                 paste_new_layer: clipboard.paste_new_layer,
                 paste_new_image: clipboard.paste_new_image,
@@ -4388,8 +4388,8 @@ impl EditorApp {
                 } else if index == 0 {
                     self.request_open_in_active_tab(path);
                 } else {
-                    // Weitere Dateien als Tabs; ein etwaiger Dirty-Dialog für die
-                    // erste Datei bleibt dabei unverändert erhalten.
+                    // Further files as tabs; a dirty dialog for the
+                    // first file stays unchanged.
                     self.load_path(path);
                 }
                 continue;
@@ -4424,7 +4424,7 @@ impl EditorApp {
         }
     }
 
-    /// Fenster-Schließen (WM-Button) bei ungespeicherten Änderungen abfangen.
+    /// Intercept window close (WM button) when there are unsaved changes.
     fn handle_close_request(&mut self, ctx: &egui::Context) {
         if self.allow_close {
             return;
@@ -4448,7 +4448,7 @@ impl EditorApp {
         )
     }
 
-    /// Setzt das egui-Theme vor dem Aufbau der Oberfläche.
+    /// Sets the egui theme before building the UI.
     pub(crate) fn apply_theme(&self, ctx: &egui::Context) {
         let stamp = (
             self.theme,
@@ -4478,24 +4478,24 @@ impl EditorApp {
         crate::theme::install_ui_font(ctx, self.ui_font, self.custom_font.as_deref());
     }
 
-    /// Wurzelverzeichnis im Portable-Modus (None = XDG-Standard).
+    /// Root directory in portable mode (None = XDG default).
     pub(crate) fn portable_root(&self) -> Option<&std::path::Path> {
         self.portable.as_ref().map(|paths| paths.root.as_path())
     }
 
-    /// Plugin-Verzeichnis je nach Modus (Portable oder XDG).
+    /// Plugin directory depending on the mode (portable or XDG).
     pub(crate) fn plugin_dir(&self) -> PathBuf {
         crate::plugins::PluginHost::default_dir_in(self.portable_root())
     }
 
-    /// Frische History mit Count- und Speicherlimit.
+    /// Fresh history with count and memory limits.
     pub(crate) fn fresh_history(&self) -> History {
         let mut history = History::new(self.undo_limit.max(1));
         history.set_memory_limit(undo_memory_limit_bytes(self.undo_memory_mb));
         history
     }
 
-    /// Kopie der aktiven Arbeitsfelder als Session.
+    /// Copy of the active working fields as a session.
     pub(crate) fn snapshot_active_session(&self) -> DocumentSession {
         DocumentSession {
             doc: self.doc.clone(),
@@ -4509,10 +4509,10 @@ impl EditorApp {
         }
     }
 
-    /// Schreibt die aktiven Felder in den Session-Vektor zurück.
+    /// Writes the active fields back into the session vector.
     pub(crate) fn stash_active_session(&mut self) {
         let mut session = self.snapshot_active_session();
-        // Beim Reaktivieren soll der Tab wieder eingepasst werden.
+        // On reactivation the tab should be fitted again.
         session.fit_pending = true;
         if let Some(slot) = self.sessions.get_mut(self.active_session) {
             *slot = session;
@@ -4522,7 +4522,7 @@ impl EditorApp {
         }
     }
 
-    /// Übernimmt die aktive Session aus dem Vektor in die Arbeitsfelder.
+    /// Takes the active session from the vector into the working fields.
     pub(crate) fn load_active_session(&mut self) {
         let undo_limit = self.undo_limit.max(1);
         let Some(session) = self.sessions.get_mut(self.active_session) else {
@@ -4550,7 +4550,7 @@ impl EditorApp {
         self.status = format!("Tab {}: {}", self.active_session + 1, self.doc.name);
     }
 
-    /// Wechselt zu Tab `index` (stasht die aktive Session zuerst).
+    /// Switches to tab `index` (stashes the active session first).
     pub(crate) fn switch_session(&mut self, index: usize) {
         if index == self.active_session || index >= self.sessions.len() {
             return;
@@ -4564,7 +4564,7 @@ impl EditorApp {
         self.load_active_session();
     }
 
-    /// Ctrl+Tab/Ctrl+PgDn: nächster Tab (Wrap-around).
+    /// Ctrl+Tab/Ctrl+PgDn: next tab (wrap-around).
     pub(crate) fn select_next_tab(&mut self) {
         let count = self.sessions.len();
         if count > 1 {
@@ -4580,7 +4580,7 @@ impl EditorApp {
         }
     }
 
-    /// Ctrl+1..8 wählt den Tab (1-basiert); Ctrl+9 wählt den letzten Tab.
+    /// Ctrl+1..8 selects the tab (1-based); Ctrl+9 selects the last tab.
     pub(crate) fn select_tab_number(&mut self, number: usize) {
         let count = self.sessions.len();
         if count == 0 || number == 0 {
@@ -4596,7 +4596,7 @@ impl EditorApp {
         }
     }
 
-    /// `true`, wenn die aktive Session ein unbenutztes leeres Dokument ist.
+    /// `true` when the active session is an unused empty document.
     pub(crate) fn active_session_is_unused_empty(&self) -> bool {
         self.path.is_none()
             && !self.dirty
@@ -4605,7 +4605,7 @@ impl EditorApp {
             && self.doc.total_layer_count() <= 1
     }
 
-    /// Öffnet `doc` als neuen Tab; eine unbenutzte leere aktive Session wird ersetzt.
+    /// Opens `doc` as a new tab; an unused empty active session is replaced.
     pub(crate) fn open_document_in_tab(
         &mut self,
         mut doc: Document,
@@ -4645,14 +4645,14 @@ impl EditorApp {
         self.error = None;
     }
 
-    /// Neuer leerer Tab (`+`, Ctrl+N ohne Dialog).
+    /// New empty tab (`+`, Ctrl+N without a dialog).
     pub(crate) fn new_empty_tab(&mut self) {
         let mut doc = Document::new(1280, 800);
         doc.name = "Unnamed".to_owned();
         self.open_document_in_tab(doc, None, "New tab".to_owned());
     }
 
-    /// Entfernt eine Session ohne Rückfrage.
+    /// Removes a session without asking.
     pub(crate) fn remove_session(&mut self, index: usize) {
         if index >= self.sessions.len() {
             return;
@@ -4690,7 +4690,7 @@ impl EditorApp {
         self.status = "Tab closed".to_owned();
     }
 
-    /// Schließt Tab `index`; bei ungespeicherten Änderungen mit Bestätigungsdialog.
+    /// Closes tab `index`; with unsaved changes, via a confirmation dialog.
     pub(crate) fn close_session(&mut self, index: usize) {
         if index >= self.sessions.len() {
             return;
@@ -4707,12 +4707,12 @@ impl EditorApp {
         self.remove_session(index);
     }
 
-    /// `true`, wenn die aktive Session oder eine andere ungespeichert ist.
+    /// `true` when the active session or another one is unsaved.
     pub(crate) fn any_dirty_session(&self) -> bool {
         self.dirty || self.sessions.iter().any(|session| session.dirty)
     }
 
-    /// Aktualisiert die Metadaten der aktiven Session (nach Speichern).
+    /// Updates the metadata of the active session (after saving).
     pub(crate) fn sync_active_session_metadata(&mut self) {
         if self.sessions.get(self.active_session).is_some() {
             let session = self.snapshot_active_session();
@@ -4720,7 +4720,7 @@ impl EditorApp {
         }
     }
 
-    /// Verarbeitet Pfad-Batches weiterer Instanzen (öffnet sie in neuen Tabs).
+    /// Processes path batches from further instances (opens them in new tabs).
     fn drain_instance_messages(&mut self) {
         let Some(receiver) = self.instance_rx.take() else {
             return;
@@ -4754,16 +4754,16 @@ impl EditorApp {
     }
 }
 
-/// Paint.NET-Hotkeys, deren Features (noch) nicht existieren — bewusst
-/// dokumentiert statt still ignoriert:
+/// Paint.NET hotkeys whose features do not exist (yet) — deliberately
+/// documented instead of silently ignored:
 ///
-/// * Tabs, Drucken, Acquire/Scanner-Import.
-/// * F5–F8 (Panel-Toggles: es gibt keine andockbaren Panels).
-/// * Alt-Menüzugriff (Alt+Unterstrich-Buchstaben der Menüs).
+/// * Tabs, print, acquire/scanner import.
+/// * F5–F8 (panel toggles: there are no dockable panels).
+/// * Alt menu access (Alt+underlined letters of the menus).
 pub(crate) const UNSUPPORTED_HOTKEY_FEATURES: &[&str] =
     &["Tabs", "Acquire/Scanner", "Alt menu access"];
 
-/// Paint.NET-Menü-Shortcut-Tabelle (v1.51, korrigiertes Mapping).
+/// Paint.NET menu shortcut table (v1.51, corrected mapping).
 pub(crate) const PAINTNET_MENU_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+N", "New document"),
     ("Ctrl+O", "Open"),
@@ -5067,8 +5067,8 @@ impl eframe::App for EditorApp {
         self.handle_close_request(ctx);
         self.handle_dropped_files(ctx);
 
-        // GPU-Textur vor dem Zeichnen aktualisieren; Mutationen aus dem
-        // vorherigen Frame sind jetzt sichtbar.
+        // Update the GPU texture before drawing; mutations from the
+        // previous frame are now visible.
         let dirty = std::mem::take(&mut self.gpu_dirty);
         let partial = self
             .take_partial_upload()
@@ -5125,7 +5125,7 @@ impl eframe::App for EditorApp {
 mod tests {
     use super::*;
 
-    /// Test-Helfer: Werkzeugtaste über die Paint.NET-Tabelle.
+    /// Test helper: tool key via the Paint.NET table.
     fn tool_from_key(key: egui::Key) -> Option<Tool> {
         tool_key_char(key).and_then(Tool::from_shortcut)
     }
@@ -5215,7 +5215,7 @@ mod tests {
                 4,
                 Rect::new(1, 1, 2, 2),
             )));
-        // Ein Toolbar-/Button-Fokus ist kein TextEdit und darf nicht blockieren.
+        // A toolbar/button focus is not a TextEdit and must not block.
         let toolbar_focus = egui::Id::new("test_rectangle_select_button");
         ctx.memory_mut(|memory| memory.request_focus(toolbar_focus));
         let mut observed = ClipboardShortcutFlags::default();
@@ -5257,7 +5257,7 @@ mod tests {
         let _ = ctx.run(
             egui::RawInput {
                 modifiers: ctrl,
-                // Text-Paste wird bewusst ignoriert; nur Release löst aus.
+                // Text paste is deliberately ignored; only release fires.
                 events: vec![press, egui::Event::Paste("ignored".to_owned()), release],
                 ..Default::default()
             },
@@ -5287,17 +5287,17 @@ mod tests {
         state.height_changed(200);
         assert_eq!((state.width, state.height), (320, 200));
 
-        // Lock aus: andere Kante bleibt unverändert.
+        // Lock off: the other edge stays unchanged.
         state.set_keep_aspect(false);
         state.width_changed(100);
         assert_eq!((state.width, state.height), (100, 200));
 
-        // Lock wieder an: Höhe folgt der aktuellen Breite.
+        // Lock on again: height follows the current width.
         state.set_keep_aspect(true);
         assert_eq!(state.width, 100);
         assert_eq!(state.height, 63); // round(100 / 1.6) in f32
 
-        // Hochformat: Verhältnis bleibt erhalten.
+        // Portrait: the ratio is preserved.
         let mut portrait = ResizeDialogState::new(500, 1000);
         portrait.width_changed(250);
         assert_eq!((portrait.width, portrait.height), (250, 500));
@@ -5330,33 +5330,33 @@ mod tests {
     fn merge_down_requires_same_visibility_and_non_bottom_layer() {
         let doc = sample_group_document();
         let layers = doc.layers();
-        // Kind einer Gruppe: nicht über Merge Down auflösbar.
+        // A group child: cannot be resolved via merge down.
         assert!(can_merge_down_path(layers, &[2, 0]).is_some());
-        // Unterste Top-Level-Ebene: nie möglich.
+        // Bottommost top-level layer: never possible.
         assert!(can_merge_down_path(layers, &[0]).is_some());
-        // Gültige obere Ebene: möglich.
+        // A valid upper layer: possible.
         assert!(can_merge_down_path(layers, &[1]).is_none());
         assert!(can_merge_down_path(layers, &[2]).is_none());
 
-        // Gemischte Sichtbarkeit blockiert (WYSIWYG).
+        // Mixed visibility is blocked (WYSIWYG).
         let mut doc = sample_group_document();
         doc.layers_mut()[2].visible = false;
         assert!(can_merge_down_path(doc.layers(), &[2]).is_some());
 
-        // Nur obere/untere Nachbarn zählen, nicht die Nachbarn darunter.
+        // Only the upper/lower neighbors count, not the neighbors below them.
         let mut doc = Document::new(4, 4);
         doc.add_layer("Top");
         doc.layers_mut()[1].visible = false;
         assert!(can_merge_down_path(doc.layers(), &[1]).is_some());
     }
 
-    /// Testdokument: Background + Top + Gruppe (Kind A, Kind B), Kind A aktiv.
+    /// Test document: Background + Top + group (child A, child B), child A active.
     fn sample_group_document() -> Document {
         let mut doc = Document::new(4, 4);
         doc.add_layer("Top");
         let group = doc.add_group("Group");
-        doc.add_layer_to_group(group, "Kind A");
-        doc.add_layer_to_group(group, "Kind B");
+        doc.add_layer_to_group(group, "Child A");
+        doc.add_layer_to_group(group, "Child B");
         assert!(doc.set_active_path(&[group, 0]));
         doc
     }
@@ -5375,7 +5375,7 @@ mod tests {
         assert_eq!(rows[1].path, vec![2, 1]);
         assert_eq!(rows[1].id, doc.layers()[2].children()[1].id);
         assert_eq!(rows[1].depth, 1);
-        assert_eq!(rows[1].name, "Kind B");
+        assert_eq!(rows[1].name, "Child B");
         assert_eq!(rows[2].path, vec![2, 0]);
         assert_eq!(rows[2].id, doc.layers()[2].children()[0].id);
         assert!(rows[2].selected);
@@ -5385,7 +5385,7 @@ mod tests {
         assert_eq!(rows[4].id, doc.layers()[0].id);
         assert!(!rows[0].selected);
 
-        // Eingeklappte Gruppe blendet die Kinder aus.
+        // A collapsed group hides the children.
         let mut collapsed = BTreeSet::new();
         collapsed.insert(2);
         let rows = layer_tree_rows(&doc, &collapsed);
@@ -5400,7 +5400,7 @@ mod tests {
         let mut doc = sample_group_document();
         assert_eq!(
             layer_at_path(&doc, &[2, 1]).map(|layer| layer.name.as_str()),
-            Some("Kind B")
+            Some("Child B")
         );
         assert_eq!(
             layer_at_path(&doc, &[2]).map(|layer| layer.name.as_str()),
@@ -5415,7 +5415,7 @@ mod tests {
         assert!(!doc.layers()[2].children()[0].visible);
         assert!(doc.layers()[2].visible);
         assert!(doc.set_active_path(&[2, 1]));
-        assert_eq!(doc.active_layer().name, "Kind B");
+        assert_eq!(doc.active_layer().name, "Child B");
     }
 
     #[test]
@@ -5423,7 +5423,7 @@ mod tests {
         let doc = sample_group_document();
         let layers = doc.layers();
 
-        // Wrap/unwrap nur auf Top-Level-Bitmaps bzw. -Gruppen.
+        // Wrap/unwrap only on top-level bitmaps or groups.
         assert!(can_group_path(layers, &[1]));
         assert!(!can_group_path(layers, &[2]));
         assert!(!can_group_path(layers, &[2, 0]));
@@ -5431,32 +5431,32 @@ mod tests {
         assert!(!can_ungroup_path(layers, &[1]));
         assert!(!can_ungroup_path(layers, &[2, 0]));
 
-        // Kind hinzufügen / in Gruppe verschieben.
+        // Add a child / move into a group.
         assert!(can_add_child_to_path(layers, &[2]));
         assert!(!can_add_child_to_path(layers, &[1]));
         assert!(can_move_into_group_path(layers, &[1]));
         assert!(!can_move_into_group_path(layers, &[2]));
         assert!(!can_move_into_group_path(layers, &[2, 0]));
 
-        // Löschen/Duplizieren.
+        // Delete/duplicate.
         assert!(can_delete_path(layers, &[0]));
         assert!(can_delete_path(layers, &[2, 0]));
         assert!(!can_delete_path(layers, &[2, 9]));
         assert!(can_duplicate_path(&[1]));
         assert!(!can_duplicate_path(&[2, 0]));
 
-        // Reorder-Grenzen (Index 0 = unten).
+        // Reorder bounds (index 0 = bottom).
         assert!(can_move_path_up(layers, &[0]));
         assert!(!can_move_path_up(layers, &[2]));
         assert!(!can_move_path_down(layers, &[0]));
         assert!(can_move_path_down(layers, &[2]));
-        // Kinder: Kind 0 ist unten, Kind 1 oben.
+        // Children: child 0 is below, child 1 is above.
         assert!(can_move_path_up(layers, &[2, 0]));
         assert!(!can_move_path_up(layers, &[2, 1]));
         assert!(!can_move_path_down(layers, &[2, 0]));
         assert!(can_move_path_down(layers, &[2, 1]));
 
-        // Ein einzelnes Dokument-Layer darf nicht gelöscht werden.
+        // A single document layer must not be deleted.
         let single = Document::new(4, 4);
         assert!(!can_delete_path(single.layers(), &[0]));
     }
@@ -5482,19 +5482,19 @@ mod tests {
             assert_eq!(tool.shortcut(), Some(character));
         }
 
-        // Gruppen-Tasten liefern den ersten Eintrag.
+        // Group keys return the first entry.
         assert_eq!(tool_key_char(egui::Key::S), Some('s'));
         assert_eq!(Tool::from_shortcut('s'), Some(Tool::RectSelect));
         assert_eq!(Tool::from_shortcut('o'), Some(Tool::LineShape));
         assert_eq!(Tool::from_shortcut('m'), Some(Tool::Move));
 
-        // Alte Tasten (U/I/W) sind keine Werkzeug-Shortcuts mehr.
+        // Old keys (U/I/W) are no longer tool shortcuts.
         assert_eq!(tool_key_char(egui::Key::U), None);
         assert_eq!(tool_key_char(egui::Key::I), None);
         assert_eq!(tool_key_char(egui::Key::W), None);
         assert_eq!(Tool::from_shortcut('u'), None);
 
-        // Gruppe S: Rect → Lasso → Ellipse → Magic Wand (und rückwärts).
+        // Group S: Rect → Lasso → Ellipse → Magic Wand (and backwards).
         assert_eq!(
             Tool::RectSelect.shortcut_cycle(false),
             Some(Tool::LassoSelect)
@@ -5513,7 +5513,7 @@ mod tests {
         );
         assert_eq!(Tool::RectSelect.shortcut_cycle(true), Some(Tool::MagicWand));
 
-        // Gruppe O: Line → Curve → Rectangle → Ellipse → Freeform Shape.
+        // Group O: Line → Curve → Rectangle → Ellipse → Freeform Shape.
         assert_eq!(
             Tool::LineShape.shortcut_cycle(false),
             Some(Tool::CurveShape)
@@ -5539,12 +5539,12 @@ mod tests {
             Some(Tool::RoundedRect)
         );
 
-        // Gruppe M: Move → Move Selection.
+        // Group M: Move → Move Selection.
         assert_eq!(Tool::Move.shortcut_cycle(false), Some(Tool::MoveSelection));
         assert_eq!(Tool::MoveSelection.shortcut_cycle(false), Some(Tool::Move));
         assert_eq!(Tool::MoveSelection.shortcut_cycle(true), Some(Tool::Move));
 
-        // Tastenliste ist eindeutig und deckt alle 14 Einzeltasten ab.
+        // The key list is unique and covers all 14 single keys.
         let mut keys = TOOL_SHORTCUT_KEYS.to_vec();
         keys.sort_by_key(|key| format!("{key:?}"));
         keys.dedup_by_key(|key| format!("{key:?}"));
@@ -5578,7 +5578,7 @@ mod tests {
 
     #[test]
     fn canvas_anchor_grid_covers_all_anchors() {
-        // Ecken, Kanten und Mitte liegen an den erwarteten Rasterpositionen.
+        // Corners, edges and the center sit at the expected grid positions.
         assert_eq!(canvas_anchor_grid_index(CanvasAnchor::TopLeft), Some(0));
         assert_eq!(canvas_anchor_grid_index(CanvasAnchor::Top), Some(1));
         assert_eq!(canvas_anchor_grid_index(CanvasAnchor::Left), Some(3));
@@ -5591,7 +5591,7 @@ mod tests {
             assert_eq!(canvas_anchor_grid_index(*anchor), Some(index));
         }
 
-        // Jede Zelle ein anderer Anchor und eindeutige deutsche Labels.
+        // Each cell is a different anchor and the labels are unique.
         let mut labels: Vec<&str> = anchors.iter().map(|a| canvas_anchor_label(*a)).collect();
         labels.sort_unstable();
         labels.dedup();
@@ -5616,7 +5616,7 @@ mod tests {
             ))
         );
 
-        // Gewählte Hintergrundfarbe wandert in den Request (inkl. Alpha).
+        // The chosen background color goes into the request (including alpha).
         let mut colored = CanvasSizeDialogState::new(10, 10);
         colored.fill = Rgba8::new(1, 2, 3, 128);
         colored.anchor = CanvasAnchor::TopLeft;
@@ -5635,11 +5635,11 @@ mod tests {
         let doc = sample_group_document();
         let layers = doc.layers();
 
-        // Bitmap-Ebenen (Top-Level und Gruppen-Kind) sind transformierbar.
+        // Bitmap layers (top-level and group child) can be transformed.
         assert!(can_transform_layer(layers, &[1]));
         assert!(can_transform_layer(layers, &[2, 0]));
         assert!(can_transform_layer(layers, &[2, 1]));
-        // Gruppen und ungültige Pfade nicht.
+        // Groups and invalid paths cannot.
         assert!(!can_transform_layer(layers, &[2]));
         assert!(!can_transform_layer(layers, &[2, 9]));
         assert!(!can_transform_layer(layers, &[9]));
@@ -5666,24 +5666,24 @@ mod tests {
 
     #[test]
     fn gradient_tool_shortcut_parameters_and_enabled() {
-        // Shortcut G und Core-Konsistenz.
+        // Shortcut G and core consistency.
         assert_eq!(tool_from_key(egui::Key::G), Some(Tool::Gradient));
         assert_eq!(Tool::Gradient.shortcut(), Some('g'));
         assert_eq!(Tool::from_shortcut('g'), Some(Tool::Gradient));
         assert!(!Tool::Gradient.is_selection());
 
-        // Enabled: nur Bitmap-Ebenen (Top-Level und Gruppen-Kind), nicht Gruppen.
+        // Enabled: only bitmap layers (top-level and group child), not groups.
         let doc = sample_group_document();
         assert!(can_paint_bitmap_layer(doc.layers(), &[1]));
         assert!(can_paint_bitmap_layer(doc.layers(), &[2, 0]));
         assert!(!can_paint_bitmap_layer(doc.layers(), &[2]));
         assert!(!can_paint_bitmap_layer(doc.layers(), &[2, 9]));
 
-        // Degenerierter Drag ist definiert (Core füllt dann mit der Startfarbe).
+        // A degenerate drag is defined (the core then fills with the start color).
         assert!(gradient_is_degenerate(Point::new(5, 5), Point::new(5, 5)));
         assert!(!gradient_is_degenerate(Point::new(0, 0), Point::new(3, 4)));
 
-        // Labels für die Panel-Auswahl sind eindeutig.
+        // Labels for the panel selection are unique.
         assert_ne!(
             gradient_kind_label(GradientKind::Linear),
             gradient_kind_label(GradientKind::Radial)
@@ -5694,7 +5694,7 @@ mod tests {
     fn curve_graph_mapping_and_nearest_point() {
         let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(100.0, 100.0));
         let points = curve_graph_points(rect, &crate::effects::CURVES_IDENTITY);
-        // Identity: (0,255),(64,192),(128,128) usw. -> Bildschirmpunkte.
+        // Identity: (0,255),(64,192),(128,128) and so on -> screen points.
         assert!((points[0].x - 10.0).abs() < 1e-3);
         assert!((points[0].y - 120.0).abs() < 1e-3);
         assert!((points[2].x - (10.0 + 100.0 * 128.0 / 255.0)).abs() < 1e-3);
@@ -5709,7 +5709,7 @@ mod tests {
         assert_eq!(curve_graph_value_from_y(rect, 500.0), 0);
         assert_eq!(curve_graph_value_from_y(rect, -500.0), 255);
 
-        // Nächster Kontrollpunkt nach x (inkl. Klemmen am Rand).
+        // Nearest control point by x (including clamping at the edge).
         assert_eq!(curves_nearest_index(rect, egui::pos2(10.0, 70.0)), 0);
         assert_eq!(curves_nearest_index(rect, egui::pos2(35.0, 70.0)), 1);
         assert_eq!(curves_nearest_index(rect, egui::pos2(60.0, 70.0)), 2);
@@ -5720,23 +5720,23 @@ mod tests {
     }
     #[test]
     fn clone_stroke_offset_state_and_enabled() {
-        // Offset = Anker - erster Zielpunkt; Quelle des ersten Punkts == Anker.
+        // Offset = anchor - first destination; the source of the first point == the anchor.
         let anchor = Point::new(100, 50);
         let first = Point::new(70, 20);
         let offset = clone_stroke_offset(anchor, first);
         assert_eq!(offset, Point::new(30, 30));
         assert_eq!(clone_source_position(first, offset), anchor);
-        // Folgende Ziele behalten den Offset.
+        // Later destinations keep the offset.
         assert_eq!(
             clone_source_position(Point::new(71, 21), offset),
             Point::new(101, 51)
         );
 
-        // State: ohne Anker keine Quelle, mit Anker bereit.
+        // State: no anchor means no source, with an anchor it is ready.
         assert!(!clone_source_ready(None));
         assert!(clone_source_ready(Some(Point::ZERO)));
 
-        // Enabled: nur Bitmap-Ebenen (Gruppen blocken).
+        // Enabled: only bitmap layers (groups block).
         let doc = sample_group_document();
         assert!(can_paint_bitmap_layer(doc.layers(), &[1]));
         assert!(can_paint_bitmap_layer(doc.layers(), &[2, 0]));
@@ -5750,7 +5750,7 @@ mod tests {
     }
     #[test]
     fn history_labels_and_navigation_steps() {
-        // Alle Effekt-Specs liefern ein nicht-leeres „Effekt: …“-Label.
+        // Every effect spec yields a non-empty “Effect: …” label.
         for spec in EffectSpec::ALL {
             let label = effect_history_label(&spec);
             assert!(
@@ -5760,9 +5760,9 @@ mod tests {
             assert!(label.len() > "Effect: ".len());
         }
         assert_eq!(brush_history_label(BrushKind::Paint), "Brush stroke");
-        assert_eq!(brush_history_label(BrushKind::Erase), "Radierer");
+        assert_eq!(brush_history_label(BrushKind::Erase), "Eraser");
 
-        // Klick auf den index-ten Eintrag führt index+1 Schritte aus.
+        // A click on the index-th entry performs index+1 steps.
         assert_eq!(undo_steps_for_entry(0), 1);
         assert_eq!(undo_steps_for_entry(3), 4);
         assert_eq!(redo_steps_for_entry(0), 1);
@@ -5783,13 +5783,13 @@ mod tests {
         assert_eq!(sanitize_pdf_margin(-10.0), 0.0);
         assert_eq!(sanitize_pdf_margin(999.0), MAX_PDF_MARGIN_PT);
 
-        // Optionen: A4/Letter mit Rand, Bildgröße ohne Rand.
+        // Options: A4/Letter with a margin, image size without a margin.
         let options = pdf_options(vpaint_io::PdfPageSize::A4, 12.0);
         assert_eq!(options.margin_pt, 12.0);
         let options = pdf_options(vpaint_io::PdfPageSize::ImageSize, 30.0);
         assert_eq!(options.margin_pt, 0.0);
 
-        // Export-Button: nur mit Pfad und nicht-leerem Dokument aktiv.
+        // Export button: enabled only with a path and a non-empty document.
         let doc = Document::new(4, 4);
         assert!(!pdf_export_ready(None, &doc));
         assert!(!pdf_export_ready(Some(Path::new("")), &doc));
@@ -5814,7 +5814,7 @@ mod tests {
     }
     #[test]
     fn layer_transform_dialog_parameters_and_noop() {
-        // Skalierung: NaN/Inf -> 1, geklemmt 0.1..=4, auf 0.01 gerundet.
+        // Scale: NaN/Inf -> 1, clamped 0.1..=4, rounded to 0.01.
         assert_eq!(sanitize_layer_scale(f32::NAN), 1.0);
         assert_eq!(sanitize_layer_scale(f32::INFINITY), 1.0);
         assert_eq!(sanitize_layer_scale(-5.0), 0.1);
@@ -5822,18 +5822,18 @@ mod tests {
         assert_eq!(sanitize_layer_scale(99.0), 4.0);
         assert!((sanitize_layer_scale(1.234) - 1.23).abs() < 1e-6);
 
-        // Winkel nutzt die bestehende Rundung/Klemmung (-180..=180, 0.1°).
+        // Angle uses the existing rounding/clamping (-180..=180, 0.1°).
         assert_eq!(sanitize_rotation_degrees(45.04), 45.0);
         assert_eq!(sanitize_rotation_degrees(-999.0), -180.0);
 
-        // No-op: Winkel 0 (auch gerundet) und Skalierung 1 (auch gerundet).
+        // No-op: angle 0 (also rounded) and scale 1 (also rounded).
         assert!(layer_transform_is_noop(0.0, 1.0));
         assert!(layer_transform_is_noop(0.04, 1.0));
         assert!(layer_transform_is_noop(0.0, 1.001));
         assert!(!layer_transform_is_noop(45.0, 1.0));
         assert!(!layer_transform_is_noop(0.0, 0.5));
 
-        // Enabled-Logik: Bitmap-Ebenen ja, Gruppe nein.
+        // Enabled logic: bitmap layers yes, group no.
         let doc = sample_group_document();
         assert!(can_transform_layer(doc.layers(), &[1]));
         assert!(can_transform_layer(doc.layers(), &[2, 0]));
@@ -5841,14 +5841,14 @@ mod tests {
     }
     #[test]
     fn checkerboard_and_settings_helpers() {
-        // Zellgröße skaliert mit dem Zoom und bleibt definiert.
+        // Cell size scales with zoom and stays defined.
         assert!((checker_screen_cell_size(8, 1.0) - 8.0).abs() < 1e-6);
         assert!((checker_screen_cell_size(8, 2.0) - 16.0).abs() < 1e-6);
         assert!((checker_screen_cell_size(8, 0.01) - 0.5).abs() < 1e-6);
         assert_eq!(checker_screen_cell_size(0, 1.0), 1.0);
         assert_eq!(checker_screen_cell_size(999, 1.0), 128.0);
 
-        // Reset-Werte entsprechen den Settings-Defaults.
+        // Reset values match the settings defaults.
         let (limit, checkerboard, checker_size, show_grid, grid_size, show_rulers, undo_memory_mb) =
             reset_settings_values();
         assert_eq!(limit, crate::settings::DEFAULT_UNDO_LIMIT);
@@ -5859,7 +5859,7 @@ mod tests {
         assert_eq!(show_rulers, crate::settings::DEFAULT_SHOW_RULERS);
         assert_eq!(undo_memory_mb, crate::settings::DEFAULT_UNDO_MEMORY_MB);
 
-        // Undo-Limit wird headless auf die History angewendet.
+        // The undo limit is applied to history headlessly.
         let history = History::new(limit);
         assert_eq!(history.limit(), limit);
         assert_eq!(history.limit().clamp(1, 256), limit);
@@ -5873,7 +5873,7 @@ mod tests {
         let other_id = doc.layers()[1].id;
         let mut app = EditorApp::test_new(doc);
 
-        // Zwei Rects werden zur Union zusammengefasst.
+        // Two rects are merged into their union.
         app.accumulate_partial_upload(Some(Rect::new(0, 0, 2, 2)));
         app.accumulate_partial_upload(Some(Rect::new(2, 2, 3, 3)));
         assert_eq!(
@@ -5881,29 +5881,29 @@ mod tests {
             Some((top_id, Rect::new(0, 0, 5, 5)))
         );
 
-        // Entnahme validiert die aktive Top-Level-Bitmap und konsumiert den Rect.
+        // Taking it validates the active top-level bitmap and consumes the rect.
         assert_eq!(
             app.take_partial_upload(),
             Some((top_id, Rect::new(0, 0, 5, 5)))
         );
         assert!(app.gpu_partial_upload.is_none());
 
-        // Falsche Layer-ID wird verworfen (Full-Upload).
+        // A wrong layer id is dropped (full upload).
         app.gpu_partial_upload = Some((other_id, Rect::new(0, 0, 2, 2)));
         assert!(app.take_partial_upload().is_none());
 
-        // Clear/andere Mutationen setzen partial zurück.
+        // Clear/other mutations reset partial.
         app.accumulate_partial_upload(Some(Rect::new(1, 1, 1, 1)));
         app.clear_partial_upload();
         assert!(app.gpu_partial_upload.is_none());
         app.accumulate_partial_upload(Some(Rect::new(1, 1, 1, 1)));
-        app.record_before_labeled("Testmutation");
+        app.record_before_labeled("Test mutation");
         assert!(
             app.gpu_partial_upload.is_none(),
             "other mutations must delete partially"
         );
 
-        // Leere/fehlende Rects werden ignoriert.
+        // Empty/missing rects are ignored.
         app.accumulate_partial_upload(None);
         assert!(app.gpu_partial_upload.is_none());
         app.accumulate_partial_upload(Some(Rect::new(0, 0, 0, 0)));
@@ -5933,22 +5933,22 @@ mod tests {
     }
     #[test]
     fn grid_and_ruler_helpers() {
-        // Rasterlinien: Vielfache von grid_size, inklusive Bereichsgrenzen.
+        // Grid lines: multiples of grid_size, including the range bounds.
         assert_eq!(grid_lines_doc(0, 100, 32), vec![0, 32, 64, 96]);
         assert_eq!(grid_lines_doc(-40, -1, 32), vec![-32]);
         assert_eq!(grid_lines_doc(5, 10, 4), vec![8]);
         assert_eq!(grid_lines_doc(0, 0, 32), vec![0]);
-        // Extrem viele Linien werden begrenzt (kein Endlos-Loop).
+        // Extremely many lines are capped (no infinite loop).
         assert!(grid_lines_doc(0, 1_000_000, 1).len() <= 4096);
 
-        // Lineal-Schrittweite: mindestens 50 Bildschirmpixel pro Tick.
+        // Ruler step: at least 50 screen pixels per tick.
         assert_eq!(ruler_step_doc(1.0, 50.0), 50);
         assert_eq!(ruler_step_doc(4.0, 50.0), 20);
         assert_eq!(ruler_step_doc(0.5, 50.0), 100);
         assert_eq!(ruler_step_doc(f32::NAN, 50.0), 50);
         assert_eq!(ruler_step_doc(1.0, f32::NAN), 50);
 
-        // Ticks/Labels im sichtbaren Bereich.
+        // Ticks/labels in the visible area.
         assert_eq!(ruler_ticks(0, 120, 50), vec![0, 50, 100]);
         assert!(ruler_ticks(120, 0, 50).contains(&50));
         assert_eq!(ruler_label(1280), "1280");
@@ -5970,7 +5970,7 @@ mod tests {
         assert_eq!(format_dpi(300.0, 150.0), "300×150 DPI");
         assert_eq!(format_dpi(300.5, 72.26), "300.5×72.3 DPI");
 
-        // Resize-Dialog: DPI-Default 96, with_dpi sanitized, Request enthält DPI.
+        // Resize dialog: DPI default 96, with_dpi sanitized, request contains DPI.
         let state = ResizeDialogState::new(10, 5);
         assert_eq!((state.dpi_x, state.dpi_y), (96.0, 96.0));
         let state = ResizeDialogState::with_dpi(10, 5, 300.0, 0.0);
@@ -5983,7 +5983,7 @@ mod tests {
         state.set_dpi(f32::NAN, 150.0);
         assert_eq!((state.dpi_x, state.dpi_y), (96.0, 150.0));
 
-        // Neues-Dokument-Dialog startet mit 96×96 DPI.
+        // The new-document dialog starts at 96×96 DPI.
         let app = EditorApp::test_new(Document::new(8, 8));
         assert_eq!((app.new_dpi_x, app.new_dpi_y), (96.0, 96.0));
     }
@@ -6021,10 +6021,10 @@ mod tests {
         assert_eq!(find("Resolution"), "300×150 DPI");
         assert_eq!(find("Layers"), "2 top-level, 2 total");
         assert_eq!(find("Active path"), "Layer 2");
-        assert_eq!(find("Selection"), "3×4 bei (1, 2)");
+        assert_eq!(find("Selection"), "3×4 at (1, 2)");
         assert_eq!(find("GPU backend"), "Vulkan · Test");
 
-        // Ohne Auswahl.
+        // Without a selection.
         doc.set_selection(None);
         let rows = image_info_rows(&doc, "CPU");
         assert_eq!(
@@ -6034,7 +6034,7 @@ mod tests {
             Some("no selection")
         );
 
-        // Dialogzustand: Defaults und Übernahme aus Layer.
+        // Dialog state: defaults and takeover from the layer.
         let state = LayerPropertiesState::default();
         assert!(state.path.is_empty());
         assert!(state.visible);
@@ -6050,10 +6050,10 @@ mod tests {
     fn pdn_file_dialog_has_title_and_hint() {
         assert_eq!(
             FileDialog::SavePdn.title(),
-            "Als Paint.NET (.pdn) speichern"
+            "Save as Paint.NET (.pdn)"
         );
         assert!(FileDialog::SavePdn.hint().contains(".pdn"));
-        // Andere Dialog-Titel bleiben unverändert.
+        // Other dialog titles stay unchanged.
         assert_eq!(FileDialog::ExportPdf.title(), "Export as PDF");
     }
     #[test]
@@ -6064,7 +6064,7 @@ mod tests {
         assert_eq!(Tool::from_shortcut('r'), Some(Tool::Recolor));
         assert!(Tool::Recolor.is_paint());
 
-        // Sampeln innerhalb/außerhalb der Ebene.
+        // Sampling inside/outside the layer.
         let mut doc = Document::new(4, 1);
         doc.active_layer_mut()
             .surface
@@ -6077,7 +6077,7 @@ mod tests {
         assert!(app.recolor_target.is_none(), "outside does not sample");
         assert!(app.status.contains("outside"));
 
-        // Enabled-Logik: Bitmap ja, Gruppe nein.
+        // Enabled logic: bitmap yes, group no.
         let doc = sample_group_document();
         assert!(can_paint_bitmap_layer(doc.layers(), &[1]));
         assert!(can_paint_bitmap_layer(doc.layers(), &[2, 0]));
@@ -6086,7 +6086,7 @@ mod tests {
     }
     #[test]
     fn undo_memory_settings_and_formatting() {
-        // MiB -> Bytes mit Clamp 64..=8192.
+        // MiB -> bytes with clamp 64..=8192.
         assert_eq!(undo_memory_limit_bytes(1024), 1024 * 1024 * 1024);
         assert_eq!(
             undo_memory_limit_bytes(1),
@@ -6097,20 +6097,20 @@ mod tests {
             undo_memory_limit_bytes(crate::settings::MAX_UNDO_MEMORY_MB)
         );
 
-        // Formatierung/Anzeige.
+        // Formatting/display.
         assert_eq!(format_mib(0), "0.0 MiB");
         assert_eq!(format_mib(1536 * 1024), "1.5 MiB");
         assert_eq!(
             history_memory_text(0, undo_memory_limit_bytes(1024)),
             "0.0 MiB / 1024.0 MiB"
         );
-        assert_eq!(history_memory_text(0, 0), "0.0 MiB / unbegrenzt");
+        assert_eq!(history_memory_text(0, 0), "0.0 MiB / unlimited");
 
-        // Formatierung der komprimierten Anzeige.
+        // Formatting of the compressed display.
         assert_eq!(history_compressed_text(0), "0 compressed");
         assert_eq!(history_compressed_text(3), "3 compressed");
 
-        // Startanwendung: Default-Limit und leerer Verbrauch.
+        // Startup: default limit and empty usage.
         let mut app = EditorApp::test_new(Document::new(4, 4));
         assert_eq!(app.undo_memory_mb, crate::settings::DEFAULT_UNDO_MEMORY_MB);
         assert_eq!(app.history.memory_usage(), 0);
@@ -6125,8 +6125,8 @@ mod tests {
             "history must report memory after an entry"
         );
 
-        // Headless-Limit: Kompression/Eviction hält das Byte-Limit ein, die
-        // Anzeige bleibt konsistent (komprimierte Einträge <= Undo-Einträge).
+        // Headless limit: compression/eviction keeps the byte limit, and the
+        // display stays consistent (compressed entries <= undo entries).
         app.history.set_memory_limit(64 * 1024);
         for index in 0..20 {
             app.record_before_labeled(format!("Step {index}"));
@@ -6149,7 +6149,7 @@ mod tests {
         assert!(app.plugin_host.errors().is_empty());
         assert!(app.plugin_dialog.is_none());
 
-        // Ohne geladenen Effekt bleibt der Dialog zu.
+        // Without a loaded effect the dialog stays closed.
         app.open_plugin_dialog(0);
         assert!(app.plugin_dialog.is_none());
         app.reset_plugin_params();
@@ -6157,34 +6157,34 @@ mod tests {
     }
     #[test]
     fn history_click_mapping_is_one_based() {
-        // Klick auf Undo-/Redo-Index k führt k+1 Schritte aus.
+        // A click on undo/redo index k performs k+1 steps.
         assert_eq!(undo_steps_for_entry(0), 1);
         assert_eq!(undo_steps_for_entry(1), 2);
         assert_eq!(undo_steps_for_entry(7), 8);
         assert_eq!(redo_steps_for_entry(0), 1);
         assert_eq!(redo_steps_for_entry(1), 2);
         assert_eq!(redo_steps_for_entry(7), 8);
-        // Saturierend, kein Overflow.
+        // Saturating, no overflow.
         assert_eq!(undo_steps_for_entry(usize::MAX), usize::MAX);
         assert_eq!(redo_steps_for_entry(usize::MAX), usize::MAX);
     }
     #[test]
     fn selection_outline_uses_true_boundary_segments() {
-        // Rechteck-Auswahl 2×1: sechs Einheitskanten (Domino).
+        // Rectangle selection 2×1: six unit edges (domino).
         let selection = vpaint_core::selection::Selection::rectangle(4, 3, Rect::new(0, 0, 2, 1));
         let outline = selection_outline_screen(&selection, |point| {
             egui::pos2(point.x as f32, point.y as f32)
         });
         assert_eq!(outline.len(), 6);
         for [start, end] in &outline {
-            // Achsenparallel und Länge 1 in Pixel-Ecken-Koordinaten.
+            // Axis-aligned and length 1 in pixel-corner coordinates.
             assert!(
                 (start.x == end.x && (start.y - end.y).abs() == 1.0)
                     || (start.y == end.y && (start.x - end.x).abs() == 1.0),
                 "no unit pixel edge: {start:?}..{end:?}"
             );
         }
-        // Offset-Mapping wird angewendet.
+        // Offset mapping is applied.
         let shifted = selection_outline_screen(&selection, |point| {
             egui::pos2(point.x as f32 + 10.0, point.y as f32 + 20.0)
         });
@@ -6195,13 +6195,13 @@ mod tests {
                 .all(|[a, b]| a.x >= 10.0 && a.y >= 20.0 && b.x >= 10.0)
         );
 
-        // Vollfläche 2×2: nur der Außenrand (8 Kanten), keine Innenkanten.
+        // Full 2×2 area: only the outer edge (8 edges), no inner edges.
         let full = vpaint_core::selection::Selection::rectangle(2, 2, Rect::new(0, 0, 2, 2));
         let full_outline =
             selection_outline_screen(&full, |point| egui::pos2(point.x as f32, point.y as f32));
         assert_eq!(full_outline.len(), 8);
 
-        // Leere Auswahl bleibt ohne Segmente.
+        // An empty selection stays without segments.
         let empty = vpaint_core::selection::Selection::rectangle(0, 0, Rect::new(0, 0, 0, 0));
         assert!(
             selection_outline_screen(&empty, |point| {
@@ -6221,20 +6221,20 @@ mod tests {
         assert_eq!(FileDialog::SavePdn.extensions(), &["pdn"]);
         assert!(!FileDialog::ExportPdf.extensions().contains(&"png"));
 
-        // Filter: Ordner immer, Dateien nur mit passender Endung.
+        // Filter: folders always, files only with a matching extension.
         assert!(browser_entry_visible("unterordner", true, &["png"]));
-        assert!(browser_entry_visible("bild.png", false, &["png"]));
-        assert!(browser_entry_visible("BILD.PNG", false, &["png"]));
-        assert!(!browser_entry_visible("notiz.txt", false, &["png"]));
-        assert!(!browser_entry_visible("ohne_endung", false, &["png"]));
+        assert!(browser_entry_visible("image.png", false, &["png"]));
+        assert!(browser_entry_visible("IMAGE.PNG", false, &["png"]));
+        assert!(!browser_entry_visible("note.txt", false, &["png"]));
+        assert!(!browser_entry_visible("no_extension", false, &["png"]));
 
-        // Verzeichnisliste: Ordner zuerst, dann Filter, sortiert.
+        // Directory listing: folders first, then the filter, sorted.
         let dir = std::env::temp_dir().join(format!("vpaint-browser-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("Unterordner")).expect("mkdir");
         std::fs::write(dir.join("b.png"), b"x").expect("write");
         std::fs::write(dir.join("a.PNG"), b"x").expect("write");
-        std::fs::write(dir.join("notiz.txt"), b"x").expect("write");
+        std::fs::write(dir.join("note.txt"), b"x").expect("write");
         let entries = browser_entries_for_dir(&dir, &["png"]).expect("read dir");
         assert_eq!(
             entries
@@ -6263,7 +6263,7 @@ mod tests {
             std::path::PathBuf::from("/abs/c.png")
         );
 
-        // Fehlerfälle liefern Text statt Panic.
+        // Error cases return text instead of panicking.
         let missing = dir.join("does-not-exist");
         assert!(browser_entries_for_dir(&missing, &["png"]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
@@ -6299,24 +6299,24 @@ mod tests {
 
     #[test]
     fn save_format_switches_extensions_and_defaults_to_png() {
-        assert_eq!(SaveFormat::from_filename("bild.png"), SaveFormat::Png);
-        assert_eq!(SaveFormat::from_filename("bild.JPEG"), SaveFormat::Jpeg);
+        assert_eq!(SaveFormat::from_filename("image.png"), SaveFormat::Png);
+        assert_eq!(SaveFormat::from_filename("image.JPEG"), SaveFormat::Jpeg);
         assert_eq!(
             SaveFormat::from_filename("projekt.vpaint"),
             SaveFormat::Vpaint
         );
-        assert_eq!(SaveFormat::from_filename("ohne-endung"), SaveFormat::Png);
+        assert_eq!(SaveFormat::from_filename("no-extension"), SaveFormat::Png);
         assert_eq!(
-            save_filename_with_format("bild.jpeg", SaveFormat::Png),
-            "bild.png"
+            save_filename_with_format("image.jpeg", SaveFormat::Png),
+            "image.png"
         );
         assert_eq!(
             save_filename_with_format("projekt", SaveFormat::Vpaint),
             "projekt.vpaint"
         );
         assert_eq!(
-            save_filename_with_format("bild.png", SaveFormat::Pdn),
-            "bild.pdn"
+            save_filename_with_format("image.png", SaveFormat::Pdn),
+            "image.pdn"
         );
         assert!(SaveFormat::EXPORT.contains(&SaveFormat::Png));
         assert!(!SaveFormat::EXPORT.contains(&SaveFormat::Vpaint));
@@ -6345,7 +6345,7 @@ mod tests {
         app.open_dialog(FileDialog::SavePdn);
         assert!(app.browser_filename.ends_with(".pdn"));
 
-        // Unlesbares Verzeichnis: Fehler im Browser, keine Panik.
+        // Unreadable directory: error in the browser, no panic.
         app.browser_dir = std::path::PathBuf::from("/nonexistent/vpaint-browser");
         app.refresh_browser(FileDialog::Open);
         assert!(app.browser_entries.is_empty());
@@ -6357,8 +6357,8 @@ mod tests {
     }
     #[test]
     fn pencil_and_freeform_tool_mapping_and_options() {
-        // Shortcuts (Paint.NET): P = Pencil, K = Eyedropper; Freiform in der
-        // O-Gruppe (Line → Rectangle → Ellipse → Freeform Shape).
+        // Shortcuts (Paint.NET): P = Pencil, K = Eyedropper; freeform in the
+        // O group (Line → Rectangle → Ellipse → Freeform Shape).
         assert_eq!(tool_from_key(egui::Key::P), Some(Tool::Pencil));
         assert_eq!(tool_from_key(egui::Key::K), Some(Tool::Eyedropper));
         assert_eq!(Tool::Pencil.shortcut(), Some('p'));
@@ -6370,7 +6370,7 @@ mod tests {
         assert!(Tool::FreeformShape.is_shape());
         assert!(!Tool::Pencil.is_selection());
 
-        // Freiform-Parameter: Füllung/Strichbreite.
+        // Freeform parameters: fill/stroke width.
         assert!(freeform_fill_enabled(ShapeStyle::Filled));
         assert!(!freeform_fill_enabled(ShapeStyle::Outline));
         assert_eq!(freeform_stroke_width(8.0), 8.0);
@@ -6380,7 +6380,7 @@ mod tests {
     }
     #[test]
     fn paint_dotnet_tool_cycle_zoom_pan_and_unsupported_docs() {
-        // Gruppen-Cycle <1 s: S tippt von Rectangle zu Lasso (und zurück mit Shift).
+        // Group cycle <1 s: S cycles from Rectangle to Lasso (and back with Shift).
         let mut app = EditorApp::test_new(Document::new(8, 8));
         app.tool = Tool::RectSelect;
         app.select_tool_shortcut('s', false);
@@ -6394,13 +6394,13 @@ mod tests {
         app.select_tool_shortcut('s', true);
         assert_eq!(app.tool, Tool::RectSelect, "Shift cycles backwards");
 
-        // M-Gruppe: Move → Move Selection.
+        // M group: Move → Move Selection.
         app.tool = Tool::Move;
         app.select_tool_shortcut('m', false);
         app.select_tool_shortcut('m', false);
         assert_eq!(app.tool, Tool::MoveSelection);
 
-        // Einzeltaste wechselt direkt.
+        // A single key switches directly.
         app.tool = Tool::Brush;
         app.select_tool_shortcut('p', false);
         assert_eq!(app.tool, Tool::Pencil);
@@ -6415,7 +6415,7 @@ mod tests {
         assert!((app.zoom - 2.0).abs() < 1e-6);
         assert_ne!(app.offset, egui::vec2(10.0, -5.0));
 
-        // Nicht unterstützte Paint.NET-Features sind dokumentiert.
+        // Unsupported Paint.NET features are documented.
         assert!(!UNSUPPORTED_HOTKEY_FEATURES.is_empty());
         assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Tabs"));
         assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Acquire/Scanner"));
@@ -6435,7 +6435,7 @@ mod tests {
         assert!(app.zoom_to_selection());
         assert!(app.zoom > 1.0, "selection must be zoomed in");
         assert!(app.status.contains("Zoom to selection"));
-        // Auswahlmitte landet in der Canvas-Mitte.
+        // The selection center lands in the canvas center.
         let center = egui::pos2(400.0, 300.0);
         let mapped = app.doc_to_screen(Point::new(70, 30));
         assert!(
@@ -6447,12 +6447,12 @@ mod tests {
             "y-Mitte: {mapped:?}"
         );
 
-        // Ohne Auswahl: kein Zoom, Status.
+        // Without a selection: no zoom, status.
         let mut app = EditorApp::test_new(Document::new(10, 10));
         assert!(!app.zoom_to_selection());
         assert!(app.status.contains("no selection"));
 
-        // Gekürzte Unsupported-Liste: neue Hotkeys gelten als unterstützt.
+        // Trimmed unsupported list: new hotkeys count as supported.
         for removed in [
             "Zoom to selection",
             "Ctrl+Shift+Delete",
@@ -6503,12 +6503,12 @@ mod tests {
         assert!(!app.dirty, "preview must not count as save-diverged");
         assert!(app.gpu_dirty, "canvas must be recomposed");
 
-        // Gleiche Spec: kein weiteres Update.
+        // Same spec: no further update.
         let surface_after_first = app.doc.active_layer().surface.clone();
         app.update_live_effect_preview(spec1);
         assert_eq!(app.doc.active_layer().surface, surface_after_first);
 
-        // Andere Spec innerhalb des Throttle-Fensters wird verworfen.
+        // A different spec inside the throttle window is dropped.
         let spec2 = EffectSpec::BrightnessContrast {
             brightness: -0.4,
             contrast: 1.0,
@@ -6516,20 +6516,20 @@ mod tests {
         app.update_live_effect_preview(spec2);
         assert_eq!(app.doc.active_layer().surface, surface_after_first);
 
-        // Nach Wartezeit wird die neue Spec auf der Basis angewendet.
+        // After the wait the new spec is applied on the base.
         std::thread::sleep(std::time::Duration::from_millis(60));
         app.update_live_effect_preview(spec2);
         assert_ne!(app.doc.active_layer().surface, base);
         assert_ne!(app.doc.active_layer().surface, surface_after_first);
         assert_eq!(app.history.undo_len(), history_before);
 
-        // Verwerfen stellt die Basis wieder her.
+        // Discard restores the base.
         app.discard_live_effect_preview();
         assert!(app.live_effect_preview.is_none());
         assert_eq!(app.doc.active_layer().surface, base);
         assert_eq!(app.history.undo_len(), history_before);
 
-        // Explain hook: offener Dialog + Escape/Fenster-Close stellt zurück.
+        // Explain hook: an open dialog + Escape/window-close restores.
         app.update_live_effect_preview(spec1);
         app.show_brightness_contrast = true;
         app.finish_live_effect_preview();
@@ -6539,7 +6539,7 @@ mod tests {
         assert!(app.live_effect_preview.is_none());
         assert_eq!(app.doc.active_layer().surface, base);
 
-        // Apply: Vorschau verwerfen, dann genau ein History-Schritt.
+        // Apply: drop the preview, then exactly one history step.
         app.update_live_effect_preview(spec1);
         app.apply_effect_to_active_layer(spec1);
         assert!(app.live_effect_preview.is_none());
@@ -6547,7 +6547,7 @@ mod tests {
         assert!(app.dirty);
         assert_ne!(app.doc.active_layer().surface, base);
 
-        // Vorschau aus: keine Live-Änderung.
+        // Preview off: no live change.
         let mut app = EditorApp::test_new(Document::new(4, 4));
         app.show_effect_preview = false;
         let base = app.doc.active_layer().surface.clone();
@@ -6557,7 +6557,7 @@ mod tests {
     }
     #[test]
     fn paint_dotnet_shortcut_table_is_corrected_and_conflict_free() {
-        // Keine doppelten Kombinationen.
+        // No duplicate combinations.
         let mut combos: Vec<&str> = PAINTNET_MENU_SHORTCUTS
             .iter()
             .map(|(combo, _)| *combo)
@@ -6573,7 +6573,7 @@ mod tests {
                 .find(|(keys, _)| *keys == combo)
                 .map(|(_, action)| *action)
         };
-        // Korrigierte Rotation: Ctrl+H/Ctrl+G statt Flip.
+        // Corrected rotation: Ctrl+H/Ctrl+G instead of flip.
         assert_eq!(action("Ctrl+H"), Some("Image 90° clockwise"));
         assert_eq!(action("Ctrl+G"), Some("Image 90° counterclockwise"));
         assert_eq!(
@@ -6593,7 +6593,7 @@ mod tests {
         assert_eq!(action("Ctrl+Shift+I"), Some("Invert colors"));
         assert_eq!(action("Ctrl+Alt+I"), Some("Invert alpha"));
         assert_eq!(action("Ctrl+L"), Some("Levels"));
-        // Zoom/Fenster/Layer.
+        // Zoom/window/layers.
         assert_eq!(action("Ctrl+B"), Some("Zoom to window"));
         assert_eq!(action("Ctrl+Shift+B"), Some("Zoom to selection"));
         assert_eq!(action("F4"), Some("Layer Properties"));
@@ -6611,14 +6611,14 @@ mod tests {
         assert_eq!(action("Ctrl+Alt+S"), Some("Save all tabs"));
         assert_eq!(action("Ctrl+Q"), Some("Beenden"));
 
-        // Zoom-Fenster-Helfer.
+        // Zoom window helper.
         let mut app = EditorApp::test_new(Document::new(8, 8));
         app.fit_pending = false;
         app.zoom_to_window();
         assert!(app.fit_pending);
         assert!(app.status.contains("Zoom to window"));
 
-        // Unsupported-Liste exakt: Tabs, Druck, Acquire, F5–F8, Alt-Menüs.
+        // Unsupported list exactly: tabs, print, acquire, F5–F8, Alt menus.
         assert_eq!(UNSUPPORTED_HOTKEY_FEATURES.len(), 3);
         assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Tabs"));
         assert!(!UNSUPPORTED_HOTKEY_FEATURES.contains(&"F5–F8 (Panel-Toggles)"));
@@ -6628,30 +6628,30 @@ mod tests {
     fn panel_toggles_defaults_reset_and_persistence() {
         let mut app = EditorApp::test_new(Document::new(4, 4));
         for panel in PanelKind::ALL {
-            assert!(app.panel_visible(panel), "Defaults: alle Panels sichtbar");
+            assert!(app.panel_visible(panel), "Defaults: all panels visible");
         }
 
-        // F5–F8 toggeln (je false, dann wieder true).
+        // F5–F8 toggle (each false, then true again).
         for panel in PanelKind::ALL {
             app.toggle_panel(panel);
             assert!(
                 !app.panel_visible(panel),
-                "{panel:?} muss ausgeblendet sein"
+                "{panel:?} must be hidden"
             );
         }
         assert!(!app.show_tools_panel);
         assert!(!app.show_history_panel);
         assert!(!app.show_layers_panel);
         assert!(!app.show_colors_panel);
-        assert!(app.status.contains("ausgeblendet"));
+        assert!(app.status.contains("hidden"));
 
-        // Ctrl+Shift+F5–F8 blendet sicher ein.
+        // Ctrl+Shift+F5–F8 reliably shows a panel.
         for panel in PanelKind::ALL {
             app.show_panel(panel);
-            assert!(app.panel_visible(panel), "{panel:?} muss sichtbar sein");
+            assert!(app.panel_visible(panel), "{panel:?} must be visible");
         }
 
-        // Persistenz: Flags landen in den Settings und überleben Roundtrip.
+        // Persistence: flags land in settings and survive a roundtrip.
         app.toggle_panel(PanelKind::History);
         app.toggle_panel(PanelKind::Colors);
         let settings = app.current_settings();
@@ -6665,7 +6665,7 @@ mod tests {
         assert!(!loaded.show_history_panel);
         assert!(!loaded.show_colors_panel);
 
-        // Tabelle enthält F5–F8-Toggles und Unsupported-Liste ohne F5–F8.
+        // The table contains F5–F8 toggles and the unsupported list without F5–F8.
         assert!(
             PAINTNET_MENU_SHORTCUTS
                 .iter()
@@ -6689,10 +6689,10 @@ mod tests {
         app.toggle_side_panel();
         assert!(!app.show_side_panel);
         assert!(app.status.contains("Settings panel"));
-        assert!(app.status.contains("ausgeblendet"));
+        assert!(app.status.contains("hidden"));
         app.set_side_panel_visible(true);
         assert!(app.show_side_panel);
-        assert!(app.status.contains("sichtbar"));
+        assert!(app.status.contains("visible"));
 
         app.set_all_panels_visible(false);
         for panel in PanelKind::ALL {
@@ -6836,7 +6836,7 @@ mod tests {
         assert_eq!(app.sessions.len(), 1);
         assert_eq!(app.active_session, 0);
 
-        // Session A bekommt einen History-Eintrag und einen eigenen Namen.
+        // Session A gets a history entry and its own name.
         app.doc.name = "A".to_owned();
         app.record_before_labeled("A1");
         app.doc
@@ -6845,7 +6845,7 @@ mod tests {
             .set(Point::new(0, 0), Rgba8::opaque(10, 0, 0));
         let zoom_a = app.zoom;
 
-        // Neuer Tab (aktive Session ist nicht mehr unbenutzt → neuer Tab).
+        // New tab (the active session is no longer unused → a new tab).
         app.new_empty_tab();
         assert_eq!(app.sessions.len(), 2);
         assert_eq!(app.active_session, 1);
@@ -6855,7 +6855,7 @@ mod tests {
         app.record_before_labeled("B1");
         let _ = app.doc.add_layer("B layer");
 
-        // Zurück zu A: Dokument + History getrennt, Zoom/Offset geladen.
+        // Back to A: document + history separate, zoom/offset loaded.
         app.switch_session(0);
         assert_eq!(app.doc.name, "A");
         assert_eq!(app.history.undo_len(), 1);
@@ -6863,7 +6863,7 @@ mod tests {
         assert!((app.zoom - zoom_a).abs() < 1e-6);
         assert!(app.gpu_dirty);
 
-        // Undo in A verändert B nicht.
+        // Undo in A does not change B.
         app.undo();
         app.switch_session(1);
         assert_eq!(app.doc.name, "B");
@@ -6874,37 +6874,37 @@ mod tests {
 
     #[test]
     fn sessions_new_open_close_and_last_tab() {
-        // Unbenutzte leere Session wird durch „Neu“ ersetzt.
+        // An unused empty session is replaced by “New”.
         let mut app = EditorApp::test_new(Document::new(4, 4));
         app.new_empty_tab();
         assert_eq!(app.sessions.len(), 1);
 
-        // Benutzte Session bleibt beim Neu-Öffnen erhalten.
+        // A used session is kept when opening new.
         app.record_before_labeled("X");
         app.new_empty_tab();
         assert_eq!(app.sessions.len(), 2);
 
-        // Dirty-Tab schließt nur über Prompt.
+        // A dirty tab closes only via a prompt.
         app.dirty = true;
         app.close_session(1);
         assert_eq!(app.sessions.len(), 2);
         assert!(matches!(app.pending, Some(PendingAction::CloseTab(1))));
         app.pending = None;
 
-        // Nicht-dirty Tab direkt schließen.
+        // A non-dirty tab closes directly.
         app.dirty = false;
         app.remove_session(1);
         assert_eq!(app.sessions.len(), 1);
         assert_eq!(app.active_session, 0);
 
-        // Letzten Tab schließen → neues leeres Dokument.
+        // Closing the last tab → a new empty document.
         app.remove_session(0);
         assert_eq!(app.sessions.len(), 1);
         assert_eq!(app.active_session, 0);
         assert_eq!(app.doc.name, "Unnamed");
         assert_eq!(app.history.undo_len(), 0);
 
-        // any_dirty_session berücksichtigt gestashte Tabs.
+        // any_dirty_session considers stashed tabs.
         app.record_before_labeled("Y");
         app.new_empty_tab();
         app.dirty = true;
@@ -6933,13 +6933,13 @@ mod tests {
     }
     #[test]
     fn print_dialog_defaults_commands_and_temp_paths() {
-        // Defaults A4 / 18 pt / 1 Kopie.
+        // Defaults: A4 / 18 pt / 1 copy.
         let defaults = PrintDialogState::default();
         assert_eq!(defaults.page, vpaint_io::PdfPageSize::A4);
         assert_eq!(defaults.margin, DEFAULT_PRINT_MARGIN_PT);
         assert_eq!(defaults.copies, 1);
 
-        // Sanitizing: Margin 0..=100 (NaN→Default), Kopien 1..=99.
+        // Sanitizing: margin 0..=100 (NaN -> default), copies 1..=99.
         let clamped = PrintDialogState {
             page: vpaint_io::PdfPageSize::Letter,
             margin: 999.0,
@@ -6958,11 +6958,11 @@ mod tests {
         assert_eq!(nan.copies, MAX_PRINT_COPIES);
         assert_eq!(sanitize_print_margin(-5.0), MIN_PRINT_MARGIN_PT);
 
-        // lp-Befehl: getrennte Argumente, keine Shell.
-        let pdf = std::path::PathBuf::from("/tmp/mein bild.pdf");
+        // lp command: separate arguments, no shell.
+        let pdf = std::path::PathBuf::from("/tmp/my image.pdf");
         let (program, args) = print_command(3, &pdf);
         assert_eq!(program, "lp");
-        assert_eq!(args, vec!["-n", "3", "/tmp/mein bild.pdf"]);
+        assert_eq!(args, vec!["-n", "3", "/tmp/my image.pdf"]);
         let (program, args) = print_command(0, &pdf);
         assert_eq!(program, "lp");
         assert_eq!(args[1], "1", "copies are clamped");
@@ -6972,18 +6972,18 @@ mod tests {
                 .any(|arg| arg.contains("-c") || arg.contains(';'))
         );
 
-        // Vorschau-Befehl.
+        // Preview command.
         let (program, args) = preview_command(&pdf);
         assert_eq!(program, "xdg-open");
-        assert_eq!(args, vec!["/tmp/mein bild.pdf"]);
+        assert_eq!(args, vec!["/tmp/my image.pdf"]);
 
-        // Eindeutiger Temp-Pfad im Temp-Verzeichnis.
+        // Unique temp path in the temp directory.
         let path = unique_temp_pdf_path();
         assert_eq!(path.parent(), Some(std::env::temp_dir().as_path()));
         assert!(path.to_string_lossy().contains("vpaint-print"));
         assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("pdf"));
 
-        // Dialog öffnen setzt Defaults.
+        // Opening the dialog sets the defaults.
         let mut app = EditorApp::test_new(Document::new(4, 4));
         app.open_print_dialog();
         assert!(app.show_print_dialog);
@@ -6991,7 +6991,7 @@ mod tests {
     }
     #[test]
     fn curve_tool_mapping_bend_sanitizing_and_preview() {
-        // O-Gruppe enthält CurveShape; Tabelleneintrag unverändert LineShape.
+        // The O group contains CurveShape; the table entry stays LineShape.
         assert_eq!(tool_key_char(egui::Key::O), Some('o'));
         assert_eq!(Tool::from_shortcut('o'), Some(Tool::LineShape));
         assert!(Tool::CurveShape.is_shape());
@@ -7004,13 +7004,13 @@ mod tests {
         assert_eq!(tool_key_char(egui::Key::C), Some('c'));
         assert_eq!(tool_key_char(egui::Key::Q), Some('q'));
 
-        // Krümmung: NaN -> 0, Clamp ±2.
+        // Bend: NaN -> 0, clamp ±2.
         assert_eq!(sanitize_curve_bend(f32::NAN), 0.0);
         assert_eq!(sanitize_curve_bend(99.0), 2.0);
         assert_eq!(sanitize_curve_bend(-99.0), -2.0);
         assert_eq!(sanitize_curve_bend(0.75), 0.75);
 
-        // Kontrollpunkt: Mitte + Normale; bend 0 = Gerade.
+        // Control point: midpoint + normal; bend 0 = straight.
         let (cx, cy) = curve_control_point(Point::new(0, 0), Point::new(10, 0), 0.0);
         assert!((cx - 5.0).abs() < 1e-5 && cy.abs() < 1e-5);
         let (cx, cy) = curve_control_point(Point::new(0, 0), Point::new(10, 0), 1.0);
@@ -7022,7 +7022,7 @@ mod tests {
         let (cx0, cy0) = curve_control_point(Point::new(7, 7), Point::new(7, 7), 1.5);
         assert_eq!((cx0, cy0), (7.0, 7.0));
 
-        // Vorschau-Polyline: Endpunkte enthalten, mind. 16 Segmente, bend 0 gerade.
+        // Preview polyline: includes endpoints, at least 16 segments, bend 0 is straight.
         let points = curve_preview_points(Point::new(0, 0), Point::new(20, 0), 0.0);
         assert!(points.len() >= 17);
         assert_eq!(points.first(), Some(&Point::new(0, 0)));
@@ -7063,10 +7063,10 @@ mod tests {
         // Ctrl+Tab: Wrap zu Tab 0.
         app.select_next_tab();
         assert_eq!(app.active_session, 0);
-        // Ctrl+Shift+Tab: Wrap zum letzten Tab.
+        // Ctrl+Shift+Tab: wrap to the last tab.
         app.select_previous_tab();
         assert_eq!(app.active_session, 2);
-        // Ctrl+1..8 (1-basiert) und Ctrl+9 (letzter).
+        // Ctrl+1..8 (1-based) and Ctrl+9 (last).
         app.select_tab_number(1);
         assert_eq!(app.active_session, 0);
         app.select_tab_number(2);
@@ -7078,7 +7078,7 @@ mod tests {
         app.select_tab_number(0);
         assert_eq!(app.active_session, 2);
 
-        // Ein einziger Tab: keine Änderung, kein Panik.
+        // A single tab: no change, no panic.
         let mut single = EditorApp::test_new(Document::new(4, 4));
         single.select_next_tab();
         single.select_previous_tab();
@@ -7090,18 +7090,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vpaint-save-all-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let good_path = dir.join("gut.vpaint");
+        let good_path = dir.join("good.vpaint");
         let bad_path = dir.join("fehlt").join("kaputt.vpaint");
 
         let mut app = EditorApp::test_new(Document::new(3, 3));
         app.open_document_in_tab(
             Document::new(3, 3),
             Some(good_path.clone()),
-            "gut".to_owned(),
+            "good".to_owned(),
         );
         app.dirty = true;
         app.new_empty_tab();
-        app.dirty = true; // unbenannter, ungespeicherter Tab
+        app.dirty = true; // unnamed, unsaved tab
         app.open_document_in_tab(
             Document::new(3, 3),
             Some(bad_path.clone()),
@@ -7114,7 +7114,7 @@ mod tests {
         app.save_all();
         assert!(good_path.is_file(), "tab with path must be saved");
         assert!(!app.sessions[0].dirty);
-        assert_eq!(app.sessions[0].name, "gut");
+        assert_eq!(app.sessions[0].name, "good");
         assert!(app.sessions[1].dirty, "unnamed tab stays unsaved");
         assert!(app.sessions[2].dirty, "failed tab stays dirty");
         assert!(app.status.contains("1 saved"), "{}", app.status);
@@ -7130,7 +7130,7 @@ mod tests {
         assert_eq!(app.history.undo_len(), history_before, "no history change");
         assert_eq!(app.active_session, 2);
 
-        // Alles sauber: 0/0/0.
+        // All clean: 0/0/0.
         app.dirty = false;
         for session in &mut app.sessions {
             session.dirty = false;
@@ -7185,7 +7185,7 @@ mod tests {
             }
             .is_identity()
         );
-        // 0° ist Identität (der Slider begrenzt auf −180..180°).
+        // 0° is identity (the slider is limited to −180..180°).
     }
     #[test]
     fn theme_defaults_visuals_toggle_and_settings_roundtrip() {
@@ -7210,7 +7210,7 @@ mod tests {
         app.apply_theme(&ctx);
         assert!(ctx.style().visuals.dark_mode);
 
-        // Theme landet in den Settings, ändert aber weder Doku noch History.
+        // The theme lands in settings, but changes neither the document nor history.
         let history_before = app.history.undo_len();
         app.theme = crate::settings::Theme::Light;
         assert_eq!(app.current_settings().theme, crate::settings::Theme::Light);
@@ -7224,7 +7224,7 @@ mod tests {
             vec!["Sakura", "Dark", "Light"]
         );
 
-        // Startwerte aus den Settings (Light).
+        // Starting values from settings (Light).
         let settings = crate::settings::PersistedSettings {
             theme: crate::settings::Theme::Light,
             ..crate::settings::PersistedSettings::default()

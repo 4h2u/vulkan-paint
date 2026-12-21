@@ -243,10 +243,10 @@ fn preview_cancel_escape_window_close_and_apply_one_step() {
         &mut doc,
         &mut history,
         &mut preview,
-        "Effekt: Helligkeit/Kontrast"
+        "Effect: Brightness/Contrast"
     ));
     assert_eq!(history.undo_len(), 1);
-    assert_eq!(history.undo_label(), Some("Effekt: Helligkeit/Kontrast"));
+    assert_eq!(history.undo_label(), Some("Effect: Brightness/Contrast"));
     let undo = history.undo(&doc).expect("undo effect");
     doc.restore(undo);
     assert_eq!(doc.snapshot(), base);
@@ -255,7 +255,7 @@ fn preview_cancel_escape_window_close_and_apply_one_step() {
         &mut doc,
         &mut history,
         &mut preview,
-        "Effekt"
+        "Effect"
     ));
     assert_eq!(history.undo_len(), 0);
 }
@@ -286,7 +286,7 @@ fn preview_noop_group_and_disabled_cases_do_not_touch_documents() {
     assert_eq!(history.undo_len(), 0);
 
     // Groups are skipped entirely (no preview, no document change).
-    let group = doc.add_group("Gruppe");
+    let group = doc.add_group("Group");
     assert!(doc.set_active_path(&[group]));
     let grouped_base = base_snapshot(&doc);
     let mut preview = None;
@@ -337,7 +337,7 @@ fn backspace_fill_and_layer_move_delete_are_single_history_steps() {
     let selection = doc.selection().cloned().unwrap();
     let bounds = selection.bounds().expect("selection bounds");
     // Backspace fill = one labelled step after painting the selected rect.
-    history.record_labeled(doc.snapshot(), "Auswahl füllen");
+    history.record_labeled(doc.snapshot(), "Fill selection");
     paint_rect(
         &mut doc.active_layer_mut().surface,
         Some(&selection),
@@ -375,7 +375,7 @@ fn backspace_fill_and_layer_move_delete_are_single_history_steps() {
     );
 
     // Layer move/delete hotkeys: one undo step each.
-    doc.add_layer("Oben");
+    doc.add_layer("Top");
     doc.add_layer("Mitte");
     let order: Vec<String> = doc
         .layers()
@@ -383,7 +383,7 @@ fn backspace_fill_and_layer_move_delete_are_single_history_steps() {
         .map(|layer| layer.name.clone())
         .collect();
     let mut history = History::new(8);
-    history.record_labeled(doc.snapshot(), "Ebene nach oben");
+    history.record_labeled(doc.snapshot(), "Layer up");
     let moved = doc.move_layer(1, 2);
     assert!(moved);
     let after: Vec<String> = doc

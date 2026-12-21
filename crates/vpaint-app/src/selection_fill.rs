@@ -1,22 +1,22 @@
-//! Flächenfüllung der aktiven Auswahl.
+//! Fill of the active selection.
 //!
-//! Die Kontur (`selection_outline_screen`) markiert nur den Rand. Diese
-//! Hilfen tönen die komplette Fläche, deren Coverage den Kontur-Schwellwert
-//! erreicht, mit der Akzentfarbe. Gezeichnet wird ein einziges egui-Mesh aus
-//! horizontalen Runs (vertikal zu Rechtecken zusammengefasst), nie ein Shape
-//! pro Pixel.
+//! The outline (`selection_outline_screen`) marks only the edge. These
+//! helpers tint the whole area whose coverage reaches the outline threshold
+//! with the accent color. A single egui mesh is drawn from
+//! horizontal runs (merged vertically into rectangles), never one shape per
+//! pixel.
 //!
-//! Die Run-Liste wird gecacht und nur neu aufgebaut, wenn sich die Maske
-//! ändert. Die Prüfung ist ein Checksumme über alle Maskenbytes, damit eine
-//! wiederverwendete Allokation (gleiche Zeigeradresse, neuer Inhalt) nicht
-//! eine veraltete Fläche zeigt.
+//! The run list is cached and rebuilt only when the mask
+//! changes. The check is a checksum over every mask byte, so a
+//! reused allocation (same pointer address, new contents) does not
+//! show a stale fill.
 
 use eframe::egui;
 use vpaint_core::Selection;
 
-/// Deckkraft der Auswahlfläche. Liegt im geforderten Bereich 48..=64 und ist
-/// etwas kräftiger als die Zieh-Vorschau (Alpha 48), damit eine bestätigte
-/// Auswahl klarer lesbar bleibt, das Bild aber durchscheint.
+/// Opacity of the selection fill. It is in the required range 48..=64 and is
+/// a bit stronger than the drag preview (alpha 48), so a confirmed
+/// selection stays easier to read while the image still shows through.
 pub(crate) const SELECTION_FILL_ALPHA: u8 = 64;
 
 /// Convert a user-facing transparency percentage (0 = opaque, 100 = invisible)
@@ -27,19 +27,19 @@ pub(crate) fn selection_fill_alpha(transparency: u8) -> u8 {
 }
 
 /// Gleicher Schwellwert wie [`crate::app::SELECTION_OUTLINE_THRESHOLD`].
-/// Ein Test koppelt die beiden Konstanten.
+/// A test ties the two constants together.
 const FILL_THRESHOLD: u8 = 128;
 
-/// Ab dieser Run-Zahl wird die Fläche blockweise vorberechnet, statt
-/// Millionen fragmentierter Runs zu speichern. Jedes ausgewählte Pixel bleibt
-/// bedeckt (konservativ, kann in diesem Extremfall Nachbarpixel mitfärben).
+/// Above this run count the fill is precomputed in blocks instead of
+/// storing millions of fragmented runs. Every selected pixel stays
+/// covered (conservative; in this extreme case neighboring pixels may be tinted).
 const MAX_EXACT_RUNS: usize = 400_000;
 
-/// Obergrenze der Mesh-Quads pro Frame. Darüber wird die *sichtbare* Fläche
+/// Upper bound of mesh quads per frame. Above that, the *visible* area is
 /// blockweise zusammengefasst.
 const QUAD_BUDGET: usize = 16_384;
 
-/// Horizontaler Lauf ausgewählter Pixel. `x1` ist exklusiv.
+/// Horizontal run of selected pixels. `x1` is exclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SelectionFillRun {
     pub(crate) y: u32,
@@ -77,7 +77,7 @@ impl SelectionFillRect {
     }
 }
 
-/// Gecachte Dokument-Rechtecke einer Auswahlmaske.
+/// Cached document rectangles of a selection mask.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SelectionFillCache {
     ready: bool,
@@ -94,11 +94,11 @@ impl SelectionFillCache {
         self.ready
     }
 
-    /// `true`, wenn die gecachten Rechtecke zu dieser Maske gehören.
+    /// `true` when the cached rectangles belong to this mask.
     ///
-    /// Die Checksumme liest jedes Maskenbyte. Das ist absichtlich: die
-    /// Auswahl wird als Ganzes ersetzt, der Allocator kann die alte
-    /// Pufferadresse aber sofort wiederverwenden.
+    /// The checksum reads every mask byte. That is intentional: the
+    /// selection is replaced as a whole, but the allocator can reuse the old
+    /// buffer address immediately.
     pub(crate) fn matches_selection(&self, selection: &Selection) -> bool {
         let mask = selection.mask();
         self.ready
@@ -120,7 +120,7 @@ impl SelectionFillCache {
         cache
     }
 
-    /// Aktualisiert den Cache und gibt die Rechtecke zurück.
+    /// Updates the cache and returns the rectangles.
     pub(crate) fn update(
         &mut self,
         mask: &[u8],
@@ -149,15 +149,15 @@ impl SelectionFillCache {
     }
 }
 
-/// Pixel zählt als ausgewählt, genau wie [`Selection::boundary_segments`]:
-/// Coverage ungleich 0 und `>= threshold`.
+/// A pixel counts as selected, exactly like [`Selection::boundary_segments`]:
+/// coverage not equal to 0 and `>= threshold`.
 #[inline]
 pub(crate) fn selection_pixel_selected(coverage: u8, threshold: u8) -> bool {
     coverage > 0 && coverage >= threshold
 }
 
-/// FNV-1a über alle Bytes (8-Byte-Wörter). Kollisionen sind für die
-/// Cache-Invalidierung praktisch irrelevant; jeder Byte wird gelesen.
+/// FNV-1a over every byte (8-byte words). Collisions are practically irrelevant
+/// for cache invalidation; every byte is read.
 pub(crate) fn selection_mask_checksum(mask: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     let (chunks, remainder) = mask.as_chunks::<8>();
@@ -172,11 +172,11 @@ pub(crate) fn selection_mask_checksum(mask: &[u8]) -> u64 {
     hash ^ (mask.len() as u64).wrapping_mul(0x9E37_79B1_85EB_CA87)
 }
 
-/// Horizontale Runs der ausgewählten Pixel, zeilenweise, nicht überlappend.
+/// Horizontal runs of selected pixels, row by row, non-overlapping.
 ///
-/// Eine Maske, die kürzer ist als `width * height`, liefert nur vollständige
-/// Zeilen (kein Panic). Eine längere Maske ignoriert die überzähligen Bytes.
-/// `width == 0` oder `height == 0` ergibt eine leere Liste.
+/// A mask shorter than `width * height` yields only complete
+/// rows (no panic). A longer mask ignores the extra bytes.
+/// `width == 0` or `height == 0` yields an empty list.
 #[cfg(test)]
 pub(crate) fn selection_fill_runs(
     mask: &[u8],
@@ -187,8 +187,8 @@ pub(crate) fn selection_fill_runs(
     selection_fill_runs_capped(mask, width, height, threshold, usize::MAX).unwrap_or_default()
 }
 
-/// Wie [`selection_fill_runs`], bricht aber mit `None` ab, sobald `max_runs`
-/// überschritten würde. Der Aufrufer fällt dann auf eine Blockrasterung zurück.
+/// Like [`selection_fill_runs`], but returns `None` once `max_runs`
+/// would be exceeded. The caller then falls back to block rasterization.
 fn selection_fill_runs_capped(
     mask: &[u8],
     width: u32,
@@ -228,10 +228,10 @@ fn selection_fill_runs_capped(
     Some(runs)
 }
 
-/// Vereinigt überlappende und aneinanderstoßende Runs derselben Zeile.
+/// Merges overlapping and adjacent runs of the same row.
 ///
-/// Eingabe-Runs dürfen sich überlappen oder ungeordnet sein. Runs mit
-/// `x0 >= x1` werden verworfen. Unterschiedliche Zeilen bleiben getrennt.
+/// Input runs may overlap or be unordered. Runs with
+/// `x0 >= x1` are dropped. Different rows stay separate.
 pub(crate) fn coalesce_selection_fill_runs(runs: &mut Vec<SelectionFillRun>) {
     runs.retain(|run| run.x0 < run.x1);
     if runs.len() < 2 {
@@ -254,9 +254,9 @@ pub(crate) fn coalesce_selection_fill_runs(runs: &mut Vec<SelectionFillRun>) {
 
 /// Stapelt identische, aufeinanderfolgende Runs zu Rechtecken.
 ///
-/// Die Runs müssen je Zeile nicht überlappen und nach `(y, x0)` sortiert sein
-/// (das Ergebnis von [`coalesce_selection_fill_runs`] bzw. [`selection_fill_runs`]).
-/// Eine Lücke in `y` oder ein anderer x-Bereich schließt das Rechteck.
+/// Runs must not overlap within a row and must be sorted by `(y, x0)`
+/// (the result of [`coalesce_selection_fill_runs`] or [`selection_fill_runs`]).
+/// A gap in `y` or a different x range closes the rectangle.
 pub(crate) fn merge_selection_fill_runs(runs: &[SelectionFillRun]) -> Vec<SelectionFillRect> {
     let mut rects = Vec::new();
     let mut open: Vec<SelectionFillRect> = Vec::new();
@@ -318,11 +318,11 @@ pub(crate) fn merge_selection_fill_runs(runs: &[SelectionFillRun]) -> Vec<Select
     rects
 }
 
-/// Runs der Maske, vertikal zu Rechtecken zusammengefasst.
+/// Mask runs, merged vertically into rectangles.
 ///
-/// Fragmentierte Masken über [`MAX_EXACT_RUNS`] werden blockweise gerastert.
-/// Die Blockfläche überdeckt jedes Pixel mit Coverage `>= threshold` und kann
-/// in diesem Extremfall unausgewählte Nachbarpixel mitfärben.
+/// Fragmented masks above [`MAX_EXACT_RUNS`] are rasterized in blocks.
+/// The block area covers every pixel with coverage `>= threshold` and can
+/// tint unselected neighboring pixels in this extreme case.
 pub(crate) fn selection_fill_rects(
     mask: &[u8],
     width: u32,
@@ -335,8 +335,8 @@ pub(crate) fn selection_fill_rects(
     }
 }
 
-/// Schneidet Rechtecke auf `clip`. Liegt ein Rechteck komplett außerhalb oder
-/// ist `clip` leer, entfällt es. Teilüberlappungen werden beschnitten.
+/// Clips rectangles to `clip`. A rectangle completely outside, or an
+/// empty `clip`, is dropped. Partial overlaps are trimmed.
 pub(crate) fn clip_selection_fill_rects(
     rects: &[SelectionFillRect],
     clip: SelectionFillRect,
@@ -350,13 +350,13 @@ pub(crate) fn clip_selection_fill_rects(
         .collect()
 }
 
-/// Sichtbare Dokumentpixel der Maske unter einem Bildschirm-Clip.
+/// Visible document pixels of the mask under a screen clip.
 ///
-/// `image_origin` ist die Bildschirmposition der Dokumentecke (0, 0) — dieselbe
-/// Abbildung wie `doc_to_screen`. Die Spanne wird auf die Maskengröße geklemmt,
-/// damit eine Maske, die vom Dokument abweicht, weder überliest noch außerhalb
-/// ihrer eigenen Pixel zeichnet. Nicht-endliches oder nicht-positives `zoom`
-/// und leere Clips liefern `None`.
+/// `image_origin` is the screen position of the document corner (0, 0) — the same
+/// mapping as `doc_to_screen`. The span is clamped to the mask size
+/// so a mask that differs from the document neither over-reads nor draws outside
+/// its own pixels. A non-finite or non-positive `zoom`
+/// and empty clips return `None`.
 pub(crate) fn visible_selection_pixels(
     clip: egui::Rect,
     image_origin: egui::Pos2,
@@ -413,7 +413,7 @@ fn f64_to_u32_clamped(value: f64, limit: u32) -> u32 {
     }
 }
 
-/// Bildschirmrechteck einer Dokumentfläche. `zoom` muss positiv sein.
+/// Screen rectangle of a document area. `zoom` must be positive.
 pub(crate) fn selection_fill_screen_rect(
     rect: SelectionFillRect,
     image_origin: egui::Pos2,
@@ -428,7 +428,7 @@ pub(crate) fn selection_fill_screen_rect(
     )
 }
 
-/// Blockgröße, sodass `(width/block) * (height/block)` höchstens `max_cells` ist.
+/// Block size such that `(width/block) * (height/block)` is at most `max_cells`.
 pub(crate) fn selection_fill_block_size(width: u32, height: u32, max_cells: usize) -> u32 {
     let max_cells = u64::try_from(max_cells.max(1)).unwrap_or(u64::MAX);
     let width = width.max(1);
@@ -445,10 +445,10 @@ pub(crate) fn selection_fill_block_size(width: u32, height: u32, max_cells: usiz
     block.max(1)
 }
 
-/// Dehnt Rechtecke auf ein Blockraster aus und vereinigt sie.
+/// Expands rectangles onto a block grid and merges them.
 ///
-/// Konservativ: jedes Quellpixel bleibt bedeckt. Unausgewählte Pixel im
-/// selben Block können mitgefärbt werden. `block <= 1` kopiert die Eingabe.
+/// Conservative: every source pixel stays covered. Unselected pixels in
+/// the same block may be tinted. `block <= 1` copies the input.
 pub(crate) fn coarsen_selection_fill_rects(
     rects: &[SelectionFillRect],
     block: u32,
@@ -489,7 +489,7 @@ pub(crate) fn coarsen_selection_fill_rects(
         .collect()
 }
 
-/// Verkleinert die Rechteckzahl auf `budget`, ohne ein Quellpixel zu verlieren.
+/// Reduces the rectangle count to `budget` without losing a source pixel.
 pub(crate) fn selection_fill_rects_within_budget(
     rects: &[SelectionFillRect],
     budget: usize,
@@ -542,11 +542,11 @@ fn zoom_coarsen_block(zoom: f32) -> u32 {
     }
 }
 
-/// Sichtbare, nicht überlappende Rechtecke für das Mesh.
+/// Visible, non-overlapping rectangles for the mesh.
 ///
-/// Bei `zoom < 1` wird auf etwa eine Bildschirmzeile pro Block vergröbert,
-/// damit Teilpixel-Runs nicht vom Rasterizer verschluckt werden und die
-/// Quad-Zahl mit der sichtbaren Fläche statt mit der Dokumentauflösung wächst.
+/// When `zoom < 1`, coarsens to about one screen row per block
+/// so subpixel runs are not swallowed by the rasterizer and the
+/// quad count grows with the visible area instead of the document resolution.
 pub(crate) fn prepare_visible_fill_rects(
     rects: &[SelectionFillRect],
     visible: SelectionFillRect,
@@ -570,7 +570,7 @@ pub(crate) fn prepare_visible_fill_rects(
     visible_rects
 }
 
-/// Ein Mesh, ein Quad pro Rechteck, einheitliche Farbe. Leere Eingabe → leeres Mesh.
+/// One mesh, one quad per rectangle, uniform color. Empty input → empty mesh.
 pub(crate) fn selection_fill_mesh(
     rects: &[SelectionFillRect],
     image_origin: egui::Pos2,
@@ -609,7 +609,7 @@ fn push_quad(mesh: &mut egui::Mesh, rect: egui::Rect, color: egui::Color32) {
     mesh.add_triangle(base + 2, base + 1, base + 3);
 }
 
-/// Mesh der gecachten Fläche, auf den sichtbaren Bild-/Canvas-Schnitt geklemmt.
+/// Mesh of the cached fill, clamped to the visible image/canvas intersection.
 pub(crate) fn mesh_for_view(
     cache: &SelectionFillCache,
     clip: egui::Rect,
@@ -707,7 +707,7 @@ fn block_selected(
     false
 }
 
-/// `true`, wenn irgendein Rechteck das Pixel enthält.
+/// `true` when any rectangle contains the pixel.
 #[cfg(test)]
 fn selection_fill_covers(rects: &[SelectionFillRect], x: u32, y: u32) -> bool {
     rects.iter().any(|rect| rect.contains(x, y))
@@ -805,12 +805,12 @@ mod tests {
     #[test]
     fn runs_keep_disjoint_spans_and_coalesce_overlaps() {
         let mut mask = vec![0u8; 8 * 3];
-        // Zeile 0: Pixel 0..2 und 5..7, Lücke dazwischen.
+        // Row 0: pixels 0..2 and 5..7, a gap between them.
         mask[0] = 255;
         mask[1] = 255;
         mask[5] = 200;
         mask[6] = 255;
-        // Zeile 1: durchgehend 1..4, wird ein Run.
+        // Row 1: continuous 1..4, becomes one run.
         mask[8 + 1] = 255;
         mask[8 + 2] = 255;
         mask[8 + 3] = 255;
@@ -884,7 +884,7 @@ mod tests {
             selection_fill_runs(&mask, 7, 1, 128),
             vec![SelectionFillRun { y: 0, x0: 3, x1: 6 }]
         );
-        // threshold 0 schließt Coverage 0 trotzdem aus (wie boundary_segments).
+        // threshold 0 still excludes coverage 0 (like boundary_segments).
         assert_eq!(
             selection_fill_runs(&mask, 7, 1, 0),
             vec![SelectionFillRun { y: 0, x0: 1, x1: 6 }]
@@ -909,7 +909,7 @@ mod tests {
         assert!(Selection::empty(5, 4).is_empty());
         assert!(selection_fill_rects(Selection::empty(5, 4).mask(), 5, 4, 128).is_empty());
         assert!(selection_fill_rects(Selection::empty(0, 0).mask(), 0, 0, 128).is_empty());
-        // Kürzere Maske: nur vollständige Zeilen, kein Panic. Längere: Extra-Bytes ignorieren.
+        // Shorter mask: only complete rows, no panic. Longer: ignore extra bytes.
         assert_eq!(
             selection_fill_runs(&[255, 255, 255, 255, 255], 4, 3, 128),
             vec![SelectionFillRun { y: 0, x0: 0, x1: 4 }]
@@ -1007,13 +1007,13 @@ mod tests {
                 y1: 10
             })
         );
-        // Komplett außerhalb der Maske.
+        // Completely outside the mask.
         let off = egui::Rect::from_min_max(egui::pos2(100.0, 100.0), egui::pos2(110.0, 110.0));
         assert_eq!(
             visible_selection_pixels(off, egui::Pos2::ZERO, 1.0, 10, 10),
             None
         );
-        // Hoher Zoom: Clip deckt genau ein Dokumentpixel.
+        // High zoom: the clip covers exactly one document pixel.
         let pixel = egui::Rect::from_min_max(egui::pos2(32.0, 48.0), egui::pos2(48.0, 64.0));
         assert_eq!(
             visible_selection_pixels(pixel, egui::Pos2::ZERO, 16.0, 64, 64),
@@ -1024,7 +1024,7 @@ mod tests {
                 y1: 4
             })
         );
-        // Maske kleiner als der sichtbare Dokumentausschnitt: auf die Maske klemmen.
+        // Mask smaller than the visible document span: clamp to the mask.
         let wide = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 80.0));
         assert_eq!(
             visible_selection_pixels(wide, egui::Pos2::ZERO, 1.0, 4, 3),
@@ -1035,7 +1035,7 @@ mod tests {
                 y1: 3
             })
         );
-        // Negativer Bild-Ursprung (Bild nach links/oben geschoben).
+        // Negative image origin (image shifted left/up).
         let view = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(10.0, 10.0));
         assert_eq!(
             visible_selection_pixels(view, egui::pos2(-5.0, -3.0), 1.0, 20, 20),
@@ -1099,7 +1099,7 @@ mod tests {
 
         let ellipse = Selection::ellipse(14, 12, Rect::new(1, 1, 11, 9));
         assert_fill_matches_threshold(&ellipse, FILL_THRESHOLD);
-        // Weiche Kante: Coverage unter dem Schwellwert ist nicht gefüllt.
+        // Soft edge: coverage below the threshold is not filled.
         let mut saw_partial = false;
         for y in 0..ellipse.height() {
             for x in 0..ellipse.width() {
@@ -1237,7 +1237,7 @@ mod tests {
         let prepared = prepare_visible_fill_rects(&rects, visible, 0.25, QUAD_BUDGET);
         assert!(selection_fill_covers(&prepared, 3, 4));
         assert!(!prepared.is_empty());
-        // zoom 0.25 → Block 4, das Pixel liegt in Zelle (0,4)-(4,8), beschnitten auf visible.
+        // zoom 0.25 → block 4, the pixel lies in cell (0,4)-(4,8), clipped to visible.
         assert!(prepared.iter().all(|rect| rect.x1 - rect.x0 >= 1));
     }
 
@@ -1282,7 +1282,7 @@ mod tests {
         );
         let again = cache.update(&mask, 3, 2, 128).to_vec();
         assert_eq!(again, first);
-        // Dieselbe Allokation, anderer Inhalt: Checksumme muss den Cache verwerfen.
+        // Same allocation, different contents: the checksum must drop the cache.
         mask[0] = 0;
         mask[1] = 0;
         mask[4] = 255;

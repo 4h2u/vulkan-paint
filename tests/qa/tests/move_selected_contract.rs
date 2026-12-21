@@ -387,8 +387,8 @@ fn selection_move_commit_and_undo_contract() {
     doc.set_selection(Some(reference_translated_selection(&selection, 2, 1)));
 
     let mut history = History::new(4);
-    history.record_labeled(before, "Auswahl verschieben");
-    assert_eq!(history.undo_label(), Some("Auswahl verschieben"));
+    history.record_labeled(before, "Move selection");
+    assert_eq!(history.undo_label(), Some("Move selection"));
     // No-op semantics: a zero offset keeps the original and must not record.
     assert_eq!(reference_moved(&original, &lift, 0, 0), original);
 
@@ -415,7 +415,7 @@ fn selection_move_commit_and_undo_contract() {
 #[test]
 fn move_tool_shortcut_is_m_and_never_v() {
     // Move is bound to `M` in core metadata and in the app key map; the
-    // shortcuts window lists "M — Verschieben". There is no `V` binding for the
+    // shortcuts window lists "M — Move". There is no `V` binding for the
     // Move tool (and no stale UI note claiming one) — `V` stays free.
     assert_eq!(Tool::Move.shortcut(), Some('m'));
     assert_eq!(Tool::from_shortcut('m'), Some(Tool::Move));

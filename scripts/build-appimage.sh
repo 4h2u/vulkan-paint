@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Baut eine AppImage-Distribution von Vulkan Paint.
+# Builds an AppImage distribution of Vulkan Paint.
 #
-#   scripts/build-appimage.sh                 # Release bauen + AppImage
-#   scripts/build-appimage.sh --help          # Hilfe
+#   scripts/build-appimage.sh                 # build release + AppImage
+#   scripts/build-appimage.sh --help          # help
 #
-# Voraussetzungen: cargo, linuxdeploy und appimagetool im PATH (oder über
-# LINUXDEPLOY=/pfad/linuxdeploy APPIMAGETOOL=/pfad/appimagetool). Es werden
-# KEINE Werkzeuge oder Bibliotheken heruntergeladen; fehlende Werkzeuge führen
-# zu einer klaren Fehlermeldung.
+# Requirements: cargo, linuxdeploy and appimagetool on PATH (or via
+# LINUXDEPLOY=/path/linuxdeploy APPIMAGETOOL=/path/appimagetool). No tools
+# or libraries are downloaded; missing tools cause
+# a clear error.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -19,20 +19,20 @@ CARGO=${CARGO:-cargo}
 
 usage() {
     cat <<USAGE
-Nutzung: $0 [--help]
+Usage: $0 [--help]
 
-Baut target/release/vpaint, erzeugt $APPDIR und paketiert
+Builds target/release/vpaint, creates $APPDIR and packages
 $DIST/VulkanPaint-$ARCH.AppImage.
 
-Umgebung:
+Environment:
   CARGO         cargo-Binary           (Default: cargo)
-  LINUXDEPLOY   linuxdeploy-Binary     (Default: aus PATH)
-  APPIMAGETOOL  appimagetool-Binary    (Default: aus PATH)
+  LINUXDEPLOY   linuxdeploy binary     (default: from PATH)
+  APPIMAGETOOL  appimagetool binary    (default: from PATH)
   DIST          Ausgabeverzeichnis     (Default: dist/)
-  APPDIR        AppDir-Verzeichnis     (Default: build/AppDir)
+  APPDIR        AppDir directory       (default: build/AppDir)
   ARCH          Zielarchitektur        (Default: x86_64)
 
-Es werden keine Werkzeuge heruntergeladen.
+No tools are downloaded.
 USAGE
 }
 
@@ -41,27 +41,27 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
     exit 0
 fi
 if [ "$#" -gt 0 ]; then
-    echo "Fehler: unbekanntes Argument: $1" >&2
+    echo "Error: unknown argument: $1" >&2
     usage >&2
     exit 2
 fi
 
 fail() {
-    echo "Fehler: $*" >&2
+    echo "Error: $*" >&2
     exit 1
 }
 
-trap 'echo "Fehler: build-appimage.sh in Zeile $LINENO fehlgeschlagen." >&2' ERR
+trap 'echo "Error: build-appimage.sh failed at line $LINENO." >&2' ERR
 
-command -v "$CARGO" >/dev/null 2>&1 || fail "cargo nicht gefunden ($CARGO). Rust-Toolchain installieren."
+command -v "$CARGO" >/dev/null 2>&1 || fail "cargo not found ($CARGO). Install the Rust toolchain."
 
 LINUXDEPLOY=${LINUXDEPLOY:-$(command -v linuxdeploy 2>/dev/null || true)}
-[ -n "$LINUXDEPLOY" ] || fail "linuxdeploy nicht gefunden. Installiere linuxdeploy oder setze LINUXDEPLOY=/pfad/linuxdeploy (kein Auto-Download)."
-[ -x "$LINUXDEPLOY" ] || fail "LINUXDEPLOY ist nicht ausführbar: $LINUXDEPLOY"
+[ -n "$LINUXDEPLOY" ] || fail "linuxdeploy not found. Install linuxdeploy or set LINUXDEPLOY=/path/linuxdeploy (no auto-download)."
+[ -x "$LINUXDEPLOY" ] || fail "LINUXDEPLOY is not executable: $LINUXDEPLOY"
 
 APPIMAGETOOL=${APPIMAGETOOL:-$(command -v appimagetool 2>/dev/null || true)}
-[ -n "$APPIMAGETOOL" ] || fail "appimagetool nicht gefunden. Installiere appimagetool oder setze APPIMAGETOOL=/pfad/appimagetool (kein Auto-Download)."
-[ -x "$APPIMAGETOOL" ] || fail "APPIMAGETOOL ist nicht ausführbar: $APPIMAGETOOL"
+[ -n "$APPIMAGETOOL" ] || fail "appimagetool not found. Install appimagetool or set APPIMAGETOOL=/path/appimagetool (no auto-download)."
+[ -x "$APPIMAGETOOL" ] || fail "APPIMAGETOOL is not executable: $APPIMAGETOOL"
 
 for required in \
     "$REPO_ROOT/assets/vpaint.svg" \
@@ -69,13 +69,13 @@ for required in \
     "$REPO_ROOT/packaging/appimage/AppRun" \
     "$REPO_ROOT/packaging/vpaint.thumbnailer"
 do
-    [ -f "$required" ] || fail "Paketdatei fehlt: $required"
+    [ -f "$required" ] || fail "Package file missing: $required"
 done
 
-echo "[build-appimage] Baue Release-Binary…"
+echo "[build-appimage] Building release binary…"
 ( cd "$REPO_ROOT" && "$CARGO" build --release -p vpaint-app )
 BIN="$REPO_ROOT/target/release/vpaint"
-[ -x "$BIN" ] || fail "Release-Binary nicht gefunden: $BIN"
+[ -x "$BIN" ] || fail "Release binary not found: $BIN"
 
 echo "[build-appimage] Erzeuge AppDir: $APPDIR"
 rm -rf "$APPDIR"
@@ -94,8 +94,8 @@ install -m 0644 "$REPO_ROOT/packaging/vpaint.thumbnailer" \
     "$APPDIR/usr/share/thumbnailers/vpaint.thumbnailer"
 install -m 0755 "$REPO_ROOT/packaging/appimage/AppRun" "$APPDIR/AppRun"
 
-echo "[build-appimage] Bündele Bibliotheken mit linuxdeploy…"
-# Nur lokal vorhandene Bibliotheken bündeln; linuxdeploy lädt keine Plugins.
+echo "[build-appimage] Bundling libraries with linuxdeploy…"
+# Bundle only libraries that are already local; linuxdeploy does not download plugins.
 "$LINUXDEPLOY" \
     --appdir "$APPDIR" \
     --executable "$APPDIR/usr/bin/vpaint" \
@@ -107,6 +107,6 @@ echo "[build-appimage] Paketiere AppImage…"
 install -d -m 0755 "$DIST"
 OUTPUT="$DIST/VulkanPaint-$ARCH.AppImage"
 ARCH="$ARCH" "$APPIMAGETOOL" --no-appstream "$APPDIR" "$OUTPUT"
-[ -x "$OUTPUT" ] || fail "AppImage wurde nicht erzeugt: $OUTPUT"
+[ -x "$OUTPUT" ] || fail "AppImage was not produced: $OUTPUT"
 
 echo "[build-appimage] Fertig: $OUTPUT"

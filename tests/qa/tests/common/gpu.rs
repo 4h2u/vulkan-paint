@@ -26,8 +26,8 @@ pub fn headless_engine(tag: &str) -> Option<GpuEngine> {
         Some(adapter) => adapter,
         None => {
             eprintln!(
-                "[qa-gpu] SKIP ({tag}): kein Vulkan-Adapter gefunden \
-                 (Instance-Backends = VULKAN, kein Surface)"
+                "[qa-gpu] SKIP ({tag}): no Vulkan adapter found \
+                 (instance backends = VULKAN, no surface)"
             );
             return None;
         }
@@ -40,7 +40,7 @@ pub fn headless_engine(tag: &str) -> Option<GpuEngine> {
     );
     if info.backend != wgpu::Backend::Vulkan {
         eprintln!(
-            "[qa-gpu] SKIP ({tag}): Vulkan erwartet, erhalten {:?}",
+            "[qa-gpu] SKIP ({tag}): expected Vulkan, got {:?}",
             info.backend
         );
         return None;
@@ -57,7 +57,7 @@ pub fn headless_engine(tag: &str) -> Option<GpuEngine> {
     )) {
         Ok(device_queue) => device_queue,
         Err(error) => {
-            eprintln!("[qa-gpu] SKIP ({tag}): request_device fehlgeschlagen: {error}");
+            eprintln!("[qa-gpu] SKIP ({tag}): request_device failed: {error}");
             return None;
         }
     };
@@ -65,7 +65,7 @@ pub fn headless_engine(tag: &str) -> Option<GpuEngine> {
     match GpuEngine::new(Arc::new(device), Arc::new(queue)) {
         Ok(engine) => Some(engine),
         Err(error) => {
-            eprintln!("[qa-gpu] SKIP ({tag}): GpuEngine::new fehlgeschlagen: {error}");
+            eprintln!("[qa-gpu] SKIP ({tag}): GpuEngine::new failed: {error}");
             None
         }
     }

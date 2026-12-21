@@ -1,10 +1,10 @@
-//! Toolbar-Icons. Striche in der Theme-Farbe, kein Icon-Font und keine Dateien.
+//! Toolbar icons. Strokes in the theme color, no icon font and no files.
 //!
-//! `paint` matcht `Tool` erschöpfend: ein Werkzeug ohne Icon kompiliert nicht.
+//! `paint` matches `Tool` exhaustively: a tool without an icon does not compile.
 
 use vpaint_core::Tool;
 
-/// Eine Werkzeugzeile: Icon links, Name rechts, Akzent-Unterstreichung bei Auswahl.
+/// One tool row: icon on the left, name on the right, accent underline when selected.
 pub(crate) fn tool_row(ui: &mut egui::Ui, selected: bool, tool: Tool) -> egui::Response {
     let width = ui.available_width();
     let text_color = ui.visuals().text_color();
@@ -97,7 +97,7 @@ fn box_stroke(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32, r
     painter.rect_stroke(rect, rounding, ink(color), egui::StrokeKind::Inside);
 }
 
-/// Zeichnet das Icon von `tool` in `rect`. Jede Variante hat einen eigenen Arm.
+/// Draws the icon of `tool` into `rect`. Each variant has its own arm.
 pub(crate) fn paint(painter: &egui::Painter, rect: egui::Rect, tool: Tool, color: egui::Color32) {
     match tool {
         Tool::Brush => {

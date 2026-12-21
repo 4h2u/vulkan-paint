@@ -1,5 +1,5 @@
-//! Einzelne radiale Panel-Menüs: Geometrie, Trefferprüfung und Aktionsmodell.
-//! Es gibt bewusst kein globales Window-Wheel und keinen Scrim.
+//! Individual radial panel menus: geometry, hit testing and the action model.
+//! There is deliberately no global window wheel and no scrim.
 
 use eframe::egui;
 use vpaint_core::{Rgba8, Tool};
@@ -81,8 +81,8 @@ pub(crate) enum RadialRing {
     Inner,
 }
 
-/// Innen- und Außenring haben getrennte Radien und Segmentzahlen. Der Gap ist
-/// auch die No-Hit-Zone, damit visuelle und interaktive Geometrie übereinstimmen.
+/// Inner and outer rings have separate radii and segment counts. The gap is
+/// also the no-hit zone, so visual and interactive geometry match.
 pub(crate) fn ring_wheel(wheel: RadialWheel, ring: RadialRing, segments: usize) -> RadialWheel {
     let split = wheel.inner_radius + (wheel.outer_radius - wheel.inner_radius) * 0.58;
     match ring {
@@ -99,8 +99,8 @@ pub(crate) fn ring_wheel(wheel: RadialWheel, ring: RadialRing, segments: usize) 
     }
 }
 
-/// Schrift fuer radiale Labels: immer regulaeres Lato/DejaVu, ganzzahlige
-/// Groesse, damit Text auch bei duennen UI-Fonts klar lesbar bleibt.
+/// Font for radial labels: always regular Lato/DejaVu, integer
+/// size, so text stays clearly readable even with thin UI fonts.
 fn radial_family() -> egui::FontFamily {
     use std::sync::OnceLock;
     static FAMILY: OnceLock<egui::FontFamily> = OnceLock::new();
@@ -173,9 +173,9 @@ pub(crate) fn arc_glyph_layout(
     placed
 }
 
-/// Schreibt Text als Bogen entlang des Kreises. `bottom` dreht die
-/// Laufrichtung um, damit Titel unten ebenfalls von links nach rechts lesbar
-/// sind; jedes Zeichen wird tangential rotiert.
+/// Writes text as an arc along the circle. `bottom` reverses the
+/// direction so titles at the bottom are also readable left to right;
+/// each glyph is rotated tangentially.
 pub(crate) fn paint_arc_text(
     painter: &egui::Painter,
     center: egui::Pos2,
@@ -212,8 +212,8 @@ pub(crate) fn paint_arc_text(
     }
 }
 
-/// Kuerzt einen Text auf eine Breite (gemessen mit der egui-Galley), damit
-/// Labels nicht aus ihrem Kreis/Segment herauslaufen.
+/// Truncates text to a width (measured with the egui galley) so
+/// labels do not run out of their circle/segment.
 pub(crate) fn fit_label(
     painter: &egui::Painter,
     label: &str,
@@ -242,8 +242,8 @@ pub(crate) fn fit_label(
     (text, font)
 }
 
-/// Ziel-Startwinkel, damit Segment `index` eines Rings mittig oben steht.
-/// `current` wird fuer den kuerzesten Drehweg beruecksichtigt.
+/// Target start angle so segment `index` of a ring sits centered at the top.
+/// `current` is used to pick the shortest rotation.
 pub(crate) fn radial_top_angle(current: f32, index: usize, segments: usize) -> f32 {
     if segments == 0 {
         return current;
@@ -267,8 +267,8 @@ pub(crate) fn radial_ring_hit(
         })
 }
 
-/// Icon und Label liegen auf getrennten Radien desselben Segments; beide folgen
-/// dem Size-Regler, ohne bei acht Segmenten zu kollidieren.
+/// Icon and label sit on separate radii of the same segment; both follow
+/// the size slider without colliding at eight segments.
 pub(crate) fn tool_layout(wheel: RadialWheel, index: usize) -> Option<RadialToolLayout> {
     wheel.segment_angles(index)?;
     let thickness = wheel.outer_radius - wheel.inner_radius;
@@ -281,7 +281,7 @@ pub(crate) fn tool_layout(wheel: RadialWheel, index: usize) -> Option<RadialTool
     })
 }
 
-/// Segment unter `point`; Mitte, außerhalb und ungültige Werte sind kein Treffer.
+/// Segment under `point`; the center, outside and invalid values are not a hit.
 pub(crate) fn radial_hit(wheel: RadialWheel, point: egui::Pos2) -> Option<usize> {
     if wheel.segments == 0
         || !(wheel.inner_radius.is_finite()
@@ -337,8 +337,8 @@ pub(crate) fn sector_points(wheel: RadialWheel, index: usize, steps: usize) -> V
     sector_fraction_points(wheel, index, 1.0, steps)
 }
 
-/// Teilsektor fuer die Füllanimation: `fraction` 0..=1 laeuft in
-/// Leserichtung des Segments von Start zu Ende.
+/// Partial sector for the fill animation: `fraction` 0..=1 runs in
+/// the segment's reading direction from start to end.
 pub(crate) fn sector_fraction_points(
     wheel: RadialWheel,
     index: usize,
@@ -370,7 +370,7 @@ pub(crate) fn sector_fraction_points(
     points
 }
 
-/// Normaler Theme-Fill → Akzent-Fill; Textfarbe wird separat nicht verändert.
+/// Normal theme fill → accent fill; the text color is not changed separately.
 #[cfg(test)]
 pub(crate) fn blend_fill(base: egui::Color32, accent: egui::Color32, amount: f32) -> egui::Color32 {
     let amount = if amount.is_finite() {

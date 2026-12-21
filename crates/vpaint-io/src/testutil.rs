@@ -108,11 +108,11 @@ pub(crate) fn layered_document() -> Document {
     light.opacity = 0.5;
     light.blend_mode = BlendMode::Add;
 
-    Document::from_layers(3, 2, "Projektdatei", vec![base, sketch, light])
+    Document::from_layers(3, 2, "Project file", vec![base, sketch, light])
         .expect("layers match document size")
 }
 
-/// A 3x2 document with one group ("Effekte") between two bitmap layers.
+/// A 3x2 document with one group ("Effects") between two bitmap layers.
 ///
 /// The group and each child carry distinct metadata so round-trip tests can
 /// verify that nothing is shuffled or lost.
@@ -139,7 +139,7 @@ pub(crate) fn grouped_document() -> Document {
     shadow.opacity = 0.4;
     shadow.blend_mode = BlendMode::Multiply;
 
-    let mut effect = Layer::group(5, "Effekte", 3, 2, vec![glow, shadow]);
+    let mut effect = Layer::group(5, "Effects", 3, 2, vec![glow, shadow]);
     effect.opacity = 0.8;
     effect.blend_mode = BlendMode::Screen;
 
@@ -169,11 +169,11 @@ pub(crate) fn grouped_document() -> Document {
 /// A 3x2 document with a bitmap and an empty (child-less) group.
 pub(crate) fn empty_group_document() -> Document {
     let base = Layer::new(1, "Base", surface_from_colors(3, 2, &SAMPLE_COLORS[0..6]));
-    let mut group = Layer::group(2, "Leer", 3, 2, Vec::new());
+    let mut group = Layer::group(2, "Empty", 3, 2, Vec::new());
     group.opacity = 0.25;
     group.blend_mode = BlendMode::Screen;
 
-    Document::from_layers(3, 2, "Leer", vec![base, group]).expect("layers match document size")
+    Document::from_layers(3, 2, "Empty", vec![base, group]).expect("layers match document size")
 }
 
 /// 4x4 solid red DXT1 DDS fixture (generated with ImageMagick).

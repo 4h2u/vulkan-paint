@@ -1,16 +1,16 @@
-//! Effekt-Menü: Kategorien und die fünf zuletzt genutzten Einträge.
+//! Effect menu: categories and the five most recently used entries.
 //!
-//! Die IDs sind stabil (Settings-JSON). Die deutschen Labels bleiben die
-//! bisherigen Menütexte inklusive Shortcut-Suffix.
+//! IDs are stable (settings JSON). Labels stay the existing menu
+//! text, including the shortcut suffix.
 
 use vpaint_core::EffectSpec;
 
 use crate::app::EditorApp;
 
-/// Anzahl der Einträge unter „Zuletzt verwendet“.
+/// Number of entries under “Recently used”.
 pub(crate) const MAX_RECENT_EFFECTS: usize = 5;
 
-/// Menü-Kategorie. Reihenfolge ist die Anzeigereihenfolge.
+/// Menu category. The order is the display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EffectCategory {
     Color,
@@ -52,7 +52,7 @@ impl EffectCategory {
     }
 }
 
-/// Ein Eintrag des Effekt-Menüs (nicht die parametrisierte [`EffectSpec`]).
+/// One effect-menu entry (not the parameterized [`EffectSpec`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum EffectMenuId {
     Invert,
@@ -543,8 +543,8 @@ impl EffectMenuId {
         Self::ALL.into_iter().find(|id| id.as_str() == value)
     }
 
-    /// Menü-Eintrag zu einer angewendeten Spec. Varianten ohne Menüeintrag
-    /// (Laplacian-Scharfzeichnen, gerichtetes Prägen) liefern `None`.
+    /// Menu entry for an applied spec. Variants without a menu entry
+    /// (Laplacian sharpen, directional emboss) return `None`.
     pub(crate) fn from_spec(spec: &EffectSpec) -> Option<Self> {
         Some(match spec {
             EffectSpec::Invert => Self::Invert,
@@ -653,14 +653,14 @@ impl EffectMenuId {
     }
 }
 
-/// Neueste zuerst, Duplikate wandern nach vorn, Cap [`MAX_RECENT_EFFECTS`].
+/// Newest first, duplicates move to the front, capped at [`MAX_RECENT_EFFECTS`].
 pub(crate) fn push_recent(recent: &mut Vec<EffectMenuId>, id: EffectMenuId) {
     recent.retain(|existing| *existing != id);
     recent.insert(0, id);
     recent.truncate(MAX_RECENT_EFFECTS);
 }
 
-/// Settings-Liste: unbekannte IDs weg, Duplikate weg, Cap 5, Reihenfolge bleibt.
+/// Settings list: drop unknown ids, drop duplicates, cap 5, order stays.
 pub(crate) fn sanitize_recent_ids(ids: Vec<String>) -> Vec<String> {
     let mut cleaned = Vec::with_capacity(ids.len().min(MAX_RECENT_EFFECTS));
     for id in ids {
@@ -694,7 +694,7 @@ impl EditorApp {
         }
     }
 
-    /// Menü- oder Zuletzt-Klick: merken und dieselbe Aktion wie bisher auslösen.
+    /// Menu or Recently click: remember it and trigger the same action as before.
     pub(crate) fn invoke_effect_menu(&mut self, id: EffectMenuId) {
         self.note_recent_effect(id);
         match id {

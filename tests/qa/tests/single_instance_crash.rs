@@ -151,7 +151,7 @@ fn format_crash_log(message: &str, location: Option<&str>) -> String {
          Location: {}\n\
          Time (unix): {}\n\
          Backtrace:\n{backtrace}\n",
-        location.unwrap_or("<unbekannt>"),
+        location.unwrap_or("<unknown>"),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -191,7 +191,7 @@ fn socket_paths_and_nul_message_roundtrip() {
 
     // NUL-separated message roundtrip with spaces, UTF-8 and empty parts.
     let paths = vec![
-        PathBuf::from("/tmp/ein bild.png"),
+        PathBuf::from("/tmp/an image.png"),
         PathBuf::from("/tmp/projekt.vpaint"),
         PathBuf::from("/tmp/äöü 🧪.png"),
     ];
@@ -220,8 +220,8 @@ fn socket_roundtrip_stale_recovery_and_permissions() {
     assert_eq!(mode & 0o777, 0o600, "socket permissions");
     let receiver = spawn_listener(listener);
     let paths = vec![
-        PathBuf::from("/tmp/eins.png"),
-        PathBuf::from("/tmp/zwei.png"),
+        PathBuf::from("/tmp/one.png"),
+        PathBuf::from("/tmp/two.png"),
     ];
     send_to_primary(&socket, &paths).expect("send");
     let received = receiver
@@ -229,12 +229,12 @@ fn socket_roundtrip_stale_recovery_and_permissions() {
         .expect("batch");
     assert_eq!(received, paths);
     // Secondary sends an argument hand-off to the same primary.
-    send_to_primary(&socket, &[PathBuf::from("/tmp/drei.vpaint")]).expect("send 2");
+    send_to_primary(&socket, &[PathBuf::from("/tmp/three.vpaint")]).expect("send 2");
     assert_eq!(
         receiver
             .recv_timeout(Duration::from_secs(5))
             .expect("batch 2"),
-        vec![PathBuf::from("/tmp/drei.vpaint")]
+        vec![PathBuf::from("/tmp/three.vpaint")]
     );
     drop(receiver);
     let _ = std::fs::remove_file(&socket);
@@ -317,7 +317,7 @@ fn crash_log_path_content_write_and_errors() {
     assert!(content.contains("Time (unix):"));
     assert!(content.contains("Backtrace:"));
     let unknown = format_crash_log("Boom", None);
-    assert!(unknown.contains("Location: <unbekannt>"));
+    assert!(unknown.contains("Location: <unknown>"));
     // Write creates directories, roundtrips content, reports write errors.
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

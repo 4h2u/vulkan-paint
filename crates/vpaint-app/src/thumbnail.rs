@@ -1,22 +1,22 @@
-//! Thumbnailer-CLI: rendert eine Vorschau (Bilinear, max. Kantenlänge) eines
-//! Bildes/Projekts/PDN in eine PNG-Datei. Wird ohne GUI und ohne
-//! Single-Instance-Socket ausgeführt (siehe `main.rs`).
+//! Thumbnailer CLI: renders a preview (bilinear, max edge length) of an
+//! image/project/PDN into a PNG file. Runs without a GUI and without the
+//! single-instance socket (see `main.rs`).
 
 use std::path::Path;
 
 use vpaint_core::surface::ResampleFilter;
 
-/// Erlaubte Thumbnail-Größen (maximale Kantenlänge in Pixeln).
+/// Allowed thumbnail sizes (maximum edge length in pixels).
 pub(crate) const MIN_THUMBNAIL_SIZE: u32 = 16;
 pub(crate) const MAX_THUMBNAIL_SIZE: u32 = 1024;
 
-/// Klemmt die gewünschte Maximalgröße auf 16..=1024.
+/// Clamps the requested maximum size to 16..=1024.
 pub(crate) fn sanitize_thumbnail_size(size: u32) -> u32 {
     size.clamp(MIN_THUMBNAIL_SIZE, MAX_THUMBNAIL_SIZE)
 }
 
-/// Zielmaße für eine Vorschau: Seitenverhältnis bleibt erhalten, die längere
-/// Kante wird `max_side` (16..=1024) Pixel.
+/// Target size for a preview: the aspect ratio is kept and the longer
+/// edge becomes `max_side` (16..=1024) pixels.
 pub(crate) fn thumbnail_dimensions(width: u32, height: u32, max_side: u32) -> (u32, u32) {
     let max_side = sanitize_thumbnail_size(max_side);
     if width == 0 || height == 0 {
@@ -32,14 +32,14 @@ pub(crate) fn thumbnail_dimensions(width: u32, height: u32, max_side: u32) -> (u
     )
 }
 
-/// `true`, wenn der Ausgabepfad auf `.png` endet (Thumbnailer-Vertrag).
+/// `true` when the output path ends in `.png` (thumbnailer contract).
 pub(crate) fn is_png_output(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
 }
 
-/// Rendert ein Thumbnail nach `output` (atomar über `vpaint_io::save_image`).
+/// Renders a thumbnail to `output` (atomically via `vpaint_io::save_image`).
 pub(crate) fn render_thumbnail(input: &Path, output: &Path, max_side: u32) -> Result<(), String> {
     if !is_png_output(output) {
         return Err(format!(
@@ -131,9 +131,9 @@ mod tests {
         render_thumbnail(&project, &project_png, 48).expect("project thumbnail");
         assert!(vpaint_io::load_image(&project_png).is_ok());
 
-        let pdn = dir.join("bild.pdn");
+        let pdn = dir.join("image.pdn");
         vpaint_io::save_pdn(&sample_document(), &pdn).expect("save pdn");
-        let pdn_png = dir.join("bild.png");
+        let pdn_png = dir.join("image.png");
         render_thumbnail(&pdn, &pdn_png, 48).expect("pdn thumbnail");
         assert!(vpaint_io::load_image(&pdn_png).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
@@ -143,7 +143,7 @@ mod tests {
     fn errors_are_reported_without_panicking() {
         let dir = temp_dir("errors");
         let output = dir.join("out.png");
-        assert!(render_thumbnail(&dir.join("fehlt.png"), &output, 32).is_err());
+        assert!(render_thumbnail(&dir.join("missing.png"), &output, 32).is_err());
         let input = dir.join("in.png");
         vpaint_io::save_image(&sample_document(), &input).expect("save input");
         assert!(render_thumbnail(&input, &dir.join("out.jpg"), 32).is_err());

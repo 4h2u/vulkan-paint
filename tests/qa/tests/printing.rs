@@ -86,7 +86,7 @@ fn pdf_options(page: PdfPageSize, margin: f32) -> PdfOptions {
 fn print_and_preview_commands_use_separate_arguments_without_shell() {
     // Spaces and shell metacharacters stay inside one argument.
     for name in [
-        "/tmp/mein bild.pdf",
+        "/tmp/my image.pdf",
         "/tmp/a;rm -rf /.pdf",
         "/tmp/$(touch pwned).pdf",
         "/tmp/`id`.pdf",

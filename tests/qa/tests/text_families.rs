@@ -170,7 +170,7 @@ fn unknown_family_falls_back_to_embedded_dejavu_and_styles_query() {
         }
         // Unknown family -> embedded fallback for every style.
         assert_eq!(
-            resolve_family("Diese-Schrift-Gibt-Es-Nicht", style, &system, &mut cache),
+            resolve_family("This-Font-Does-Not-Exist", style, &system, &mut cache),
             expected_default
         );
         // Known system family -> queried style result.

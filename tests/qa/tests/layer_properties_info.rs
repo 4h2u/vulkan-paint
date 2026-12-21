@@ -46,10 +46,10 @@ fn format_dpi(dpi_x: f32, dpi_y: f32) -> String {
 /// Mirror of `format_active_path`.
 fn format_active_path(path: &[usize]) -> String {
     match path {
-        [] => "(keine)".to_owned(),
-        [top] => format!("Ebene {}", top + 1),
-        [top, child] => format!("Ebene {} / Kind {}", top + 1, child + 1),
-        _ => "(ungültig)".to_owned(),
+        [] => "(none)".to_owned(),
+        [top] => format!("Layer {}", top + 1),
+        [top, child] => format!("Layer {} / child {}", top + 1, child + 1),
+        _ => "(invalid)".to_owned(),
     }
 }
 
@@ -142,9 +142,9 @@ fn pattern(width: u32, height: u32, seed: u8) -> Surface {
 fn grouped_document() -> Document {
     let mut doc = Document::new_with_dpi(8, 6, 300.0, 150.0);
     doc.active_layer_mut().surface = pattern(8, 6, 1);
-    let group = doc.add_group("Gruppe");
-    assert!(doc.add_layer_to_group(group, "Kind A").is_some());
-    assert!(doc.add_layer_to_group(group, "Kind B").is_some());
+    let group = doc.add_group("Group");
+    assert!(doc.add_layer_to_group(group, "Child A").is_some());
+    assert!(doc.add_layer_to_group(group, "Child B").is_some());
     doc.layers_mut()[group].children_mut()[0].surface = pattern(8, 6, 2);
     doc.layers_mut()[group].children_mut()[1].surface = pattern(8, 6, 3);
     doc
@@ -157,13 +157,13 @@ fn grouped_document() -> Document {
 #[test]
 fn layer_name_sanitizing_trims_rejects_empty_and_caps_at_128_chars() {
     assert_eq!(
-        sanitize_layer_name("  Ebene 1  ").as_deref(),
-        Some("Ebene 1")
+        sanitize_layer_name("  Layer 1  ").as_deref(),
+        Some("Layer 1")
     );
     assert_eq!(sanitize_layer_name("A  B"), sanitize_layer_name("  A  B  "));
     assert_eq!(
-        sanitize_layer_name("Gruppe / Kind").as_deref(),
-        Some("Gruppe / Kind")
+        sanitize_layer_name("Group / child").as_deref(),
+        Some("Group / child")
     );
     assert_eq!(sanitize_layer_name(""), None);
     assert_eq!(sanitize_layer_name("   \t\n "), None);
@@ -189,7 +189,7 @@ fn layer_name_sanitizing_trims_rejects_empty_and_caps_at_128_chars() {
     assert_eq!(draft.blend, BlendMode::Normal);
     // `from_layer` copies every field (name/visible/opacity/blend/path).
     let mut doc = Document::new(4, 4);
-    doc.layers_mut()[0].name = "Ebene X".to_owned();
+    doc.layers_mut()[0].name = "Layer X".to_owned();
     doc.layers_mut()[0].visible = false;
     doc.layers_mut()[0].opacity = 0.4;
     doc.layers_mut()[0].blend_mode = BlendMode::Screen;
@@ -202,7 +202,7 @@ fn layer_name_sanitizing_trims_rejects_empty_and_caps_at_128_chars() {
         blend: layer.blend_mode,
     };
     assert_eq!(draft.path, vec![0]);
-    assert_eq!(draft.name, "Ebene X");
+    assert_eq!(draft.name, "Layer X");
     assert!(!draft.visible);
     assert_eq!(draft.opacity, 0.4);
     assert_eq!(draft.blend, BlendMode::Screen);
@@ -220,17 +220,17 @@ fn apply_all_properties_is_one_history_step_and_undoes_atomically() {
     let before = doc.snapshot();
     let draft = PropertiesDraft {
         path: vec![top],
-        name: "  Neuer Name  ".to_owned(),
+        name: "  New Name  ".to_owned(),
         visible: false,
         opacity: 0.5,
         blend: BlendMode::Multiply,
     };
     assert!(apply_properties(&mut doc, &[top], &draft));
-    history.record_labeled(before, "Ebene: Eigenschaften");
+    history.record_labeled(before, "Layer: properties");
     assert_eq!(history.undo_len(), 1, "exactly one history step");
 
     let layer = &doc.layers()[top];
-    assert_eq!(layer.name, "Neuer Name");
+    assert_eq!(layer.name, "New Name");
     assert!(!layer.visible);
     assert!((layer.opacity - 0.5).abs() < 1e-6);
     assert_eq!(layer.blend_mode, BlendMode::Multiply);
@@ -252,7 +252,7 @@ fn apply_all_properties_is_one_history_step_and_undoes_atomically() {
     // Unchanged values are a no-op (no extra snapshot); empty names are rejected.
     let unchanged = PropertiesDraft {
         path: vec![top],
-        name: "Neuer Name".to_owned(),
+        name: "New Name".to_owned(),
         visible: false,
         opacity: 0.5,
         blend: BlendMode::Multiply,
@@ -265,7 +265,7 @@ fn apply_all_properties_is_one_history_step_and_undoes_atomically() {
         ..unchanged.clone()
     };
     assert!(!apply_properties(&mut doc, &[top], &empty));
-    assert_eq!(doc.layers()[top].name, "Neuer Name");
+    assert_eq!(doc.layers()[top].name, "New Name");
     assert_eq!(history.undo_len(), 1);
 }
 
@@ -315,14 +315,14 @@ fn group_properties_apply_to_the_group_node_without_touching_children() {
     let before = doc.snapshot();
     let draft = PropertiesDraft {
         path: vec![group],
-        name: "Neue Gruppe".to_owned(),
+        name: "New group".to_owned(),
         visible: false,
         opacity: 0.25,
         blend: BlendMode::Screen,
     };
     assert!(apply_properties(&mut doc, &[group], &draft));
     let target = &doc.layers()[group];
-    assert_eq!(target.name, "Neue Gruppe");
+    assert_eq!(target.name, "New group");
     assert!(!target.visible);
     assert_eq!(target.opacity, 0.25);
     assert_eq!(target.blend_mode, BlendMode::Screen);
@@ -348,24 +348,24 @@ fn group_properties_apply_to_the_group_node_without_touching_children() {
 
     doc.restore(before);
     assert!(!doc.layers()[group].name.is_empty());
-    assert_eq!(doc.layers()[group].name, "Gruppe");
+    assert_eq!(doc.layers()[group].name, "Group");
 
     // Group children can be edited through their path independently.
     let child_draft = PropertiesDraft {
         path: vec![group, 1],
-        name: "Kind B neu".to_owned(),
+        name: "Child B new".to_owned(),
         visible: false,
         opacity: 0.7,
         blend: BlendMode::Overlay,
     };
     assert!(apply_properties(&mut doc, &[group, 1], &child_draft));
-    assert_eq!(doc.layers()[group].children()[1].name, "Kind B neu");
+    assert_eq!(doc.layers()[group].children()[1].name, "Child B new");
     assert!(!doc.layers()[group].children()[1].visible);
     assert_eq!(
         doc.layers()[group].children()[1].blend_mode,
         BlendMode::Overlay
     );
-    assert_eq!(doc.layers()[group].children()[0].name, "Kind A");
+    assert_eq!(doc.layers()[group].children()[0].name, "Child A");
     assert!(doc.layers()[group].children()[0].visible);
 }
 
@@ -402,30 +402,30 @@ fn info_value(rows: &[(&'static str, String)], label: &str) -> String {
 /// Mirror of `image_info_rows`.
 fn info_rows(doc: &Document, backend: &str) -> Vec<(&'static str, String)> {
     let selection = match doc.selection() {
-        None => "keine Auswahl".to_owned(),
+        None => "no selection".to_owned(),
         Some(selection) => match selection.bounds() {
             Some(bounds) => format!(
-                "{}×{} bei ({}, {})",
+                "{}×{} at ({}, {})",
                 bounds.width, bounds.height, bounds.x, bounds.y
             ),
-            None => "leere Auswahl".to_owned(),
+            None => "empty selection".to_owned(),
         },
     };
     let (dpi_x, dpi_y) = doc.dpi();
     vec![
-        ("Maße", format!("{}×{} px", doc.width(), doc.height())),
-        ("Auflösung", format_dpi(dpi_x, dpi_y)),
+        ("Dimensions", format!("{}×{} px", doc.width(), doc.height())),
+        ("Resolution", format_dpi(dpi_x, dpi_y)),
         (
-            "Ebenen",
+            "Layers",
             format!(
-                "{} Top-Level, {} gesamt",
+                "{} top-level, {} total",
                 doc.layers().len(),
                 doc.total_layer_count()
             ),
         ),
-        ("Aktiver Pfad", format_active_path(doc.active_path())),
-        ("Auswahl", selection),
-        ("GPU-Backend", backend.to_owned()),
+        ("Active path", format_active_path(doc.active_path())),
+        ("Selection", selection),
+        ("GPU backend", backend.to_owned()),
     ]
 }
 
@@ -436,12 +436,12 @@ fn image_info_rows_report_size_dpi_layers_path_selection_and_backend() {
     doc.set_active_path(&[0]);
     let rows = info_rows(&doc, "Vulkan · RADV PHOENIX");
     assert_eq!(rows.len(), 6, "six read-only fields");
-    assert_eq!(info_value(&rows, "Maße"), "8×6 px");
-    assert_eq!(info_value(&rows, "Auflösung"), "300×150 DPI");
-    assert_eq!(info_value(&rows, "Ebenen"), "2 Top-Level, 4 gesamt");
-    assert_eq!(info_value(&rows, "Aktiver Pfad"), "Ebene 1");
-    assert_eq!(info_value(&rows, "Auswahl"), "3×4 bei (1, 2)");
-    assert_eq!(info_value(&rows, "GPU-Backend"), "Vulkan · RADV PHOENIX");
+    assert_eq!(info_value(&rows, "Dimensions"), "8×6 px");
+    assert_eq!(info_value(&rows, "Resolution"), "300×150 DPI");
+    assert_eq!(info_value(&rows, "Layers"), "2 top-level, 4 total");
+    assert_eq!(info_value(&rows, "Active path"), "Layer 1");
+    assert_eq!(info_value(&rows, "Selection"), "3×4 at (1, 2)");
+    assert_eq!(info_value(&rows, "GPU backend"), "Vulkan · RADV PHOENIX");
 
     // Read-only contract: computing the rows never mutates the document.
     let snapshot = doc.snapshot();
@@ -454,11 +454,11 @@ fn image_info_rows_report_size_dpi_layers_path_selection_and_backend() {
     doc.set_active_path(&[1, 1]);
     doc.set_selection(None);
     let rows = info_rows(&doc, "CPU");
-    assert_eq!(info_value(&rows, "Aktiver Pfad"), "Ebene 2 / Kind 2");
-    assert_eq!(info_value(&rows, "Auswahl"), "keine Auswahl");
+    assert_eq!(info_value(&rows, "Active path"), "Layer 2 / child 2");
+    assert_eq!(info_value(&rows, "Selection"), "no selection");
     doc.set_selection(Some(Selection::empty(8, 6)));
     let rows = info_rows(&doc, "CPU");
-    assert_eq!(info_value(&rows, "Auswahl"), "leere Auswahl");
+    assert_eq!(info_value(&rows, "Selection"), "empty selection");
 }
 
 #[test]
@@ -470,10 +470,10 @@ fn image_info_formatting_helpers_match_the_dialog() {
     assert_eq!(format_dpi(96.04, 95.97), "96×96 DPI");
     assert_eq!(format_dpi(f32::NAN, 5000.0), "96×1000 DPI");
     // Active path formatting.
-    assert_eq!(format_active_path(&[]), "(keine)");
-    assert_eq!(format_active_path(&[0]), "Ebene 1");
-    assert_eq!(format_active_path(&[2, 1]), "Ebene 3 / Kind 2");
-    assert_eq!(format_active_path(&[0, 1, 2]), "(ungültig)");
+    assert_eq!(format_active_path(&[]), "(none)");
+    assert_eq!(format_active_path(&[0]), "Layer 1");
+    assert_eq!(format_active_path(&[2, 1]), "Layer 3 / child 2");
+    assert_eq!(format_active_path(&[0, 1, 2]), "(invalid)");
 }
 
 #[test]
@@ -481,12 +481,12 @@ fn layer_id_and_defaults_stay_unique_for_new_dialogs() {
     // Dialog identity uses the stable layer id, not the position.
     let mut doc = Document::new(4, 4);
     let first_id: LayerId = doc.layers()[0].id;
-    let second = doc.add_layer("Oben");
+    let second = doc.add_layer("Top");
     let second_id = doc.layers()[second].id;
     assert_ne!(first_id, second_id);
-    assert_eq!(doc.add_layer("Noch oben"), doc.layers().len() - 1);
+    assert_eq!(doc.add_layer("Still above"), doc.layers().len() - 1);
     // A group gets its own id and keeps children ids.
-    let group = doc.add_group("Gruppe");
+    let group = doc.add_group("Group");
     let group_id = doc.layers()[group].id;
     assert_ne!(group_id, first_id);
     assert_ne!(group_id, second_id);

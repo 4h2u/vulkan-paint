@@ -1,8 +1,8 @@
-//! Auswahl-Kombinationsmodi (Replace/Add/Subtract/Intersect/Xor).
+//! Selection combine modes (Replace/Add/Subtract/Intersect/Xor).
 //!
-//! Kapselt das Mapping von UI-Modus + Modifier-Tasten auf den effektiven
-//! Modus und die Kombination mit der bestehenden Auswahl. Die eigentliche
-//! Masken-Arithmetik liefert `vpaint_core::Selection::combine`.
+//! Maps the UI mode plus modifier keys to the effective
+//! mode and combines it with the existing selection. The actual
+//! Mask arithmetic is provided by `vpaint_core::Selection::combine`.
 
 use eframe::egui;
 use vpaint_core::{
@@ -16,22 +16,22 @@ pub(crate) fn combine_label(mode: SelectionCombineMode) -> &'static str {
     match mode {
         SelectionCombineMode::Replace => "Replace",
         SelectionCombineMode::Add => "Add",
-        SelectionCombineMode::Subtract => "Subtrahieren",
-        SelectionCombineMode::Intersect => "Schnittmenge",
-        SelectionCombineMode::Xor => "Ausschluss (XOR)",
+        SelectionCombineMode::Subtract => "Subtract",
+        SelectionCombineMode::Intersect => "Intersection",
+        SelectionCombineMode::Xor => "Exclude (XOR)",
     }
 }
 
-/// Effektiver Modus für diese Geste (wie in Paint.NET):
+/// Effective mode for this gesture (as in Paint.NET):
 ///
-/// * `Shift` = Hinzufügen
-/// * `Alt` = Subtrahieren
-/// * `Shift+Alt` = Schnittmenge
-/// * `Strg`/`Cmd` = Ausschluss (XOR)
-/// * ohne Modifier gilt der in der UI gewählte Modus.
+/// * `Shift` = add
+/// * `Alt` = Subtract
+/// * `Shift+Alt` = Intersection
+/// * `Ctrl`/`Cmd` = Exclude (XOR)
+/// * without a modifier the mode chosen in the UI applies.
 ///
-/// Hinweis: `Alt+Ziehen` ist auf manchen Linux-Desktops vom Fenstermanager
-/// belegt (Fenster verschieben); dann funktioniert `Alt` nur eingeschränkt.
+/// Note: on some Linux desktops `Alt+drag` is taken by the window manager
+/// (move window); `Alt` then works only in a limited way.
 pub(crate) fn mode_with_modifiers(
     base: SelectionCombineMode,
     modifiers: &egui::Modifiers,
@@ -45,10 +45,10 @@ pub(crate) fn mode_with_modifiers(
     }
 }
 
-/// Kombiniert `candidate` mit `current`.
+/// Combines `candidate` with `current`.
 ///
-/// `None` bedeutet „keine Auswahl" (leeres Ergebnis). Beide Selections müssen
-/// dieselben Dimensionen haben; bei Abweichung wird `None` zurückgegeben, ohne
+/// `None` means “no selection” (empty result). Both selections must
+/// have the same dimensions; on a mismatch `None` is returned, without
 /// zu kombinieren.
 pub(crate) fn combine_selection(
     current: Option<&Selection>,
@@ -59,8 +59,8 @@ pub(crate) fn combine_selection(
         Some(selection) => selection.clone(),
         None => Selection::empty(candidate.width(), candidate.height()),
     };
-    // Dimensions-Mismatch: bestehende Auswahl unverändert lassen (der Aufrufer
-    // meldet dann „unverändert"), statt sie versehentlich aufzuheben.
+    // Dimension mismatch: leave the existing selection unchanged (the caller
+    // then reports “unchanged”) instead of accidentally clearing it.
     if base.width() != candidate.width() || base.height() != candidate.height() {
         return Some(base);
     }
@@ -74,12 +74,12 @@ pub(crate) fn combine_selection(
 
 // ------------------------------------------------------------------ Feather
 
-/// Maximaler Feather-Radius (der Core clampt ebenfalls auf 0..=64).
+/// Maximum feather radius (the core also clamps to 0..=64).
 pub(crate) const MAX_FEATHER_RADIUS: f32 = 64.0;
-/// Standard-Radius beim Öffnen des Feather-Dialogs.
+/// Default radius when the feather dialog opens.
 pub(crate) const DEFAULT_FEATHER_RADIUS: f32 = 2.0;
 
-/// Radius auf `0..=MAX_FEATHER_RADIUS` klemmen, NaN -> 0.
+/// Clamp the radius to `0..=MAX_FEATHER_RADIUS`; NaN -> 0.
 pub(crate) fn feather_radius_sanitized(radius: f32) -> f32 {
     if radius.is_nan() {
         0.0
@@ -88,17 +88,17 @@ pub(crate) fn feather_radius_sanitized(radius: f32) -> f32 {
     }
 }
 
-/// Weichgezeichnete Kopie der Auswahl; Radius 0 = unverändert.
+/// Feathered copy of the selection; radius 0 = unchanged.
 pub(crate) fn feathered_selection(selection: &Selection, radius: f32) -> Selection {
     selection.feather(feather_radius_sanitized(radius))
 }
 
 // --------------------------------------------------------------- Zauberstab
 
-/// Zauberstab-Auswahl auf einer Surface.
+/// Magic-wand selection on a surface.
 ///
-/// `None`, wenn der Startpunkt außerhalb der Surface liegt oder das Ergebnis
-/// leer wäre — dann darf die UI keinen History-Eintrag anlegen.
+/// `None` when the start point is outside the surface or the result
+/// would be empty — the UI must not record a history entry then.
 pub(crate) fn magic_wand_candidate(
     surface: &Surface,
     seed: Point,
@@ -170,7 +170,7 @@ mod tests {
             SelectionCombineMode::Xor
         );
 
-        // Shift+Alt gewinnt gegen Strg.
+        // Shift+Alt wins over Ctrl.
         let all = egui::Modifiers {
             shift: true,
             alt: true,
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn magic_wand_contiguous_respects_islands() {
-        // 5x1: rot, rot, grün, rot, rot — Inseln dürfen nur contiguous trennen.
+        // 5x1: red, red, green, red, red — islands may only split when contiguous.
         let mut surface = Surface::new(5, 1, vpaint_core::Rgba8::opaque(200, 0, 0));
         surface.set(Point::new(2, 0), vpaint_core::Rgba8::opaque(0, 200, 0));
         let seed = Point::new(0, 0);

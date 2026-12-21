@@ -92,9 +92,9 @@ fn load_size_and_alpha(path: &Path) -> (u32, u32, u8, u8) {
 #[test]
 fn cli_renders_png_project_and_pdn_thumbnails() {
     let dir = temp_dir("formats");
-    let png_in = dir.join("bild.png");
+    let png_in = dir.join("image.png");
     let project_in = dir.join("projekt.vpaint");
-    let pdn_in = dir.join("bild.pdn");
+    let pdn_in = dir.join("image.pdn");
     vpaint_io::save_image(&sample_document(), &png_in).expect("save png");
     vpaint_io::save_project(&sample_document(), &project_in).expect("save project");
     vpaint_io::save_pdn(&sample_document(), &pdn_in).expect("save pdn");
@@ -167,7 +167,7 @@ fn size_aspect_and_usage_errors() {
     assert_eq!(result.status.code(), Some(2));
     // Render errors -> 1 (missing input, corrupt input, non-png output).
     let missing_out = dir.join("missing.png");
-    let result = run_thumbnail(&dir.join("gibt-es-nicht.png"), &missing_out, "32");
+    let result = run_thumbnail(&dir.join("does-not-exist.png"), &missing_out, "32");
     assert_eq!(result.status.code(), Some(1));
     assert!(!missing_out.exists());
     let corrupt = dir.join("kaputt.png");

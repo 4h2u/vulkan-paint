@@ -413,7 +413,7 @@ fn groups_are_rejected_but_bitmap_children_can_transform() {
             Layer::new(1, "base", pattern_surface(6, 5, 1)),
             Layer::group(
                 2,
-                "Gruppe",
+                "Group",
                 6,
                 5,
                 vec![Layer::new(10, "Kind", pattern_surface(6, 5, 4))],

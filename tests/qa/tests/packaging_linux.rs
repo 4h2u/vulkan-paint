@@ -210,7 +210,7 @@ fn installer_help_and_unknown_arguments_use_the_documented_exit_codes() {
     let help = run_script(&install, &["--help"], &[]);
     assert!(help.status.success(), "--help must exit 0");
     let text = String::from_utf8_lossy(&help.stdout);
-    assert!(text.contains("Nutzung:"), "usage header missing");
+    assert!(text.contains("Usage:"), "usage header missing");
     assert!(text.contains("--uninstall") && text.contains("PREFIX"));
 
     let unknown = run_script(&install, &["--definitely-unknown"], &[]);
@@ -219,11 +219,11 @@ fn installer_help_and_unknown_arguments_use_the_documented_exit_codes() {
         Some(2),
         "unknown argument must exit 2"
     );
-    assert!(String::from_utf8_lossy(&unknown.stderr).contains("unbekanntes Argument"));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("unknown argument"));
 
     let uninstall_help = run_script(&uninstall, &["--help"], &[]);
     assert!(uninstall_help.status.success());
-    assert!(String::from_utf8_lossy(&uninstall_help.stdout).contains("Nutzung:"));
+    assert!(String::from_utf8_lossy(&uninstall_help.stdout).contains("Usage:"));
 
     let uninstall_unknown = run_script(&uninstall, &["--bogus"], &[]);
     assert_eq!(uninstall_unknown.status.code(), Some(2));

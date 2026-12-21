@@ -1,43 +1,43 @@
-//! Persistente Editor-Einstellungen.
+//! Persistent editor settings.
 //!
-//! Gespeichert wird unter `$XDG_CONFIG_HOME/vpaint/settings.json` (Fallback
-//! `$HOME/.config/vpaint/settings.json`). Laden ist robust: fehlende oder
-//! kaputte Dateien führen zu Defaults, ohne Panik. Speichern ist atomar
-//! (Temp-Datei + Rename im selben Verzeichnis).
+//! Stored at `$XDG_CONFIG_HOME/vpaint/settings.json` (fallback
+//! `$HOME/.config/vpaint/settings.json`). Loading is robust: missing or
+//! corrupt files become defaults, without a panic. Saving is atomic
+//! (temp file + rename in the same directory).
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use vpaint_core::{GradientKind, Rgba8, ShapeStyle};
 
-/// Aktuelle Schemaversion der Einstellungsdatei.
+/// Current schema version of the settings file.
 pub(crate) const SETTINGS_VERSION: u32 = 1;
-/// Maximale Anzahl MRU-Dateien.
+/// Maximum number of MRU files.
 pub(crate) const MAX_RECENT_FILES: usize = 10;
-/// Maximale Anzahl zuletzt in vkpaint geöffneter Ordner.
+/// Maximum number of folders recently opened in vkpaint.
 pub(crate) const MAX_RECENT_DIRS: usize = 6;
-/// Default-Undo-Limit.
+/// Default undo limit.
 pub(crate) const DEFAULT_UNDO_LIMIT: usize = 64;
-/// Undo-Limit-Grenzen.
+/// Undo limit bounds.
 pub(crate) const MIN_UNDO_LIMIT: usize = 1;
 pub(crate) const MAX_UNDO_LIMIT: usize = 256;
-/// Default für das Transparenz-Schachbrett.
+/// Default for the transparency checkerboard.
 pub(crate) const DEFAULT_CHECKERBOARD: bool = true;
-/// Default-Zellgröße des Schachbretts.
+/// Default checkerboard cell size.
 pub(crate) const DEFAULT_CHECKER_SIZE: u32 = 8;
-/// Grenzen der Schachbrett-Zellgröße.
+/// Bounds of the checkerboard cell size.
 pub(crate) const MIN_CHECKER_SIZE: u32 = 4;
 pub(crate) const MAX_CHECKER_SIZE: u32 = 64;
-/// Default für das Dokumentraster.
+/// Default for the document grid.
 pub(crate) const DEFAULT_SHOW_GRID: bool = false;
-/// Default-Rasterweite in Dokumentpixeln.
+/// Default grid spacing in document pixels.
 pub(crate) const DEFAULT_GRID_SIZE: u32 = 32;
-/// Grenzen der Rasterweite.
+/// Bounds of the grid spacing.
 pub(crate) const MIN_GRID_SIZE: u32 = 4;
 pub(crate) const MAX_GRID_SIZE: u32 = 256;
-/// Default für die Lineale.
+/// Default for the rulers.
 pub(crate) const DEFAULT_SHOW_RULERS: bool = true;
-/// Standard-Akzentfarbe: Sakura-Rosé.
+/// Default accent color: Sakura Rosé.
 pub(crate) const DEFAULT_THEME_ACCENT: [u8; 3] = [0xe7, 0xa3, 0xb4];
 /// Default transparency of the selected-area tint (percent).
 pub(crate) const DEFAULT_SELECTION_FILL_TRANSPARENCY: u8 = 75;
@@ -47,14 +47,14 @@ fn default_selection_fill_transparency() -> u8 {
 }
 
 
-/// Maximale Anzahl gespeicherter Custom-Font-Dateien.
+/// Maximum number of stored custom font files.
 pub(crate) const MAX_CUSTOM_FONTS: usize = 16;
 
 fn default_theme_accent() -> [u8; 3] {
     DEFAULT_THEME_ACCENT
 }
 
-/// Editor-Theme der Oberfläche.
+/// Editor theme of the UI.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Theme {
@@ -76,7 +76,7 @@ impl Theme {
     }
 }
 
-/// UI-Schriftfamilie (gebündelte Fonts, kein System-Lookup nötig).
+/// UI font family (bundled fonts, no system lookup required).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum UiFont {
@@ -108,8 +108,8 @@ impl UiFont {
     }
 }
 
-/// Panel-/Fensterarchitektur. Radial benutzt dieselben unabhängigen Fenster
-/// wie Floating; das Window-Menü öffnet dort ein Kreis-Menü.
+/// Panel/window architecture. Radial uses the same independent windows
+/// as Floating; the Window menu opens a circle menu there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum WindowDesign {
@@ -273,8 +273,8 @@ pub(crate) fn default_brush_presets() -> Vec<BrushPreset> {
     ]
 }
 
-/// Custom-Palette: RGB-Deduplikation, stabile Reihenfolge, hartes Speicherlimit.
-/// Ein leeres `Some` ist erlaubt und erzeugt sicher ein leeres Colors-Rad.
+/// Custom palette: RGB deduplication, stable order, hard storage limit.
+/// An empty `Some` is allowed and safely creates an empty colors wheel.
 pub(crate) fn sanitize_radial_palette(colors: Vec<[u8; 3]>) -> Vec<[u8; 3]> {
     let mut result = Vec::with_capacity(colors.len().min(MAX_RADIAL_COLORS));
     for color in colors {
@@ -289,7 +289,7 @@ pub(crate) fn sanitize_radial_palette(colors: Vec<[u8; 3]>) -> Vec<[u8; 3]> {
     result
 }
 
-/// Persistente Fensterposition/-größe in logischen Bildschirmpixeln.
+/// Persistent window position/size in logical screen pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PanelWindowRect {
     pub(crate) x: f32,
@@ -332,16 +332,16 @@ pub(crate) fn default_panel_geometry() -> [PanelWindowRect; 5] {
     ]
 }
 
-/// Default-Sichtbarkeit der Panels (F5–F8).
+/// Default visibility of the panels (F5–F8).
 pub(crate) const DEFAULT_SHOW_TOOLS_PANEL: bool = true;
 pub(crate) const DEFAULT_SHOW_HISTORY_PANEL: bool = true;
 pub(crate) const DEFAULT_SHOW_LAYERS_PANEL: bool = true;
 pub(crate) const DEFAULT_SHOW_COLORS_PANEL: bool = true;
-/// Die rechte Einstellungsleiste ist offen.
+/// The right settings bar is open.
 pub(crate) const DEFAULT_SHOW_SIDE_PANEL: bool = true;
-/// Default-Speicherlimit der History in MiB.
+/// Default history memory limit in MiB.
 pub(crate) const DEFAULT_UNDO_MEMORY_MB: u32 = 1024;
-/// Grenzen des History-Speicherlimits (MiB).
+/// Bounds of the history memory limit (MiB).
 pub(crate) const MIN_UNDO_MEMORY_MB: u32 = 64;
 pub(crate) const MAX_UNDO_MEMORY_MB: u32 = 8192;
 
@@ -350,14 +350,14 @@ const MAX_BRUSH_RADIUS: f32 = 128.0;
 const MIN_STROKE_WIDTH: f32 = 1.0;
 const MAX_STROKE_WIDTH: f32 = 64.0;
 
-/// Persistierte Einstellungen (JSON, versioniert).
+/// Persisted settings (JSON, versioned).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct PersistedSettings {
     pub(crate) version: u32,
-    /// Primärfarbe als RGBA.
+    /// Primary color as RGBA.
     pub(crate) color: [u8; 4],
-    /// Sekundärfarbe (Gradient-Ende, Rechtsklick-Pinsel) als RGBA.
+    /// Secondary color (gradient end, right-click brush) as RGBA.
     pub(crate) secondary_color: [u8; 4],
     pub(crate) brush_radius: f32,
     pub(crate) brush_hardness: f32,
@@ -368,46 +368,46 @@ pub(crate) struct PersistedSettings {
     pub(crate) gradient_kind: GradientKind,
     /// Undo-Limit (1..=256).
     pub(crate) undo_limit: usize,
-    /// Transparenz-Schachbrett im Canvas anzeigen.
+    /// Show the transparency checkerboard on the canvas.
     pub(crate) checkerboard: bool,
-    /// Zellgröße des Schachbretts (4..=64).
+    /// Checkerboard cell size (4..=64).
     pub(crate) checker_size: u32,
-    /// Dokumentraster anzeigen.
+    /// Show the document grid.
     pub(crate) show_grid: bool,
     /// Rasterweite in Dokumentpixeln (4..=256).
     pub(crate) grid_size: u32,
-    /// Lineale oben/links anzeigen.
+    /// Show rulers at the top/left.
     pub(crate) show_rulers: bool,
     /// Hell/Dunkel-Theme.
     pub(crate) theme: Theme,
-    /// UI-Schriftfamilie.
+    /// UI font family.
     pub(crate) ui_font: UiFont,
-    /// Zusätzlich importierte TTF/OTF-Dateien.
+    /// Additionally imported TTF/OTF files.
     pub(crate) custom_fonts: Vec<PathBuf>,
-    /// Aktive Custom-Font-Datei; `None` = gebündelte UiFont.
+    /// Active custom font file; `None` = bundled UiFont.
     pub(crate) custom_font: Option<PathBuf>,
-    /// Manuell gewählte Theme-Akzentfarbe (Default: Sakura-Rosé).
+    /// Manually chosen theme accent color (default: Sakura rose).
     #[serde(default = "default_theme_accent")]
     pub(crate) theme_accent: [u8; 3],
     /// Transparency of the selected-area tint in percent (0 = opaque, 100 = invisible).
     #[serde(default = "default_selection_fill_transparency")]
     pub(crate) selection_fill_transparency: u8,
-    /// Panel-Sichtbarkeit (F5/F6/F7/F8).
+    /// Panel visibility (F5/F6/F7/F8).
     pub(crate) show_tools_panel: bool,
     pub(crate) show_history_panel: bool,
     pub(crate) show_layers_panel: bool,
     pub(crate) show_colors_panel: bool,
-    /// Rechte Einstellungsleiste ein- oder ausgeklappt.
+    /// Right settings bar expanded or collapsed.
     pub(crate) show_side_panel: bool,
     pub(crate) window_design: WindowDesign,
-    /// Tools, History, Layers, Colors, Settings (in dieser Reihenfolge).
+    /// Tools, History, Layers, Colors, Settings (in this order).
     pub(crate) panel_geometry: [PanelWindowRect; 5],
     pub(crate) radial_outer_radius: f32,
-    /// Pro Panel (Tools/History/Layers/Colors/Settings) gespeicherte
-    /// Radialgroesse, unabhaengig vom globalen Slider.
+    /// Per panel (Tools/History/Layers/Colors/Settings) stored
+    /// radial size, independent of the global slider.
     pub(crate) radial_radii: [f32; 5],
     pub(crate) radial_click_button: RadialClickButton,
-    /// `None` = eingebaute Palette; `Some` = explizite Benutzer-Palette.
+    /// `None` = built-in palette; `Some` = explicit user palette.
     pub(crate) radial_palette: Option<Vec<[u8; 3]>>,
     pub(crate) show_guides: bool,
     pub(crate) snap_to_guides: bool,
@@ -435,17 +435,17 @@ pub(crate) struct PersistedSettings {
     pub(crate) ai_colorize_model: String,
     #[serde(default)]
     pub(crate) ai_colorize_preset: crate::ai_colorize::AiPreset,
-    /// Speicherlimit der History in MiB (64..=8192).
+    /// History memory limit in MiB (64..=8192).
     pub(crate) undo_memory_mb: u32,
-    /// Zuletzt geöffnete Dateien, neueste zuerst (max. 10).
+    /// Recently opened files, newest first (max 10).
     pub(crate) recent_files: Vec<PathBuf>,
-    /// Zuletzt in vkpaint geöffnete Ordner, neueste zuerst (max. 6).
+    /// Folders recently opened in vkpaint, newest first (max 6).
     pub(crate) recent_dirs: Vec<PathBuf>,
-    /// Zuletzt genutzte Effekt-Menü-IDs, neueste zuerst (max. 5).
+    /// Recently used effect-menu ids, newest first (max 5).
     pub(crate) recent_effects: Vec<String>,
-    /// Zuletzt geöffnete/gespeicherte Datei (informativ/MRU-Fallback).
+    /// Last opened/saved file (informational / MRU fallback).
     pub(crate) last_path: Option<PathBuf>,
-    /// CAVA-artiger Ausgabe-Visualizer. Aus, bis der Nutzer ihn einschaltet.
+    /// CAVA-style output visualizer. Off until the user enables it.
     #[serde(default = "crate::visualizer::default_visualizer")]
     pub(crate) visualizer: crate::visualizer::VisualizerSettings,
 }
@@ -526,8 +526,8 @@ fn clamp_or(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
 }
 
 impl PersistedSettings {
-    /// Klemmt alle Werte in gültige Bereiche und bereinigt die MRU-Liste
-    /// (leere Pfade raus, Duplikate raus, Cap 10, neueste zuerst).
+    /// Clamps every value into a valid range and cleans the MRU list
+    /// (drop empty paths, drop duplicates, cap 10, newest first).
     pub(crate) fn sanitized(mut self) -> Self {
         let defaults = Self::default();
         self.version = SETTINGS_VERSION;
@@ -634,8 +634,8 @@ impl PersistedSettings {
             }
         }
         self.custom_fonts = fonts;
-        // Migration für bestehende Sessions: die Ordner der zuletzt in
-        // vkpaint geöffneten Dateien sind ebenfalls vkpaint-eigene Verläufe.
+        // Migration for existing sessions: the folders of files recently
+        // opened in vkpaint are also vkpaint-owned histories.
         if self.recent_dirs.is_empty() {
             for path in self.recent_files.clone() {
                 if let Some(parent) = path.parent() {
@@ -654,8 +654,8 @@ impl PersistedSettings {
         {
             self.last_path = None;
         }
-        // Fallback: falls die MRU-Liste leer ist (z. B. alte Config), die
-        // zuletzt genutzte Datei als einzigen Eintrag anbieten.
+        // Fallback: if the MRU list is empty (for example an old config), offer
+        // the last used file as the only entry.
         if self.recent_files.is_empty()
             && let Some(last) = self.last_path.clone()
         {
@@ -673,10 +673,10 @@ impl PersistedSettings {
     }
 }
 
-/// Reine XDG-Auflösung (ohne Env-Zugriff, damit headless/parallel testbar).
+/// Pure XDG resolution (no env access, so it is headless/parallel testable).
 ///
-/// Vorrang: nicht-leeres `XDG_CONFIG_HOME/vpaint`, sonst
-/// `HOME/.config/vpaint`; fehlen/leeren beide → `None`.
+/// Precedence: non-empty `XDG_CONFIG_HOME/vpaint`, otherwise
+/// `HOME/.config/vpaint`; if both are missing/empty -> `None`.
 fn config_dir_from(
     xdg: Option<&std::ffi::OsStr>,
     home: Option<&std::ffi::OsStr>,
@@ -701,7 +701,7 @@ fn settings_path_from(
     config_dir_from(xdg, home).map(|dir| dir.join("settings.json"))
 }
 
-/// Vollständiger Pfad der Einstellungsdatei (falls HOME/XDG vorhanden).
+/// Full path of the settings file (if HOME/XDG is present).
 pub(crate) fn settings_path() -> Option<PathBuf> {
     settings_path_from(
         std::env::var_os("XDG_CONFIG_HOME").as_deref(),
@@ -709,7 +709,7 @@ pub(crate) fn settings_path() -> Option<PathBuf> {
     )
 }
 
-/// Lädt Einstellungen robust: fehlende/kaputte Datei → Defaults.
+/// Loads settings robustly: a missing/corrupt file → defaults.
 pub(crate) fn load_from(path: &Path) -> PersistedSettings {
     match std::fs::read(path) {
         Ok(bytes) => match serde_json::from_slice::<PersistedSettings>(&bytes) {
@@ -733,7 +733,7 @@ pub(crate) fn load_from(path: &Path) -> PersistedSettings {
     }
 }
 
-/// Einstellungspfad: Portable-Modus (`<exe>/vpaint-settings.json`) gewinnt,
+/// Settings path: portable mode (`<exe>/vpaint-settings.json`) wins,
 /// sonst XDG/HOME.
 pub(crate) fn settings_path_in(portable_root: Option<&Path>) -> Option<PathBuf> {
     portable_root
@@ -741,12 +741,12 @@ pub(crate) fn settings_path_in(portable_root: Option<&Path>) -> Option<PathBuf> 
         .or_else(settings_path)
 }
 
-/// Lädt Einstellungen; `portable_root` = Exe-Verzeichnis im Portable-Modus.
+/// Loads settings; `portable_root` = the executable directory in portable mode.
 pub(crate) fn load_in(portable_root: Option<&Path>) -> PersistedSettings {
     settings_path_in(portable_root).map_or_else(PersistedSettings::default, |path| load_from(&path))
 }
 
-/// Speichert atomar: erst Temp-Datei, dann Rename im gleichen Verzeichnis.
+/// Saves atomically: temp file first, then rename in the same directory.
 pub(crate) fn save_to(path: &Path, settings: &PersistedSettings) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -759,8 +759,8 @@ pub(crate) fn save_to(path: &Path, settings: &PersistedSettings) -> std::io::Res
     Ok(())
 }
 
-/// Speichert am Standardpfad; Fehler werden geloggt, aber nie propagiert.
-/// Speichert am Portable-/Standardpfad; Fehler werden geloggt, nie propagiert.
+/// Saves at the default path; errors are logged but never propagated.
+/// Saves at the portable/default path; errors are logged, never propagated.
 pub(crate) fn save_in(settings: &PersistedSettings, portable_root: Option<&Path>) {
     let Some(path) = settings_path_in(portable_root) else {
         return;
@@ -770,20 +770,20 @@ pub(crate) fn save_in(settings: &PersistedSettings, portable_root: Option<&Path>
     }
 }
 
-/// Fügt `path` vorne in die MRU-Liste ein (Dedupe, Cap).
+/// Inserts `path` at the front of the MRU list (dedupe, cap).
 pub(crate) fn push_recent(recent: &mut Vec<PathBuf>, path: &Path) {
     recent.retain(|existing| existing != path);
     recent.insert(0, path.to_path_buf());
     recent.truncate(MAX_RECENT_FILES);
 }
 
-/// Normalisiert einen Ordnerpfad für den Verlauf (Symlinks/`..`/Slash-
-/// Varianten sollen nicht als getrennte Einträge erscheinen).
+/// Normalizes a folder path for the history (symlinks/`..`/slash
+/// variants should not appear as separate entries).
 pub(crate) fn normalize_dir(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Merkt einen in vkpaint geöffneten Ordner (max. 6, dedupliziert).
+/// Remembers a folder opened in vkpaint (max 6, deduplicated).
 pub(crate) fn push_recent_dir(recent: &mut Vec<PathBuf>, path: &Path) {
     if path.as_os_str().is_empty() || !path.is_dir() {
         return;
@@ -886,7 +886,7 @@ mod tests {
             last_path: Some(PathBuf::from("/tmp/b.vpaint")),
             ..PersistedSettings::default()
         };
-        // Unbekannte/fehlende Felder werden via #[serde(default)] toleriert.
+        // Unknown/missing fields are tolerated via #[serde(default)].
         save_to(&path, &settings).expect("save");
         let loaded = load_from(&path);
         assert_eq!(loaded.color, [10, 20, 30, 255]);
@@ -957,7 +957,7 @@ mod tests {
         std::fs::write(&corrupt, b"{ this is not json").expect("write");
         assert_eq!(load_from(&corrupt), PersistedSettings::default());
 
-        // Gültiges JSON, aber Werte außerhalb der Bereiche werden geklemmt.
+        // Valid JSON, but values outside the ranges are clamped.
         let clamped = dir.join("clamped.json");
         std::fs::write(
             &clamped,
@@ -1003,7 +1003,7 @@ mod tests {
         assert_eq!(settings.panel_geometry[0].width, 80.0);
         assert_eq!(settings.panel_geometry[0].height, 1_600.0);
 
-        // Alte Settings ohne die neuen Felder laden mit Docked + Defaults.
+        // Old settings without the new fields load as Docked + defaults.
         let legacy: PersistedSettings =
             serde_json::from_slice(br#"{"version":1}"#).expect("legacy settings");
         assert_eq!(legacy.window_design, WindowDesign::Docked);
@@ -1051,9 +1051,9 @@ mod tests {
     #[test]
     fn sanitize_dedupes_and_caps_recent_files() {
         let mut recent: Vec<PathBuf> = (0..20)
-            .map(|index| PathBuf::from(format!("/tmp/datei-{index}.png")))
+            .map(|index| PathBuf::from(format!("/tmp/file-{index}.png")))
             .collect();
-        recent.insert(0, PathBuf::from("/tmp/datei-3.png"));
+        recent.insert(0, PathBuf::from("/tmp/file-3.png"));
         recent.push(PathBuf::new());
         let settings = PersistedSettings {
             recent_files: recent,
@@ -1062,7 +1062,7 @@ mod tests {
         }
         .sanitized();
         assert_eq!(settings.recent_files.len(), MAX_RECENT_FILES);
-        assert_eq!(settings.recent_files[0], PathBuf::from("/tmp/datei-3.png"));
+        assert_eq!(settings.recent_files[0], PathBuf::from("/tmp/file-3.png"));
         assert!(settings.last_path.is_none());
         let mut seen = std::collections::HashSet::new();
         for path in &settings.recent_files {
@@ -1219,7 +1219,7 @@ mod tests {
         let home = OsStr::new("/home/test");
         let xdg = OsStr::new("/xdg-data");
 
-        // Nicht-leeres XDG_CONFIG_HOME hat Vorrang.
+        // A non-empty XDG_CONFIG_HOME takes precedence.
         assert_eq!(
             config_dir_from(Some(xdg), Some(home)),
             Some(PathBuf::from("/xdg-data/vpaint"))
@@ -1229,12 +1229,12 @@ mod tests {
             Some(PathBuf::from("/xdg-data/vpaint/settings.json"))
         );
 
-        // Leeres XDG_CONFIG_HOME -> ~/.config Fallback.
+        // Empty XDG_CONFIG_HOME -> ~/.config fallback.
         assert_eq!(
             config_dir_from(Some(OsStr::new("")), Some(home)),
             Some(PathBuf::from("/home/test/.config/vpaint"))
         );
-        // Kein XDG_CONFIG_HOME -> ~/.config.
+        // No XDG_CONFIG_HOME -> ~/.config.
         assert_eq!(
             config_dir_from(None, Some(home)),
             Some(PathBuf::from("/home/test/.config/vpaint"))
@@ -1244,7 +1244,7 @@ mod tests {
             Some(PathBuf::from("/home/test/.config/vpaint/settings.json"))
         );
 
-        // Ohne HOME/XDG (oder leer) gibt es keinen Settings-Pfad -> Defaults.
+        // Without HOME/XDG (or empty) there is no settings path -> defaults.
         assert_eq!(config_dir_from(None, None), None);
         assert_eq!(config_dir_from(Some(OsStr::new("")), None), None);
         assert_eq!(
@@ -1266,7 +1266,7 @@ mod tests {
             let loaded = load_from(&path);
             assert_eq!(loaded.gradient_kind, kind, "roundtrip for {kind:?}");
         }
-        // Alte Dateien mit Linear/Radial bleiben lesbar (Default-Serde).
+        // Old files with Linear/Radial stay readable (default serde).
         let legacy = PersistedSettings {
             gradient_kind: GradientKind::Radial,
             ..PersistedSettings::default()
@@ -1302,9 +1302,9 @@ mod tests {
     #[test]
     fn portable_settings_path_and_roundtrip() {
         let dir = temp_dir("portable");
-        let path = settings_path_in(Some(&dir)).expect("pfad");
+        let path = settings_path_in(Some(&dir)).expect("path");
         assert_eq!(path, dir.join("vpaint-settings.json"));
-        // XDG-Variante bleibt unverändert.
+        // The XDG variant stays unchanged.
         assert!(settings_path_in(None).is_none() || settings_path_in(None).is_some());
 
         let settings = PersistedSettings {

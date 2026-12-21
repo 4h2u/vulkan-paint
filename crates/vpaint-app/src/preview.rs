@@ -1,10 +1,10 @@
-//! CPU-Vorschau für Effekte.
+//! CPU preview for effects.
 //!
-//! Die Vorschau arbeitet immer auf einer herunterskalierten Kopie der aktiven
-//! Bitmap-Ebene (bilinear, max. 256 px), wendet den CPU-Effekt inklusive
-//! Selection-Maske an und hält das Ergebnis als egui-`TextureHandle` im Cache.
-//! Sie ist damit unabhängig vom GPU-Pfad und kann weder GPU-Fehler noch
-//! 0-Größen-Panics verursachen.
+//! The preview always works on a downscaled copy of the active
+//! bitmap layer (bilinear, max 256 px), applies the CPU effect including
+//! the selection mask and keeps the result as an egui `TextureHandle` in the cache.
+//! It is therefore independent of the GPU path and can cause neither GPU errors nor
+//! 0-size panics.
 
 use eframe::egui;
 use vpaint_core::{
@@ -12,10 +12,10 @@ use vpaint_core::{
     surface::ResampleFilter,
 };
 
-/// Maximale Kantenlänge der Vorschau in Pixeln.
+/// Maximum edge length of the preview in pixels.
 pub(crate) const MAX_PREVIEW_SIZE: u32 = 256;
 
-/// Billige Signatur einer Surface (Dimensionen + gesampelte Prüfsumme).
+/// Cheap signature of a surface (dimensions + sampled checksum).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SurfaceSignature {
     pub(crate) width: u32,
@@ -23,7 +23,7 @@ pub(crate) struct SurfaceSignature {
     pub(crate) checksum: u64,
 }
 
-/// Billige Signatur einer Auswahlmaske.
+/// Cheap signature of a selection mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SelectionSignature {
     pub(crate) width: u32,
@@ -32,13 +32,13 @@ pub(crate) struct SelectionSignature {
 }
 
 fn sample_checksum(bytes: &[u8]) -> u64 {
-    // FNV-1a über höchstens ~4096 gesampelte Bytes (O(1) unabhängig von der
-    // Bildgröße, deterministisch).
+    // FNV-1a over at most ~4096 sampled bytes (O(1) independent of the
+    // image size, deterministic).
     let mut checksum = 0xcbf2_9ce4_8422_2325u64;
     let step = (bytes.len() / 4096).max(1);
     for (index, &byte) in bytes.iter().enumerate() {
-        // Die ersten 4 KiB immer erfassen (kleine Änderungen oben links), den
-        // Rest gleichmäßig sampeln -> O(1) bezogen auf die Bildgröße.
+        // Always include the first 4 KiB (small changes at the top left) and
+        // sample the rest evenly -> O(1) relative to the image size.
         if index < 4096 || index % step == 0 {
             checksum ^= u64::from(byte);
             checksum = checksum.wrapping_mul(0x0000_0100_0000_01b3);
@@ -63,8 +63,8 @@ pub(crate) fn selection_signature(selection: &Selection) -> SelectionSignature {
     }
 }
 
-/// Vorschau-Dimensionen: verkleinert so, dass die längere Kante ≤ 256 ist;
-/// kleine Bilder bleiben unverändert.
+/// Preview dimensions: scaled down so the longer edge is ≤ 256;
+/// small images stay unchanged.
 pub(crate) fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
     if width == 0 || height == 0 {
         return (0, 0);
@@ -79,7 +79,7 @@ pub(crate) fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
     (scaled_width.max(1), scaled_height.max(1))
 }
 
-/// Skaliert eine Auswahlmaske auf die Vorschaugröße (Box-Sampling).
+/// Scales a selection mask to the preview size (box sampling).
 pub(crate) fn resample_selection(
     selection: &Selection,
     new_width: u32,
@@ -93,7 +93,7 @@ pub(crate) fn resample_selection(
     let mut mask = vec![0u8; new_width as usize * new_height as usize];
     for y in 0..new_height {
         for x in 0..new_width {
-            // 2×2-Samples pro Zielpixel, gemittelt (weiche Kanten bleiben).
+            // 2×2 samples per target pixel, averaged (soft edges preserved).
             let mut sum = 0u32;
             for offset_y in [0.25f64, 0.75] {
                 for offset_x in [0.25f64, 0.75] {
@@ -114,9 +114,9 @@ pub(crate) fn resample_selection(
     Selection::from_mask(new_width, new_height, mask)
 }
 
-/// Baut die Vorschau-Surface: Downscale (bilinear) → CPU-Effekt → Maskierung.
+/// Builds the preview surface: downscale (bilinear) → CPU effect → masking.
 ///
-/// Gibt `None` bei leerer Basis zurück (0-Größe); niemals Panic.
+/// Returns `None` for an empty base (0 size); never panics.
 pub(crate) fn build_preview(
     base: &Surface,
     selection: Option<&Selection>,
@@ -133,7 +133,7 @@ pub(crate) fn build_preview(
     Some(apply_masked(&small, &effected, scaled_selection.as_ref()))
 }
 
-/// Cache-Schlüssel: Effekt + Basis-Signatur + Auswahl-Signatur.
+/// Cache key: effect + base signature + selection signature.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PreviewKey {
     spec: EffectSpec,
@@ -151,7 +151,7 @@ impl PreviewKey {
     }
 }
 
-/// Cache für die egui-Vorschau-Textur.
+/// Cache for the egui preview texture.
 #[derive(Default)]
 pub(crate) struct EffectPreview {
     key: Option<PreviewKey>,
@@ -159,8 +159,8 @@ pub(crate) struct EffectPreview {
 }
 
 impl EffectPreview {
-    /// Liefert die Texture-ID der aktuellen Vorschau (oder `None`, wenn keine
-    /// Vorschau möglich ist, z. B. leere Surface).
+    /// Returns the texture id of the current preview (or `None` when no
+    /// preview is possible, for example an empty surface).
     pub(crate) fn texture(
         &mut self,
         ctx: &egui::Context,
@@ -191,7 +191,7 @@ impl EffectPreview {
         self.texture.as_ref().map(|texture| texture.id())
     }
 
-    /// `true`, wenn die aktuelle Vorschau zu dieser Basis/Spec passt (Cache-Hit).
+    /// `true` when the current preview matches this base/spec (cache hit).
     #[cfg(test)]
     pub(crate) fn is_cached_for(
         &self,
@@ -202,7 +202,7 @@ impl EffectPreview {
         self.key == Some(PreviewKey::new(base, selection, spec))
     }
 
-    /// Verwirft den Cache (z. B. beim Schließen eines Dialogs).
+    /// Drops the cache (for example when a dialog closes).
     pub(crate) fn clear(&mut self) {
         self.key = None;
         self.texture = None;
@@ -244,7 +244,7 @@ mod tests {
         let spec = EffectSpec::Invert;
         let preview = build_preview(&base, None, &spec).expect("preview");
         assert_eq!((preview.width(), preview.height()), (256, 128));
-        // Vorschau entspricht der CPU-Referenz auf der herunterskalierten Basis.
+        // The preview matches the CPU reference on the downscaled base.
         let small = base.resampled(256, 128, ResampleFilter::Bilinear);
         assert_eq!(preview, apply_effect(&small, &spec));
     }
@@ -267,7 +267,7 @@ mod tests {
         let selection = Selection::rectangle(200, 100, Rect::new(0, 0, 100, 100));
         let preview = build_preview(&base, Some(&selection), &EffectSpec::Invert).expect("preview");
         let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
-        // Linke Hälfte invertiert, rechte Hälfte unverändert.
+        // Left half inverted, right half unchanged.
         let left = Point::new(10, 10);
         let right = Point::new(preview.width() as i32 - 10, 10);
         assert_eq!(
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn texture_cache_hits_without_work_and_updates_on_change() {
-        // egui-Context funktioniert headless (nur Texture-Registrierung).
+        // The egui context works headless (texture registration only).
         let ctx = egui::Context::default();
         let base = gradient_surface(128, 64);
         let mut preview = EffectPreview::default();
@@ -348,13 +348,13 @@ mod tests {
         let second = preview.texture(&ctx, &base, None, &EffectSpec::Invert);
         assert_eq!(first, second, "cache hit returns the same texture id");
 
-        // Anderer Effekt -> neuer Cache-Schlüssel (Textur wird aktualisiert).
+        // A different effect -> a new cache key (the texture is updated).
         let third = preview.texture(&ctx, &base, None, &EffectSpec::Grayscale);
         assert!(third.is_some());
         assert!(preview.is_cached_for(&base, None, &EffectSpec::Grayscale));
         assert!(!preview.is_cached_for(&base, None, &EffectSpec::Invert));
 
-        // Leere Surface -> None, ohne Panic und ohne Cache-Müll.
+        // Empty surface -> None, without a panic and without cache junk.
         let empty = Surface::new(0, 0, Rgba8::BLACK);
         assert!(
             preview
@@ -375,7 +375,7 @@ mod tests {
         let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
         assert_eq!(preview, apply_effect(&small, &spec));
 
-        // Identity-Glow (Radius 0) -> reine Downscale-Basis.
+        // Identity glow (radius 0) -> pure downscale base.
         let neutral = EffectSpec::Glow {
             radius: 0.0,
             intensity: 1.0,
@@ -391,7 +391,7 @@ mod tests {
         let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
         assert_eq!(preview, apply_effect(&small, &spec));
 
-        // Andere Pinselgröße -> anderer Cache-Schlüssel und anderes Ergebnis.
+        // A different brush size -> a different cache key and a different result.
         let bigger = EffectSpec::OilPaint { brush_size: 6 };
         assert_ne!(
             PreviewKey::new(&base, None, &spec),
@@ -412,7 +412,7 @@ mod tests {
         let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
         assert_eq!(preview, apply_effect(&small, &motion));
 
-        // Distanz 0 = Identität -> reine Downscale-Basis.
+        // Distance 0 = identity -> pure downscale base.
         let neutral = EffectSpec::MotionBlur {
             distance: 0.0,
             angle: 90.0,
@@ -424,7 +424,7 @@ mod tests {
         let pencil_preview = build_preview(&base, None, &pencil).expect("preview");
         assert_eq!(pencil_preview, apply_effect(&small, &pencil));
 
-        // Verschiedene Stärken -> anderer Cache-Key und anderes Ergebnis.
+        // Different strengths -> a different cache key and a different result.
         let softer = EffectSpec::PencilSketch { strength: 0.5 };
         assert_ne!(
             PreviewKey::new(&base, None, &pencil),
@@ -445,7 +445,7 @@ mod tests {
         let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
         assert_eq!(preview, apply_effect(&small, &spec));
 
-        // Alle Werte 0 = Identität -> reine Downscale-Basis.
+        // All values 0 = identity -> pure downscale base.
         let neutral = EffectSpec::HueSaturation {
             hue: 0.0,
             saturation: 0.0,
@@ -479,7 +479,7 @@ mod tests {
             );
         }
 
-        // Neutrale Parameter -> reine Downscale-Basis.
+        // Neutral parameters -> pure downscale base.
         for spec in [
             EffectSpec::Exposure { amount: 0.0 },
             EffectSpec::TemperatureTint {
@@ -492,7 +492,7 @@ mod tests {
             assert_eq!(preview, small, "neutral preview for {spec:?}");
         }
 
-        // InvertAlpha: Alpha invertiert, RGB bleibt gleich.
+        // InvertAlpha: alpha inverted, RGB stays the same.
         let preview = build_preview(&base, None, &EffectSpec::InvertAlpha).expect("preview");
         for (before, after) in small.pixels().iter().zip(preview.pixels().iter()).take(64) {
             assert_eq!((before.r, before.g, before.b), (after.r, after.g, after.b));
@@ -507,7 +507,7 @@ mod tests {
         let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
         assert_eq!(preview, apply_effect(&small, &spec));
 
-        // Bereits voll gestreckte Fläche (0/255 vorhanden) -> unverändert.
+        // An already fully stretched range (0/255 present) -> unchanged.
         let mut flat = Surface::new(2, 1, Rgba8::BLACK);
         flat.set(Point::new(1, 0), Rgba8::WHITE);
         let preview = build_preview(&flat, None, &spec).expect("preview");
@@ -524,7 +524,7 @@ mod tests {
         let small = base.resampled(preview.width(), preview.height(), ResampleFilter::Bilinear);
         assert_eq!(preview, apply_effect(&small, &spec));
 
-        // Stärke 0 = Identität -> reine Downscale-Basis.
+        // Strength 0 = identity -> pure downscale base.
         let neutral = EffectSpec::Vignette {
             amount: 0.0,
             radius: 0.5,
@@ -543,7 +543,7 @@ mod tests {
         let ink = EffectSpec::InkSketch { strength: 1.5 };
         let ink_preview = build_preview(&base, None, &ink).expect("preview");
         assert_eq!(ink_preview, apply_effect(&small, &ink));
-        // Stärke 0 = Identität -> reine Downscale-Basis.
+        // Strength 0 = identity -> pure downscale base.
         let neutral = EffectSpec::InkSketch { strength: 0.0 };
         assert_eq!(
             build_preview(&base, None, &neutral).expect("preview"),
@@ -556,7 +556,7 @@ mod tests {
         };
         let clouds_preview = build_preview(&base, None, &clouds).expect("preview");
         assert_eq!(clouds_preview, apply_effect(&small, &clouds));
-        // Deterministisch pro Seed/Scale; anderer Seed -> anderes Bild.
+        // Deterministic per seed/scale; a different seed -> a different image.
         assert_eq!(
             build_preview(&base, None, &clouds).expect("preview"),
             clouds_preview
@@ -569,7 +569,7 @@ mod tests {
             build_preview(&base, None, &other_seed).expect("preview"),
             clouds_preview
         );
-        // Alpha bleibt bei beiden Effekten unverändert.
+        // Alpha stays unchanged for both effects.
         for preview in [&ink_preview, &clouds_preview] {
             for (before, after) in small.pixels().iter().zip(preview.pixels().iter()) {
                 assert_eq!(before.a, after.a);
@@ -593,7 +593,7 @@ mod tests {
         };
         assert_eq!(preview, apply_effect(&small, &spec));
 
-        // Kein Schatten (Deckkraft 0) -> reine Downscale-Basis.
+        // No shadow (opacity 0) -> pure downscale base.
         let neutral = EffectSpec::DropShadow {
             offset_x: 8,
             offset_y: 8,
@@ -620,8 +620,8 @@ mod tests {
         };
         assert_eq!(preview, apply_effect(&small, &spec));
 
-        // Transparente Fläche mit opakem Zentrum: die Kontur erweitert das Alpha
-        // um das Zentrum herum (Alpha-Ausgabe wird komponiert).
+        // Transparent area with an opaque center: the outline extends alpha
+        // around the center (the alpha output is composited).
         let mut sparse = Surface::transparent(9, 9);
         sparse.set(Point::new(4, 4), vpaint_core::Rgba8::opaque(200, 200, 200));
         let outline = EffectSpec::Outline {
@@ -650,7 +650,7 @@ mod tests {
         let sharpen = EffectSpec::SharpenLaplacian { amount: 2.0 };
         let sharpen_preview = build_preview(&base, None, &sharpen).expect("preview");
         assert_eq!(sharpen_preview, apply_effect(&small, &sharpen));
-        // Stärke 0 = Identität -> reine Downscale-Basis.
+        // Strength 0 = identity -> pure downscale base.
         let neutral = EffectSpec::SharpenLaplacian { amount: 0.0 };
         assert_eq!(
             build_preview(&base, None, &neutral).expect("preview"),
@@ -663,19 +663,19 @@ mod tests {
         };
         let emboss_preview = build_preview(&base, None, &emboss).expect("preview");
         assert_eq!(emboss_preview, apply_effect(&small, &emboss));
-        // Stärke 0 ist kein No-Op (graue Prägung).
+        // Strength 0 is not a no-op (gray emboss).
         let flat = EffectSpec::DirectionalEmboss {
             angle: 45.0,
             strength: 0.0,
         };
         assert_ne!(build_preview(&base, None, &flat).expect("preview"), small);
-        // Deterministisch pro Winkel/Stärke.
+        // Deterministic per angle/strength.
         assert_eq!(
             build_preview(&base, None, &emboss).expect("preview"),
             emboss_preview
         );
 
-        // Alpha bleibt bei beiden Effekten unverändert.
+        // Alpha stays unchanged for both effects.
         for preview in [&sharpen_preview, &emboss_preview] {
             for (before, after) in small.pixels().iter().zip(preview.pixels().iter()) {
                 assert_eq!(before.a, after.a);
@@ -704,7 +704,7 @@ mod tests {
             );
         }
 
-        // Neutrale Parameter -> reine Downscale-Basis.
+        // Neutral parameters -> pure downscale base.
         for spec in [
             EffectSpec::RadialBlur { angle_degrees: 0.0 },
             EffectSpec::ZoomBlur { amount: 0.0 },
@@ -738,7 +738,7 @@ mod tests {
             );
         }
 
-        // Neutrale Parameter -> reine Downscale-Basis.
+        // Neutral parameters -> pure downscale base.
         for spec in [
             EffectSpec::Bulge { amount: 0.0 },
             EffectSpec::Twist { angle_degrees: 0.0 },
@@ -772,7 +772,7 @@ mod tests {
                 apply_effect(&small, &spec),
                 "preview mismatch for {spec:?}"
             );
-            // Beide Effekte sind nie Identity und lassen Alpha unverändert.
+            // Neither effect is ever identity, and both leave alpha unchanged.
             assert_ne!(preview, small, "effect must change pixels for {spec:?}");
             for (before, after) in small.pixels().iter().zip(preview.pixels().iter()) {
                 assert_eq!(before.a, after.a, "alpha must stay exact");
@@ -805,13 +805,13 @@ mod tests {
             }
         }
 
-        // Rote Augen mit Stärke 0 = reine Downscale-Basis.
+        // Red eye at strength 0 = pure downscale base.
         assert_eq!(
             build_preview(&base, None, &EffectSpec::RedEyeRemoval { amount: 0.0 })
                 .expect("preview"),
             small
         );
-        // Oberflächen-Weichzeichner ist nie Identity.
+        // Surface blur is never identity.
         assert_ne!(
             build_preview(
                 &base,
@@ -853,7 +853,7 @@ mod tests {
             );
         }
 
-        // Neutrale Parameter -> reine Downscale-Basis.
+        // Neutral parameters -> pure downscale base.
         for spec in [
             EffectSpec::FragmentBlur {
                 fragments: 8,
@@ -904,7 +904,7 @@ mod tests {
             }
         }
 
-        // Neutrale Parameter -> reine Downscale-Basis.
+        // Neutral parameters -> pure downscale base.
         for spec in [
             EffectSpec::ColorBalance {
                 cyan_red: 0.0,
@@ -949,7 +949,7 @@ mod tests {
                 apply_effect(&small, &spec),
                 "preview mismatch for {spec:?}"
             );
-            // Render-Effekte sind nie Identity und lassen Alpha unverändert.
+            // Render effects are never identity and leave alpha unchanged.
             assert_ne!(preview, small, "effect must change pixels for {spec:?}");
             for (before, after) in small.pixels().iter().zip(preview.pixels().iter()) {
                 assert_eq!(before.a, after.a, "alpha must stay exact");
@@ -979,7 +979,7 @@ mod tests {
             );
         }
 
-        // Neutrale Parameter -> reine Downscale-Basis.
+        // Neutral parameters -> pure downscale base.
         for spec in [
             EffectSpec::Lens { amount: 0.0 },
             EffectSpec::Dents {
@@ -1007,7 +1007,7 @@ mod tests {
         };
         let preview = build_preview(&base, None, &spec).expect("preview");
         assert_eq!(preview, apply_effect(&small, &spec));
-        // Stärke 0 = Identität -> reine Downscale-Basis.
+        // Strength 0 = identity -> pure downscale base.
         let neutral = EffectSpec::Bevel {
             angle_degrees: 45.0,
             strength: 0.0,
@@ -1016,7 +1016,7 @@ mod tests {
             build_preview(&base, None, &neutral).expect("preview"),
             small
         );
-        // Alpha bleibt byte-identisch.
+        // Alpha stays byte-identical.
         for (before, after) in small.pixels().iter().zip(preview.pixels().iter()) {
             assert_eq!(before.a, after.a);
         }
@@ -1029,7 +1029,7 @@ mod tests {
             base.resampled(w, h, ResampleFilter::Bilinear)
         };
 
-        // Soften: CPU-Referenz, Alpha bleibt byte-identisch.
+        // Soften: CPU reference, alpha stays byte-identical.
         let soften = EffectSpec::Soften { amount: 0.5 };
         let soften_preview = build_preview(&base, None, &soften).expect("preview");
         assert_eq!(soften_preview, apply_effect(&small, &soften));
@@ -1041,7 +1041,7 @@ mod tests {
             small
         );
 
-        // Polare Inversion: CPU-Referenz; Stärke 0 = reine Basis.
+        // Polar inversion: CPU reference; strength 0 = pure base.
         let polar = EffectSpec::PolarInversion { amount: 1.0 };
         let polar_preview = build_preview(&base, None, &polar).expect("preview");
         assert_eq!(polar_preview, apply_effect(&small, &polar));
@@ -1065,11 +1065,11 @@ mod tests {
         };
         let preview = build_preview(&base, None, &spec).expect("preview");
         assert_eq!(preview, apply_effect(&small, &spec));
-        // Alpha bleibt byte-identisch.
+        // Alpha stays byte-identical.
         for (before, after) in small.pixels().iter().zip(preview.pixels().iter()) {
             assert_eq!(before.a, after.a);
         }
-        // Stärke 0 = reine Downscale-Basis.
+        // Strength 0 = pure downscale base.
         let neutral = EffectSpec::ReduceNoise {
             radius: 2,
             strength: 0.0,

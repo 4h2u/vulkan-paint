@@ -1,7 +1,7 @@
-//! „Acquire“: Bildschirmfoto über verbreitete Werkzeuge und Bild aus der
-//! System-Zwischenablage. Alle externen Prozesse laufen mit getrennten
-//! Argumenten (keine Shell-Strings); fehlende Werkzeuge/Fehler werden als
-//! `Err`-Text zurückgegeben statt zu panicken.
+//! “Acquire”: a screenshot via common tools and an image from the
+//! system clipboard. Every external process runs with separate
+//! arguments (no shell strings); missing tools and errors are returned as
+//! `Err` text instead of panicking.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +12,7 @@ use vpaint_core::geom::Point;
 #[cfg(test)]
 use vpaint_core::{Rgba8, Surface};
 
-/// Ordnet den Werkzeugen ihre Argumente zu (getrennte Argumente, kein Shell).
+/// Maps tools to their arguments (separate arguments, no shell).
 pub(crate) fn screenshot_commands(png: &Path) -> Vec<(String, Vec<String>)> {
     let path = png.display().to_string();
     vec![
@@ -34,7 +34,7 @@ pub(crate) fn screenshot_commands(png: &Path) -> Vec<(String, Vec<String>)> {
     ]
 }
 
-/// `true`, wenn `program` im `PATH` liegt (oder als Pfad existiert).
+/// `true` when `program` is on `PATH` (or exists as a path).
 pub(crate) fn command_available(program: &str) -> bool {
     if program.contains(std::path::MAIN_SEPARATOR) || program.contains('/') {
         return std::path::Path::new(program).is_file();
@@ -48,14 +48,14 @@ pub(crate) fn command_available(program: &str) -> bool {
     })
 }
 
-/// Erstes verfügbares Screenshot-Werkzeug (Resolver für Tests/Fehlertexte).
+/// First available screenshot tool (resolver for tests and error text).
 pub(crate) fn find_screenshot_command(png: &Path) -> Option<(String, Vec<String>)> {
     screenshot_commands(png)
         .into_iter()
         .find(|(program, _)| command_available(program))
 }
 
-/// Eindeutiger Temp-Pfad für ein Screenshot-PNG.
+/// Unique temp path for a screenshot PNG.
 #[cfg(test)]
 pub(crate) fn unique_temp_png_path() -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -114,12 +114,12 @@ impl Drop for TempOutput {
     }
 }
 
-/// SANE-Scanner: erlaubte Auflösungen (DPI).
+/// SANE scanner: allowed resolutions (DPI).
 pub(crate) const SCAN_DPI_OPTIONS: [u32; 4] = [75, 150, 300, 600];
-/// Default-Auflösung für Scans.
+/// Default resolution for scans.
 pub(crate) const DEFAULT_SCAN_DPI: u32 = 300;
 
-/// Klemmt die Auflösung auf die nächste erlaubte SANE-Auflösung.
+/// Clamps the resolution to the nearest allowed SANE resolution.
 pub(crate) fn sanitize_scan_dpi(dpi: u32) -> u32 {
     SCAN_DPI_OPTIONS
         .into_iter()
@@ -127,12 +127,12 @@ pub(crate) fn sanitize_scan_dpi(dpi: u32) -> u32 {
         .unwrap_or(DEFAULT_SCAN_DPI)
 }
 
-/// `true`, wenn `scanimage` (sane-utils) im PATH liegt.
+/// `true` when `scanimage` (sane-utils) is on PATH.
 pub(crate) fn scanimage_available() -> bool {
     command_available("scanimage")
 }
 
-/// Argumente für `scanimage` (getrennte Argumente, keine Shell).
+/// Arguments for `scanimage` (separate arguments, no shell).
 pub(crate) fn scanimage_arguments(output: &Path, dpi: u32) -> Vec<String> {
     vec![
         "--format=png".to_owned(),
@@ -143,7 +143,7 @@ pub(crate) fn scanimage_arguments(output: &Path, dpi: u32) -> Vec<String> {
     ]
 }
 
-/// Prüft, dass `path` eine nicht-leere PNG-Datei ist.
+/// Checks that `path` is a non-empty PNG file.
 pub(crate) fn validate_png_file(path: &Path) -> Result<(), String> {
     const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     let metadata = std::fs::symlink_metadata(path)
@@ -165,7 +165,7 @@ pub(crate) fn validate_png_file(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Lädt ein gescanntes PNG als Dokument (Name „Scan“).
+/// Loads a scanned PNG as a document (name “Scan”).
 pub(crate) fn load_scanned_png(path: &Path) -> Result<Document, String> {
     validate_png_file(path)?;
     let mut document = vpaint_io::load_image(path)
@@ -174,10 +174,10 @@ pub(crate) fn load_scanned_png(path: &Path) -> Result<Document, String> {
     Ok(document)
 }
 
-/// Führt `scanimage` aus und lädt das erzeugte PNG als Dokument.
+/// Runs `scanimage` and loads the produced PNG as a document.
 ///
-/// Temp-PNG wird in jedem Fall entfernt; fehlendes `scanimage` liefert einen
-/// Hinweis auf sane-utils statt zu panicken. Keine Shell-Strings.
+/// The temp PNG is always removed; a missing `scanimage` returns a
+/// note about sane-utils instead of panicking. No shell strings.
 pub(crate) fn capture_scan(dpi: u32) -> Result<Document, String> {
     if !scanimage_available() {
         return Err(
@@ -199,7 +199,7 @@ pub(crate) fn capture_scan(dpi: u32) -> Result<Document, String> {
     outcome
 }
 
-/// Straight-alpha RGBA8 -> Surface (None bei falscher Länge/0-Größe).
+/// Straight-alpha RGBA8 -> surface (None for a wrong length or 0 size).
 #[cfg(test)]
 pub(crate) fn rgba_to_surface(width: u32, height: u32, bytes: &[u8]) -> Option<Surface> {
     if width == 0 || height == 0 || bytes.len() != width as usize * height as usize * 4 {
@@ -214,9 +214,9 @@ pub(crate) fn rgba_to_surface(width: u32, height: u32, bytes: &[u8]) -> Option<S
     Surface::from_pixels(width, height, pixels)
 }
 
-/// Führt das erste verfügbare Screenshot-Werkzeug aus und lädt das PNG.
+/// Runs the first available screenshot tool and loads the PNG.
 ///
-/// Das Temp-PNG wird nach dem Laden (auch im Fehlerfall) entfernt.
+/// The temp PNG is removed after loading (including on error).
 pub(crate) fn capture_screenshot() -> Result<Document, String> {
     let temp = TempOutput::new("screenshot")?;
     let png = temp.path.clone();
@@ -248,10 +248,10 @@ pub(crate) fn capture_screenshot() -> Result<Document, String> {
     let hint = if available.is_some() {
         "The detected tool produced no image."
     } else {
-        "Installiere z. B. „spectacle“, „grim“ oder „scrot“."
+        "Install for example “spectacle”, “grim”, or “scrot”."
     };
     Err(format!(
-        "Screenshot fehlgeschlagen ({}). {hint}",
+        "Screenshot failed ({}). {hint}",
         if errors.is_empty() {
             "unknown error".to_owned()
         } else {
@@ -260,7 +260,7 @@ pub(crate) fn capture_screenshot() -> Result<Document, String> {
     ))
 }
 
-/// Übernimmt ein Bild aus der System-Zwischenablage als Dokument.
+/// Takes an image from the system clipboard as a document.
 pub(crate) fn capture_clipboard_image() -> Result<Document, String> {
     let mut clipboard =
         arboard::Clipboard::new().map_err(|err| format!("Clipboard not available: {err}"))?;
@@ -272,7 +272,7 @@ pub(crate) fn capture_clipboard_image() -> Result<Document, String> {
     })?;
     let surface = crate::clipboard::image_to_surface(&image)
         .ok_or_else(|| "Clipboard image has invalid RGBA data.".to_owned())?;
-    let doc = Document::from_surface(surface, "Zwischenablage");
+    let doc = Document::from_surface(surface, "Clipboard");
     Ok(doc)
 }
 
@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn screenshot_commands_use_separate_arguments_in_order() {
-        let png = Path::new("/tmp/mein foto.png");
+        let png = Path::new("/tmp/my photo.png");
         let commands = screenshot_commands(png);
         let programs: Vec<&str> = commands
             .iter()
@@ -292,11 +292,11 @@ mod tests {
             programs,
             vec!["spectacle", "gnome-screenshot", "grim", "scrot"]
         );
-        assert_eq!(commands[0].1, vec!["-b", "-n", "-o", "/tmp/mein foto.png"]);
-        assert_eq!(commands[1].1, vec!["-f", "/tmp/mein foto.png"]);
-        assert_eq!(commands[2].1, vec!["/tmp/mein foto.png"]);
-        assert_eq!(commands[3].1, vec!["/tmp/mein foto.png"]);
-        // Keine Shell-Strings: kein Argument ist "-c" oder enthält ein Semikolon.
+        assert_eq!(commands[0].1, vec!["-b", "-n", "-o", "/tmp/my photo.png"]);
+        assert_eq!(commands[1].1, vec!["-f", "/tmp/my photo.png"]);
+        assert_eq!(commands[2].1, vec!["/tmp/my photo.png"]);
+        assert_eq!(commands[3].1, vec!["/tmp/my photo.png"]);
+        // No shell strings: no argument is "-c" or contains a semicolon.
         for (_, args) in &commands {
             assert!(!args.iter().any(|arg| arg == "-c" || arg.contains(';')));
         }
@@ -304,11 +304,11 @@ mod tests {
 
     #[test]
     fn command_available_and_resolver_do_not_panic() {
-        // `sh` existiert auf Unix-Systemen, ein Fantasiename nicht.
+        // `sh` exists on Unix systems; a made-up name does not.
         assert!(command_available("sh"));
         assert!(!command_available("vpaint-definitely-missing"));
         assert!(!command_available(""));
-        // Resolver liefert entweder ein sinnvolles Werkzeug oder None.
+        // The resolver returns either a sensible tool or None.
         if let Some((program, args)) = find_screenshot_command(Path::new("/tmp/x.png")) {
             assert!(!program.is_empty());
             assert!(args.iter().any(|arg| arg.ends_with("x.png")));
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn capture_errors_are_reported_without_panicking() {
-        // Headless/ohne Bild: Fehlertext statt Panik (kein .unwrap).
+        // Headless/no image: error text instead of a panic (no .unwrap).
         let result = capture_clipboard_image();
         if let Err(message) = result {
             assert!(!message.is_empty());
@@ -382,7 +382,7 @@ mod tests {
                 "300"
             ]
         );
-        // Kein Shell-String: Pfad mit Leerzeichen bleibt ein Argument.
+        // No shell string: a path with spaces stays one argument.
         assert_eq!(args[2], "/tmp/scan test.png");
         assert_eq!(
             scanimage_arguments(&path, 100)[4],
@@ -412,7 +412,7 @@ mod tests {
         let text = dir.join("text.png");
         std::fs::write(&text, b"no png").expect("write text");
         assert!(validate_png_file(&text).is_err());
-        assert!(load_scanned_png(&dir.join("fehlt.png")).is_err());
+        assert!(load_scanned_png(&dir.join("missing.png")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

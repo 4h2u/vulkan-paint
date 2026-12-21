@@ -1,4 +1,4 @@
-//! Dialoge der Kategorie Line Art. Die Pixelrechnung liegt in `vpaint-core`.
+//! Dialogs for the Line Art category. Pixel math lives in `vpaint-core`.
 
 use vpaint_core::EffectSpec;
 

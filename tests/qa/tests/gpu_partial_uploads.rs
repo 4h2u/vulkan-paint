@@ -222,7 +222,7 @@ fn unknown_group_and_uncached_partials_fall_back_to_full_upload() {
     // uploaded in full when its composite changes).
     let mut grouped = Document::new(5, 4);
     grouped.active_layer_mut().surface = pattern(5, 4, 1);
-    let group = grouped.add_group("Gruppe");
+    let group = grouped.add_group("Group");
     assert!(grouped.add_layer_to_group(group, "Kind").is_some());
     grouped.layers_mut()[group].children_mut()[0].surface = pattern(5, 4, 2);
     engine.composite(&grouped);

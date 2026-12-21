@@ -27,10 +27,10 @@ impl PanelKind {
 
     const fn label(self) -> &'static str {
         match self {
-            Self::Tools => "Werkzeugleiste",
-            Self::History => "Verlauf",
-            Self::Layers => "Ebenen",
-            Self::Colors => "Farben",
+            Self::Tools => "Toolbar",
+            Self::History => "History",
+            Self::Layers => "Layers",
+            Self::Colors => "Colors",
         }
     }
 
@@ -97,7 +97,7 @@ impl PanelState {
         self.status = format!(
             "{}: {}",
             panel.label(),
-            if visible { "sichtbar" } else { "ausgeblendet" }
+            if visible { "visible" } else { "hidden" }
         );
     }
 
@@ -158,7 +158,7 @@ fn function_key_mapping_labels_and_defaults() {
     let labels: Vec<&str> = PanelKind::ALL.iter().map(|panel| panel.label()).collect();
     assert_eq!(
         labels,
-        vec!["Werkzeugleiste", "Verlauf", "Ebenen", "Farben"]
+        vec!["Toolbar", "History", "Layers", "Colors"]
     );
     for (panel, toggle_key, show_key) in [
         (PanelKind::Tools, "F5", "Ctrl+Shift+F5"),
@@ -204,19 +204,19 @@ fn function_key_mapping_labels_and_defaults() {
 #[test]
 fn toggle_show_all_off_all_on_and_status_text() {
     let mut state = PanelState::default();
-    // Toggle each panel off: status mentions the panel and "ausgeblendet".
+    // Toggle each panel off: status mentions the panel and "hidden".
     for panel in PanelKind::ALL {
         state.toggle(panel);
         assert!(!state.visible(panel), "{panel:?} must be hidden");
         assert!(state.status.contains(panel.label()), "{}", state.status);
-        assert!(state.status.contains("ausgeblendet"), "{}", state.status);
+        assert!(state.status.contains("hidden"), "{}", state.status);
     }
     assert!(!state.tools && !state.history && !state.layers && !state.colors);
     // Toggling again brings it back; Ctrl+Shift+<key> shows idempotently.
     for panel in PanelKind::ALL {
         state.toggle(panel);
         assert!(state.visible(panel), "{panel:?} must be visible");
-        assert!(state.status.contains("sichtbar"), "{}", state.status);
+        assert!(state.status.contains("visible"), "{}", state.status);
         state.show(panel);
         assert!(state.visible(panel));
     }

@@ -19,7 +19,7 @@
 //!     },
 //!     {
 //!       "kind": "group",
-//!       "id": 5, "name": "Effekte", "visible": true, "opacity": 0.8,
+//!       "id": 5, "name": "Effects", "visible": true, "opacity": 0.8,
 //!       "blend_mode": "screen",
 //!       "children": [
 //!         {"id": 6, "name": "Glow", "visible": true, "opacity": 1.0,
@@ -790,7 +790,7 @@ mod tests {
         save_project(&doc, &path).expect("save project");
         let loaded = load_project(&path).expect("load project");
 
-        assert_eq!(loaded.name, "Projektdatei");
+        assert_eq!(loaded.name, "Project file");
         assert_eq!((loaded.width(), loaded.height()), (3, 2));
         assert_eq!(loaded.dpi(), (DPI_DEFAULT, DPI_DEFAULT));
         assert_layers_equal(loaded.layers(), doc.layers(), "layers");
@@ -810,7 +810,7 @@ mod tests {
         assert_eq!(value["version"], json!(1), "flat documents stay v1");
         assert_eq!(value["width"], json!(3));
         assert_eq!(value["height"], json!(2));
-        assert_eq!(value["name"], json!("Projektdatei"));
+        assert_eq!(value["name"], json!("Project file"));
         assert!(
             value.get("dpi_x").is_none() && value.get("dpi_y").is_none(),
             "schema v1 has no resolution fields: {value}"
@@ -889,7 +889,7 @@ mod tests {
 
         let group = &loaded.layers()[1];
         assert!(group.is_group());
-        assert_eq!(group.name, "Effekte");
+        assert_eq!(group.name, "Effects");
         assert_eq!(group.children().len(), 2);
         assert_eq!(group.blend_mode, BlendMode::Screen);
         assert!((group.opacity - 0.8).abs() < 1e-6);

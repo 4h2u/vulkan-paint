@@ -1,4 +1,4 @@
-//! Standard `.cube` 3D LUT import (size 2–4) and trilinear application.
+//! default `.cube` 3D LUT import (size 2–4) and trilinear application.
 
 use crate::{Rgba8, Surface};
 

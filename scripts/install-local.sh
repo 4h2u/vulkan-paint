@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Installiert Vulkan Paint in ein lokales Präfix (Default: ~/.local).
+# Installs Vulkan Paint into a local prefix (default: ~/.local).
 #
-#   scripts/install-local.sh                 # baut (falls nötig) und installiert
+#   scripts/install-local.sh                 # build (if needed) and install
 #   PREFIX=/tmp/vpaint scripts/install-local.sh
-#   scripts/install-local.sh --uninstall     # entfernt die eigenen Dateien
+#   scripts/install-local.sh --uninstall     # remove this installer's files
 #
-# Kein Root nötig; alle Installationsschritte sind best effort und brechen bei
-# fehlenden Systemwerkzeugen (update-desktop-database etc.) nicht ab.
+# No root required; every install step is best effort and does not abort when
+# system tools (update-desktop-database and so on) are missing.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -14,13 +14,13 @@ REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 PREFIX=${PREFIX:-"$HOME/.local"}
 APP_ID=vpaint
 if ! command -v realpath >/dev/null 2>&1; then
-    echo "Fehler: realpath (GNU coreutils) wird zur PREFIX-Prüfung benötigt." >&2
+    echo "Error: realpath (GNU coreutils) is required to validate PREFIX." >&2
     exit 1
 fi
-PREFIX=$(realpath -m -- "$PREFIX") || { echo "Fehler: Ungültiges Installationspräfix." >&2; exit 2; }
+PREFIX=$(realpath -m -- "$PREFIX") || { echo "Error: invalid installation prefix." >&2; exit 2; }
 case "$PREFIX" in
     ""|"/")
-        echo "Fehler: Ungültiges Installationspräfix (Wurzelverzeichnis): '$PREFIX'." >&2
+        echo "Error: invalid installation prefix (root directory): '$PREFIX'." >&2
         exit 2
         ;;
 esac
@@ -29,13 +29,13 @@ CARGO_PACKAGE=vpaint-app
 
 usage() {
     cat <<EOF
-Nutzung: $0 [--uninstall] [--help]
+Usage: $0 [--uninstall] [--help]
 
-  --uninstall   Entfernt die von diesem Skript installierten Dateien.
-  --help        Diese Hilfe.
+  --uninstall   Removes the files installed by this script.
+  --help        This help.
 
-Umgebung:
-  PREFIX        Installationspräfix (Default: \$HOME/.local)
+Environment:
+  PREFIX        Installation prefix (default: \$HOME/.local)
 EOF
 }
 
@@ -47,19 +47,19 @@ if [ "${1:-}" = "--uninstall" ]; then
     exec "$SCRIPT_DIR/uninstall-local.sh"
 fi
 if [ "$#" -gt 0 ]; then
-    echo "Fehler: unbekanntes Argument: $1" >&2
+    echo "Error: unknown argument: $1" >&2
     usage >&2
     exit 2
 fi
 
 if ! command -v cargo >/dev/null 2>&1; then
-    echo "Fehler: cargo ist nicht im PATH (Rust-Toolchain installieren)." >&2
+    echo "Error: cargo is not on PATH (install the Rust toolchain)." >&2
     exit 1
 fi
 
 BIN_SRC="$REPO_ROOT/target/release/$BIN_NAME"
-# Bei fehlendem oder veraltetem Binary kommt derselbe gelockte Cargo-Pfad wie
-# im Root-Installer zum Einsatz.
+# A missing or stale binary uses the same locked Cargo path as the
+# root installer.
 NEEDS_BUILD=0
 if [ ! -x "$BIN_SRC" ]; then
     NEEDS_BUILD=1
@@ -73,12 +73,12 @@ else
 fi
 if [ "$NEEDS_BUILD" -eq 1 ]; then
     [ -f "$REPO_ROOT/Cargo.lock" ] \
-        || { echo "Fehler: Cargo.lock fehlt; Release-Build mit --locked nicht möglich." >&2; exit 1; }
-    echo "[install] Baue Release-Binary ($CARGO_PACKAGE, --locked)…"
+        || { echo "Error: Cargo.lock is missing; a --locked release build is not possible." >&2; exit 1; }
+    echo "[install] Building release binary ($CARGO_PACKAGE, --locked)…"
     ( cd "$REPO_ROOT" && cargo fetch --locked && cargo build --release --locked -p "$CARGO_PACKAGE" )
 fi
 if [ ! -x "$BIN_SRC" ]; then
-    echo "Fehler: Release-Binary nicht gefunden: $BIN_SRC" >&2
+    echo "Error: release binary not found: $BIN_SRC" >&2
     exit 1
 fi
 for required in \
@@ -90,7 +90,7 @@ for required in \
     "$REPO_ROOT/packaging/vpaint.thumbnailer"
 do
     if [ ! -f "$required" ]; then
-        echo "Fehler: Paketdatei fehlt: $required" >&2
+        echo "Error: package file missing: $required" >&2
         exit 1
     fi
 done
@@ -114,15 +114,15 @@ install -m 0644 "$REPO_ROOT/assets/vpaint.svg" \
 install -m 0644 "$REPO_ROOT/assets/vpaint.png" \
     "$PREFIX/share/icons/hicolor/512x512/apps/vpaint.png"
 
-echo "[install] Desktop-Datei -> $PREFIX/share/applications/vpaint.desktop"
+echo "[install] Desktop file -> $PREFIX/share/applications/vpaint.desktop"
 install -m 0644 "$REPO_ROOT/packaging/vpaint.desktop" \
     "$PREFIX/share/applications/vpaint.desktop"
 
-echo "[install] KDE-Kontextmenü -> $PREFIX/share/kio/servicemenus/vpaint-context.desktop"
+echo "[install] KDE context menu -> $PREFIX/share/kio/servicemenus/vpaint-context.desktop"
 install -m 0644 "$REPO_ROOT/packaging/vpaint-context.desktop" \
     "$PREFIX/share/kio/servicemenus/vpaint-context.desktop"
 
-echo "[install] MIME-Datenbank -> $PREFIX/share/mime/packages/vpaint.xml"
+echo "[install] MIME database -> $PREFIX/share/mime/packages/vpaint.xml"
 install -m 0644 "$REPO_ROOT/packaging/vpaint-mime.xml" \
     "$PREFIX/share/mime/packages/vpaint.xml"
 
@@ -137,14 +137,14 @@ fi
 if command -v update-mime-database >/dev/null 2>&1; then
     update-mime-database "$PREFIX/share/mime" >/dev/null 2>&1 || true
 fi
-# Thumbnailer-Caches: best effort (gdk-pixbuf-Thumbnailer lesen MIME-Cache neu).
+# Thumbnailer caches: best effort (gdk-pixbuf thumbnailers reread the MIME cache).
 if command -v gdk-pixbuf-thumbnailer >/dev/null 2>&1; then
-    : # kein eigener Cache-Befehl nötig; MIME-Update oben genügt
+    : # no separate cache command needed; the MIME update above is enough
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$PREFIX/share/icons/hicolor" >/dev/null 2>&1 || true
 fi
-# KDE-Service-Menüs erst nach Installation/Cache-Neuaufbau sichtbar.
+# KDE service menus become visible only after install and cache rebuild.
 if command -v kbuildsycoca6 >/dev/null 2>&1; then
     kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
 elif command -v kbuildsycoca5 >/dev/null 2>&1; then
@@ -155,14 +155,14 @@ if command -v xdg-mime >/dev/null 2>&1; then
 fi
 
 echo
-echo "Vulkan Paint installiert unter: $PREFIX"
-echo "  Start:    $PREFIX/bin/$BIN_NAME [DATEI]"
+echo "Vulkan Paint installed at: $PREFIX"
+echo "  Start:    $PREFIX/bin/$BIN_NAME [FILE]"
 case ":$PATH:" in
     *":$PREFIX/bin:"*) ;;
     *)
-        echo "  Hinweis:  $PREFIX/bin ist nicht im PATH — ggf. ergänzen:"
+        echo "  Note:  $PREFIX/bin is not on PATH — add it if needed:"
         echo "            export PATH=\"$PREFIX/bin:\$PATH\""
         ;;
 esac
-echo "  Dateien:  Desktop/MIME/Thumbnailer unter $PREFIX/share, Binary unter $PREFIX/lib/$APP_ID"
-echo "  Entfernen: PREFIX=\"$PREFIX\" $SCRIPT_DIR/install-local.sh --uninstall"
+echo "  Files:  desktop/MIME/thumbnailer under $PREFIX/share, binary under $PREFIX/lib/$APP_ID"
+echo "  Remove: PREFIX=\"$PREFIX\" $SCRIPT_DIR/install-local.sh --uninstall"

@@ -196,9 +196,9 @@ fn image_and_layer_operations_preserve_dpi() {
     }
 
     // Layer structure operations keep the resolution too.
-    let _extra = doc.add_layer("Oben");
+    let _extra = doc.add_layer("Top");
     assert_eq!(doc.dpi(), (300.0, 150.0), "add_layer");
-    let group = doc.add_group("Gruppe");
+    let group = doc.add_group("Group");
     assert_eq!(doc.dpi(), (300.0, 150.0), "add_group");
     assert!(doc.add_layer_to_group(group, "Kind").is_some());
     assert_eq!(doc.dpi(), (300.0, 150.0), "add_layer_to_group");
@@ -253,7 +253,7 @@ fn project_v2_roundtrips_custom_dpi_and_defaults_missing_fields_to_96() {
 
     // Groups also keep the custom DPI.
     let mut grouped = Document::new_with_dpi(6, 5, 200.0, 100.0);
-    let group = grouped.add_group("Gruppe");
+    let group = grouped.add_group("Group");
     assert!(grouped.add_layer_to_group(group, "Kind").is_some());
     let (path, value) = save_project_json(&grouped, &dir, "grouped.vpaint");
     assert_eq!(value["version"], json!(PROJECT_FILE_VERSION));

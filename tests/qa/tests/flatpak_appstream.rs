@@ -312,7 +312,7 @@ fn build_script_syntax_help_and_missing_tool_errors() {
         "MANIFEST",
         "FLATPAK_BUILDER",
         "dist/flatpak",
-        "keine Werkzeuge",
+        "No tools",
     ] {
         assert!(stdout.contains(expected), "help missing {expected}");
     }
@@ -345,10 +345,10 @@ fn build_script_syntax_help_and_missing_tool_errors() {
     assert_eq!(missing_builder.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&missing_builder.stderr);
     assert!(
-        stderr.contains("flatpak-builder nicht gefunden"),
+        stderr.contains("flatpak-builder not found"),
         "{stderr}"
     );
-    assert!(stderr.contains("kein Auto-Download"), "{stderr}");
+    assert!(stderr.contains("no auto-download"), "{stderr}");
     // flatpak-builder present but flatpak missing.
     make_executable(&bin.join("vpaint-qa-builder"), "#!/bin/sh\nexit 0\n");
     let missing_flatpak = Command::new("/bin/bash")
@@ -360,7 +360,7 @@ fn build_script_syntax_help_and_missing_tool_errors() {
         .expect("missing flatpak");
     assert_eq!(missing_flatpak.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&missing_flatpak.stderr).contains("flatpak nicht gefunden"),
+        String::from_utf8_lossy(&missing_flatpak.stderr).contains("flatpak not found"),
         "{}",
         String::from_utf8_lossy(&missing_flatpak.stderr)
     );
@@ -376,7 +376,7 @@ fn build_script_syntax_help_and_missing_tool_errors() {
     assert_eq!(missing_runtime.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&missing_runtime.stderr);
     assert!(
-        stderr.contains("Runtime org.freedesktop.Platform//24.08 fehlt"),
+        stderr.contains("Runtime org.freedesktop.Platform//24.08 is missing"),
         "{stderr}"
     );
     // Missing Rust SDK extension only (Platform/Sdk "present").
@@ -393,7 +393,7 @@ fn build_script_syntax_help_and_missing_tool_errors() {
         .expect("missing extension");
     assert_eq!(missing_extension.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&missing_extension.stderr);
-    assert!(stderr.contains("rust-stable//24.08 fehlt"), "{stderr}");
+    assert!(stderr.contains("rust-stable//24.08 is missing"), "{stderr}");
     std::fs::remove_dir_all(&bin).expect("cleanup");
 }
 
@@ -419,8 +419,8 @@ fn build_script_has_no_downloads_and_uses_dist_repo() {
             "forbidden {forbidden}"
         );
     }
-    assert!(script.contains("keine Werkzeuge oder Runtimes heruntergeladen"));
-    assert!(script.contains("kein Auto-Download"));
+    assert!(script.contains("No tools or runtimes are downloaded"));
+    assert!(script.contains("no auto-download"));
     assert!(script.contains("DIST=${DIST:-\"$REPO_ROOT/dist/flatpak\"}"));
     assert!(script.contains(
         "MANIFEST=${MANIFEST:-\"$REPO_ROOT/packaging/flatpak/org.vpaint.VulkanPaint.json\"}"

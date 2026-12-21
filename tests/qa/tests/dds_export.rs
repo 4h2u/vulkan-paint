@@ -187,7 +187,7 @@ fn dds_export_writes_the_composite_of_layered_documents() {
     let path = dir.file("layered.dds");
     let mut doc = Document::new(5, 4);
     doc.active_layer_mut().surface = Surface::new(5, 4, Rgba8::opaque(10, 20, 30));
-    let top = doc.add_layer("Oben");
+    let top = doc.add_layer("Top");
     doc.layers_mut()[top].surface = Surface::new(5, 4, Rgba8::new(200, 100, 50, 128));
     save_image(&doc, &path).expect("save dds");
     let loaded = load_image(&path).expect("load dds");
@@ -197,7 +197,7 @@ fn dds_export_writes_the_composite_of_layered_documents() {
 #[test]
 fn dds_extension_matching_is_case_insensitive() {
     let dir = TempDir::new("dds-case");
-    let path = dir.file("BILD.DDS");
+    let path = dir.file("IMAGE.DDS");
     save_image(&document(2, 2), &path).expect("save uppercase dds");
     assert!(&fs::read(&path).expect("read")[0..4] == DDS_MAGIC);
     assert_eq!(load_image(&path).expect("load").width(), 2);

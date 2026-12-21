@@ -1,8 +1,8 @@
-//! Bildwähler für „Öffnen“ und „Als Ebene importieren“.
+//! Image picker for “Open” and “Import as layer”.
 //!
-//! Kacheln, Orte, Filter, Dateiname-Vorschläge und eine Vorschau. Die
-//! Pixel-Dekodierung läuft in einem Hintergrundthread, damit der Dialog nicht
-//! bei jedem Foto stehen bleibt.
+//! Tiles, places, filter, file-name suggestions and a preview. Pixel
+//! decoding runs on a background thread so the dialog does not
+//! stall on every photo.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,14 +13,14 @@ use eframe::egui;
 
 use crate::app::{BrowserEntry, EditorApp, FileDialog};
 
-/// Kantenlänge der Vorschau-Textur in Pixeln.
+/// Edge length of the preview texture in pixels.
 pub(crate) const PICKER_PREVIEW_SIDE: u32 = 256;
-/// Dateien darüber bekommen keine automatische Vorschau.
+/// Files larger than this get no automatic preview.
 pub(crate) const PICKER_MAX_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
-/// So viele Kacheln werden ohne explizite Auswahl vorbereitet.
+/// This many tiles are prepared without an explicit selection.
 pub(crate) const PICKER_MAX_AUTO_THUMBS: usize = 400;
 const PICKER_CACHE_CAP: usize = 420;
-/// Gleichzeitige Dekodierungen. Ein Thread würde einen Ordner mit 185 Fotos minutenlang leer lassen.
+/// Concurrent decodes. One thread would leave a folder of 185 photos empty for minutes.
 const PICKER_DECODE_PARALLEL: u32 = 4;
 const SUGGESTION_LIMIT: usize = 8;
 const PICKER_MIN_WIDTH: f32 = 720.0;
@@ -73,21 +73,21 @@ fn picker_window_layout(screen: egui::Vec2, remembered_width: f32) -> PickerWind
     }
 }
 
-/// Listen- oder Kachelansicht des Bildwählers.
+/// List or tile view of the image picker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BrowserView {
     List,
     Grid,
 }
 
-/// Ein Ort in der Seitenleiste.
+/// One place in the sidebar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Place {
     pub(crate) label: String,
     pub(crate) path: PathBuf,
 }
 
-/// Herunterskalierte Vorschau plus Originalmaße.
+/// Downscaled preview plus the original size.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RasterPreview {
     pub(crate) source_width: u32,
@@ -121,7 +121,7 @@ struct DecodeDone {
     state: ThumbState,
 }
 
-/// Was die Vorschau-Spalte zu einem Pfad sagen kann.
+/// What the preview column can say about a path.
 pub(crate) enum PreviewStatus<'a> {
     Missing,
     Pending,
@@ -135,7 +135,7 @@ pub(crate) enum PreviewStatus<'a> {
     Skipped(&'a str),
 }
 
-/// Cache plus ein Worker. Texturen entstehen erst auf dem UI-Thread.
+/// Cache plus one worker. Textures are created only on the UI thread.
 pub(crate) struct PickerCache {
     generation: u64,
     thumbs: HashMap<PathBuf, ThumbSlot>,
@@ -204,8 +204,8 @@ impl PickerCache {
             .count()
     }
 
-    /// Holt fertige Vorschauen ab und startet höchstens eine neue Dekodierung.
-    /// `true`, wenn die UI neu zeichnen soll.
+    /// Collects finished previews and starts at most one new decode.
+    /// `true` when the UI should redraw.
     pub(crate) fn pump(&mut self) -> bool {
         let before = self.thumbs.len();
         self.poll();
@@ -261,7 +261,7 @@ impl PickerCache {
         slot.texture.as_ref().map(|texture| texture.id())
     }
 
-    /// Bildmaße aus dem Header, einmal pro Pfad. Kein Pixel-Decode.
+    /// Image size from the header, once per path. No pixel decode.
     pub(crate) fn probe_size(&mut self, path: &Path) -> Option<(u32, u32)> {
         if let Some((cached, size)) = &self.probe
             && cached == path
@@ -397,7 +397,7 @@ fn load_thumb(path: &Path, max_side: u32, max_bytes: u64) -> ThumbState {
     }
 }
 
-// --------------------------------------------------------------- Pfade/Filter
+// --------------------------------------------------------------- Paths/Filter
 
 pub(crate) fn picker_places() -> Vec<Place> {
     let home = crate::app::home_dir();
@@ -444,7 +444,7 @@ pub(crate) fn picker_places() -> Vec<Place> {
     places
 }
 
-/// `XDG_*_DIR="$HOME/Bilder"` aus `user-dirs.dirs`.
+/// `XDG_*_DIR="$HOME/Pictures"` style entries from `user-dirs.dirs`.
 pub(crate) fn parse_xdg_user_dir(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
     let prefix = format!("{key}=");
     for line in text.lines() {
@@ -465,7 +465,7 @@ pub(crate) fn parse_xdg_user_dir(text: &str, key: &str, home: &Path) -> Option<P
     None
 }
 
-/// Klickbare Pfadteile, Wurzel zuerst.
+/// Clickable path segments, root first.
 pub(crate) fn breadcrumb(dir: &Path) -> Vec<(String, PathBuf)> {
     let mut parts = Vec::new();
     let mut acc = PathBuf::new();
@@ -507,7 +507,7 @@ pub(crate) fn picker_visible(
         .collect()
 }
 
-/// Präfix-Treffer zuerst, dann Teilstring. Leer oder mit `/` → keine Vorschläge.
+/// Prefix matches first, then substring. Empty or containing `/` → no suggestions.
 pub(crate) fn filename_suggestions(
     entries: &[BrowserEntry],
     typed: &str,
@@ -539,8 +539,8 @@ pub(crate) fn filename_suggestions(
     prefix
 }
 
-/// Einziger Präfix-Treffer wird übernommen, sonst das gemeinsame Präfix, wenn
-/// es länger als die Eingabe ist.
+/// A unique prefix match is accepted; otherwise the common prefix, when
+/// it is longer than the input.
 pub(crate) fn tab_completion(typed: &str, names: &[&str]) -> Option<String> {
     let typed = typed.trim();
     if typed.is_empty() || typed.contains('/') || typed.contains('\\') {
@@ -634,7 +634,7 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// UTC `YYYY-MM-DD HH:MM`. Tage seit 1970-01-01, Howard-Hinnant-Kalender.
+/// UTC `YYYY-MM-DD HH:MM`. Days since 1970-01-01, Howard Hinnant calendar.
 pub(crate) fn format_unix_utc(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let tod = secs.rem_euclid(86_400) as u32;
@@ -662,7 +662,7 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
 
 pub(crate) fn format_modified(time: SystemTime) -> String {
     let Ok(duration) = time.duration_since(UNIX_EPOCH) else {
-        return "unbekannt".to_owned();
+        return "unknown".to_owned();
     };
     let secs = i64::try_from(duration.as_secs()).unwrap_or(i64::MAX);
     format_local_from_unix(secs)
@@ -781,7 +781,7 @@ fn decode_raster(path: &Path, max_side: u32) -> Result<RasterPreview, String> {
     reader.limits(limits);
     let image = reader
         .decode()
-        .map_err(|err| format!("Dekodierung fehlgeschlagen: {err}"))?;
+        .map_err(|err| format!("Decode failed: {err}"))?;
     let source_width = image.width();
     let source_height = image.height();
     if source_width == 0 || source_height == 0 {
@@ -1106,7 +1106,7 @@ impl EditorApp {
                         let response = ui.add(
                             egui::TextEdit::singleline(&mut self.browser_filename)
                                 .id(text_id)
-                                .hint_text("bild.png")
+                                .hint_text("image.png")
                                 .desired_width(ui.available_width().clamp(120.0, 480.0)),
                         );
                         if response.lost_focus()
@@ -1172,7 +1172,7 @@ impl EditorApp {
                             }
                             crate::theme::selectable_value(ui, &mut self.browser_view, BrowserView::Grid, "Tile");
                             crate::theme::selectable_value(ui, &mut self.browser_view, BrowserView::List, "Liste");
-                            ui.checkbox(&mut self.browser_show_hidden, "Versteckte");
+                            ui.checkbox(&mut self.browser_show_hidden, "Hidden");
                         });
                         ui.horizontal(|ui| {
                             ui.label("Filter:");
@@ -1523,12 +1523,12 @@ mod tests {
     fn filter_hides_dotfiles_unless_asked() {
         let entries = vec![
             entry(".git", true),
-            entry("bild.png", false),
+            entry("image.png", false),
             entry("Album", true),
         ];
         assert_eq!(picker_visible(&entries, "", false), vec![1, 2]);
         assert_eq!(picker_visible(&entries, "git", true), vec![0]);
-        assert_eq!(picker_visible(&entries, "BILD", false), vec![1]);
+        assert_eq!(picker_visible(&entries, "IMAGE", false), vec![1]);
     }
 
     #[test]

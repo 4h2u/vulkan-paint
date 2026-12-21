@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# Entfernt die von scripts/install-local.sh installierten Dateien.
+# Removes the files installed by scripts/install-local.sh.
 #
 #   PREFIX=/tmp/vpaint scripts/uninstall-local.sh
-#   scripts/install-local.sh --uninstall        # gleicher Effekt
+#   scripts/install-local.sh --uninstall        # same effect
 #
-# Entfernt ausschließlich die eigenen Dateien; fremde Inhalte in den
-# Zielverzeichnissen bleiben unangetastet (geleerte Verzeichnisse werden nur
-# entfernt, wenn sie leer sind). Cache-Aktualisierungen sind best effort.
+# Removes only this installer's own files; foreign contents in the
+# destination directories are left untouched (emptied directories are removed
+# only when they are empty). Cache updates are best effort.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PREFIX=${PREFIX:-"$HOME/.local"}
 APP_ID=vpaint
 if ! command -v realpath >/dev/null 2>&1; then
-    echo "Fehler: realpath (GNU coreutils) wird zur PREFIX-Prüfung benötigt." >&2
+    echo "Error: realpath (GNU coreutils) is required to validate PREFIX." >&2
     exit 1
 fi
-PREFIX=$(realpath -m -- "$PREFIX") || { echo "Fehler: Ungültiges Installationspräfix." >&2; exit 2; }
+PREFIX=$(realpath -m -- "$PREFIX") || { echo "Error: invalid installation prefix." >&2; exit 2; }
 case "$PREFIX" in
     ""|"/")
-        echo "Fehler: Ungültiges Installationspräfix (Wurzelverzeichnis): '$PREFIX'." >&2
+        echo "Error: invalid installation prefix (root directory): '$PREFIX'." >&2
         exit 2
         ;;
 esac
@@ -27,13 +27,13 @@ BIN_NAME=vpaint
 
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
     cat <<EOF
-Nutzung: $0 [--help]
-Entfernt Vulkan Paint aus PREFIX (Default: \$HOME/.local).
+Usage: $0 [--help]
+Removes Vulkan Paint from PREFIX (default: \$HOME/.local).
 EOF
     exit 0
 fi
 if [ "$#" -gt 0 ]; then
-    echo "Fehler: unbekanntes Argument: $1" >&2
+    echo "Error: unknown argument: $1" >&2
     exit 2
 fi
 
@@ -41,7 +41,7 @@ remove_file() {
     path=$1
     if [ -e "$path" ] || [ -L "$path" ]; then
         rm -f -- "$path"
-        echo "[uninstall] entfernt: $path"
+        echo "[uninstall] removed: $path"
     fi
 }
 
@@ -55,7 +55,7 @@ remove_file "$PREFIX/share/kio/servicemenus/vpaint-context.desktop"
 remove_file "$PREFIX/share/mime/packages/vpaint.xml"
 remove_file "$PREFIX/share/thumbnailers/vpaint.thumbnailer"
 
-# Nur leere, selbst angelegte Verzeichnisse aufräumen.
+# Clean up only empty directories that this installer created.
 rmdir "$PREFIX/share/icons/hicolor/scalable/apps" 2>/dev/null || true
 rmdir "$PREFIX/share/icons/hicolor/scalable" 2>/dev/null || true
 rmdir "$PREFIX/share/icons/hicolor/512x512/apps" 2>/dev/null || true
@@ -82,4 +82,4 @@ elif command -v kbuildsycoca5 >/dev/null 2>&1; then
 fi
 
 echo
-echo "Vulkan Paint aus $PREFIX entfernt (eigene Dateien)."
+echo "Removed Vulkan Paint from $PREFIX (own files only)."

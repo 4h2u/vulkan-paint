@@ -285,7 +285,7 @@ fn layer_to_gfx_surface(surface: &Surface) -> Result<GfxSurface, IoError> {
 fn layer_name_bytes(name: &str) -> Vec<u8> {
     let mut bytes: Vec<u8> = name.replace('\0', " ").into_bytes();
     if bytes.is_empty() {
-        bytes.extend_from_slice(b"Ebene");
+        bytes.extend_from_slice(b"layer");
     }
     bytes
 }

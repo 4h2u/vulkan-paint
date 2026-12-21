@@ -1,10 +1,10 @@
-//! Single-Instance: eine Unix-Socket im Laufzeitverzeichnis nimmt NUL-getrennte
-//! Pfad-Argumente weiterer Instanzen an; die erste Instanz öffnet sie in Tabs.
+//! Single instance: a Unix socket in the runtime directory accepts NUL-separated
+//! path arguments from further instances; the first instance opens them in tabs.
 //!
-//! Socket: `$XDG_RUNTIME_DIR/vpaint.sock`, ohne `XDG_RUNTIME_DIR`
-//! `/tmp/vpaint-<uid>.sock`. Ein veralteter Socket (niemand nimmt Verbindungen
-//! an) wird entfernt und neu gebunden. Fehler sind nie fatal: ohne Socket läuft
-//! die App einfach normal weiter.
+//! Socket: `$XDG_RUNTIME_DIR/vpaint.sock`, or without `XDG_RUNTIME_DIR`
+//! `/tmp/vpaint-<uid>.sock`. A stale socket (nobody accepts connections) is
+//! removed and bound again. Errors are never fatal: without a socket the
+//! app simply continues normally.
 
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -14,17 +14,17 @@ use std::sync::mpsc;
 
 const MAX_INSTANCE_MESSAGE_BYTES: u64 = 1024 * 1024;
 
-/// Ergebnis des Single-Instance-Versuchs.
+/// Result of the single-instance attempt.
 pub(crate) enum InstanceAcquire {
-    /// Erste Instanz: Listener mit Empfänger für Pfad-Batches.
+    /// First instance: listener with a receiver for path batches.
     Primary(InstanceListener),
-    /// Zweite Instanz: Argumente wurden an die erste gesendet.
+    /// Second instance: arguments were sent to the first.
     Secondary,
-    /// Kein Socket möglich: als Einzelinstanz ohne Weiterleitung weiterlaufen.
+    /// No socket possible: continue as a single instance without forwarding.
     Unavailable,
 }
 
-/// Listener-Thread plus Empfänger der weitergeleiteten Pfade.
+/// Listener thread plus the receiver of forwarded paths.
 pub(crate) struct InstanceListener {
     receiver: mpsc::Receiver<Vec<PathBuf>>,
     socket_path: PathBuf,
@@ -35,13 +35,13 @@ impl InstanceListener {
         &self.socket_path
     }
 
-    /// Zerlegt den Listener in Empfänger und Socket-Pfad.
+    /// Splits the listener into the receiver and the socket path.
     pub(crate) fn into_parts(self) -> (mpsc::Receiver<Vec<PathBuf>>, PathBuf) {
         (self.receiver, self.socket_path)
     }
 }
 
-/// Aktuelle UID aus `/proc/self/status` (Linux; None wenn nicht lesbar).
+/// Current UID from `/proc/self/status` (Linux; None if unreadable).
 pub(crate) fn current_uid() -> Option<u32> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     status.lines().find_map(|line| {
@@ -50,7 +50,7 @@ pub(crate) fn current_uid() -> Option<u32> {
     })
 }
 
-/// Socket-Pfad; `runtime`/`uid` sind für Tests explizit übergeben.
+/// Socket path; `runtime`/`uid` are passed explicitly for tests.
 pub(crate) fn socket_path_in(runtime: Option<&Path>, uid: Option<u32>) -> PathBuf {
     match runtime {
         Some(dir) => dir.join("vpaint.sock"),
@@ -63,13 +63,13 @@ pub(crate) fn socket_path_in(runtime: Option<&Path>, uid: Option<u32>) -> PathBu
     }
 }
 
-/// Standard-Socket-Pfad der laufenden Instanz.
+/// Default socket path of the running instance.
 pub(crate) fn socket_path() -> PathBuf {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     socket_path_in(runtime.as_deref(), current_uid())
 }
 
-/// NUL-getrennte Nachricht aus Pfaden.
+/// NUL-separated message built from paths.
 pub(crate) fn encode_message(paths: &[PathBuf]) -> Vec<u8> {
     let mut bytes = Vec::new();
     for path in paths {
@@ -79,7 +79,7 @@ pub(crate) fn encode_message(paths: &[PathBuf]) -> Vec<u8> {
     bytes
 }
 
-/// NUL-getrennte Nachricht zu Pfaden (leere Einträge werden verworfen).
+/// NUL-separated message to paths (empty entries are dropped).
 pub(crate) fn decode_message(bytes: &[u8]) -> Vec<PathBuf> {
     bytes
         .split(|byte| *byte == 0)
@@ -88,14 +88,14 @@ pub(crate) fn decode_message(bytes: &[u8]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Sendet Pfade an eine bereits laufende Instanz.
+/// Sends paths to an already running instance.
 pub(crate) fn send_to_primary(socket: &Path, paths: &[PathBuf]) -> std::io::Result<()> {
     let mut stream = UnixStream::connect(socket)?;
     stream.write_all(&encode_message(paths))?;
     stream.flush()
 }
 
-/// Bindet den Socket mit restriktiven Rechten (0600).
+/// Binds the socket with restrictive permissions (0600).
 pub(crate) fn bind_listener(socket: &Path) -> std::io::Result<UnixListener> {
     if let Some(parent) = socket.parent()
         && !parent.as_os_str().is_empty()
@@ -111,7 +111,7 @@ pub(crate) fn bind_listener(socket: &Path) -> std::io::Result<UnixListener> {
     Ok(listener)
 }
 
-/// Startet den Listener-Thread für eine gebundene Socket.
+/// Starts the listener thread for a bound socket.
 pub(crate) fn spawn_listener(listener: UnixListener, socket: PathBuf) -> InstanceListener {
     let (sender, receiver) = mpsc::channel();
     std::thread::Builder::new()
@@ -144,7 +144,7 @@ pub(crate) fn spawn_listener(listener: UnixListener, socket: PathBuf) -> Instanc
     }
 }
 
-/// Versucht Single-Instance; sendet `paths` bei laufender anderer Instanz.
+/// Tries single-instance; sends `paths` when another instance is running.
 pub(crate) fn acquire(paths: &[PathBuf]) -> InstanceAcquire {
     let socket = socket_path();
     match bind_listener(&socket) {
@@ -153,18 +153,18 @@ pub(crate) fn acquire(paths: &[PathBuf]) -> InstanceAcquire {
             if send_to_primary(&socket, paths).is_ok() {
                 return InstanceAcquire::Secondary;
             }
-            // Veralteter Socket: entfernen und erneut binden.
+            // Stale socket: remove it and bind again.
             let _ = std::fs::remove_file(&socket);
             match bind_listener(&socket) {
                 Ok(listener) => InstanceAcquire::Primary(spawn_listener(listener, socket)),
                 Err(err) => {
-                    log::warn!("Single-Instance deaktiviert ({}): {err}", socket.display());
+                    log::warn!("Single instance disabled ({}): {err}", socket.display());
                     InstanceAcquire::Unavailable
                 }
             }
         }
         Err(err) => {
-            log::warn!("Single-Instance deaktiviert ({}): {err}", socket.display());
+            log::warn!("Single instance disabled ({}): {err}", socket.display());
             InstanceAcquire::Unavailable
         }
     }
@@ -210,7 +210,7 @@ mod tests {
             socket_path_in(None, Some(1000)),
             PathBuf::from("/tmp/vpaint-1000.sock")
         );
-        // Ohne UID fällt der Pfad auf die Prozess-ID zurück (kein Panik).
+        // Without a UID the path falls back to the process id (no panic).
         let path = socket_path_in(None, None);
         assert!(path.to_string_lossy().starts_with("/tmp/vpaint-"));
         assert!(path.to_string_lossy().ends_with(".sock"));
@@ -222,8 +222,8 @@ mod tests {
         let listener = bind_listener(&socket).expect("bind");
         let instance = spawn_listener(listener, socket.clone());
         let paths = vec![
-            PathBuf::from("/tmp/eins.png"),
-            PathBuf::from("/tmp/zwei.png"),
+            PathBuf::from("/tmp/one.png"),
+            PathBuf::from("/tmp/two.png"),
         ];
         send_to_primary(&socket, &paths).expect("send");
         let received = instance
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn stale_socket_is_detected_removed_and_rebound() {
         let socket = temp_socket("stale");
-        // Stale: Datei existiert, aber niemand lauscht.
+        // Stale: the file exists, but nobody is listening.
         std::fs::write(&socket, b"stale").expect("write");
         assert!(send_to_primary(&socket, &[PathBuf::from("/tmp/x.png")]).is_err());
         let first = bind_listener(&socket);

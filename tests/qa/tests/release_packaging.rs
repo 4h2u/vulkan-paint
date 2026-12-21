@@ -82,7 +82,7 @@ fn script_syntax_help_and_missing_tools() {
         "SKIP_BUILD",
         "VERSION",
         "dist/",
-        "keine Dateien heruntergeladen",
+        "No files are downloaded",
     ] {
         assert!(stdout.contains(expected), "help missing {expected}");
     }
@@ -113,7 +113,7 @@ fn script_syntax_help_and_missing_tools() {
         .expect("missing cargo");
     assert_eq!(missing_cargo.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&missing_cargo.stderr).contains("cargo nicht gefunden"),
+        String::from_utf8_lossy(&missing_cargo.stderr).contains("cargo not found"),
         "{}",
         String::from_utf8_lossy(&missing_cargo.stderr)
     );
@@ -127,7 +127,7 @@ fn script_syntax_help_and_missing_tools() {
         .expect("missing tar");
     assert_eq!(missing_tar.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&missing_tar.stderr).contains("tar nicht gefunden"),
+        String::from_utf8_lossy(&missing_tar.stderr).contains("tar not found"),
         "{}",
         String::from_utf8_lossy(&missing_tar.stderr)
     );
@@ -147,7 +147,7 @@ fn script_syntax_help_and_missing_tools() {
         .expect("missing sha");
     assert_eq!(missing_sha.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&missing_sha.stderr).contains("sha256sum nicht gefunden"),
+        String::from_utf8_lossy(&missing_sha.stderr).contains("sha256sum not found"),
         "{}",
         String::from_utf8_lossy(&missing_sha.stderr)
     );
@@ -277,7 +277,7 @@ fn tarball_layout_content_and_sha256() {
         .expect("invalid version");
     assert_eq!(invalid.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&invalid.stderr).contains("Ungültige Version"),
+        String::from_utf8_lossy(&invalid.stderr).contains("Invalid version"),
         "{}",
         String::from_utf8_lossy(&invalid.stderr)
     );
@@ -313,12 +313,12 @@ fn script_has_no_downloads_or_shell_injection_and_ci_is_safe() {
             "forbidden {forbidden}"
         );
     }
-    assert!(script.contains("keine Dateien heruntergeladen"));
-    assert!(script.contains("Alle Pfade werden gequotet"));
+    assert!(script.contains("No files are downloaded"));
+    assert!(script.contains("All paths are quoted"));
     // Paths are quoted; version validated against a safe charset.
     assert!(script.contains("\"$STAGE\""));
     assert!(script.contains("\"$ARCHIVE\""));
-    assert!(script.contains("Ungültige Version"));
+    assert!(script.contains("Invalid version"));
     assert!(script.contains("SKIP_BUILD"));
     assert!(script.contains("sha256sum"));
     assert!(script.contains("tar -C"));

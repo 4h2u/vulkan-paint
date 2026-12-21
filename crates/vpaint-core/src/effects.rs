@@ -3769,7 +3769,7 @@ pub enum EffectSpec {
         preserve_luminance: bool,
         strength: f32,
     },
-    /// Standard .cube 3D LUT, sizes 2–4, with trilinear interpolation.
+    /// default .cube 3D LUT, sizes 2–4, with trilinear interpolation.
     CubeLut {
         size: u8,
         #[serde(with = "serde_cube_table")]

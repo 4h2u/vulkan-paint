@@ -1,7 +1,7 @@
-//! Crash-Log: Panic-Hook schreibt Meldung, Location und Backtrace nach
+//! Crash log: the panic hook writes the message, location and backtrace to
 //! `$XDG_STATE_HOME/vpaint/crash-<unix_ts>.log` (Fallback
-//! `~/.local/state/vpaint`). Schreibfehler werden ignoriert; der vorherige
-//! Panic-Hook wird immer noch aufgerufen.
+//! `~/.local/state/vpaint`). Write errors are ignored; the previous
+//! panic hook is still called.
 
 use std::backtrace::Backtrace;
 use std::io;
@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static CRASH_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Zustandsverzeichnis für Crash-Logs.
+/// State directory for crash logs.
 pub(crate) fn state_dir() -> PathBuf {
     if let Some(state_home) = std::env::var_os("XDG_STATE_HOME") {
         PathBuf::from(state_home).join("vpaint")
@@ -24,20 +24,20 @@ pub(crate) fn state_dir() -> PathBuf {
     }
 }
 
-/// Zustandsverzeichnis: Portable-Modus (`<exe>/crashes`), sonst XDG/HOME.
+/// State directory: portable mode (`<exe>/crashes`), otherwise XDG/HOME.
 pub(crate) fn state_dir_in(portable_root: Option<&Path>) -> PathBuf {
     portable_root
         .map(|root| root.join("crashes"))
         .unwrap_or_else(state_dir)
 }
 
-/// Crash-Log-Pfad mit optionalem Portable-Verzeichnis.
+/// Crash-log path, with an optional portable directory.
 #[cfg(test)]
 pub(crate) fn crash_log_path_in(portable_root: Option<&Path>, timestamp: u64) -> PathBuf {
     state_dir_in(portable_root).join(format!("crash-{timestamp}.log"))
 }
 
-/// Aktueller Unix-Zeitstempel (Sekunden).
+/// Current Unix timestamp (seconds).
 pub(crate) fn unix_timestamp() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -70,12 +70,12 @@ pub(crate) fn format_crash_log(
          Location: {}\n\
          Time (unix): {}\n\
          Backtrace:\n{backtrace}\n",
-        location.unwrap_or("<unbekannt>"),
+        location.unwrap_or("<unknown>"),
         unix_timestamp()
     )
 }
 
-/// Schreibt das Log (legt das Verzeichnis an); Fehler werden ignoriert.
+/// Writes the log (creating the directory); errors are ignored.
 pub(crate) fn write_crash_log(path: &Path, content: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -96,7 +96,7 @@ pub(crate) fn write_crash_log(path: &Path, content: &str) -> io::Result<()> {
     std::io::Write::write_all(&mut file, content.as_bytes())
 }
 
-/// Panic-Hook mit optionalem Portable-Verzeichnis.
+/// Panic hook with an optional portable directory.
 pub(crate) fn install_hook_in(portable_root: Option<PathBuf>) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -109,7 +109,7 @@ pub(crate) fn install_hook_in(portable_root: Option<PathBuf>) {
         let location = info.location().map(|location| location.to_string());
         let backtrace = Backtrace::force_capture();
         let content = format_crash_log(&message, location.as_deref(), &backtrace);
-        // Schreibfehler nie fatal: Crash-Log ist Diagnose, kein Muss.
+        // Write errors are never fatal: the crash log is diagnostic, not required.
         let _ = write_crash_log(&next_crash_log_path(portable_root.as_deref()), &content);
         previous(info);
     }));
@@ -150,7 +150,7 @@ mod tests {
         write_crash_log(&path, "contents").expect("write");
         assert_eq!(std::fs::read_to_string(&path).expect("read"), "contents");
         let _ = std::fs::remove_dir_all(&dir);
-        // Unschreibbarer Pfad: Err statt Panik.
+        // Unwritable path: Err instead of a panic.
         assert!(write_crash_log(Path::new("/dev/null/nope/crash.log"), "x").is_err());
     }
 

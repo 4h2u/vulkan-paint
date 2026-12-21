@@ -1,10 +1,10 @@
-//! Text-Rasterisierung für das Text-Werkzeug.
+//! Text rasterization for the text tool.
 //!
-//! Nutzt `fontdue` mit der eingebetteten DejaVu Sans
-//! (`assets/DejaVuSans.ttf`, siehe `assets/LICENSES.txt`). Das Layout ist
-//! bewusst UI-frei und headless testbar: [`layout_text`] berechnet Zeilen und
-//! Glyphenpositionen, [`render_text`] stempelt sie mit Straight-Alpha über
-//! `blend_over` in eine Surface (Selection-Coverage und Clipping inklusive).
+//! Uses `fontdue` with the embedded DejaVu Sans
+//! (`assets/DejaVuSans.ttf`, see `assets/LICENSES.txt`). Layout is
+//! deliberately UI-free and headless-testable: [`layout_text`] computes lines and
+//! glyph positions, [`render_text`] stamps them with straight alpha via
+//! `blend_over` into a surface (including selection coverage and clipping).
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
@@ -15,19 +15,19 @@ use vpaint_core::{
     geom::Point,
 };
 
-/// Eingebettete Schriften (DejaVu Sans, Regular/Bold/Oblique/BoldOblique).
+/// Embedded fonts (DejaVu Sans, Regular/Bold/Oblique/BoldOblique).
 const FONT_REGULAR: &[u8] = include_bytes!("../../../assets/DejaVuSans.ttf");
 const FONT_BOLD: &[u8] = include_bytes!("../../../assets/DejaVuSans-Bold.ttf");
 const FONT_OBLIQUE: &[u8] = include_bytes!("../../../assets/DejaVuSans-Oblique.ttf");
 const FONT_BOLD_OBLIQUE: &[u8] = include_bytes!("../../../assets/DejaVuSans-BoldOblique.ttf");
 const FONT_BYTES: [&[u8]; 4] = [FONT_REGULAR, FONT_BOLD, FONT_OBLIQUE, FONT_BOLD_OBLIQUE];
 
-/// Standard-Schriftfamilie (eingebettetes DejaVu Sans).
+/// Default font family (embedded DejaVu Sans).
 pub(crate) fn default_family() -> &'static str {
     "DejaVu Sans"
 }
 
-/// Systemschriften-Datenbank (einmalig geladen).
+/// System font database (loaded once).
 fn system_database() -> &'static Mutex<fontdb::Database> {
     static DB: OnceLock<Mutex<fontdb::Database>> = OnceLock::new();
     DB.get_or_init(|| {
@@ -37,7 +37,7 @@ fn system_database() -> &'static Mutex<fontdb::Database> {
     })
 }
 
-/// Alle verfügbaren Schriftfamilien (dedupliziert, sortiert, inkl. DejaVu Sans).
+/// All available font families (deduplicated, sorted, including DejaVu Sans).
 pub(crate) fn system_families() -> Vec<String> {
     let mut families = BTreeSet::new();
     families.insert(default_family().to_owned());
@@ -58,7 +58,7 @@ type FamilyKey = (String, bool, bool);
 type FamilyFont = &'static fontdue::Font;
 type FamilyCache = Mutex<HashMap<FamilyKey, FamilyFont>>;
 
-/// Cache für geladene Systemschriften (pro Familie/Bold/Kursiv).
+/// Cache of loaded system fonts (per family/bold/italic).
 fn family_cache() -> &'static FamilyCache {
     static CACHE: OnceLock<FamilyCache> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -103,8 +103,8 @@ fn query_system_font(family: &str, style: TextStyle) -> Option<fontdue::Font> {
         .flatten()
 }
 
-/// Schrift für eine Familie/Stil; unbekannte Familie fällt auf DejaVu Sans
-/// (eingebettet) zurück. Geladene Systemschriften werden gecacht.
+/// Font for a family/style; an unknown family falls back to DejaVu Sans
+/// (embedded). Loaded system fonts are cached.
 pub(crate) fn font_for_family(family: &str, style: TextStyle) -> Option<&'static fontdue::Font> {
     let family = family.trim();
     if family.is_empty() || family.eq_ignore_ascii_case(default_family()) {
@@ -126,7 +126,7 @@ pub(crate) fn font_for_family(family: &str, style: TextStyle) -> Option<&'static
     Some(font)
 }
 
-/// Schriftstil des Text-Werkzeugs (Regular/Bold/Oblique/BoldOblique).
+/// Font style of the text tool (Regular/Bold/Oblique/BoldOblique).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextStyle {
     pub(crate) bold: bool,
@@ -137,9 +137,9 @@ impl TextStyle {
     pub(crate) fn label(self) -> &'static str {
         match (self.bold, self.italic) {
             (false, false) => "Regular",
-            (true, false) => "Fett",
-            (false, true) => "Kursiv",
-            (true, true) => "Fett+Kursiv",
+            (true, false) => "Bold",
+            (false, true) => "Italic",
+            (true, true) => "Bold+Italic",
         }
     }
 }
@@ -172,7 +172,7 @@ fn style_slot(style: TextStyle) -> usize {
     }
 }
 
-/// Fallback: gewünschte Schrift, sonst Regular, sonst keine.
+/// Fallback: the requested font, otherwise Regular, otherwise none.
 fn select_slot(style: TextStyle, available: [bool; 4]) -> Option<usize> {
     let slot = style_slot(style);
     if available[slot] {
@@ -198,23 +198,23 @@ fn font_for_style(style: TextStyle) -> Option<&'static fontdue::Font> {
     select_slot(style, available).and_then(static_font)
 }
 
-/// Kleinste/große unterstützte Schriftgröße in Pixeln.
+/// Smallest/largest supported font size in pixels.
 pub(crate) const MIN_TEXT_SIZE: f32 = 4.0;
 pub(crate) const MAX_TEXT_SIZE: f32 = 512.0;
 
-/// `true`, wenn die eingebettete Regular-Schrift geladen werden konnte.
+/// `true` when the embedded Regular font could be loaded.
 pub(crate) fn font_loaded() -> bool {
     font_for_style(TextStyle::default()).is_some()
 }
 
-/// `true`, wenn alle vier eingebetteten Varianten geladen werden konnten.
+/// `true` when all four embedded variants could be loaded.
 pub(crate) fn fonts_loaded() -> bool {
     (0..4).all(|slot| static_font(slot).is_some())
 }
 
-/// Horizontale Verschiebung einer Zeile innerhalb der Layout-Box.
+/// Horizontal shift of a line inside the layout box.
 ///
-/// Negative Werte (Zeile breiter als die Box) werden auf 0 geklemmt.
+/// Negative values (line wider than the box) are clamped to 0.
 pub(crate) fn line_align_offset(align: TextAlign, box_width: f32, line_width: f32) -> f32 {
     if !box_width.is_finite() || box_width <= 0.0 || !line_width.is_finite() {
         return 0.0;
@@ -227,17 +227,17 @@ pub(crate) fn line_align_offset(align: TextAlign, box_width: f32, line_width: f3
     offset.max(0.0)
 }
 
-/// Ein Zeichen mit Position relativ zum Zeilenanfang (in Pixeln).
+/// One glyph with a position relative to the line start (in pixels).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlacedGlyph {
     pub(crate) character: char,
-    /// X-Position (Pen-Position) innerhalb der Zeile.
+    /// X position (pen position) within the line.
     pub(crate) x: f32,
-    /// Vorschub in Pixeln (für Tests/Diagnose).
+    /// Advance in pixels (for tests/diagnostics).
     pub(crate) advance: f32,
 }
 
-/// Eine Zeile des Textlayouts.
+/// One line of the text layout.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TextLine {
     pub(crate) glyphs: Vec<PlacedGlyph>,
@@ -262,7 +262,7 @@ fn advance_of(font: &fontdue::Font, character: char, size: f32) -> f32 {
     font.metrics(character, size).advance_width
 }
 
-/// Baut aus einem Wort eine Glyphenliste (ohne Zeilenumbruch).
+/// Builds a glyph list from a word (no line break).
 fn word_glyphs(font: &fontdue::Font, word: &str, size: f32, start_x: f32) -> Vec<PlacedGlyph> {
     let mut glyphs = Vec::with_capacity(word.chars().count());
     let mut x = start_x;
@@ -282,12 +282,12 @@ fn glyph_run_width(glyphs: &[PlacedGlyph]) -> f32 {
     glyphs.last().map_or(0.0, |glyph| glyph.x + glyph.advance)
 }
 
-/// Layout mit Wortumbruch an `max_width` (harte Umbrüche via `\n`).
+/// Layout with word wrap at `max_width` (hard breaks via `\n`).
 ///
-/// Leerer Text ergibt keine Zeilen; leere Absätze (`\n\n`) ergeben leere
-/// Zeilen, damit die Zeilenhöhe erhalten bleibt. Ein einzelnes Wort, das
-/// breiter als `max_width` ist, wird zeichenweise umbrochen.
-#[allow(dead_code)] // Default-API bleibt für bestehende Aufrufer/Tests erhalten.
+/// Empty text yields no lines; empty paragraphs (`\n\n`) yield empty
+/// lines so the line height is preserved. A single word wider than
+/// `max_width` is broken character by character.
+#[allow(dead_code)] // Default API stays for existing callers/tests.
 pub(crate) fn layout_text(
     text: &str,
     size: f32,
@@ -299,7 +299,7 @@ pub(crate) fn layout_text(
     })
 }
 
-/// Layout mit einer Systemschrift-Familie (Fallback: DejaVu Sans).
+/// Layout with a system font family (fallback: DejaVu Sans).
 #[allow(dead_code)]
 pub(crate) fn layout_text_with_family(
     text: &str,
@@ -344,8 +344,8 @@ fn layout_text_impl(font: &fontdue::Font, text: &str, size: f32, max_width: f32)
                 current = TextLine::default();
             }
             if word.is_empty() {
-                // Mehrfache Leerzeichen: eines übernehmen, sofern die Zeile
-                // bereits Inhalt hat.
+                // Repeated spaces: keep one, if the line
+                // already has content.
                 if !current.is_empty() {
                     current.glyphs.push(PlacedGlyph {
                         character: ' ',
@@ -357,7 +357,7 @@ fn layout_text_impl(font: &fontdue::Font, text: &str, size: f32, max_width: f32)
                 continue;
             }
             if current.is_empty() && word_width > max_width {
-                // Einzelnes überlanges Wort zeichenweise umbrechen.
+                // Break a single over-long word character by character.
                 for character in word.chars() {
                     let advance = advance_of(font, character, size);
                     if !current.is_empty() && current.width + advance > max_width {
@@ -398,14 +398,14 @@ fn line_height(font: &fontdue::Font, size: f32) -> (f32, f32) {
     }
 }
 
-/// Rasterisiert `text` an `position` (linke obere Ecke) in die Surface.
+/// Rasterizes `text` at `position` (top-left corner) into the surface.
 ///
-/// Gibt `true` zurück, wenn mindestens ein Pixel geschrieben wurde. Alpha wird
-/// mit der Auswahl-Coverage und der Textfarbe multipliziert und per
-/// `blend_over` (Normal, straight alpha) komponiert; Alpha der Zielebene wird
-/// dadurch nur dort erhöht, wo Text liegt.
+/// Returns `true` when at least one pixel was written. Alpha is
+/// multiplied by the selection coverage and the text color and composited
+/// with `blend_over` (normal, straight alpha); the destination layer's alpha
+/// increases only where text lies.
 #[allow(clippy::too_many_arguments)]
-#[allow(dead_code)] // Default-API bleibt für bestehende Aufrufer/Tests erhalten.
+#[allow(dead_code)] // Default API stays for existing callers/tests.
 pub(crate) fn render_text(
     surface: &mut Surface,
     selection: Option<&Selection>,
@@ -421,7 +421,7 @@ pub(crate) fn render_text(
     })
 }
 
-/// Wie [`render_text`], aber mit einer Systemschrift-Familie (Fallback DejaVu).
+/// Like [`render_text`], but with a system font family (DejaVu fallback).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_text_with_family(
     surface: &mut Surface,
@@ -566,7 +566,7 @@ mod tests {
         );
         assert!(painted, "text must paint at least one pixel");
         assert_ne!(surface, original);
-        // Rechte Hälfte liegt außerhalb der Auswahl -> unverändert.
+        // The right half is outside the selection -> unchanged.
         for y in 0..40 {
             for x in 32..64 {
                 assert_eq!(
@@ -576,7 +576,7 @@ mod tests {
                 );
             }
         }
-        // Alpha der Zielebene bleibt voll (schwarzer Hintergrund).
+        // The destination layer's alpha stays fully opaque (black background).
         let changed = (0..64)
             .flat_map(|x| (0..40).map(move |y| Point::new(x, y)))
             .find(|p| surface.get(*p) != original.get(*p))
@@ -614,7 +614,7 @@ mod tests {
     #[test]
     fn render_clips_at_surface_bounds() {
         let mut surface = Surface::new(8, 8, Rgba8::BLACK);
-        // Text ragt über den Rand hinaus; darf nicht panicken.
+        // Text extends past the edge; must not panic.
         assert!(!render_text(
             &mut surface,
             None,
@@ -670,7 +670,7 @@ mod tests {
         slots.dedup();
         assert_eq!(slots.len(), 4, "vier unterschiedliche Font-Slots");
 
-        // Fallback auf Regular, wenn die gewünschte Variante nicht lädt.
+        // Fall back to Regular when the requested variant does not load.
         assert_eq!(
             select_slot(
                 TextStyle {
@@ -707,7 +707,7 @@ mod tests {
                 italic: true
             }
             .label(),
-            "Fett+Kursiv"
+            "Bold+Italic"
         );
     }
 
@@ -716,7 +716,7 @@ mod tests {
         assert_eq!(line_align_offset(TextAlign::Left, 100.0, 40.0), 0.0);
         assert!((line_align_offset(TextAlign::Center, 100.0, 40.0) - 30.0).abs() < 1e-6);
         assert!((line_align_offset(TextAlign::Right, 100.0, 40.0) - 60.0).abs() < 1e-6);
-        // Zeile breiter als Box und unendliche/0-Box -> kein negativer Offset.
+        // Line wider than the box, and an infinite/0 box -> no negative offset.
         assert_eq!(line_align_offset(TextAlign::Center, 10.0, 40.0), 0.0);
         assert_eq!(
             line_align_offset(TextAlign::Right, f32::INFINITY, 40.0),
@@ -770,7 +770,7 @@ mod tests {
                     style,
                     TextAlign::Left
                 ),
-                "Stil {style:?} muss malen"
+                "style {style:?} must paint"
             );
         }
     }
@@ -836,7 +836,7 @@ mod tests {
         assert!(families.iter().any(|family| family == default_family()));
         assert!(families.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(families.iter().all(|family| !family.trim().is_empty()));
-        // Zweiter Aufruf liefert dieselbe Liste (Datenbank/Cache).
+        // A second call returns the same list (database/cache).
         assert_eq!(families, system_families());
     }
 
@@ -863,7 +863,7 @@ mod tests {
                 std::ptr::eq(default, fallback),
                 "unknown family must fall back to DejaVu"
             );
-            // Wiederholter Lookup nutzt den Cache (gleicher Font-Zeiger).
+            // A repeated lookup uses the cache (same font pointer).
             let again = font_for_family("This-Font-Does-Not-Exist", style).expect("cache");
             assert!(std::ptr::eq(fallback, again));
         }
@@ -877,13 +877,13 @@ mod tests {
             layout_text_with_family(text, 24.0, 120.0, TextStyle::default(), default_family());
         assert_eq!(default_lines, family_lines);
 
-        // Unbekannte Familie nutzt DejaVu-Fallback: identisches Layout.
+        // Unknown family uses the DejaVu fallback: identical layout.
         let unknown_lines = layout_text_with_family(
             text,
             24.0,
             120.0,
             TextStyle::default(),
-            "Unbekannte Familie",
+            "Unknown family",
         );
         assert_eq!(unknown_lines, default_lines);
 

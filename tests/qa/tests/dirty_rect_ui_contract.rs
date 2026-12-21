@@ -139,7 +139,7 @@ fn empty_and_missing_rects_are_ignored_and_layer_change_resets() {
 #[test]
 fn only_top_level_bitmaps_enable_partial_uploads() {
     let mut doc = layered_document(6, 6, 1);
-    let group = doc.add_group("Gruppe");
+    let group = doc.add_group("Group");
     assert!(doc.add_layer_to_group(group, "Kind").is_some());
     let mut accumulator = PartialAccumulator::default();
 

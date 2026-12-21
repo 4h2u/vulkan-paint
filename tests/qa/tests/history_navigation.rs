@@ -81,10 +81,10 @@ fn setup_document() -> (Document, History, Vec<Rgba8>) {
     doc.active_layer_mut().surface.fill(states[0]);
     let mut history = History::new(16);
     for (color, label) in [
-        (states[1], "eins"),
-        (states[2], "zwei"),
-        (states[3], "drei"),
-        (states[4], "vier"),
+        (states[1], "one"),
+        (states[2], "two"),
+        (states[3], "three"),
+        (states[4], "four"),
     ] {
         history.record_labeled(doc.snapshot(), label);
         doc.active_layer_mut().surface.fill(color);
@@ -98,18 +98,18 @@ fn click_mapping_and_multi_step_undo_jumps_to_the_recorded_state() {
     assert_eq!(pixel(&doc), states[4]);
     assert_eq!(
         labels(history.undo_labels()),
-        ["vier", "drei", "zwei", "eins"]
+        ["four", "three", "two", "one"]
     );
     // Clicking the second-newest undo entry performs i+1 = 2 steps.
     let steps = undo_steps_for_entry(1);
     assert_eq!(steps, 2);
     assert_eq!(jump_undo(&mut doc, &mut history, steps), 2);
-    // Restore: two undos lead back to the state before "zwei" (states[2]).
+    // Restore: two undos lead back to the state before "two" (states[2]).
     assert_eq!(pixel(&doc), states[2]);
-    assert_eq!(labels(history.undo_labels()), ["zwei", "eins"]);
-    assert_eq!(labels(history.redo_labels()), ["drei", "vier"]);
-    assert_eq!(history.undo_label(), Some("zwei"));
-    assert_eq!(history.redo_label(), Some("drei"));
+    assert_eq!(labels(history.undo_labels()), ["two", "one"]);
+    assert_eq!(labels(history.redo_labels()), ["three", "four"]);
+    assert_eq!(history.undo_label(), Some("two"));
+    assert_eq!(history.redo_label(), Some("three"));
     // No new entry was created by the jump: the stack sizes are conserved.
     assert_eq!(history.undo_len() + history.redo_len(), 4);
     // Clicking the newest undo entry (index 0) performs one more step.
@@ -118,8 +118,8 @@ fn click_mapping_and_multi_step_undo_jumps_to_the_recorded_state() {
         1
     );
     assert_eq!(pixel(&doc), states[1]);
-    assert_eq!(labels(history.undo_labels()), ["eins"]);
-    assert_eq!(labels(history.redo_labels()), ["zwei", "drei", "vier"]);
+    assert_eq!(labels(history.undo_labels()), ["one"]);
+    assert_eq!(labels(history.redo_labels()), ["two", "three", "four"]);
 }
 
 #[test]
@@ -136,24 +136,24 @@ fn multi_step_redo_returns_to_the_clicked_state_and_new_record_clears_redo() {
         2
     );
     assert_eq!(pixel(&doc), states[2]);
-    assert_eq!(labels(history.redo_labels()), ["drei", "vier"]);
-    assert_eq!(labels(history.undo_labels()), ["zwei", "eins"]);
-    assert_eq!(history.redo_label(), Some("drei"));
+    assert_eq!(labels(history.redo_labels()), ["three", "four"]);
+    assert_eq!(labels(history.undo_labels()), ["two", "one"]);
+    assert_eq!(history.redo_label(), Some("three"));
     // Redo to the newest recorded state.
     assert_eq!(
         jump_redo(&mut doc, &mut history, redo_steps_for_entry(0)),
         1
     );
     assert_eq!(pixel(&doc), states[3]);
-    assert_eq!(labels(history.redo_labels()), ["vier"]);
+    assert_eq!(labels(history.redo_labels()), ["four"]);
     // A jump never adds an entry; a real mutation/record clears the redo stack.
     assert_eq!(history.undo_len() + history.redo_len(), 4);
-    history.record_labeled(doc.snapshot(), "fünf");
+    history.record_labeled(doc.snapshot(), "five");
     doc.active_layer_mut().surface.fill(states[4]);
     assert_eq!(history.redo_len(), 0);
     assert_eq!(
         labels(history.undo_labels()),
-        ["fünf", "drei", "zwei", "eins"]
+        ["five", "three", "two", "one"]
     );
 }
 
@@ -207,7 +207,7 @@ fn jumps_work_transparently_over_compressed_entries() {
     // Labels survived the compressed round-trip.
     assert_eq!(
         labels(history.undo_labels()),
-        ["vier", "drei", "zwei", "eins"]
+        ["four", "three", "two", "one"]
     );
 }
 

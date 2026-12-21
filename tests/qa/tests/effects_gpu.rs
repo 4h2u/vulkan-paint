@@ -349,7 +349,7 @@ fn gpu_effect_matches_cpu_for_every_spec() {
     for spec in effect_specs().into_iter().filter(|spec| !spec.runs_on_cpu_only()) {
         let gpu = engine
             .apply_effect(&surface, &spec)
-            .unwrap_or_else(|error| panic!("GPU-Effekt {spec:?} fehlgeschlagen: {error}"));
+            .unwrap_or_else(|error| panic!("GPU effect {spec:?} failed: {error}"));
         let cpu = apply_effect(&surface, &spec);
         assert_effect_parity(&gpu, &cpu, tolerance_for(&spec), &format!("{spec:?}"));
     }

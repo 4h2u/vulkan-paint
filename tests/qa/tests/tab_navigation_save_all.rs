@@ -179,68 +179,68 @@ fn ctrl_number_selection_boundaries() {
 #[test]
 fn save_all_only_pathed_dirty_tabs_skips_unnamed_collects_errors() {
     let dir = temp_dir("saveall");
-    let good = dir.join("gut.vpaint");
-    let second = dir.join("zwei.vpaint");
+    let good = dir.join("good.vpaint");
+    let second = dir.join("two.vpaint");
     // A path whose parent is a regular file cannot be written.
     let blocker = dir.join("blocker");
     std::fs::write(&blocker, b"x").expect("blocker file");
-    let bad = blocker.join("kaputt.vpaint");
+    let bad = blocker.join("broken.vpaint");
     assert!(!bad.parent().unwrap().is_dir());
 
     let mut sessions = vec![
         Session {
             path: Some(good.clone()),
             dirty: true,
-            name: "alt".to_owned(),
+            name: "old".to_owned(),
         },
         Session {
             path: None,
             dirty: true,
-            name: "unbenannt".to_owned(),
+            name: "unnamed".to_owned(),
         },
         Session {
             path: Some(bad.clone()),
             dirty: true,
-            name: "kaputt".to_owned(),
+            name: "broken".to_owned(),
         },
         Session {
             path: Some(second.clone()),
             dirty: true,
-            name: "zwei".to_owned(),
+            name: "two".to_owned(),
         },
         Session {
-            path: Some(dir.join("sauber.vpaint")),
+            path: Some(dir.join("clean.vpaint")),
             dirty: false,
-            name: "sauber".to_owned(),
+            name: "clean".to_owned(),
         },
     ];
     let mut written: Vec<PathBuf> = Vec::new();
     let report = save_all_mirror(&mut sessions, 3, |path| {
         if path == bad {
-            return Err("kein Schreibzugriff".to_owned());
+            return Err("no write access".to_owned());
         }
         written.push(path.to_path_buf());
         Ok(())
     });
-    assert_eq!(report.saved, 2, "nur Pfad+dirty werden gespeichert");
-    assert_eq!(report.skipped, 1, "unbenannter Tab wird übersprungen");
+    assert_eq!(report.saved, 2, "only pathed dirty tabs are saved");
+    assert_eq!(report.skipped, 1, "unnamed tab is skipped");
     assert_eq!(report.failed, 1);
     assert_eq!(report.errors.len(), 1);
-    assert!(report.errors[0].contains("kaputt.vpaint"));
-    assert!(!report.history_changed, "Save All ändert keine History");
+    assert!(report.errors[0].contains("broken.vpaint"));
+    assert!(!report.history_changed, "Save All does not change history");
     // Saved tabs are clean and renamed from the file stem; others keep state.
     assert!(!sessions[0].dirty);
-    assert_eq!(sessions[0].name, "gut");
-    assert!(sessions[1].dirty, "unbenannt bleibt dirty");
-    assert!(sessions[2].dirty, "fehlgeschlagen bleibt dirty");
+    assert_eq!(sessions[0].name, "good");
+    assert!(sessions[1].dirty, "unnamed stays dirty");
+    assert!(sessions[2].dirty, "failed stays dirty");
     assert!(!sessions[3].dirty);
-    assert_eq!(sessions[3].name, "zwei");
+    assert_eq!(sessions[3].name, "two");
     assert!(!sessions[4].dirty);
-    assert_eq!(report.active, 3, "aktiver Tab bleibt unverändert");
+    assert_eq!(report.active, 3, "active tab stays unchanged");
     assert_eq!(
         written,
         vec![good.clone(), second.clone()],
-        "Reihenfolge und nur schreibbare Pfade"
+        "order and only writable paths"
     );
     // Errors do not abort: a later dirty pathed tab is still saved.
     // All clean: 0/0/0 and no error.

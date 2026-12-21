@@ -215,8 +215,8 @@ fn rotate_surface_bilinear(
     out
 }
 
-/// Numerische Nullen bei Vierteldrehungen verhindern ein künstlich um ein Pixel
-/// aufgerundetes Bounding-Rect (`cos(90°)` ist in f32 nicht exakt null).
+/// Numeric zeros for quarter turns avoid a bounding rect that is artificially
+/// rounded up by one pixel (`cos(90°)` is not exactly zero in f32).
 fn snapped_sin_cos(degrees: f32) -> (f32, f32) {
     let (sin, cos) = degrees.to_radians().sin_cos();
     let snap = |value: f32| {

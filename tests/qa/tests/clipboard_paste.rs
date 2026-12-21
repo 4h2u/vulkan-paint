@@ -129,9 +129,9 @@ fn document_from_image(image: &ClipboardImage) -> Option<Document> {
     let height = image.height as u32;
     let surface = paste_surface(image, width, height)?;
     let mut document = Document::new(width, height);
-    document.name = "Eingefügt".to_owned();
+    document.name = "Pasted".to_owned();
     document.active_layer_mut().surface = surface;
-    document.active_layer_mut().name = "Eingefügt".to_owned();
+    document.active_layer_mut().name = "Pasted".to_owned();
     Some(document)
 }
 
@@ -201,12 +201,12 @@ fn clipboard_image_validation_and_new_document() {
     assert!(ClipboardImage::new(0, 2, Vec::new()).is_none());
     assert!(ClipboardImage::new(2, 0, Vec::new()).is_none());
     assert!(ClipboardImage::new(usize::MAX, 2, vec![0; 8]).is_none());
-    // New-image document: 1:1 size, name and layer name "Eingefügt".
+    // New-image document: 1:1 size, name and layer name "Pasted".
     let image = colored_image(5, 3);
     let document = document_from_image(&image).expect("document");
     assert_eq!((document.width(), document.height()), (5, 3));
-    assert_eq!(document.name, "Eingefügt");
-    assert_eq!(document.active_layer().name, "Eingefügt");
+    assert_eq!(document.name, "Pasted");
+    assert_eq!(document.active_layer().name, "Pasted");
     assert_eq!(
         document
             .active_layer()
@@ -230,15 +230,15 @@ fn clipboard_image_validation_and_new_document() {
 #[test]
 fn paste_actions_center_add_top_layer_one_history_and_errors_are_safe() {
     // Mirror of the insert/undo decision: a centered paste adds exactly one
-    // top-level "Eingefügt" layer, one history entry, marks dirty/gpu_dirty.
+    // top-level "Pasted" layer, one history entry, marks dirty/gpu_dirty.
     let image = colored_image(4, 2);
     let mut doc = Document::new(10, 6);
     let surface = paste_surface_centered(&image, doc.width(), doc.height()).expect("paste");
     let before_layers = doc.layers().len();
-    let index = doc.add_layer("Eingefügt");
+    let index = doc.add_layer("Pasted");
     doc.layers_mut()[index].surface = surface;
     assert_eq!(doc.layers().len(), before_layers + 1);
-    assert_eq!(doc.layers().last().expect("layer").name, "Eingefügt");
+    assert_eq!(doc.layers().last().expect("layer").name, "Pasted");
     assert_eq!(doc.active_path(), &[doc.layers().len() - 1]);
     assert_eq!(
         doc.layers()

@@ -1494,7 +1494,7 @@ impl GpuEngine {
             return Err(GpuError::InvalidSize {
                 width,
                 height,
-                reason: "Breite und Hoehe muessen groesser als 0 sein".into(),
+                reason: "width and height must be greater than 0".into(),
             });
         }
         if width > self.max_dimension || height > self.max_dimension {
@@ -1502,7 +1502,7 @@ impl GpuEngine {
                 width,
                 height,
                 reason: format!(
-                    "ueberschreitet die maximale Texturgroesse von {} px",
+                    "exceeds the maximum texture size of {} px",
                     self.max_dimension
                 ),
             });
@@ -1524,8 +1524,8 @@ impl GpuEngine {
                 width,
                 height,
                 reason: format!(
-                    "Effekt-Readback braucht {readback_size} Bytes, \
-                     max_buffer_size ist {max_buffer_size}"
+                    "effect readback needs {readback_size} bytes, \
+                     max_buffer_size is {max_buffer_size}"
                 ),
             });
         }
@@ -3175,7 +3175,7 @@ impl GpuEngine {
 
         let pixels = self.readback_pixels(readback, width, height, padded_row)?;
         Surface::from_pixels(width, height, pixels).ok_or_else(|| {
-            GpuError::Resource("Effekt-Readback lieferte eine falsche Pixelanzahl".into())
+            GpuError::Resource("effect readback returned the wrong pixel count".into())
         })
     }
 
@@ -3196,7 +3196,7 @@ impl GpuEngine {
         let _ = self.device.poll(wgpu::Maintain::Wait);
         let map_result = receiver
             .recv()
-            .map_err(|_| GpuError::Readback("Map-Callback wurde nicht ausgeloest".into()))?;
+            .map_err(|_| GpuError::Readback("map callback was not invoked".into()))?;
         map_result.map_err(|error| GpuError::Readback(error.to_string()))?;
 
         let row_bytes = width as usize * 4;
@@ -3229,7 +3229,7 @@ impl GpuEngine {
             return Err(GpuError::InvalidSize {
                 width,
                 height,
-                reason: "Breite und Hoehe muessen groesser als 0 sein".into(),
+                reason: "width and height must be greater than 0".into(),
             });
         }
         if width > self.max_dimension || height > self.max_dimension {
@@ -3237,7 +3237,7 @@ impl GpuEngine {
                 width,
                 height,
                 reason: format!(
-                    "ueberschreitet die maximale Texturgroesse von {} px",
+                    "exceeds the maximum texture size of {} px",
                     self.max_dimension
                 ),
             });
@@ -3655,7 +3655,7 @@ fn pop_error_scope(
         Some(Some(error)) => Err(make_error(error.to_string())),
         Some(None) => Ok(()),
         None => Err(make_error(
-            "wgpu-Error-Scope-Future wurde nicht aufgeloest".into(),
+            "wgpu error-scope future was not resolved".into(),
         )),
     }
 }
@@ -3699,7 +3699,7 @@ fn probe_backend_info() -> String {
                 info.driver_info
             )
         }
-        Some(None) => "vulkan | kein Vulkan-Adapter enumerierbar".to_string(),
-        None => "vulkan | Adapter-Abfrage nicht abgeschlossen".to_string(),
+        Some(None) => "vulkan | no Vulkan adapter enumerable".to_string(),
+        None => "vulkan | adapter query did not complete".to_string(),
     }
 }

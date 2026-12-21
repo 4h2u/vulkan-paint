@@ -89,9 +89,9 @@ fn snapshot_bytes_counts_layers_names_selection_and_active_path() {
 
     // Adding a named layer: 128 + name length + surface bytes.
     let mut doc = pixel_document(4, 4);
-    let added = doc.add_layer("Ebene X");
+    let added = doc.add_layer("Layer X");
     doc.layers_mut()[added].surface.fill(Rgba8::opaque(9, 9, 9));
-    let expected = 346 + LAYER_OVERHEAD_BYTES + "Ebene X".len() as u64 + 4 * 4 * 4;
+    let expected = 346 + LAYER_OVERHEAD_BYTES + "Layer X".len() as u64 + 4 * 4 * 4;
     assert_eq!(snapshot_bytes(&doc.snapshot()), expected);
 
     // A selection adds 64 + width*height (full-canvas mask bytes).
@@ -104,7 +104,7 @@ fn snapshot_bytes_counts_layers_names_selection_and_active_path() {
 
     // Groups count recursively: a child layer adds its layer bytes.
     let mut grouped = pixel_document(3, 2);
-    let group = grouped.add_group("Gruppe");
+    let group = grouped.add_group("Group");
     assert!(grouped.add_layer_to_group(group, "Kind").is_some());
     grouped.layers_mut()[group].children_mut()[0]
         .surface
@@ -340,34 +340,34 @@ fn labels_and_undo_redo_semantics_survive_memory_limits() {
     let mut history = History::new(10);
     history.set_memory_limit(3 * snapshot_size);
     // History stores the state *before* each mutation.
-    history.record_labeled(doc.snapshot(), "eins");
+    history.record_labeled(doc.snapshot(), "one");
     doc.active_layer_mut().surface.fill(Rgba8::opaque(10, 0, 0));
-    history.record_labeled(doc.snapshot(), "zwei");
+    history.record_labeled(doc.snapshot(), "two");
     doc.active_layer_mut().surface.fill(Rgba8::opaque(20, 0, 0));
-    history.record_labeled(doc.snapshot(), "drei");
+    history.record_labeled(doc.snapshot(), "three");
     doc.active_layer_mut().surface.fill(Rgba8::opaque(30, 0, 0));
-    assert_eq!(labels(&history), ["drei", "zwei", "eins"]);
+    assert_eq!(labels(&history), ["three", "two", "one"]);
     assert_eq!(history.memory_usage(), 3 * snapshot_size);
 
     // The byte limit is exactly 3 snapshots: no eviction yet.
     history.set_memory_limit(3 * snapshot_size);
     assert_eq!(history.undo_len(), 3);
     // Undo/redo labels and pixels are unchanged by the limit.
-    let snapshot = history.undo(&doc).expect("undo drei");
+    let snapshot = history.undo(&doc).expect("undo three");
     doc.restore(snapshot);
     assert_eq!(
         doc.active_layer().surface.get(Point::new(0, 0)).unwrap().r,
         20
     );
-    assert_eq!(history.redo_label(), Some("drei"));
-    let snapshot = history.undo(&doc).expect("undo zwei");
+    assert_eq!(history.redo_label(), Some("three"));
+    let snapshot = history.undo(&doc).expect("undo two");
     doc.restore(snapshot);
     assert_eq!(
         doc.active_layer().surface.get(Point::new(0, 0)).unwrap().r,
         10
     );
-    assert_eq!(redo_labels(&history), ["zwei", "drei"]);
-    let snapshot = history.redo(&doc).expect("redo zwei");
+    assert_eq!(redo_labels(&history), ["two", "three"]);
+    let snapshot = history.redo(&doc).expect("redo two");
     doc.restore(snapshot);
     assert_eq!(
         doc.active_layer().surface.get(Point::new(0, 0)).unwrap().r,
@@ -376,8 +376,8 @@ fn labels_and_undo_redo_semantics_survive_memory_limits() {
     // Shrinking the limit keeps the newest undo entry only.
     history.set_memory_limit(1);
     assert_eq!(history.undo_len(), 1);
-    assert_eq!(labels(&history), ["zwei"]);
-    assert_eq!(redo_labels(&history), ["drei"]);
+    assert_eq!(labels(&history), ["two"]);
+    assert_eq!(redo_labels(&history), ["three"]);
     assert!(history.memory_usage() > 1);
 }
 
@@ -399,7 +399,7 @@ fn format_mib(bytes: u64) -> String {
 
 fn history_memory_text(used_bytes: u64, limit_bytes: u64) -> String {
     if limit_bytes == 0 {
-        format!("{} / unbegrenzt", format_mib(used_bytes))
+        format!("{} / unlimited", format_mib(used_bytes))
     } else {
         format!("{} / {}", format_mib(used_bytes), format_mib(limit_bytes))
     }
@@ -436,8 +436,8 @@ fn undo_memory_settings_and_history_display_formatting() {
         history_memory_text(0, undo_memory_limit_bytes(1024)),
         "0.0 MiB / 1024.0 MiB"
     );
-    assert_eq!(history_memory_text(0, 0), "0.0 MiB / unbegrenzt");
-    assert_eq!(history_memory_text(286, 0), "0.0 MiB / unbegrenzt");
+    assert_eq!(history_memory_text(0, 0), "0.0 MiB / unlimited");
+    assert_eq!(history_memory_text(286, 0), "0.0 MiB / unlimited");
     assert_eq!(
         history_memory_text(1536 * 1024, 1024 * 1024 * 1024),
         "1.5 MiB / 1024.0 MiB"

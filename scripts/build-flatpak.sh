@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Baut das Flatpak-Repository von Vulkan Paint in dist/flatpak.
+# Builds the Vulkan Paint Flatpak repository in dist/flatpak.
 #
-#   scripts/build-flatpak.sh              # Repo bauen
-#   scripts/build-flatpak.sh --help       # Hilfe
+#   scripts/build-flatpak.sh              # build the repo
+#   scripts/build-flatpak.sh --help       # help
 #
-# Voraussetzungen (werden NICHT automatisch installiert/heruntergeladen):
-#   flatpak-builder, flatpak sowie die Runtimes org.freedesktop.Platform/Sdk
-#   24.08 und die Rust-SDK-Extension. Cargo-Abhängigkeiten lädt cargo während
-#   des Builds (flatpak-builder läuft dafür mit --share=network).
+# Requirements (NOT installed or downloaded automatically):
+#   flatpak-builder, flatpak, and the org.freedesktop.Platform/Sdk
+#   24.08 runtimes plus the Rust SDK extension. Cargo downloads dependencies
+#   during the build (flatpak-builder runs with --share=network for that).
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -19,17 +19,17 @@ APP_ID=org.vpaint.VulkanPaint
 
 usage() {
     cat <<USAGE
-Nutzung: $0 [--help]
+Usage: $0 [--help]
 
-Baut das Flatpak-Repository nach $DIST (Manifest: $MANIFEST).
+Builds the Flatpak repository into $DIST (manifest: $MANIFEST).
 
-Umgebung:
+Environment:
   DIST              Zielverzeichnis (Default: dist/flatpak)
   MANIFEST          Flatpak-Manifest (Default: packaging/flatpak/$APP_ID.json)
   FLATPAK_BUILDER   flatpak-builder-Binary (Default: flatpak-builder)
 
-Es werden keine Werkzeuge oder Runtimes heruntergeladen; fehlende
-Voraussetzungen führen zu einer klaren Fehlermeldung.
+No tools or runtimes are downloaded; missing
+requirements produce a clear error.
 USAGE
 }
 
@@ -38,22 +38,22 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
     exit 0
 fi
 if [ "$#" -gt 0 ]; then
-    echo "Fehler: unbekanntes Argument: $1" >&2
+    echo "Error: unknown argument: $1" >&2
     usage >&2
     exit 2
 fi
 
 fail() {
-    echo "Fehler: $*" >&2
+    echo "Error: $*" >&2
     exit 1
 }
 
-trap 'echo "Fehler: build-flatpak.sh in Zeile $LINENO fehlgeschlagen." >&2' ERR
+trap 'echo "Error: build-flatpak.sh failed at line $LINENO." >&2' ERR
 
 command -v "$FLATPAK_BUILDER" >/dev/null 2>&1 \
-    || fail "flatpak-builder nicht gefunden ($FLATPAK_BUILDER). Installiere flatpak-builder (kein Auto-Download)."
+    || fail "flatpak-builder not found ($FLATPAK_BUILDER). Install flatpak-builder (no auto-download)."
 command -v flatpak >/dev/null 2>&1 \
-    || fail "flatpak nicht gefunden. Installiere flatpak, um Runtimes zu prüfen (kein Auto-Download)."
+    || fail "flatpak not found. Install flatpak to check runtimes (no auto-download)."
 
 for required in \
     "$MANIFEST" \
@@ -63,19 +63,19 @@ for required in \
     "$REPO_ROOT/packaging/vpaint.thumbnailer" \
     "$REPO_ROOT/assets/vpaint.svg"
 do
-    [ -f "$required" ] || fail "Paketdatei fehlt: $required"
+    [ -f "$required" ] || fail "Package file missing: $required"
 done
 
-# Runtime/SDK/Extension müssen lokal vorhanden sein (kein automatisches
-# Herunterladen durch dieses Skript).
+# Runtime/SDK/extension must already be present locally (this script does not
+# download them).
 flatpak info org.freedesktop.Platform//24.08 >/dev/null 2>&1 \
-    || fail "Runtime org.freedesktop.Platform//24.08 fehlt. Installiere sie mit flatpak (z. B. aus Flathub); dieses Skript lädt nichts herunter."
+    || fail "Runtime org.freedesktop.Platform//24.08 is missing. Install it with flatpak (for example from Flathub); this script downloads nothing."
 flatpak info org.freedesktop.Sdk//24.08 >/dev/null 2>&1 \
-    || fail "SDK org.freedesktop.Sdk//24.08 fehlt. Installiere es mit flatpak; dieses Skript lädt nichts herunter."
+    || fail "SDK org.freedesktop.Sdk//24.08 is missing. Install it with flatpak; this script downloads nothing."
 flatpak info org.freedesktop.Sdk.Extension.rust-stable//24.08 >/dev/null 2>&1 \
-    || fail "Rust-SDK-Extension org.freedesktop.Sdk.Extension.rust-stable//24.08 fehlt. Installiere sie mit flatpak; dieses Skript lädt nichts herunter."
+    || fail "Rust SDK extension org.freedesktop.Sdk.Extension.rust-stable//24.08 is missing. Install it with flatpak; this script downloads nothing."
 
-echo "[build-flatpak] Baue $APP_ID nach $DIST (Manifest: $MANIFEST)…"
+echo "[build-flatpak] Building $APP_ID into $DIST (manifest: $MANIFEST)…"
 install -d -m 0755 "$DIST"
 flatpak-builder \
     --force-clean \
@@ -85,7 +85,7 @@ flatpak-builder \
     "$DIST/build" \
     "$MANIFEST"
 
-[ -d "$DIST/repo" ] || fail "Flatpak-Repository wurde nicht erzeugt: $DIST/repo"
+[ -d "$DIST/repo" ] || fail "Flatpak repository was not produced: $DIST/repo"
 
 echo "[build-flatpak] Fertig: $DIST/repo"
-echo "[build-flatpak] Installation z. B.: flatpak install --user $DIST/repo $APP_ID"
+echo "[build-flatpak] Install for example: flatpak install --user $DIST/repo $APP_ID"

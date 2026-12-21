@@ -1,8 +1,8 @@
-//! Reine CPU-Operationen, die die UI zusätzlich zum Core braucht.
+//! Pure CPU operations the UI needs in addition to the core.
 //!
-//! Bewusst frei von egui-/wgpu-Typen, damit sie ohne Fenster und ohne GPU
-//! getestet werden können. Die Core-Crate bleibt Source of Truth für das
-//! Dokument; hier liegen nur Bearbeitungen, die die UI als Werkzeug anbietet.
+//! Deliberately free of egui/wgpu types so they can be tested without a window
+//! and without a GPU. The core crate stays the source of truth for the
+//! document; only edits the UI offers as tools live here.
 
 use vpaint_core::{
     BlendMode, Rgba8,
@@ -13,10 +13,10 @@ use vpaint_core::{
     surface::Surface,
 };
 
-/// Kopiert `src` um `(dx, dy)` versetzt in eine neue transparente Surface.
+/// Copies `src` shifted by `(dx, dy)` into a new transparent surface.
 ///
-/// Wird vom Move-Tool benutzt: immer aus dem Originalzustand translatieren,
-/// damit wiederholtes Hin- und Herschieben keine Pixel verliert.
+/// Used by the move tool: always translate from the original state,
+/// so repeated back-and-forth moves do not lose pixels.
 pub(crate) fn translated_surface(src: &Surface, dx: i32, dy: i32) -> Surface {
     let mut out = Surface::transparent(src.width(), src.height());
     translated_surface_into(src, dx, dy, &mut out);
@@ -91,8 +91,8 @@ pub(crate) fn translated_surface_into(src: &Surface, dx: i32, dy: i32, out: &mut
     }
 }
 
-/// Prüft, ob ein Pixel noch zum Füllbereich gehört (gleiche Farbe wie der
-/// Startpunkt und von der Auswahl erlaubt).
+/// Checks whether a pixel still belongs to the fill region (same color as the
+/// start point and allowed by the selection).
 fn fill_candidate(surface: &Surface, selection: Option<&Selection>, seed: Rgba8, p: Point) -> bool {
     match surface.get(p) {
         Some(px) => px == seed && selection.is_none_or(|s| s.coverage(p) > 0),
@@ -100,10 +100,10 @@ fn fill_candidate(surface: &Surface, selection: Option<&Selection>, seed: Rgba8,
     }
 }
 
-/// Einfacher Scanline-Floodfill (4er-Nachbarschaft) auf einer Surface.
+/// Simple scanline flood fill (4-neighborhood) on a surface.
 ///
-/// Respektiert die Auswahlmaske. Gibt `false` zurück, wenn nichts zu füllen
-/// war (Startpunkt außerhalb, ausgewählt/abgedeckt, Farbe bereits identisch).
+/// Honors the selection mask. Returns `false` when there was nothing to fill
+/// (start point outside, not selected/covered, color already identical).
 pub(crate) fn flood_fill(
     surface: &mut Surface,
     selection: Option<&Selection>,
@@ -172,9 +172,9 @@ pub(crate) fn flood_fill(
     filled
 }
 
-/// Löscht Pixel der Surface (Alpha auf 0), optional nur innerhalb der Auswahl.
+/// Clears surface pixels (alpha to 0), optionally only inside the selection.
 ///
-/// Gibt `false` zurück, wenn nichts geändert wurde (z.B. bereits leer).
+/// Returns `false` when nothing changed (for example already empty).
 pub(crate) fn clear_surface(surface: &mut Surface, selection: Option<&Selection>) -> bool {
     match selection {
         None => {
@@ -214,9 +214,9 @@ pub(crate) fn clear_surface(surface: &mut Surface, selection: Option<&Selection>
 
 // ---------------------------------------------------------------- Zoom-Mathe
 
-/// Zoomt um einen Ankerpunkt (Bildschirmkoordinaten) und liefert neuen Zoom
-/// und Offset. `offset` ist die Bildschirmposition der Dokument-Origin relativ
-/// zur linken oberen Ecke des Canvas.
+/// Zooms around an anchor point (screen coordinates) and returns the new zoom
+/// and offset. `offset` is the screen position of the document origin relative
+/// to the top-left corner of the canvas.
 pub(crate) fn zoom_at_math(
     zoom: f32,
     offset: (f32, f32),
@@ -243,8 +243,8 @@ pub(crate) fn zoom_at_math(
     (new_zoom, new_offset)
 }
 
-/// Wie lange ein einzelner Mausrad-Tick wartet, bevor er schwenkt.
-/// Ein zweites Ereignis in diesem Fenster ist ein Trackpad-Strom und zoomt.
+/// How long a single mouse-wheel tick waits before panning.
+/// A second event in this window is a trackpad stream and zooms.
 pub(crate) const TRACKPAD_HOLD_SECS: f64 = 0.05;
 const POINT_ZOOM_SPEED: f32 = 1.0 / 200.0;
 const LINE_NOTCH_ZOOM_SPEED: f32 = 8.0 / 200.0;
@@ -298,8 +298,8 @@ fn zoom_from_vertical(
     }
 }
 
-/// Senkrechter Zwei-Finger-Scroll zoomt, waagerechter schiebt die Fläche.
-/// Ein einzelner Mausrad-Tick wartet und schwenkt, wenn kein Strom folgt.
+/// Vertical two-finger scroll zooms; horizontal scroll pans the surface.
+/// A single mouse-wheel tick waits and pans if no stream follows.
 pub(crate) fn step_scroll(
     now: f64,
     hold: Option<(f64, (f32, f32))>,
@@ -382,7 +382,7 @@ pub(crate) fn step_scroll(
     }
 }
 
-/// Bildschirmposition -> Dokumentpixel (abgerundet).
+/// Screen position -> document pixel (rounded down).
 pub(crate) fn screen_to_doc_math(
     pos: (f32, f32),
     rect_min: (f32, f32),
@@ -396,7 +396,7 @@ pub(crate) fn screen_to_doc_math(
     )
 }
 
-/// Dokumentpixel -> Bildschirmposition.
+/// Document pixel -> screen position.
 pub(crate) fn doc_to_screen_math(
     p: (f32, f32),
     rect_min: (f32, f32),
@@ -409,26 +409,26 @@ pub(crate) fn doc_to_screen_math(
     )
 }
 
-// ------------------------------------------------- Verschieben ausgewählter Pixel
+// ------------------------------------------------- Moving selected pixels
 
-/// Ergebnis eines Auswahl-Lifts für das Verschieben ausgewählter Pixel.
+/// Result of a selection lift for moving selected pixels.
 #[derive(Clone, Debug)]
 pub(crate) struct LiftedSelection {
-    /// Nur die ausgewählten Pixel (Farbe, Alpha × Coverage), Bounds-groß.
+    /// Only the selected pixels (color, alpha × coverage), bounds-sized.
     pub(crate) floating: Surface,
-    /// Basis, bei der die ausgewählten Pixel um die Coverage reduziert sind.
+    /// Base in which the selected pixels are reduced by their coverage.
     pub(crate) cleared: Surface,
-    /// Bounding-Box der Auswahl zum Zeitpunkt des Lifts.
+    /// Bounding box of the selection at the time of the lift.
     pub(crate) bounds: Rect,
-    /// Original-Auswahl (wird beim Drag mitverschoben).
+    /// Original selection (moved along during the drag).
     pub(crate) selection: Selection,
 }
 
-/// Hebt die ausgewählten Pixel der aktiven Ebene in eine Floating-Surface und
-/// reduziert sie in der Basis um die Selection-Coverage.
+/// Lifts the selected pixels of the active layer into a floating surface and
+/// reduces them in the base by the selection coverage.
 ///
-/// Gibt `None` bei leerer Auswahl oder wenn die Auswahl die Surface nicht
-/// schneidet (dann bleibt das normale Ebenen-Verschieben aktiv).
+/// Returns `None` for an empty selection or when the selection does not
+/// intersect the surface (normal layer moving stays active then).
 pub(crate) fn lift_selection(base: &Surface, selection: &Selection) -> Option<LiftedSelection> {
     let bounds = selection.bounds()?.intersect(base.bounds())?;
     if bounds.is_empty() {
@@ -465,7 +465,7 @@ pub(crate) fn lift_selection(base: &Surface, selection: &Selection) -> Option<Li
     })
 }
 
-/// Komponiert die geleerte Basis mit der Floating-Surface am Drag-Offset.
+/// Composites the cleared base with the floating surface at the drag offset.
 #[cfg(test)]
 pub(crate) fn compose_lifted(
     cleared: &Surface,
@@ -480,7 +480,7 @@ pub(crate) fn compose_lifted(
     out
 }
 
-/// Surface für den aktuellen Drag-Offset; bei `(0, 0)` exakt das Original.
+/// Surface for the current drag offset; at `(0, 0)` exactly the original.
 #[cfg(test)]
 pub(crate) fn moved_selection_surface(
     original: &Surface,
@@ -513,7 +513,7 @@ pub(crate) fn moved_selection_surface_into(
     }
 }
 
-/// Verschiebt eine Auswahlmaske um `(dx, dy)`; außerhalb des Canvas wird sie
+/// Shifts a selection mask by `(dx, dy)`; outside the canvas it is
 /// abgeschnitten (Coverage 0).
 pub(crate) fn translated_selection(selection: &Selection, dx: i32, dy: i32) -> Selection {
     let width = selection.width();
@@ -549,7 +549,7 @@ pub(crate) fn clamp_point_to_document(point: Point, width: u32, height: u32) -> 
     )
 }
 
-/// Distanz in der gewählten Einheit und Winkel im Uhrzeigersinn von +X.
+/// Distance in the chosen unit and angle clockwise from +X.
 pub(crate) fn measure_line(
     start: Point,
     end: Point,
@@ -964,14 +964,14 @@ mod tests {
         let selection = Selection::rectangle(8, 8, Rect::new(1, 1, 3, 3));
         let lifted = lift_selection(&base, &selection).expect("lift");
         assert_eq!(lifted.bounds, Rect::new(1, 1, 3, 3));
-        // Floating hat die Bounds-Größe; Pixel (2,2) liegt bei (1,1) darin.
+        // The floating surface has the bounds size; pixel (2,2) lies at (1,1) in it.
         assert_eq!((lifted.floating.width(), lifted.floating.height()), (3, 3));
         assert_eq!(
             lifted.floating.get(Point::new(1, 1)),
             Some(Rgba8::opaque(10, 20, 30))
         );
-        // Quelle ist an der Stelle transparent (Farbe bleibt erhalten),
-        // außerhalb unverändert.
+        // The source is transparent there (the color is kept),
+        // and unchanged outside.
         let cleared_pixel = lifted.cleared.get(Point::new(2, 2)).expect("cleared");
         assert_eq!(cleared_pixel.a, 0);
         assert_eq!(
@@ -991,7 +991,7 @@ mod tests {
         let cleared = lifted.cleared.get(Point::new(1, 1)).expect("cleared");
         assert_eq!(floating.a, (255 * 128 / 255) as u8);
         assert_eq!(cleared.a, (255 * (255 - 128) / 255) as u8);
-        // Farbe bleibt in beiden Teilen erhalten.
+        // The color is kept in both parts.
         assert_eq!((floating.r, floating.g, floating.b), (200, 100, 50));
         assert_eq!((cleared.r, cleared.g, cleared.b), (200, 100, 50));
     }
@@ -1003,7 +1003,7 @@ mod tests {
         let selection = Selection::rectangle(8, 8, Rect::new(2, 2, 1, 1));
         let lifted = lift_selection(&base, &selection).expect("lift");
 
-        // Ohne Bewegung exakt das Original.
+        // With no movement, exactly the original.
         assert_eq!(moved_selection_surface(&base, &lifted, 0, 0), base);
 
         let moved = moved_selection_surface(&base, &lifted, 2, 1);
@@ -1023,7 +1023,7 @@ mod tests {
         let moved = translated_selection(&selection, 2, -1);
         assert_eq!(moved.coverage(Point::new(4, 2)), 255);
         assert_eq!(moved.coverage(Point::new(2, 3)), 0);
-        // Starke Verschiebung: Maske verlässt den Canvas -> leer.
+        // A large shift: the mask leaves the canvas -> empty.
         let outside = translated_selection(&selection, 100, 100);
         assert!(outside.is_empty());
         assert!(outside.bounds().is_none());

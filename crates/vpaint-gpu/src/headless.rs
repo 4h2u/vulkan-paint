@@ -30,8 +30,8 @@ fn headless_engine() -> Option<GpuEngine> {
         Some(adapter) => adapter,
         None => {
             eprintln!(
-                "[headless-gpu] SKIP: kein Vulkan-Adapter gefunden \
-                 (wgpu instance backends = VULKAN, kein kompatibles Surface)"
+                "[headless-gpu] SKIP: no Vulkan adapter found \
+                 (wgpu instance backends = VULKAN, no compatible surface)"
             );
             return None;
         }
@@ -44,7 +44,7 @@ fn headless_engine() -> Option<GpuEngine> {
     );
     if info.backend != wgpu::Backend::Vulkan {
         eprintln!(
-            "[headless-gpu] SKIP: erwartet wurde das Vulkan-Backend, erhalten {:?}",
+            "[headless-gpu] SKIP: expected the Vulkan backend, got {:?}",
             info.backend
         );
         return None;
@@ -61,7 +61,7 @@ fn headless_engine() -> Option<GpuEngine> {
     )) {
         Ok(device_queue) => device_queue,
         Err(error) => {
-            eprintln!("[headless-gpu] SKIP: request_device fehlgeschlagen: {error}");
+            eprintln!("[headless-gpu] SKIP: request_device failed: {error}");
             return None;
         }
     };
@@ -69,7 +69,7 @@ fn headless_engine() -> Option<GpuEngine> {
     match GpuEngine::new(Arc::new(device), Arc::new(queue)) {
         Ok(engine) => Some(engine),
         Err(error) => {
-            eprintln!("[headless-gpu] SKIP: GpuEngine::new fehlgeschlagen: {error}");
+            eprintln!("[headless-gpu] SKIP: GpuEngine::new failed: {error}");
             None
         }
     }
@@ -90,8 +90,8 @@ fn assert_matches_cpu(engine: &GpuEngine, doc: &Document, tolerance: u8, context
         let difference = (*gpu_byte as i16 - *cpu_byte as i16).abs();
         assert!(
             difference <= i16::from(tolerance),
-            "{context}: Byte {index} ({} Kanal {}) GPU={gpu_byte} CPU={cpu_byte} \
-             Abweichung={difference} > Toleranz {tolerance}",
+            "{context}: byte {index} ({} channel {}) GPU={gpu_byte} CPU={cpu_byte} \
+             difference={difference} > tolerance {tolerance}",
             index / 4,
             index % 4
         );
@@ -155,7 +155,7 @@ fn shader_and_blend_mode_ids_are_in_sync() {
         assert_eq!(
             mode.shader_id(),
             expected as u32,
-            "BlendMode::shader_id() muss der WGSL-Reihenfolge entsprechen ({mode:?})"
+            "BlendMode::shader_id() must match the WGSL order ({mode:?})"
         );
     }
 }
@@ -172,7 +172,7 @@ fn headless_vulkan_engine_creates_pipeline_and_display_texture() {
     eprintln!("[headless-gpu] backend_info = {info}");
     assert!(
         info.to_lowercase().contains("vulkan"),
-        "backend_info sollte das Vulkan-Backend nennen, war: {info}"
+        "backend_info should name the Vulkan backend, was: {info}"
     );
 }
 
@@ -195,7 +195,7 @@ fn composites_two_layers_on_vulkan() {
     let pixels = engine.read_display_rgba();
     assert_eq!(pixels.len(), 4 * 4 * 4);
     for pixel in pixels.as_chunks::<4>().0 {
-        assert_eq!(*pixel, [255, 0, 0, 255], "oberste sichtbare Ebene gewinnt");
+        assert_eq!(*pixel, [255, 0, 0, 255], "topmost visible layer wins");
     }
 }
 
@@ -228,11 +228,11 @@ fn first_visible_layer_keeps_source_color_over_transparent_backdrop() {
         engine.composite(&doc);
         // With a transparent backdrop the source color must survive for every
         // mode (`(1 - ba) * src` term), and the GPU has to match the CPU.
-        assert_matches_cpu(&engine, &doc, 1, &format!("erste Ebene, {mode:?}"));
+        assert_matches_cpu(&engine, &doc, 1, &format!("first layer, {mode:?}"));
         assert_eq!(
             doc.composite().get(Point::new(0, 0)),
             Some(Rgba8::opaque(128, 90, 200)),
-            "CPU-Referenz: erster Layer bleibt unveraendert ({mode:?})"
+            "CPU reference: first layer stays unchanged ({mode:?})"
         );
     }
 }
@@ -246,13 +246,13 @@ fn hidden_and_zero_opacity_layers_match_cpu() {
     let mut doc = Document::new(3, 3);
     doc.layers_mut()[0].surface.fill(Rgba8::opaque(10, 200, 30));
 
-    let hidden = doc.add_layer("versteckt");
+    let hidden = doc.add_layer("hidden");
     doc.layers_mut()[hidden]
         .surface
         .fill(Rgba8::opaque(255, 0, 0));
     doc.layers_mut()[hidden].visible = false;
 
-    let zero_opacity = doc.add_layer("unsichtbar");
+    let zero_opacity = doc.add_layer("hidden");
     doc.layers_mut()[zero_opacity]
         .surface
         .fill(Rgba8::opaque(0, 0, 255));
@@ -276,7 +276,7 @@ fn all_invisible_layers_produce_transparent_display() {
 
     let mut doc = Document::new(2, 3);
     doc.layers_mut()[0].visible = false;
-    let hidden = doc.add_layer("versteckt");
+    let hidden = doc.add_layer("hidden");
     doc.layers_mut()[hidden].visible = false;
 
     engine.composite(&doc);
@@ -285,7 +285,7 @@ fn all_invisible_layers_produce_transparent_display() {
     assert_eq!(pixels.len(), 2 * 3 * 4);
     assert!(
         pixels.iter().all(|byte| *byte == 0),
-        "ohne sichtbare Ebenen muss die Anzeige transparent sein"
+        "with no visible layers the display must be transparent"
     );
 }
 
@@ -308,13 +308,13 @@ fn resize_recreates_textures_and_keeps_content() {
     assert_eq!(
         &pixels[..4],
         [255, 0, 0, 255],
-        "alter Inhalt bleibt oben links"
+        "old content stays at the top left"
     );
     let last = pixels.len() - 4;
     assert_eq!(
         &pixels[last..],
         [0, 0, 0, 0],
-        "neue Flaeche ist transparent"
+        "new area is transparent"
     );
     assert_matches_cpu(&engine, &doc, 0, "resize 7x5");
 
@@ -344,17 +344,17 @@ fn invalid_sizes_are_rejected_without_panics() {
     assert_eq!(
         engine.size(),
         (2, 2),
-        "0x0 darf die Engine nicht veraendern"
+        "0x0 must not change the engine"
     );
     assert!(
         engine.read_display_rgba().iter().all(|byte| *byte == 255),
-        "das letzte gueltige Frame bleibt weiss"
+        "the last valid frame stays white"
     );
 
     // Too large for the texture limit / API contract.
     let huge = Document::from_surface(Surface::new(70_000, 1, Rgba8::WHITE), "riesig");
     engine.composite(&huge);
-    assert_eq!(engine.size(), (2, 2), "zu grosse Bilder werden abgelehnt");
+    assert_eq!(engine.size(), (2, 2), "images that are too large are rejected");
 
     // A layer whose surface no longer matches the document is skipped.
     let mut mismatched = Document::new(3, 3);
@@ -363,7 +363,7 @@ fn invalid_sizes_are_rejected_without_panics() {
     assert_eq!(engine.size(), (3, 3));
     assert!(
         engine.read_display_rgba().iter().all(|byte| *byte == 0),
-        "nicht passende Ebenen werden uebersprungen"
+        "mismatched layers are skipped"
     );
 }
 
@@ -437,7 +437,7 @@ fn apply_effect_gpu_matches_cpu_for_all_specs() {
     for spec in specs {
         let gpu = engine
             .apply_effect(&surface, &spec)
-            .unwrap_or_else(|error| panic!("GPU-Effekt {spec:?} fehlgeschlagen: {error}"));
+            .unwrap_or_else(|error| panic!("GPU effect {spec:?} failed: {error}"));
         let cpu = vpaint_core::apply_effect(&surface, &spec);
         assert_eq!(gpu.width(), surface.width(), "{spec:?}: Breite");
         assert_eq!(gpu.height(), surface.height(), "{spec:?}: Hoehe");
@@ -450,13 +450,13 @@ fn apply_effect_gpu_matches_cpu_for_all_specs() {
                     (i16::from(gpu_channels[channel]) - i16::from(cpu_channels[channel])).abs();
                 assert!(
                     difference <= 2,
-                    "{spec:?}: Pixel {index} Kanal {channel} GPU={gpu_channels:?} \
-                     CPU={cpu_channels:?} Abweichung={difference} > Toleranz 2"
+                    "{spec:?}: pixel {index} channel {channel} GPU={gpu_channels:?} \
+                     CPU={cpu_channels:?} difference={difference} > tolerance 2"
                 );
             }
             assert_eq!(
                 gpu_pixel.a, cpu_pixel.a,
-                "{spec:?}: Alpha muss byte-identisch erhalten bleiben"
+                "{spec:?}: alpha must stay byte-identical"
             );
         }
     }
@@ -481,10 +481,10 @@ fn apply_effect_preserves_alpha_and_input() {
     for spec in EffectSpec::ALL {
         let out = engine
             .apply_effect(&surface, &spec)
-            .unwrap_or_else(|error| panic!("GPU-Effekt {spec:?} fehlgeschlagen: {error}"));
+            .unwrap_or_else(|error| panic!("GPU effect {spec:?} failed: {error}"));
         assert_eq!(
             surface, original,
-            "{spec:?}: der Input-Surface darf nicht veraendert werden"
+            "{spec:?}: the input surface must not be changed"
         );
         for (index, (out_pixel, input_pixel)) in
             out.pixels().iter().zip(original.pixels()).enumerate()
@@ -496,12 +496,12 @@ fn apply_effect_preserves_alpha_and_input() {
                     assert_eq!(
                         out_pixel.a,
                         255 - input_pixel.a,
-                        "{spec:?}: Alpha von Pixel {index} nicht invertiert"
+                        "{spec:?}: alpha of pixel {index} was not inverted"
                     );
                     assert_eq!(
                         (out_pixel.r, out_pixel.g, out_pixel.b),
                         (input_pixel.r, input_pixel.g, input_pixel.b),
-                        "{spec:?}: RGB von Pixel {index} veraendert"
+                        "{spec:?}: RGB of pixel {index} changed"
                     );
                 }
                 // Outline composes the outline alpha behind the source, so the
@@ -509,7 +509,7 @@ fn apply_effect_preserves_alpha_and_input() {
                 EffectSpec::Outline { .. } => {
                     assert!(
                         out_pixel.a >= input_pixel.a,
-                        "{spec:?}: Alpha von Pixel {index} wurde kleiner"
+                        "{spec:?}: alpha of pixel {index} became smaller"
                     );
                 }
                 // RadialBlur/ZoomBlur average the alpha channel;
@@ -526,7 +526,7 @@ fn apply_effect_preserves_alpha_and_input() {
                 _ => {
                     assert_eq!(
                         out_pixel.a, input_pixel.a,
-                        "{spec:?}: Alpha von Pixel {index} veraendert"
+                        "{spec:?}: alpha of pixel {index} changed"
                     );
                 }
             }
@@ -558,7 +558,7 @@ fn apply_effect_handles_one_pixel_surface_and_various_sizes() {
                 .abs();
                 assert!(
                     difference <= 2,
-                    "{width}x{height}: Pixel {index} Kanal {channel} \
+                    "{width}x{height}: pixel {index} channel {channel} \
                      GPU={:?} CPU={:?}",
                     gpu_pixel.to_array(),
                     cpu_pixel.to_array()
@@ -577,23 +577,23 @@ fn apply_effect_rejects_invalid_sizes_without_panics() {
     let zero = Surface::new(0, 0, Rgba8::TRANSPARENT);
     let error = engine
         .apply_effect(&zero, &EffectSpec::Invert)
-        .expect_err("0x0 muss als GpuError abgelehnt werden");
+        .expect_err("0x0 must be rejected as GpuError");
     match error {
         GpuError::InvalidSize { width, height, .. } => {
             assert_eq!((width, height), (0, 0));
         }
-        other => panic!("erwartet InvalidSize, erhalten {other:?}"),
+        other => panic!("expected InvalidSize, got {other:?}"),
     }
 
     let huge = Surface::new(70_000, 1, Rgba8::WHITE);
     let error = engine
         .apply_effect(&huge, &EffectSpec::Sepia)
-        .expect_err("zu grosse Surfaces muessen als GpuError abgelehnt werden");
+        .expect_err("surfaces that are too large must be rejected as GpuError");
     match error {
         GpuError::InvalidSize { width, height, .. } => {
             assert_eq!((width, height), (70_000, 1));
         }
-        other => panic!("erwartet InvalidSize, erhalten {other:?}"),
+        other => panic!("expected InvalidSize, got {other:?}"),
     }
 
     // The engine must stay usable for compositing after rejected effects.
@@ -632,7 +632,7 @@ fn blur_test_surface(width: u32, height: u32) -> Surface {
 fn assert_blur_matches_cpu(engine: &mut GpuEngine, surface: &Surface, spec: &EffectSpec) {
     let gpu = engine
         .apply_effect(surface, spec)
-        .unwrap_or_else(|error| panic!("GPU-Blur {spec:?} fehlgeschlagen: {error}"));
+        .unwrap_or_else(|error| panic!("GPU blur {spec:?} failed: {error}"));
     let cpu = vpaint_core::apply_effect(surface, spec);
     assert_eq!(
         (gpu.width(), gpu.height()),
@@ -647,15 +647,15 @@ fn assert_blur_matches_cpu(engine: &mut GpuEngine, surface: &Surface, spec: &Eff
                 (i16::from(gpu_channels[channel]) - i16::from(cpu_channels[channel])).abs();
             assert!(
                 difference <= 2,
-                "{spec:?} bei {}x{}: Pixel {index} Kanal {channel} GPU={gpu_channels:?} \
-                 CPU={cpu_channels:?} Abweichung={difference} > Toleranz 2",
+                "{spec:?} at {}x{}: pixel {index} channel {channel} GPU={gpu_channels:?} \
+                 CPU={cpu_channels:?} difference={difference} > tolerance 2",
                 surface.width(),
                 surface.height()
             );
         }
         assert_eq!(
             gpu_pixel.a, cpu_pixel.a,
-            "{spec:?}: Alpha muss byte-identisch erhalten bleiben"
+            "{spec:?}: alpha must stay byte-identical"
         );
     }
 }
@@ -722,19 +722,19 @@ fn gaussian_blur_rejects_invalid_sizes_without_panics() {
     let zero = Surface::new(0, 0, Rgba8::TRANSPARENT);
     let error = engine
         .apply_effect(&zero, &EffectSpec::GaussianBlur { radius: 2.0 })
-        .expect_err("0x0 muss als GpuError abgelehnt werden");
+        .expect_err("0x0 must be rejected as GpuError");
     match error {
         GpuError::InvalidSize { width, height, .. } => assert_eq!((width, height), (0, 0)),
-        other => panic!("erwartet InvalidSize, erhalten {other:?}"),
+        other => panic!("expected InvalidSize, got {other:?}"),
     }
 
     let huge = Surface::new(70_000, 1, Rgba8::WHITE);
     let error = engine
         .apply_effect(&huge, &EffectSpec::GaussianBlur { radius: 5.0 })
-        .expect_err("zu grosse Surfaces muessen als GpuError abgelehnt werden");
+        .expect_err("surfaces that are too large must be rejected as GpuError");
     match error {
         GpuError::InvalidSize { width, height, .. } => assert_eq!((width, height), (70_000, 1)),
-        other => panic!("erwartet InvalidSize, erhalten {other:?}"),
+        other => panic!("expected InvalidSize, got {other:?}"),
     }
 
     // The engine must stay usable for compositing after rejected effects.
@@ -755,7 +755,7 @@ fn assert_effect_matches_cpu(
 ) {
     let gpu = engine
         .apply_effect(surface, spec)
-        .unwrap_or_else(|error| panic!("GPU-Effekt {spec:?} fehlgeschlagen: {error}"));
+        .unwrap_or_else(|error| panic!("GPU effect {spec:?} failed: {error}"));
     let cpu = vpaint_core::apply_effect(surface, spec);
     assert_eq!(
         (gpu.width(), gpu.height()),
@@ -770,8 +770,8 @@ fn assert_effect_matches_cpu(
                 (i16::from(gpu_channels[channel]) - i16::from(cpu_channels[channel])).abs();
             assert!(
                 difference <= i16::from(tolerance),
-                "{spec:?} bei {}x{}: Pixel {index} Kanal {channel} GPU={gpu_channels:?} \
-                 CPU={cpu_channels:?} Abweichung={difference} > Toleranz {tolerance}",
+                "{spec:?} at {}x{}: pixel {index} channel {channel} GPU={gpu_channels:?} \
+                 CPU={cpu_channels:?} difference={difference} > tolerance {tolerance}",
                 surface.width(),
                 surface.height()
             );
@@ -796,7 +796,7 @@ fn assert_effect_matches_cpu(
                 } else {
                     0
                 },
-            "{spec:?}: Alpha-Abweichung {alpha_difference} (GPU {} CPU {})",
+            "{spec:?}: alpha difference {alpha_difference} (GPU {} CPU {})",
             gpu_pixel.a,
             cpu_pixel.a
         );
@@ -1099,7 +1099,7 @@ fn noise_sharpen_emboss_extremes_match_cpu() {
     assert_eq!(
         first.pixels(),
         second.pixels(),
-        "Noise muss deterministisch sein"
+        "noise must be deterministic"
     );
 }
 
@@ -1116,7 +1116,7 @@ fn assert_gpu_document_matches_cpu(
     assert_eq!(
         engine.size(),
         (doc.width(), doc.height()),
-        "{context}: Engine-Groesse"
+        "{context}: engine size"
     );
     let gpu = engine.read_display_rgba();
     let cpu = doc.composite();
@@ -1129,8 +1129,8 @@ fn assert_gpu_document_matches_cpu(
         let difference = (*gpu_byte as i16 - *cpu_byte as i16).abs();
         assert!(
             difference <= i16::from(tolerance),
-            "{context}: Pixel {} Kanal {} GPU={gpu_byte} CPU={cpu_byte} \
-             Abweichung={difference} > Toleranz {tolerance}",
+            "{context}: pixel {} channel {} GPU={gpu_byte} CPU={cpu_byte} \
+             difference={difference} > tolerance {tolerance}",
             index / 4,
             index % 4
         );
@@ -1159,11 +1159,11 @@ fn grouped_document() -> Document {
     );
     green.opacity = 0.5;
     green.blend_mode = BlendMode::Screen;
-    let mut group = Layer::group(2, "Gruppe", width, height, vec![red, green]);
+    let mut group = Layer::group(2, "Group", width, height, vec![red, green]);
     group.opacity = 0.75;
     group.blend_mode = BlendMode::Multiply;
     Document::from_layers(width, height, "grouped", vec![background, group])
-        .expect("gueltiges Gruppen-Dokument")
+        .expect("valid group document")
 }
 
 #[test]
@@ -1172,7 +1172,7 @@ fn layer_group_renders_children_and_matches_cpu() {
         return;
     };
     let doc = grouped_document();
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Gruppe mit zwei Kindern");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "group with two children");
 
     // The group must actually contribute pixels; hiding it changes the image.
     let mut hidden = grouped_document();
@@ -1183,7 +1183,7 @@ fn layer_group_renders_children_and_matches_cpu() {
     let with_group = engine.read_display_rgba();
     assert_ne!(
         without_group, with_group,
-        "die sichtbare Gruppe muss das Bild veraendern"
+        "the visible group must change the image"
     );
 }
 
@@ -1195,15 +1195,15 @@ fn layer_group_metadata_opacity_blend_and_visibility_match_cpu() {
 
     let mut opacity = grouped_document();
     opacity.layers_mut()[1].opacity = 0.4;
-    assert_gpu_document_matches_cpu(&mut engine, &opacity, 2, "Gruppe Opacity 0.4");
+    assert_gpu_document_matches_cpu(&mut engine, &opacity, 2, "group opacity 0.4");
 
     let mut hidden = grouped_document();
     hidden.layers_mut()[1].visible = false;
-    assert_gpu_document_matches_cpu(&mut engine, &hidden, 2, "Gruppe versteckt");
+    assert_gpu_document_matches_cpu(&mut engine, &hidden, 2, "group hidden");
 
     let mut zero_opacity = grouped_document();
     zero_opacity.layers_mut()[1].opacity = 0.0;
-    assert_gpu_document_matches_cpu(&mut engine, &zero_opacity, 2, "Gruppe Opacity 0");
+    assert_gpu_document_matches_cpu(&mut engine, &zero_opacity, 2, "group opacity 0");
 
     for mode in [
         BlendMode::Normal,
@@ -1218,7 +1218,7 @@ fn layer_group_metadata_opacity_blend_and_visibility_match_cpu() {
             &mut engine,
             &blended,
             2,
-            &format!("Gruppe BlendMode::{mode:?}"),
+            &format!("group BlendMode::{mode:?}"),
         );
     }
 }
@@ -1231,13 +1231,13 @@ fn empty_group_is_transparent() {
     let width = 4;
     let height = 3;
 
-    let empty = Layer::group(1, "Leer", width, height, Vec::new());
-    let doc = Document::from_layers(width, height, "leer", vec![empty]).expect("leere Gruppe");
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "leere Gruppe");
+    let empty = Layer::group(1, "Empty", width, height, Vec::new());
+    let doc = Document::from_layers(width, height, "empty", vec![empty]).expect("empty group");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "empty group");
     let pixels = engine.read_display_rgba();
     assert!(
         pixels.iter().all(|byte| *byte == 0),
-        "eine leere Gruppe muss transparent bleiben"
+        "an empty group must stay transparent"
     );
 
     // An empty group above a background leaves the background untouched.
@@ -1246,10 +1246,10 @@ fn empty_group_is_transparent() {
         "Background",
         Surface::new(width, height, Rgba8::opaque(10, 20, 30)),
     );
-    let empty = Layer::group(1, "Leer", width, height, Vec::new());
-    let doc = Document::from_layers(width, height, "leer ueber bg", vec![background, empty])
-        .expect("leere Gruppe ueber Background");
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "leere Gruppe ueber Background");
+    let empty = Layer::group(1, "Empty", width, height, Vec::new());
+    let doc = Document::from_layers(width, height, "empty over bg", vec![background, empty])
+        .expect("empty group over background");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "empty group over background");
 }
 
 #[test]
@@ -1260,12 +1260,12 @@ fn group_child_visibility_matches_cpu() {
 
     let mut one_hidden = grouped_document();
     one_hidden.layers_mut()[1].children[1].visible = false;
-    assert_gpu_document_matches_cpu(&mut engine, &one_hidden, 2, "ein Kind versteckt");
+    assert_gpu_document_matches_cpu(&mut engine, &one_hidden, 2, "one child hidden");
 
     let mut all_hidden = grouped_document();
     all_hidden.layers_mut()[1].children[0].visible = false;
     all_hidden.layers_mut()[1].children[1].visible = false;
-    assert_gpu_document_matches_cpu(&mut engine, &all_hidden, 2, "alle Kinder versteckt");
+    assert_gpu_document_matches_cpu(&mut engine, &all_hidden, 2, "all children hidden");
 }
 
 #[test]
@@ -1280,19 +1280,19 @@ fn flattened_nested_group_matches_cpu() {
         "inner",
         Surface::new(width, height, Rgba8::opaque(200, 100, 50)),
     );
-    let inner = Layer::group(2, "innere Gruppe", width, height, vec![inner_child]);
-    let outer = Layer::group(1, "aeussere Gruppe", width, height, vec![inner]);
+    let inner = Layer::group(2, "inner group", width, height, vec![inner_child]);
+    let outer = Layer::group(1, "outer group", width, height, vec![inner]);
     // `Layer::group` flattens nested groups one level down (v0.4 rule).
     assert_eq!(
         outer.children.len(),
         1,
-        "verschachtelte Gruppe wird flachgezogen"
+        "nested group is flattened"
     );
     assert!(!outer.children[0].is_group());
 
     let doc =
-        Document::from_layers(width, height, "nested", vec![outer]).expect("verschachtelte Gruppe");
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "verschachtelte Gruppe");
+        Document::from_layers(width, height, "nested", vec![outer]).expect("nested group");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "nested group");
 }
 
 #[test]
@@ -1317,7 +1317,7 @@ fn group_between_top_level_layers_matches_cpu() {
         "child2",
         Surface::new(width, height, Rgba8::opaque(0, 200, 0)),
     );
-    let mut group = Layer::group(2, "Gruppe", width, height, vec![child1, child2]);
+    let mut group = Layer::group(2, "Group", width, height, vec![child1, child2]);
     group.opacity = 0.8;
     group.blend_mode = BlendMode::Overlay;
     let top = Layer::new(
@@ -1326,8 +1326,8 @@ fn group_between_top_level_layers_matches_cpu() {
         Surface::new(width, height, Rgba8::new(255, 255, 0, 90)),
     );
     let doc = Document::from_layers(width, height, "order", vec![background, group, top])
-        .expect("Gruppe zwischen Ebenen");
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Gruppe zwischen Ebenen");
+        .expect("group between layers");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "group between layers");
 }
 
 #[test]
@@ -1522,7 +1522,7 @@ fn oil_paint_gpu_matches_cpu() {
     assert_eq!(
         vpaint_core::effects::OIL_PAINT_VARIANCE_EPSILON,
         1e-5,
-        "neighborhood.wgsl OIL_PAINT_VARIANCE_EPSILON muss an core angepasst werden"
+        "neighborhood.wgsl OIL_PAINT_VARIANCE_EPSILON must be kept in sync with core"
     );
 
     // Brush-size clamp: 0 maps to 1 and 9+ maps to 8, so those results are
@@ -1611,7 +1611,7 @@ fn motion_blur_gpu_matches_cpu() {
         assert_eq!(
             out.pixels(),
             source.pixels(),
-            "distance {distance} muss die Identitaet sein"
+            "distance {distance} must be the identity"
         );
     }
 
@@ -1632,7 +1632,7 @@ fn motion_blur_gpu_matches_cpu() {
         for channel in [pixel.r, pixel.g, pixel.b] {
             assert!(
                 (i16::from(channel) - i16::from(expected_byte)).abs() <= 1,
-                "Referenz x={index}: GPU={channel} erwartet {expected_byte}"
+                "reference x={index}: GPU={channel} expected {expected_byte}"
             );
         }
         assert_eq!(pixel.a, 255);
@@ -1655,7 +1655,7 @@ fn motion_blur_gpu_matches_cpu() {
     for channel in [centre.r, centre.g, centre.b] {
         assert!(
             (i16::from(channel) - 51).abs() <= 1,
-            "Mitte 51, war {channel}"
+            "center 51, was {channel}"
         );
     }
     for channel in [diagonal_pixel.r, diagonal_pixel.g, diagonal_pixel.b] {
@@ -1712,7 +1712,7 @@ fn pencil_sketch_gpu_matches_cpu() {
             assert_eq!(
                 (pixel.r, pixel.g, pixel.b),
                 (255, 255, 255),
-                "Flatbild Pixel {index} muss weiss sein"
+                "flat image pixel {index} must be white"
             );
             assert_eq!(pixel.a, flat.pixels()[index].a, "Alpha Pixel {index}");
         }
@@ -1835,7 +1835,7 @@ fn hue_saturation_gpu_matches_cpu() {
     assert_eq!(
         out.pixels(),
         identity.pixels(),
-        "alle 0 muss Identitaet sein"
+        "all zeros must be identity"
     );
 
     // Reference colours from the contract.
@@ -1886,11 +1886,11 @@ fn hue_saturation_gpu_matches_cpu() {
         ] {
             assert!(
                 (i16::from(channel) - i16::from(expected_byte)).abs() <= 1,
-                "Referenz {spec:?}: GPU={:?} erwartet {expected:?}",
+                "reference {spec:?}: GPU={:?} expected {expected:?}",
                 pixel.to_array()
             );
         }
-        assert_eq!(pixel.a, 200, "Alpha muss erhalten bleiben");
+        assert_eq!(pixel.a, 200, "alpha must be preserved");
     }
 
     // Blue + 120 degrees wraps to red.
@@ -1929,7 +1929,7 @@ fn hue_saturation_gpu_matches_cpu() {
         (i16::from(pixel.r) - 128).abs() <= 1
             && (i16::from(pixel.g) - 128).abs() <= 1
             && (i16::from(pixel.b) - 128).abs() <= 1,
-        "Grau + Hue bleibt grau, war {:?}",
+        "gray + hue stays gray, was {:?}",
         pixel.to_array()
     );
     let out = engine
@@ -1945,7 +1945,7 @@ fn hue_saturation_gpu_matches_cpu() {
     let pixel = out.pixels()[0];
     assert!(
         pixel.r > pixel.g && (i16::from(pixel.g) - i16::from(pixel.b)).abs() <= 1,
-        "Grau + Saettigung -> Rotstich, war {:?}",
+        "gray + saturation -> red cast, was {:?}",
         pixel.to_array()
     );
 }
@@ -1993,7 +1993,7 @@ fn layer_cache_skips_unchanged_uploads() {
     assert_eq!(
         engine.last_layer_uploads(),
         2,
-        "erster Composite laedt 2 Layer"
+        "first Composite loads 2 Layer"
     );
     assert_eq!(engine.cached_layer_count(), 2);
     let first = engine.read_display_rgba();
@@ -2002,11 +2002,11 @@ fn layer_cache_skips_unchanged_uploads() {
     assert_eq!(
         engine.last_layer_uploads(),
         0,
-        "identischer Composite darf nichts hochladen"
+        "an identical composite must not upload anything"
     );
     assert_eq!(engine.cached_layer_count(), 2);
     let second = engine.read_display_rgba();
-    assert_eq!(first, second, "Rendering muss bit-identisch bleiben");
+    assert_eq!(first, second, "rendering must stay bit-identical");
     assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Cache-Treffer");
 }
 
@@ -2026,9 +2026,9 @@ fn layer_cache_uploads_only_changed_layers() {
             .set(Point::new(3, 4), Rgba8::opaque(255, 0, 255))
     );
     engine.composite(&doc);
-    assert_eq!(engine.last_layer_uploads(), 1, "nur ein Layer geaendert");
+    assert_eq!(engine.last_layer_uploads(), 1, "only one layer changed");
     assert_eq!(engine.cached_layer_count(), 2);
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "ein Layer geaendert");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "one layer changed");
 
     // Change both layers -> two uploads.
     assert!(
@@ -2043,7 +2043,7 @@ fn layer_cache_uploads_only_changed_layers() {
     );
     engine.composite(&doc);
     assert_eq!(engine.last_layer_uploads(), 2);
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "beide Layer geaendert");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "both layers changed");
 }
 
 #[test]
@@ -2057,12 +2057,12 @@ fn layer_cache_prunes_removed_and_caches_added_layers() {
     assert_eq!(engine.cached_layer_count(), 2);
 
     // Add a layer -> exactly the new layer is uploaded.
-    let added = doc.add_layer("Neu");
+    let added = doc.add_layer("New");
     doc.layers_mut()[added].surface = cached_layer_surface(8, 6, 7);
     engine.composite(&doc);
     assert_eq!(engine.last_layer_uploads(), 1);
     assert_eq!(engine.cached_layer_count(), 3);
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Layer hinzugefuegt");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Layer added");
 
     // Remove a layer -> no upload, the removed id is pruned from the cache.
     assert!(doc.remove_layer(1));
@@ -2071,9 +2071,9 @@ fn layer_cache_prunes_removed_and_caches_added_layers() {
     assert_eq!(
         engine.cached_layer_count(),
         2,
-        "entfernter Layer wird gepruned"
+        "a removed layer is pruned"
     );
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Layer entfernt");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Layer removed");
 
     // Hidden layers stay cached, so toggling visibility does not re-upload.
     doc.layers_mut()[0].visible = false;
@@ -2082,17 +2082,17 @@ fn layer_cache_prunes_removed_and_caches_added_layers() {
     assert_eq!(
         engine.cached_layer_count(),
         2,
-        "versteckter Layer bleibt im Cache"
+        "a hidden layer stays in the cache"
     );
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Layer versteckt");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "layer hidden");
     doc.layers_mut()[0].visible = true;
     engine.composite(&doc);
     assert_eq!(
         engine.last_layer_uploads(),
         0,
-        "Wieder-Einblenden ohne Upload"
+        "show again without an upload"
     );
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Layer wieder sichtbar");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "layer visible again");
 }
 
 #[test]
@@ -2110,16 +2110,16 @@ fn layer_cache_clears_on_size_change() {
     assert_eq!(
         engine.last_layer_uploads(),
         2,
-        "Groessenwechsel muss den Cache leeren"
+        "a size change must clear the cache"
     );
     assert_eq!(engine.cached_layer_count(), 2);
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Groessenwechsel");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "size change");
 
     // Shrink back: cache is cleared again, rendering still correct.
     doc.resize_canvas(4, 3, Point::new(0, 0));
     engine.composite(&doc);
     assert_eq!(engine.last_layer_uploads(), 2);
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Verkleinern");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "shrink");
 }
 
 #[test]
@@ -2134,14 +2134,14 @@ fn layer_cache_reuses_composited_group_textures() {
         2,
         "Background + synthetischer Gruppen-Layer"
     );
-    assert_eq!(engine.cached_layer_count(), 2, "Hintergrund + Gruppe");
+    assert_eq!(engine.cached_layer_count(), 2, "background + group");
 
     // `render_layers()` recomposites the group on the CPU each call, but the
     // bytes are unchanged, so the GPU texture is reused.
     engine.composite(&doc);
     assert_eq!(engine.last_layer_uploads(), 0);
     assert_eq!(engine.cached_layer_count(), 2);
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Gruppen-Cache");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "group cache");
 
     // Changing a child invalidates only the synthetic group layer.
     let mut changed = doc.clone();
@@ -2285,11 +2285,11 @@ fn partial_upload_matches_full_rendering_and_reports_bytes() {
     paint_rect(&mut doc, 0, rect, 5);
     let layer_id = doc.layers()[0].id;
     engine.composite_with_partial(&doc, Some(PartialUpload { layer_id, rect }));
-    assert_eq!(engine.last_layer_uploads(), 1, "nur ein Layer-Upload");
+    assert_eq!(engine.last_layer_uploads(), 1, "only one layer upload");
     assert_eq!(
         engine.last_upload_bytes(),
         rect.width as usize * rect.height as usize * 4,
-        "nur die Rect-Bytes"
+        "only the rect bytes"
     );
 
     // Rendering must be bit-identical to a full upload of the same document.
@@ -2298,7 +2298,7 @@ fn partial_upload_matches_full_rendering_and_reports_bytes() {
     assert_eq!(
         partial_pixels,
         reference.read_display_rgba(),
-        "Partial-Upload muss bit-identisch zum Full-Upload rendern"
+        "partial upload must render bit-identical to a full upload"
     );
     assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Partial vs CPU");
 
@@ -2337,13 +2337,13 @@ fn partial_upload_handles_every_corner_and_clipping() {
         assert_eq!(
             engine.last_upload_bytes(),
             rect.width as usize * rect.height as usize * 4,
-            "Ecke {index}"
+            "corner {index}"
         );
         assert_gpu_document_matches_cpu(
             &mut engine,
             &doc,
             2,
-            &format!("Ecke {index} nach Partial"),
+            &format!("corner {index} after partial"),
         );
     }
 
@@ -2361,9 +2361,9 @@ fn partial_upload_handles_every_corner_and_clipping() {
     assert_eq!(
         engine.last_upload_bytes(),
         4 * 5 * 4,
-        "OOB-Rect wird auf (0,0,4,5) geclippt"
+        "OOB rect is clipped to (0,0,4,5)"
     );
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "OOB-Rect geclippt");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "OOB rect clipped");
 }
 
 #[test]
@@ -2390,7 +2390,7 @@ fn partial_upload_falls_back_to_full_upload() {
     );
     assert_eq!(engine.last_layer_uploads(), 1);
     assert_eq!(engine.last_upload_bytes(), width * height * 4);
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "leeres Rect -> Full");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "empty rect -> full");
 
     // Rect fully outside the surface -> full upload.
     paint_rect(&mut doc, 0, Rect::new(2, 2, 3, 3), 12);
@@ -2416,7 +2416,7 @@ fn partial_upload_falls_back_to_full_upload() {
     );
     assert_eq!(engine.last_layer_uploads(), 1);
     assert_eq!(engine.last_upload_bytes(), width * height * 4);
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "unbekannte ID -> Full");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "unknown ID -> full");
 
     // Group id -> full upload (groups have synthetic textures).
     let mut grouped = grouped_document();
@@ -2432,13 +2432,13 @@ fn partial_upload_falls_back_to_full_upload() {
             rect: Rect::new(0, 0, 2, 2),
         }),
     );
-    assert_eq!(engine.last_layer_uploads(), 1, "Gruppe -> Full-Upload");
+    assert_eq!(engine.last_layer_uploads(), 1, "group -> full upload");
     assert_eq!(
         engine.last_upload_bytes(),
         grouped.width() as usize * grouped.height() as usize * 4,
-        "Gruppen-Full-Upload (nur die synthetische Gruppe aendert sich)"
+        "group full upload (only the synthetic group changes)"
     );
-    assert_gpu_document_matches_cpu(&mut engine, &grouped, 2, "Gruppe -> Full");
+    assert_gpu_document_matches_cpu(&mut engine, &grouped, 2, "group -> full");
 }
 
 #[test]
@@ -2457,14 +2457,14 @@ fn partial_upload_falls_back_after_size_change() {
     assert_eq!(
         engine.last_layer_uploads(),
         2,
-        "Groessenwechsel: Cache geleert, beide Layer neu"
+        "size change: cache cleared, both layers new"
     );
     assert_eq!(
         engine.last_upload_bytes(),
         2 * 20 * 14 * 4,
-        "Groessenwechsel erzwingt Full-Upload aller Layer"
+        "size change forces full upload of all layers"
     );
-    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Groessenwechsel + Partial");
+    assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "size change + partial");
 }
 
 #[test]
@@ -2522,7 +2522,7 @@ fn partial_upload_byte_savings_evidence() {
     let full_time = start.elapsed();
 
     eprintln!(
-        "PERF dirty-rect: {}x{} 3 layers, {} frames: partial {}x{} = {} B/frame ({:?}), full layer = {} B/frame ({:?}) -> {:.1}x weniger Upload-Bytes",
+        "PERF dirty-rect: {}x{} 3 layers, {} frames: partial {}x{} = {} B/frame ({:?}), full layer = {} B/frame ({:?}) -> {:.1}x fewer upload bytes",
         SIZE,
         SIZE,
         FRAMES,
@@ -2692,7 +2692,7 @@ fn color_tone_effects_gpu_matches_cpu() {
         for spec in &specs {
             let gpu = engine
                 .apply_effect(surface, spec)
-                .unwrap_or_else(|error| panic!("GPU-Effekt {spec:?} fehlgeschlagen: {error}"));
+                .unwrap_or_else(|error| panic!("GPU effect {spec:?} failed: {error}"));
             let cpu = vpaint_core::apply_effect(surface, spec);
             assert_eq!(
                 (gpu.width(), gpu.height()),
@@ -2708,8 +2708,8 @@ fn color_tone_effects_gpu_matches_cpu() {
                         (i16::from(gpu_channels[channel]) - i16::from(cpu_channels[channel])).abs();
                     assert!(
                         difference <= 2,
-                        "{spec:?}: Pixel {index} Kanal {channel} GPU={gpu_channels:?} \
-                         CPU={cpu_channels:?} Abweichung={difference}"
+                        "{spec:?}: pixel {index} channel {channel} GPU={gpu_channels:?} \
+                         CPU={cpu_channels:?} difference={difference}"
                     );
                 }
                 match spec {
@@ -2721,7 +2721,7 @@ fn color_tone_effects_gpu_matches_cpu() {
                     _ => assert_eq!(
                         gpu_pixel.a,
                         surface.pixels()[index].a,
-                        "{spec:?}: Alpha muss byte-identisch bleiben"
+                        "{spec:?}: alpha must stay byte-identical"
                     ),
                 }
             }
@@ -2757,7 +2757,7 @@ fn color_tone_effects_gpu_matches_cpu() {
         for (channel, expected_byte) in result.iter().zip(expected) {
             assert!(
                 (i16::from(*channel) - i16::from(expected_byte)).abs() <= 1,
-                "Exposure {amount}: GPU={result:?} erwartet {expected:?}"
+                "Exposure {amount}: GPU={result:?} expected {expected:?}"
             );
         }
     }
@@ -2778,7 +2778,7 @@ fn color_tone_effects_gpu_matches_cpu() {
         for (channel, expected_byte) in result.iter().zip(expected) {
             assert!(
                 (i16::from(*channel) - i16::from(expected_byte)).abs() <= 1,
-                "TemperatureTint({temp},{tint}): GPU={result:?} erwartet {expected:?}"
+                "TemperatureTint({temp},{tint}): GPU={result:?} expected {expected:?}"
             );
         }
     }
@@ -2788,7 +2788,7 @@ fn color_tone_effects_gpu_matches_cpu() {
         for (channel, expected_byte) in result.iter().zip(expected) {
             assert!(
                 (i16::from(*channel) - i16::from(expected_byte)).abs() <= 1,
-                "Desaturate {amount}: GPU={result:?} erwartet {expected:?}"
+                "Desaturate {amount}: GPU={result:?} expected {expected:?}"
             );
         }
     }
@@ -2863,7 +2863,7 @@ fn auto_level_gpu_matches_cpu() {
     for (name, surface) in &surfaces {
         let gpu = engine
             .apply_effect(surface, &EffectSpec::AutoLevel)
-            .unwrap_or_else(|error| panic!("GPU AutoLevel {name} fehlgeschlagen: {error}"));
+            .unwrap_or_else(|error| panic!("GPU AutoLevel {name} failed: {error}"));
         let cpu = vpaint_core::apply_effect(surface, &EffectSpec::AutoLevel);
         assert_eq!(
             (gpu.width(), gpu.height()),
@@ -2878,8 +2878,8 @@ fn auto_level_gpu_matches_cpu() {
                     (i16::from(gpu_channels[channel]) - i16::from(cpu_channels[channel])).abs();
                 assert!(
                     difference <= 2,
-                    "{name}: Pixel {index} Kanal {channel} GPU={gpu_channels:?} \
-                     CPU={cpu_channels:?} Abweichung={difference}"
+                    "{name}: pixel {index} channel {channel} GPU={gpu_channels:?} \
+                     CPU={cpu_channels:?} difference={difference}"
                 );
             }
             assert_eq!(
@@ -2898,7 +2898,7 @@ fn auto_level_gpu_matches_cpu() {
         let gpu = engine
             .apply_effect(&surface, &EffectSpec::AutoLevel)
             .expect("GPU AutoLevel passthrough");
-        assert_eq!(gpu.pixels(), surface.pixels(), "kein Span -> unveraendert");
+        assert_eq!(gpu.pixels(), surface.pixels(), "no span -> unchanged");
     }
 
     // Full-range stretch: a gradient from 0..=255 per channel maps to itself.
@@ -2909,7 +2909,7 @@ fn auto_level_gpu_matches_cpu() {
     let gpu = engine
         .apply_effect(&ramp, &EffectSpec::AutoLevel)
         .expect("GPU AutoLevel ramp");
-    assert_eq!(gpu.pixels(), ramp.pixels(), "0..255-Rampe bleibt erhalten");
+    assert_eq!(gpu.pixels(), ramp.pixels(), "0..255 ramp is preserved");
 
     // Reference values from the contract / core-dev.
     fn auto_level_row(engine: &mut GpuEngine, pixels: &[[u8; 3]]) -> Vec<[u8; 4]> {
@@ -2937,7 +2937,7 @@ fn auto_level_gpu_matches_cpu() {
         for (channel, expected_byte) in pixel.iter().zip(expected) {
             assert!(
                 (i16::from(*channel) - i16::from(expected_byte)).abs() <= 1,
-                "AutoLevel Referenz: GPU={pixel:?} erwartet {expected:?}"
+                "AutoLevel reference: GPU={pixel:?} expected {expected:?}"
             );
         }
     }
@@ -2949,7 +2949,7 @@ fn auto_level_gpu_matches_cpu() {
         for channel in &pixel[..3] {
             assert!(
                 (i16::from(*channel) - i16::from(expected)).abs() <= 1,
-                "Graukeil: GPU={pixel:?} erwartet {expected}"
+                "gray ramp: GPU={pixel:?} expected {expected}"
             );
         }
     }
@@ -2958,9 +2958,9 @@ fn auto_level_gpu_matches_cpu() {
     for (pixel, expected) in one_step.iter().zip([0u8, 255]) {
         assert!(
             (i16::from(pixel[0]) - i16::from(expected)).abs() <= 1,
-            "1-Stufen-Kanal: GPU={pixel:?} erwartet {expected}"
+            "1-step channel: GPU={pixel:?} expected {expected}"
         );
-        assert_eq!(pixel[3], 42, "Alpha unveraendert");
+        assert_eq!(pixel[3], 42, "alpha unchanged");
     }
 
     // Constant R channel is copied unchanged, G/B are stretched.
@@ -2968,7 +2968,7 @@ fn auto_level_gpu_matches_cpu() {
         .apply_effect(&partial, &EffectSpec::AutoLevel)
         .expect("GPU AutoLevel partial");
     for (index, pixel) in gpu.pixels().iter().enumerate() {
-        assert_eq!(pixel.r, partial.pixels()[index].r, "R-Kanal konstant");
+        assert_eq!(pixel.r, partial.pixels()[index].r, "R channel constant");
         assert_eq!(pixel.a, partial.pixels()[index].a, "Alpha Pixel {index}");
     }
 }
@@ -3027,7 +3027,7 @@ fn vignette_gpu_matches_cpu() {
         for spec in &specs {
             let gpu = engine
                 .apply_effect(surface, spec)
-                .unwrap_or_else(|error| panic!("GPU-Effekt {spec:?} fehlgeschlagen: {error}"));
+                .unwrap_or_else(|error| panic!("GPU effect {spec:?} failed: {error}"));
             let cpu = vpaint_core::apply_effect(surface, spec);
             assert_eq!(
                 (gpu.width(), gpu.height()),
@@ -3043,8 +3043,8 @@ fn vignette_gpu_matches_cpu() {
                         (i16::from(gpu_channels[channel]) - i16::from(cpu_channels[channel])).abs();
                     assert!(
                         difference <= 2,
-                        "{spec:?}: Pixel {index} Kanal {channel} GPU={gpu_channels:?} \
-                         CPU={cpu_channels:?} Abweichung={difference}"
+                        "{spec:?}: pixel {index} channel {channel} GPU={gpu_channels:?} \
+                         CPU={cpu_channels:?} difference={difference}"
                     );
                 }
                 assert_eq!(
@@ -3075,7 +3075,7 @@ fn vignette_gpu_matches_cpu() {
         assert_eq!(
             gpu.pixels(),
             identity.pixels(),
-            "{spec:?} muss Identitaet sein"
+            "{spec:?} must be identity"
         );
     }
     // 1x1 (pixel centre == image centre) is untouched for any radius.
@@ -3089,7 +3089,7 @@ fn vignette_gpu_matches_cpu() {
             },
         )
         .expect("GPU vignette 1x1");
-    assert_eq!(gpu.pixels(), single.pixels(), "Zentrum bleibt unveraendert");
+    assert_eq!(gpu.pixels(), single.pixels(), "center stays unchanged");
 
     // Reference values from the contract (9x9 white canvas): centre, corner and
     // edge midpoint.
@@ -3107,13 +3107,13 @@ fn vignette_gpu_matches_cpu() {
         for channel in [centre_pixel.r, centre_pixel.g, centre_pixel.b] {
             assert!(
                 (i16::from(channel) - i16::from(centre)).abs() <= 1,
-                "Vignette {amount}/{radius}: Zentrum {channel} erwartet {centre}"
+                "Vignette {amount}/{radius}: center {channel} expected {centre}"
             );
         }
         for channel in [corner_pixel.r, corner_pixel.g, corner_pixel.b] {
             assert!(
                 (i16::from(channel) - i16::from(corner)).abs() <= 1,
-                "Vignette {amount}/{radius}: Ecke {channel} erwartet {corner}"
+                "Vignette {amount}/{radius}: corner {channel} expected {corner}"
             );
         }
         if let Some(edge) = edge {
@@ -3121,7 +3121,7 @@ fn vignette_gpu_matches_cpu() {
             for channel in [edge_pixel.r, edge_pixel.g, edge_pixel.b] {
                 assert!(
                     (i16::from(channel) - i16::from(edge)).abs() <= 1,
-                    "Vignette {amount}/{radius}: Kantenmitte {channel} erwartet {edge}"
+                    "Vignette {amount}/{radius}: edge center {channel} expected {edge}"
                 );
             }
         }
@@ -3142,12 +3142,12 @@ fn vignette_gpu_matches_cpu() {
     let centre = gpu.get(Point::new(16, 10)).expect("centre");
     let corner = gpu.get(Point::new(0, 0)).expect("corner");
     for channel in [centre.r, centre.g, centre.b] {
-        assert_eq!(channel, 255, "Zentrum muss weiss bleiben");
+        assert_eq!(channel, 255, "center must stay white");
     }
     for channel in [corner.r, corner.g, corner.b] {
         assert!(
             channel < 40,
-            "Ecke muss deutlich abgedunkelt sein, war {channel}"
+            "corner must be clearly darkened, was {channel}"
         );
     }
     assert_eq!(corner.a, 255);
@@ -3195,7 +3195,7 @@ fn ink_sketch_gpu_matches_cpu() {
     assert_eq!(
         out.pixels(),
         source.pixels(),
-        "strength 0 muss Identitaet sein"
+        "strength 0 must be identity"
     );
 
     let flat = Surface::new(9, 4, Rgba8::opaque(120, 80, 40));
@@ -3206,7 +3206,7 @@ fn ink_sketch_gpu_matches_cpu() {
         assert_eq!(
             out.pixels(),
             flat.pixels(),
-            "Flatbild (keine Kanten) muss unveraendert bleiben"
+            "flat image (no edges) must stay unchanged"
         );
     }
 
@@ -3228,7 +3228,7 @@ fn ink_sketch_gpu_matches_cpu() {
             let pixel = out.get(Point::new(x, 1)).unwrap();
             assert!(
                 expected_range.contains(&pixel.r),
-                "Kante strength {strength} x={x}: {:?}",
+                "edge strength {strength} x={x}: {:?}",
                 pixel.to_array()
             );
             if x == 1 {
@@ -3255,7 +3255,7 @@ fn ink_sketch_gpu_matches_cpu() {
         ] {
             assert!(
                 out_channel <= input_channel,
-                "InkSketch darf Pixel {index} nicht aufhellen: {out_channel} > {input_channel}"
+                "InkSketch must not lighten pixel {index}: {out_channel} > {input_channel}"
             );
         }
         assert_eq!(out_pixel.a, input_pixel.a, "Alpha Pixel {index}");
@@ -3311,7 +3311,7 @@ fn clouds_gpu_matches_cpu() {
                     assert_eq!(
                         (pixel.r, pixel.g, pixel.b),
                         (pixel.r, pixel.r, pixel.r),
-                        "{name} scale {scale} seed {seed}: Pixel {index} nicht grau"
+                        "{name} scale {scale} seed {seed}: pixel {index} is not gray"
                     );
                     assert_eq!(
                         pixel.a,
@@ -3339,7 +3339,7 @@ fn clouds_gpu_matches_cpu() {
     assert_eq!(
         first.pixels(),
         second.pixels(),
-        "Clouds muss deterministisch sein"
+        "clouds must be deterministic"
     );
     let mut recoloured = doc_surface.clone();
     for pixel in recoloured.pixels_mut() {
@@ -3349,7 +3349,7 @@ fn clouds_gpu_matches_cpu() {
     assert_eq!(
         first.pixels(),
         third.pixels(),
-        "Clouds ignoriert die RGB-Eingabe"
+        "clouds ignores the RGB input"
     );
 
     // Different seeds produce different noise.
@@ -3374,7 +3374,7 @@ fn clouds_gpu_matches_cpu() {
     assert_ne!(
         a.pixels(),
         b.pixels(),
-        "verschiedene Seeds muessen variieren"
+        "different seeds must vary"
     );
 }
 
@@ -3483,7 +3483,7 @@ fn drop_shadow_gpu_matches_cpu() {
             },
         )
         .expect("GPU drop shadow identity");
-    assert_eq!(out.pixels(), identity.pixels(), "kein Schatten -> Identity");
+    assert_eq!(out.pixels(), identity.pixels(), "no shadow -> identity");
 
     // Reference (core): 7x7 transparent, white pixel at (2,2), offset (2,1),
     // radius 0, opacity 1, black -> source untouched, shadow at (4,3).
@@ -3502,13 +3502,13 @@ fn drop_shadow_gpu_matches_cpu() {
     assert_eq!(
         out.get(Point::new(2, 2)).unwrap(),
         Rgba8::WHITE,
-        "Quelle bleibt weiss"
+        "source stays white"
     );
     let shadow = out.get(Point::new(4, 3)).unwrap();
     assert_eq!(
         (shadow.r, shadow.g, shadow.b, shadow.a),
         (0, 0, 0, 255),
-        "Schatten bei (4,3)"
+        "shadow at (4,3)"
     );
     for y in 0..7 {
         for x in 0..7 {
@@ -3518,7 +3518,7 @@ fn drop_shadow_gpu_matches_cpu() {
             assert_eq!(
                 out.get(Point::new(x, y)).unwrap().a,
                 0,
-                "Pixel ({x},{y}) muss transparent bleiben"
+                "pixel ({x},{y}) must stay transparent"
             );
         }
     }
@@ -3537,7 +3537,7 @@ fn drop_shadow_gpu_matches_cpu() {
         let shadow = out.get(Point::new(4, 3)).unwrap();
         assert!(
             expected.contains(&shadow.a),
-            "opacity {opacity} color.a {color_alpha}: Schatten-Alpha {shadow:?}"
+            "opacity {opacity} color.a {color_alpha}: shadow alpha {shadow:?}"
         );
     }
     // radius 2 spreads the shadow.
@@ -3554,7 +3554,7 @@ fn drop_shadow_gpu_matches_cpu() {
     for (x, y) in [(5, 4), (6, 4)] {
         assert!(
             out.get(Point::new(x, y)).unwrap().a > 0,
-            "Radius 2 muss den Schatten zu ({x},{y}) spreaden"
+            "radius 2 must spread the shadow to ({x},{y})"
         );
     }
     // Semi-transparent source over semi-transparent shadow: out.a ~= 192.
@@ -3649,21 +3649,21 @@ fn outline_gpu_matches_cpu() {
     assert_eq!(
         out.get(Point::new(3, 3)).unwrap(),
         Rgba8::WHITE,
-        "Quelle unveraendert"
+        "source unchanged"
     );
     for (x, y) in [(2, 3), (4, 3), (3, 2), (3, 4)] {
         let pixel = out.get(Point::new(x, y)).unwrap();
         assert_eq!(
             (pixel.r, pixel.g, pixel.b, pixel.a),
             (0, 0, 0, 255),
-            "Breite 1: Kontur bei ({x},{y})"
+            "width 1: outline at ({x},{y})"
         );
     }
     // The diagonal is outside the radius-1 circle.
     assert_eq!(
         out.get(Point::new(2, 2)).unwrap().a,
         0,
-        "Diagonale bei Breite 1"
+        "diagonal at width 1"
     );
     // Width 2 includes the diagonal (2 <= 4).
     let out2 = engine
@@ -3678,7 +3678,7 @@ fn outline_gpu_matches_cpu() {
     assert_eq!(
         out2.get(Point::new(2, 2)).unwrap().a,
         255,
-        "Breite 2: Diagonale ist Kontur"
+        "width 2: diagonal is outline"
     );
     // Width 3: (5,5) is dx=2, dy=2 (8 <= 9) and therefore part of the circle.
     let out3 = engine
@@ -3693,7 +3693,7 @@ fn outline_gpu_matches_cpu() {
     assert_eq!(
         out3.get(Point::new(5, 5)).unwrap().a,
         255,
-        "Breite 3: (5,5) liegt im Kreis (2^2+2^2 <= 3^2)"
+        "width 3: (5,5) lies in the circle (2^2+2^2 <= 3^2)"
     );
 
     // width 0 is clamped to 1, i.e. identical to width 1.
@@ -3737,7 +3737,7 @@ fn outline_gpu_matches_cpu() {
     assert_eq!(
         out.pixels(),
         transparent.pixels(),
-        "transparent bleibt transparent"
+        "transparent stays transparent"
     );
     let pattern = effect_surface_of(13, 7);
     let out = engine
@@ -3752,7 +3752,7 @@ fn outline_gpu_matches_cpu() {
     assert_eq!(
         out.pixels(),
         pattern.pixels(),
-        "color.a 0 -> Quelle unveraendert"
+        "color.a 0 -> source unchanged"
     );
 }
 
@@ -3798,7 +3798,7 @@ fn sharpen_laplacian_gpu_matches_cpu() {
     assert_eq!(
         out.pixels(),
         source.pixels(),
-        "amount 0 muss Identitaet sein"
+        "amount 0 must be identity"
     );
     let flat = Surface::new(9, 4, Rgba8::opaque(120, 80, 40));
     for amount in [0.5f32, 1.0, 10.0] {
@@ -3808,7 +3808,7 @@ fn sharpen_laplacian_gpu_matches_cpu() {
         assert_eq!(
             out.pixels(),
             flat.pixels(),
-            "Flatbild muss unveraendert bleiben"
+            "flat image must stay unchanged"
         );
     }
 }
@@ -3895,7 +3895,7 @@ fn directional_emboss_gpu_matches_cpu() {
             assert_eq!(
                 (pixel.r, pixel.g, pixel.b),
                 (128, 128, 128),
-                "{name}: strength 0 muss grau 128 sein (Pixel {index})"
+                "{name}: strength 0 must be gray 128 (pixel {index})"
             );
             assert_eq!(
                 pixel.a,
@@ -3920,7 +3920,7 @@ fn directional_emboss_gpu_matches_cpu() {
             out.pixels()
                 .iter()
                 .all(|pixel| (pixel.r, pixel.g, pixel.b) == (128, 128, 128)),
-            "Flatbild muss grau 128 werden (strength {strength})"
+            "flat image must become gray 128 (strength {strength})"
         );
     }
 }
@@ -3939,7 +3939,7 @@ fn sharpen_laplacian_reference_values() {
     assert_eq!(
         out.get(Point::new(2, 2)).unwrap(),
         Rgba8::WHITE,
-        "Mitte 255"
+        "center 255"
     );
     for (x, y) in [(2, 1), (1, 2), (3, 2), (2, 3)] {
         let pixel = out.get(Point::new(x, y)).unwrap();
@@ -3988,7 +3988,7 @@ fn directional_emboss_reference_values() {
         for (index, pixel) in out.pixels().iter().enumerate() {
             assert!(
                 (i16::from(pixel.r) - i16::from(expected[index])).abs() <= 1,
-                "Winkel {angle}: Pixel {index} war {} erwartet {}",
+                "angle {angle}: pixel {index} was {} expected {}",
                 pixel.r,
                 expected[index]
             );
@@ -4017,7 +4017,7 @@ fn directional_emboss_reference_values() {
         let pixel = out.get(Point::new(1, 0)).unwrap();
         assert!(
             (i16::from(pixel.r) - i16::from(expected)).abs() <= 1,
-            "3x1 strength {strength}: Mitte {} erwartet {expected}",
+            "3x1 strength {strength}: center {} expected {expected}",
             pixel.r
         );
         assert_eq!(pixel.a, 200);
@@ -4118,7 +4118,7 @@ fn radial_and_zoom_blur_gpu_match_cpu() {
         assert_eq!(
             out.pixels(),
             source.pixels(),
-            "{spec:?} muss Identitaet sein"
+            "{spec:?} must be identity"
         );
     }
     // Flat surfaces stay byte-exact: every sample has the same RGBA.
@@ -4133,7 +4133,7 @@ fn radial_and_zoom_blur_gpu_match_cpu() {
         assert_eq!(
             out.pixels(),
             flat.pixels(),
-            "{spec:?}: Flatbild unveraendert"
+            "{spec:?}: flat image unchanged"
         );
     }
 
@@ -4152,7 +4152,7 @@ fn radial_and_zoom_blur_gpu_match_cpu() {
         assert_eq!(
             out.get(Point::new(15, 10)).unwrap(),
             centre_doc.get(Point::new(15, 10)).unwrap(),
-            "{spec:?}: Zentrum muss unveraendert bleiben"
+            "{spec:?}: center must stay unchanged"
         );
     }
 
@@ -4170,7 +4170,7 @@ fn radial_and_zoom_blur_gpu_match_cpu() {
             .iter()
             .zip(source.pixels())
             .any(|(out_pixel, input_pixel)| out_pixel.a != input_pixel.a),
-        "RadialBlur muss auch Alpha mitteln"
+        "RadialBlur must average alpha too"
     );
 
     // Reference-ish: 5x1 grey ramp zoomed by amount 1 moves the ends towards
@@ -4189,7 +4189,7 @@ fn radial_and_zoom_blur_gpu_match_cpu() {
         let pixel = out.pixels()[x];
         assert!(
             (i16::from(pixel.r) - i16::from(expected)).abs() <= 2,
-            "Zoom-Rampe x={x}: {} erwartet ~{expected}",
+            "zoom ramp x={x}: {} expected ~{expected}",
             pixel.r
         );
     }
@@ -4279,7 +4279,7 @@ fn bulge_and_twist_gpu_match_cpu() {
         assert_eq!(
             out.pixels(),
             source.pixels(),
-            "{spec:?} muss Identitaet sein"
+            "{spec:?} must be identity"
         );
     }
     // Flat surfaces sample the same RGBA everywhere: unchanged.
@@ -4297,7 +4297,7 @@ fn bulge_and_twist_gpu_match_cpu() {
         assert_eq!(
             out.pixels(),
             flat.pixels(),
-            "{spec:?}: Flatbild unveraendert"
+            "{spec:?}: flat image unchanged"
         );
     }
     // 1x1 surfaces have a zero half-diagonal: byte-exact copy.
@@ -4332,7 +4332,7 @@ fn bulge_and_twist_gpu_match_cpu() {
         assert_eq!(
             out.get(Point::new(15, 10)).unwrap(),
             centre_doc.get(Point::new(15, 10)).unwrap(),
-            "{spec:?}: Zentrum unveraendert"
+            "{spec:?}: center unchanged"
         );
     }
     // The sampled RGBA includes alpha, so a varying-alpha image changes.
@@ -4350,7 +4350,7 @@ fn bulge_and_twist_gpu_match_cpu() {
                 .iter()
                 .zip(surfaces[4].1.pixels())
                 .any(|(out_pixel, input_pixel)| out_pixel.a != input_pixel.a),
-            "{spec:?}: Alpha wird mitgesamt"
+            "{spec:?}: alpha is averaged in"
         );
     }
 }
@@ -4377,13 +4377,13 @@ fn bulge_twist_reference_values() {
                 assert_eq!(
                     (pixel.r, pixel.g, pixel.b),
                     (0, 0, 255),
-                    "Ecke ({x},{y}) muss blau bleiben"
+                    "corner ({x},{y}) must stay blue"
                 );
             } else {
                 assert_eq!(
                     (pixel.r, pixel.g, pixel.b),
                     (255, 0, 0),
-                    "Pixel ({x},{y}) sampelt das Zentrum"
+                    "pixel ({x},{y}) samples the center"
                 );
             }
         }
@@ -4404,7 +4404,7 @@ fn bulge_twist_reference_values() {
         assert_eq!(
             (pixel.r, pixel.g, pixel.b),
             (0, 0, 255),
-            "Twist-Ecke ({x},{y})"
+            "twist corner ({x},{y})"
         );
     }
     let centre = out.get(Point::new(2, 2)).unwrap();
@@ -4434,7 +4434,7 @@ fn bulge_twist_reference_values() {
                 .iter()
                 .zip(alpha_surface.pixels())
                 .any(|(out_pixel, input_pixel)| out_pixel.a != input_pixel.a),
-            "{spec:?}: Alpha wird mitgesamt"
+            "{spec:?}: alpha is averaged in"
         );
     }
 }
@@ -4493,12 +4493,12 @@ fn black_and_white_gpu_matches_cpu() {
         let pixel = out.pixels()[0];
         assert!(
             (i16::from(pixel.r) - i16::from(expected)).abs() <= 1,
-            "Gewichte ({red},{green},{blue}): {} erwartet {expected}",
+            "weights ({red},{green},{blue}): {} expected {expected}",
             pixel.r
         );
-        assert_eq!(pixel.r, pixel.g, "RGB muss grau sein");
-        assert_eq!(pixel.r, pixel.b, "RGB muss grau sein");
-        assert_eq!(pixel.a, 77, "Alpha unveraendert");
+        assert_eq!(pixel.r, pixel.g, "RGB must be gray");
+        assert_eq!(pixel.r, pixel.b, "RGB must be gray");
+        assert_eq!(pixel.a, 77, "alpha unchanged");
     }
     // Grey 128 stays 128 with the default Rec.601 weights.
     let grey = Surface::new(3, 2, Rgba8::opaque(128, 128, 128));
@@ -4555,7 +4555,7 @@ fn median_blur_gpu_matches_cpu() {
         assert_eq!(
             low_out.pixels(),
             high_out.pixels(),
-            "Radius {low} muss wie {high} sein"
+            "radius {low} must match {high}"
         );
     }
 
@@ -4564,7 +4564,7 @@ fn median_blur_gpu_matches_cpu() {
     let out = engine
         .apply_effect(&flat, &EffectSpec::MedianBlur { radius: 3 })
         .expect("GPU median blur flat");
-    assert_eq!(out.pixels(), flat.pixels(), "Flatbild byte-exakt");
+    assert_eq!(out.pixels(), flat.pixels(), "flat image byte-exact");
     let single = Surface::new(1, 1, Rgba8::new(10, 20, 30, 42));
     let out = engine
         .apply_effect(&single, &EffectSpec::MedianBlur { radius: 5 })
@@ -4582,7 +4582,7 @@ fn median_blur_gpu_matches_cpu() {
             out.pixels()
                 .iter()
                 .all(|pixel| (pixel.r, pixel.g, pixel.b) == (0, 0, 0)),
-            "Radius {radius}: Impuls muss verschwinden"
+            "radius {radius}: impulse must disappear"
         );
     }
 
@@ -4596,11 +4596,11 @@ fn median_blur_gpu_matches_cpu() {
         .expect("GPU median blur three");
     let left = out.get(Point::new(0, 0)).unwrap();
     let centre = out.get(Point::new(1, 0)).unwrap();
-    assert_eq!((left.r, left.g, left.b), (0, 255, 10), "links (0,255,10)");
+    assert_eq!((left.r, left.g, left.b), (0, 255, 10), "left (0,255,10)");
     assert_eq!(
         (centre.r, centre.g, centre.b),
         (0, 0, 20),
-        "Zentrum (0,0,20)"
+        "center (0,0,20)"
     );
     assert_eq!(left.a, 11);
     assert_eq!(centre.a, 22);
@@ -4678,7 +4678,7 @@ fn surface_blur_gpu_matches_cpu() {
     assert_eq!(
         out.pixels(),
         flat_impulse.pixels(),
-        "threshold 0 -> unveraendert"
+        "threshold 0 -> unchanged"
     );
 
     // threshold 255 averages the whole window, so the impulse is smoothed.
@@ -4694,7 +4694,7 @@ fn surface_blur_gpu_matches_cpu() {
     let centre = out.get(Point::new(2, 2)).unwrap();
     assert!(
         centre.r > 0 && centre.r < 255,
-        "Impuls muss geglaettet werden, war {}",
+        "impulse must be smoothed, was {}",
         centre.r
     );
     assert_eq!(centre.a, 255);
@@ -4764,7 +4764,7 @@ fn red_eye_gpu_matches_cpu() {
         let pixel = out.pixels()[0];
         assert!(
             (i16::from(pixel.r) - i16::from(expected)).abs() <= 1,
-            "reines Rot amount {amount}: {} erwartet {expected}",
+            "pure red amount {amount}: {} expected {expected}",
             pixel.r
         );
         assert_eq!((pixel.g, pixel.b, pixel.a), (0, 0, 255));
@@ -4776,7 +4776,7 @@ fn red_eye_gpu_matches_cpu() {
         .expect("GPU red eye mixed");
     assert!(
         (160..=168).contains(&out.pixels()[0].r),
-        "(200,100,50): R {} erwartet ~164",
+        "(200,100,50): R {} expected ~164",
         out.pixels()[0].r
     );
     let not_red = Surface::new(1, 1, Rgba8::new(100, 200, 50, 77));
@@ -4807,7 +4807,7 @@ fn surface_blur_reference_values() {
         let centre = out.get(Point::new(2, 2)).unwrap();
         assert!(
             (i16::from(centre.r) - i16::from(expected)).abs() <= 1,
-            "radius {radius}: Zentrum {} erwartet {expected}",
+            "radius {radius}: center {} expected {expected}",
             centre.r
         );
         assert_eq!(centre.r, centre.g);
@@ -4826,7 +4826,7 @@ fn surface_blur_reference_values() {
     assert_eq!(
         out.pixels(),
         impulse.pixels(),
-        "threshold 0 -> unveraendert"
+        "threshold 0 -> unchanged"
     );
 
     // Flat image is byte-exact.
@@ -4840,7 +4840,7 @@ fn surface_blur_reference_values() {
             },
         )
         .expect("GPU surface blur flat");
-    assert_eq!(out.pixels(), flat.pixels(), "Flatbild byte-exakt");
+    assert_eq!(out.pixels(), flat.pixels(), "flat image byte-exact");
 
     // 2x1 [grey100, grey110]: a luma difference of exactly 10 is included with
     // threshold 10 and excluded with threshold 9.
@@ -4868,10 +4868,10 @@ fn surface_blur_reference_values() {
     // Pixel 0 window: grey100 appears 6x, grey110 3x.
     assert!(
         (include.pixels()[0].r as i16 - 103).abs() <= 1,
-        "threshold 10: {} erwartet 103",
+        "threshold 10: {} expected 103",
         include.pixels()[0].r
     );
-    assert_eq!(exclude.pixels()[0].r, 100, "threshold 9: nur gleiche Luma");
+    assert_eq!(exclude.pixels()[0].r, 100, "threshold 9: only equal luma");
     assert_eq!(include.pixels()[0].a, 200);
     assert_eq!(exclude.pixels()[0].a, 200);
 }
@@ -4894,7 +4894,7 @@ fn red_eye_reference_values() {
         let pixel = out.pixels()[0];
         assert!(
             (i16::from(pixel.r) - i16::from(expected_red)).abs() <= 1,
-            "{rgb:?} amount {amount}: R {} erwartet {expected_red}",
+            "{rgb:?} amount {amount}: R {} expected {expected_red}",
             pixel.r
         );
         assert_eq!((pixel.g, pixel.b, pixel.a), (rgb[1], rgb[2], 42));
@@ -5062,7 +5062,7 @@ fn fragment_blur_and_tile_gpu_match_cpu() {
         assert_eq!(
             out.pixels(),
             source.pixels(),
-            "{spec:?} muss Identitaet sein"
+            "{spec:?} must be identity"
         );
     }
 
@@ -5116,7 +5116,7 @@ fn fragment_blur_tile_reference_values() {
         let centre = out.get(Point::new(4, 4)).unwrap();
         assert!(
             (i16::from(centre.r) - i16::from(expected)).abs() <= 1,
-            "fragments {fragments}: R {} erwartet {expected}",
+            "fragments {fragments}: R {} expected {expected}",
             centre.r
         );
         assert_eq!((centre.g, centre.b), (0, 0));
@@ -5174,7 +5174,7 @@ fn fragment_blur_tile_reference_values() {
     assert_ne!(
         positive.pixels(),
         negative.pixels(),
-        "+8 und -8 muessen entgegengesetzt verschieben"
+        "+8 and -8 must shift in opposite directions"
     );
 }
 
@@ -5268,7 +5268,7 @@ fn color_balance_and_highlights_shadows_gpu_match_cpu() {
         assert_eq!(
             out.pixels(),
             source.pixels(),
-            "{spec:?} muss Identitaet sein"
+            "{spec:?} must be identity"
         );
     }
 
@@ -5285,9 +5285,9 @@ fn color_balance_and_highlights_shadows_gpu_match_cpu() {
         )
         .expect("GPU color balance reference");
     let pixel = out.pixels()[0];
-    assert!((178..=180).contains(&pixel.r), "R {} erwartet 179", pixel.r);
+    assert!((178..=180).contains(&pixel.r), "R {} expected 179", pixel.r);
     assert_eq!(pixel.g, 128);
-    assert!((76..=78).contains(&pixel.b), "B {} erwartet 77", pixel.b);
+    assert!((76..=78).contains(&pixel.b), "B {} expected 77", pixel.b);
     assert_eq!(pixel.a, 77);
 
     // Mix on (100,150,200): r += 0.2 -> ~151, g -= 0.2 -> ~99, b += 0.1 -> ~226.
@@ -5303,9 +5303,9 @@ fn color_balance_and_highlights_shadows_gpu_match_cpu() {
         )
         .expect("GPU color balance mix");
     let pixel = out.pixels()[0];
-    assert!((150..=152).contains(&pixel.r), "R {} erwartet 151", pixel.r);
-    assert!((98..=100).contains(&pixel.g), "G {} erwartet 99", pixel.g);
-    assert!((225..=227).contains(&pixel.b), "B {} erwartet 226", pixel.b);
+    assert!((150..=152).contains(&pixel.r), "R {} expected 151", pixel.r);
+    assert!((98..=100).contains(&pixel.g), "G {} expected 99", pixel.g);
+    assert!((225..=227).contains(&pixel.b), "B {} expected 226", pixel.b);
 
     // ColorBalance: black + cyan_red 1 -> (51,0,0); white stays white; black -1 stays black.
     let black_balance = Surface::new(1, 1, Rgba8::opaque(0, 0, 0));
@@ -5322,7 +5322,7 @@ fn color_balance_and_highlights_shadows_gpu_match_cpu() {
     let pixel = out.pixels()[0];
     assert!(
         (50..=52).contains(&pixel.r),
-        "Schwarz+R: {} erwartet 51",
+        "black+R: {} expected 51",
         pixel.r
     );
     assert_eq!((pixel.g, pixel.b), (0, 0));
@@ -5368,7 +5368,7 @@ fn color_balance_and_highlights_shadows_gpu_match_cpu() {
         let pixel = out.pixels()[0];
         assert!(
             (i16::from(pixel.r) - i16::from(expected)).abs() <= 2,
-            "Grau 128 h={highlights} s={shadows}: {} erwartet {expected}",
+            "gray 128 h={highlights} s={shadows}: {} expected {expected}",
             pixel.r
         );
         assert_eq!((pixel.g, pixel.b), (pixel.r, pixel.r));
@@ -5405,7 +5405,7 @@ fn color_balance_and_highlights_shadows_gpu_match_cpu() {
     let pixel = out.pixels()[0];
     assert!(
         (127..=128).contains(&pixel.r),
-        "Schwarz+Schatten: {}",
+        "black+shadow: {}",
         pixel.r
     );
     assert_eq!(pixel.r, pixel.g);
@@ -5486,7 +5486,7 @@ fn julia_and_mandelbrot_gpu_match_cpu() {
                 assert_eq!(
                     (pixel.r, pixel.g, pixel.b),
                     (pixel.r, pixel.r, pixel.r),
-                    "Julia Pixel {index} nicht grau"
+                    "Julia pixel {index} is not gray"
                 );
                 assert_eq!(pixel.a, surface.pixels()[index].a, "Alpha Pixel {index}");
             }
@@ -5537,7 +5537,7 @@ fn julia_and_mandelbrot_gpu_match_cpu() {
         )
         .expect("GPU mandelbrot reference");
     let centre = out.get(Point::new(2, 2)).unwrap();
-    assert_eq!(centre.r, 255, "Mandelbrot-Zentrum bleibt begrenzt");
+    assert_eq!(centre.r, 255, "Mandelbrot center stays bounded");
     assert_eq!((centre.g, centre.b), (255, 255));
     let far = engine
         .apply_effect(
@@ -5551,7 +5551,7 @@ fn julia_and_mandelbrot_gpu_match_cpu() {
         .expect("GPU mandelbrot far");
     assert!(
         far.pixels().iter().all(|pixel| pixel.r < 255),
-        "weit ausserhalb muss frueher escapen"
+        "far outside must escape earlier"
     );
 
     // 1x1 Julia reference (zoom 1, angle 45, 64 iterations) -> grey 16.
@@ -5568,7 +5568,7 @@ fn julia_and_mandelbrot_gpu_match_cpu() {
         .expect("GPU julia 1x1");
     assert!(
         (i16::from(out.pixels()[0].r) - 16).abs() <= 1,
-        "1x1 Julia: {} erwartet 16",
+        "1x1 Julia: {} expected 16",
         out.pixels()[0].r
     );
 }
@@ -5750,7 +5750,7 @@ fn lens_and_dents_gpu_match_cpu() {
         assert_eq!(
             out.pixels(),
             source.pixels(),
-            "{spec:?} muss Identitaet sein"
+            "{spec:?} must be identity"
         );
     }
     // Flat surfaces sample the same RGBA everywhere.
@@ -5765,7 +5765,7 @@ fn lens_and_dents_gpu_match_cpu() {
         let out = engine
             .apply_effect(&flat, &spec)
             .expect("GPU distortion flat");
-        assert_eq!(out.pixels(), flat.pixels(), "{spec:?}: Flatbild byte-exakt");
+        assert_eq!(out.pixels(), flat.pixels(), "{spec:?}: flat image byte-exact");
     }
     // 1x1 is a clone.
     let single = Surface::new(1, 1, Rgba8::new(10, 20, 30, 42));
@@ -5804,7 +5804,7 @@ fn lens_and_dents_gpu_match_cpu() {
             assert_eq!(
                 out.get(Point::new(point.0, point.1)).unwrap(),
                 canvas.get(Point::new(point.0, point.1)).unwrap(),
-                "Lens amount {amount}: {point:?} muss fix bleiben"
+                "lens amount {amount}: {point:?} must stay fixed"
             );
         }
     }
@@ -5825,7 +5825,7 @@ fn lens_and_dents_gpu_match_cpu() {
             },
         )
         .expect("GPU dents other depth");
-    assert_ne!(first.pixels(), other_depth.pixels(), "depth muss wirken");
+    assert_ne!(first.pixels(), other_depth.pixels(), "depth must have an effect");
     let other_scale = engine
         .apply_effect(
             &canvas,
@@ -5835,7 +5835,7 @@ fn lens_and_dents_gpu_match_cpu() {
             },
         )
         .expect("GPU dents other scale");
-    assert_ne!(first.pixels(), other_scale.pixels(), "scale muss wirken");
+    assert_ne!(first.pixels(), other_scale.pixels(), "scale must have an effect");
 }
 
 #[test]
@@ -5935,7 +5935,7 @@ fn bevel_gpu_matches_cpu() {
         assert_eq!(
             out.pixels(),
             full.pixels(),
-            "{spec:?}: volle Alpha unveraendert"
+            "{spec:?}: volle alpha unchanged"
         );
         let transparent = Surface::new(11, 6, Rgba8::new(200, 100, 50, 0));
         let out = engine
@@ -5944,7 +5944,7 @@ fn bevel_gpu_matches_cpu() {
         assert_eq!(
             out.pixels(),
             transparent.pixels(),
-            "{spec:?}: transparent unveraendert"
+            "{spec:?}: transparent unchanged"
         );
     }
     // 1x1 has no neighbours -> unchanged.
@@ -5986,13 +5986,13 @@ fn bevel_gpu_matches_cpu() {
         let dark_pixel = dark.get(Point::new(x, 4)).unwrap();
         assert!(
             bright_pixel.r > input_pixel.r,
-            "angle 0 muss Kante aufhellen ({x}): {} vs {}",
+            "angle 0 must lighten the edge ({x}): {} vs {}",
             bright_pixel.r,
             input_pixel.r
         );
         assert!(
             dark_pixel.r < input_pixel.r,
-            "angle 180 muss Kante abdunkeln ({x}): {} vs {}",
+            "angle 180 must darken the edge ({x}): {} vs {}",
             dark_pixel.r,
             input_pixel.r
         );
@@ -6028,7 +6028,7 @@ fn bevel_reference_values() {
             assert_eq!(
                 (pixel.r, pixel.g, pixel.b, pixel.a),
                 (100, 100, 100, 255),
-                "links unveraendert ({x},{y})"
+                "left unchanged ({x},{y})"
             );
         }
         for x in [2, 3] {
@@ -6037,7 +6037,7 @@ fn bevel_reference_values() {
             assert_eq!(
                 (pixel.r, pixel.g, pixel.b),
                 (255, 255, 255),
-                "Uebergang hell ({x},{y})"
+                "bright transition ({x},{y})"
             );
             assert_eq!(pixel.a, input.a, "Alpha ({x},{y})");
         }
@@ -6046,7 +6046,7 @@ fn bevel_reference_values() {
             assert_eq!(
                 (pixel.r, pixel.g, pixel.b, pixel.a),
                 (100, 100, 100, 0),
-                "rechts unveraendert ({x},{y})"
+                "right unchanged ({x},{y})"
             );
         }
     }
@@ -6066,7 +6066,7 @@ fn bevel_reference_values() {
             let pixel = out.get(Point::new(x, 1)).unwrap();
             assert!(
                 (i16::from(pixel.r) - i16::from(expected)).abs() <= 1,
-                "angle {angle} x={x}: {} erwartet {expected}",
+                "angle {angle} x={x}: {} expected {expected}",
                 pixel.r
             );
         }
@@ -6091,7 +6091,7 @@ fn bevel_reference_values() {
     for x in [2, 3] {
         assert!(
             out.get(Point::new(x, 1)).unwrap().r <= 1,
-            "umgekehrter Sprung muss abdunkeln (x={x})"
+            "the reversed step must darken (x={x})"
         );
     }
     // Weak step alpha 255 <-> 128, base RGB 0: strength 1 -> 127, strength 2 -> 254.
@@ -6114,7 +6114,7 @@ fn bevel_reference_values() {
         let pixel = out.get(Point::new(2, 1)).unwrap();
         assert!(
             (i16::from(pixel.r) - i16::from(expected)).abs() <= 2,
-            "schwacher Sprung strength {strength}: {} erwartet {expected}",
+            "weak step strength {strength}: {} expected {expected}",
             pixel.r
         );
     }
@@ -6265,7 +6265,7 @@ fn polar_inversion_and_soften_gpu_match_cpu() {
         assert_eq!(
             out.pixels(),
             source.pixels(),
-            "{spec:?} muss Identitaet sein"
+            "{spec:?} must be identity"
         );
     }
     // Flat surfaces stay unchanged for both effects.
@@ -6278,7 +6278,7 @@ fn polar_inversion_and_soften_gpu_match_cpu() {
         assert_eq!(
             out.pixels(),
             flat.pixels(),
-            "{spec:?}: Flatbild unveraendert"
+            "{spec:?}: flat image unchanged"
         );
     }
     // 1x1 is unchanged.
@@ -6300,7 +6300,7 @@ fn polar_inversion_and_soften_gpu_match_cpu() {
             assert_eq!(
                 out.get(Point::new(point.0, point.1)).unwrap(),
                 canvas.get(Point::new(point.0, point.1)).unwrap(),
-                "PolarInversion amount {amount}: {point:?} muss fix bleiben"
+                "polar inversion amount {amount}: {point:?} must stay fixed"
             );
         }
     }
@@ -6311,7 +6311,7 @@ fn polar_inversion_and_soften_gpu_match_cpu() {
         .apply_effect(&impulse, &EffectSpec::Soften { amount: 1.0 })
         .expect("GPU soften impulse");
     let centre = out.get(Point::new(4, 4)).unwrap();
-    assert!(centre.r < 255, "Impuls muss verwischen, war {}", centre.r);
+    assert!(centre.r < 255, "impulse must blur, was {}", centre.r);
     assert_eq!(centre.a, 255);
     assert!(
         out.get(Point::new(3, 4)).unwrap().r > 0,
@@ -6358,7 +6358,7 @@ fn polar_soften_reference_values() {
     assert_ne!(
         positive.pixels(),
         negative.pixels(),
-        "+1 und -1 unterschiedlich"
+        "+1 and -1 differ"
     );
 
     // Soften(amount) == GaussianBlur(amount*8).
@@ -6487,7 +6487,7 @@ fn reduce_noise_gpu_matches_cpu() {
         )
         .expect("GPU reduce noise alpha");
     for (input_pixel, output_pixel) in reference.pixels().iter().zip(out.pixels()) {
-        assert_eq!(input_pixel.a, output_pixel.a, "Alpha byte-identisch");
+        assert_eq!(input_pixel.a, output_pixel.a, "alpha byte-identical");
     }
     // Noise reduction lowers the checkerboard spread; radius and strength act.
     let mut spread_before = 0i32;
@@ -6509,7 +6509,7 @@ fn reduce_noise_gpu_matches_cpu() {
     }
     assert!(
         spread_after < spread_before,
-        "Rauschen muss reduziert werden: {spread_after} < {spread_before}"
+        "noise must be reduced: {spread_after} < {spread_before}"
     );
     let weak = engine
         .apply_effect(
@@ -6538,8 +6538,8 @@ fn reduce_noise_gpu_matches_cpu() {
             },
         )
         .expect("GPU reduce noise large radius");
-    assert_ne!(flat.pixels(), weak.pixels(), "strength muss wirken");
-    assert_ne!(flat.pixels(), small.pixels(), "radius muss wirken");
+    assert_ne!(flat.pixels(), weak.pixels(), "strength must have an effect");
+    assert_ne!(flat.pixels(), small.pixels(), "radius must have an effect");
     assert_ne!(small.pixels(), large.pixels(), "radius 1 vs 5");
 }
 
@@ -6559,7 +6559,7 @@ fn reduce_noise_reference_values() {
         let value = centre(&out);
         assert!(
             (i16::from(value) - i16::from(expected)).abs() <= 2,
-            "radius {radius} strength {strength}: {value} erwartet {expected}"
+            "radius {radius} strength {strength}: {value} expected {expected}"
         );
     }
     // Clamps: radius 0 == 1, radius 100 == 5, strength NaN == 0.5, 100 == 1.
@@ -6648,7 +6648,7 @@ fn reduce_noise_reference_values() {
     assert_eq!(
         strong.get(Point::new(5, 4)).unwrap().r,
         255,
-        "Kante bleibt bei strength 1 erhalten"
+        "the edge is preserved at strength 1"
     );
     let mixed = engine
         .apply_effect(
@@ -6662,7 +6662,7 @@ fn reduce_noise_reference_values() {
     let value = mixed.get(Point::new(5, 4)).unwrap().r;
     assert!(
         (i16::from(value) - 204).abs() <= 2,
-        "strength 0.5 Kante: {value} erwartet ~204"
+        "strength 0.5 edge: {value} expected ~204"
     );
     // Flat surface is byte-exact.
     let flat = Surface::new(11, 6, Rgba8::new(200, 100, 50, 128));
@@ -6675,7 +6675,7 @@ fn reduce_noise_reference_values() {
             },
         )
         .expect("GPU reduce noise flat");
-    assert_eq!(out.pixels(), flat.pixels(), "Flatbild byte-exakt");
+    assert_eq!(out.pixels(), flat.pixels(), "flat image byte-exact");
 }
 
 fn adjustment_document() -> Document {

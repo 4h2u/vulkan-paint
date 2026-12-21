@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Baut ein Arch-Linux-Paket (.pkg.tar.zst) aus packaging/arch/PKGBUILD.
+# Builds an Arch Linux package (.pkg.tar.zst) from packaging/arch/PKGBUILD.
 #
-#   scripts/build-arch-package.sh             # Paket bauen
-#   scripts/build-arch-package.sh --help      # Hilfe
-#   DRY_RUN=1 scripts/build-arch-package.sh   # nur Source-Tarball prüfen
+#   scripts/build-arch-package.sh             # build the package
+#   scripts/build-arch-package.sh --help      # help
+#   DRY_RUN=1 scripts/build-arch-package.sh   # only check the source tarball
 #
-# Voraussetzungen: cargo, makepkg, tar (und fakeroot für makepkg). Es werden
-# keine Dateien heruntergeladen: makepkg arbeitet mit dem lokal erzeugten
-# Source-Tarball, cargo mit --offline.
+# Requirements: cargo, makepkg, tar (and fakeroot for makepkg). No files
+# are downloaded: makepkg uses the locally created source tarball, cargo
+# runs with --offline.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -19,19 +19,19 @@ CARGO=${CARGO:-cargo}
 
 usage() {
     cat <<USAGE
-Nutzung: $0 [--help]
+Usage: $0 [--help]
 
-Erzeugt einen Source-Tarball ohne target/.git, baut ihn mit makepkg in einem
-temporären Verzeichnis und legt das Paket unter
+Creates a source tarball without target/.git, builds it with makepkg in a
+temporary directory and writes the package under
 $DIST/vpaint-<version>-$PKGREL-x86_64.pkg.tar.zst ab.
 
-Umgebung:
+Environment:
   DIST       Zielverzeichnis (Default: dist/)
   PKGREL     Paket-Release (Default: 1)
-  DRY_RUN    1 = nur Source-Tarball erzeugen/prüfen, kein makepkg
+  DRY_RUN    1 = only create/check the source tarball, no makepkg
   CARGO      cargo-Binary (Default: cargo)
 
-Es werden keine Dateien heruntergeladen.
+No files are downloaded.
 USAGE
 }
 
@@ -40,29 +40,29 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
     exit 0
 fi
 if [ "$#" -gt 0 ]; then
-    echo "Fehler: unbekanntes Argument: $1" >&2
+    echo "Error: unknown argument: $1" >&2
     usage >&2
     exit 2
 fi
 
 fail() {
-    echo "Fehler: $*" >&2
+    echo "Error: $*" >&2
     exit 1
 }
 
-trap 'echo "Fehler: build-arch-package.sh in Zeile $LINENO fehlgeschlagen." >&2' ERR
+trap 'echo "Error: build-arch-package.sh failed at line $LINENO." >&2' ERR
 
-command -v "$CARGO" >/dev/null 2>&1 || fail "cargo nicht gefunden ($CARGO)."
-command -v makepkg >/dev/null 2>&1 || fail "makepkg nicht gefunden (paket: pacman)."
-command -v tar >/dev/null 2>&1 || fail "tar nicht gefunden."
+command -v "$CARGO" >/dev/null 2>&1 || fail "cargo not found ($CARGO)."
+command -v makepkg >/dev/null 2>&1 || fail "makepkg not found (package: pacman)."
+command -v tar >/dev/null 2>&1 || fail "tar not found."
 
 VERSION=${VERSION:-$(awk -F'"' '/^version = / { print $2; exit }' "$REPO_ROOT/Cargo.toml")}
-[ -n "$VERSION" ] || fail "Version konnte nicht aus Cargo.toml gelesen werden."
+[ -n "$VERSION" ] || fail "Version could not be read from Cargo.toml."
 case "$VERSION" in
-    *[!0-9A-Za-z.+_-]*) fail "Ungültige Version: $VERSION." ;;
+    *[!0-9A-Za-z.+_-]*) fail "Invalid version: $VERSION." ;;
 esac
 case "$PKGREL" in
-    ''|*[!0-9]*) fail "Ungültiges PKGREL: $PKGREL (nur Ziffern)." ;;
+    ''|*[!0-9]*) fail "Invalid PKGREL: $PKGREL (digits only)." ;;
 esac
 
 for required in \
@@ -75,7 +75,7 @@ for required in \
     "$REPO_ROOT/packaging/vpaint.thumbnailer" \
     "$REPO_ROOT/packaging/flatpak/org.vpaint.VulkanPaint.metainfo.xml"
 do
-    [ -f "$required" ] || fail "Paketdatei fehlt: $required"
+    [ -f "$required" ] || fail "Package file missing: $required"
 done
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/vpaint-arch.XXXXXX")
@@ -84,7 +84,7 @@ trap cleanup EXIT
 
 STAGE="$TMP/vpaint-$VERSION"
 install -d -m 0755 "$STAGE"
-echo "[arch] Sammle Quellen (ohne target/, .git, dist/, build/)…"
+echo "[arch] Collecting sources (excluding target/, .git, dist/, build/)…"
 tar -C "$REPO_ROOT" \
     --exclude='target' \
     --exclude='.git' \
@@ -96,9 +96,9 @@ rm -rf "$STAGE/target" "$STAGE/.git"
 SOURCE_TARBALL="$TMP/vpaint-$VERSION.tar.gz"
 tar -C "$TMP" -czf "$SOURCE_TARBALL" "vpaint-$VERSION"
 
-# Sicherheitsnetz: weder target/ noch .git dürfen im Tarball landen.
+# Safety net: neither target/ nor .git may end up in the tarball.
 if tar -tzf "$SOURCE_TARBALL" | grep -Eq '(^|/)\.git(/|$)|(^|/)target(/|$)'; then
-    fail "Source-Tarball enthält target/ oder .git."
+    fail "Source tarball contains target/ or .git."
 fi
 
 if [ "$DRY_RUN" = "1" ]; then
@@ -108,20 +108,20 @@ if [ "$DRY_RUN" = "1" ]; then
 fi
 
 command -v fakeroot >/dev/null 2>&1 \
-    || fail "fakeroot nicht gefunden (wird von makepkg benötigt)."
+    || fail "fakeroot not found (required by makepkg)."
 
 BUILD="$TMP/build"
 install -d -m 0755 "$BUILD" "$DIST"
 cp "$REPO_ROOT/packaging/arch/PKGBUILD" "$BUILD/PKGBUILD"
 cp "$SOURCE_TARBALL" "$BUILD/"
 
-echo "[arch] Baue Paket mit makepkg (Temp: $BUILD)…"
+echo "[arch] Building package with makepkg (temp: $BUILD)…"
 (
     cd "$BUILD"
-    # Kein Netzwerk: lokaler Tarball, SKIP-Prüfsumme, --offline in build().
+    # No network: local tarball, SKIP checksum, --offline in build().
     PKGDEST="$DIST" makepkg --noconfirm --skipinteg --nodeps --cleanbuild --force
 )
 
 PACKAGE="$DIST/vpaint-$VERSION-$PKGREL-x86_64.pkg.tar.zst"
-[ -f "$PACKAGE" ] || fail "Paket wurde nicht erzeugt: $PACKAGE"
+[ -f "$PACKAGE" ] || fail "Package was not produced: $PACKAGE"
 echo "[arch] Fertig: $PACKAGE"

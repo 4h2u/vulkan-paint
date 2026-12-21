@@ -331,14 +331,14 @@ fn primary_and_secondary_target_contract_is_documented() {
     impl ColorTarget {
         fn label(self) -> &'static str {
             match self {
-                Self::Primary => "Primär",
-                Self::Secondary => "Sekundär",
+                Self::Primary => "Primary",
+                Self::Secondary => "Secondary",
             }
         }
     }
     assert_eq!(ColorTarget::default(), ColorTarget::Primary);
-    assert_eq!(ColorTarget::Primary.label(), "Primär");
-    assert_eq!(ColorTarget::Secondary.label(), "Sekundär");
+    assert_eq!(ColorTarget::Primary.label(), "Primary");
+    assert_eq!(ColorTarget::Secondary.label(), "Secondary");
     assert_ne!(ColorTarget::Primary.label(), ColorTarget::Secondary.label());
     // Palette/hex/HSV colours always keep their RGB and the alpha 255; the
     // secondary colour stores the same RGBA shape as the primary one.

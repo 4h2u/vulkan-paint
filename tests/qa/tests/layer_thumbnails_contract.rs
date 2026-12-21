@@ -80,18 +80,18 @@ fn cache_source_ids(doc: &Document) -> Vec<LayerId> {
 fn sample_group_document() -> Document {
     let mut doc = Document::new(8, 6);
     doc.active_layer_mut().surface = Surface::new(8, 6, Rgba8::opaque(10, 20, 30));
-    let mut group = Layer::group(2, "Gruppe", 8, 6, vec![]);
-    let mut child_a = Layer::new(10, "Kind A", Surface::new(8, 6, Rgba8::RED));
+    let mut group = Layer::group(2, "Group", 8, 6, vec![]);
+    let mut child_a = Layer::new(10, "Child A", Surface::new(8, 6, Rgba8::RED));
     child_a.surface.set(Point::new(1, 1), Rgba8::WHITE);
-    let child_b = Layer::new(11, "Kind B", Surface::new(8, 6, Rgba8::BLUE));
+    let child_b = Layer::new(11, "Child B", Surface::new(8, 6, Rgba8::BLUE));
     group.children = vec![child_a, child_b];
-    let top = Layer::new(3, "Oben", Surface::new(8, 6, Rgba8::GREEN));
+    let top = Layer::new(3, "Top", Surface::new(8, 6, Rgba8::GREEN));
     let mut doc = Document::from_layers(
         8,
         6,
         "rows",
         vec![
-            Layer::new(1, "Hintergrund", Surface::new(8, 6, Rgba8::BLACK)),
+            Layer::new(1, "Background", Surface::new(8, 6, Rgba8::BLACK)),
             top,
             group,
         ],
@@ -239,7 +239,7 @@ fn cache_sources_match_the_expanded_tree_rows() {
 #[test]
 fn collapsed_groups_hide_children_but_keep_them_cached() {
     let doc = sample_group_document();
-    // Group index 2 is the group (layers: 0=Hintergrund, 1=Oben, 2=Gruppe).
+    // Group index 2 is the group (layers: 0=background, 1=top, 2=group).
     let mut collapsed = HashSet::new();
     collapsed.insert(2);
     let collapsed_rows = tree_rows(&doc, &collapsed);
@@ -282,7 +282,7 @@ fn group_thumbnails_use_the_rendered_composite_surface() {
     // Large document: group composite has document dimensions, so the thumbnail
     // is derived from render_layers() and clamped like any other surface.
     let mut doc = Document::new(100, 50);
-    let group = doc.add_group("Gruppe");
+    let group = doc.add_group("Group");
     assert!(doc.add_layer_to_group(group, "Kind").is_some());
     doc.layers_mut()[group].children_mut()[0].surface =
         Surface::new(100, 50, Rgba8::opaque(9, 8, 7));

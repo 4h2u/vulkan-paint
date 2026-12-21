@@ -1,4 +1,4 @@
-//! Menü-, Toolbar-, Ebenen-/Farb-/Pinsel-Panels, Statusbar und Dialoge.
+//! Menu, toolbar, layers/color/brush panels, status bar and dialogs.
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -9,9 +9,9 @@ use vpaint_core::{
 
 use crate::app::{FileDialog, PasteCanvasChoice, PendingAction, ResizeDialogState};
 
-/// Submenü-Trigger im Chip-/Button-Look. Style muss direkt am Parent-UI
-/// gesetzt werden (kein ui.scope), sonst bleibt das Submenü beim Hovern
-/// anderer Einträge offen.
+/// Submenu trigger in the chip/button look. Style must be set directly on the
+/// parent UI (no ui.scope), otherwise the submenu stays open while hovering
+/// other entries.
 fn submenu_button<R>(
     ui: &mut egui::Ui,
     title: impl Into<egui::WidgetText>,
@@ -24,7 +24,7 @@ fn submenu_button<R>(
     response
 }
 
-/// Tastaturkuerzel fuer radiale Aktionen; None, wenn die Aktion keinen hat.
+/// Keyboard shortcut for radial actions; None when the action has none.
 fn radial_action_hotkey(action: &crate::radial::RadialAction) -> Option<String> {
     use crate::radial::RadialAction;
     match action {
@@ -42,7 +42,7 @@ fn radial_action_hotkey(action: &crate::radial::RadialAction) -> Option<String> 
 }
 
 impl super::app::EditorApp {
-    // ---------------------------------------------------------------- Menü
+    // ---------------------------------------------------------------- Menu
 
     pub(crate) fn menu_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("vpaint_menubar")
@@ -87,7 +87,7 @@ impl super::app::EditorApp {
                             if ui
                                 .add_enabled(
                                     !self.recent_files.is_empty(),
-                                    crate::theme::CornerButton::new("Liste leeren"),
+                                    crate::theme::CornerButton::new("Clear list"),
                                 )
                                 .clicked()
                             {
@@ -143,7 +143,7 @@ impl super::app::EditorApp {
                                 self.acquire_screenshot();
                                 ui.close_menu();
                             }
-                            if crate::theme::button(ui, "Aus Zwischenablage").clicked() {
+                            if crate::theme::button(ui, "From clipboard").clicked() {
                                 self.acquire_clipboard_image();
                                 ui.close_menu();
                             }
@@ -152,7 +152,7 @@ impl super::app::EditorApp {
                                 ui.close_menu();
                             }
                         });
-                        if crate::theme::button(ui, "Als Paint.NET (.pdn) speichern…").clicked() {
+                        if crate::theme::button(ui, "Save as Paint.NET (.pdn)…").clicked() {
                             self.open_dialog(FileDialog::SavePdn);
                             ui.close_menu();
                         }
@@ -422,7 +422,7 @@ impl super::app::EditorApp {
                                     self.rotate_active_layer(-90.0);
                                     ui.close_menu();
                                 }
-                                if crate::theme::button(ui, "180° drehen").clicked() {
+                                if crate::theme::button(ui, "Rotate 180°").clicked() {
                                     self.rotate_active_layer(180.0);
                                     ui.close_menu();
                                 }
@@ -660,7 +660,7 @@ impl super::app::EditorApp {
                             ui.close_menu();
                         }
                         ui.separator();
-                        if crate::theme::button(ui, "GPU neu komponieren").clicked() {
+                        if crate::theme::button(ui, "Recomposite on GPU").clicked() {
                             self.gpu_dirty = true;
                             ui.close_menu();
                         }
@@ -674,7 +674,7 @@ impl super::app::EditorApp {
                             if ui
                                 .checkbox(&mut visible, label)
                                 .on_hover_text(format!(
-                                    "Ctrl+Shift+{:?} = immer einblenden",
+                                    "Ctrl+Shift+{:?} = always show",
                                     shortcut
                                 ))
                                 .changed()
@@ -726,7 +726,7 @@ impl super::app::EditorApp {
                         }
                     });
                 });
-                // Washi-Chrom: Brand-Zeichen rechts, Rosé-Hairline unten.
+                // Washi chrome: brand mark on the right, rose hairline at the bottom.
                 crate::theme::paint_brand(ui, self.theme);
                 crate::theme::chrome_rule(ui, self.theme, true);
             });
@@ -1595,8 +1595,8 @@ impl super::app::EditorApp {
         }
     }
 
-    /// Externe Auswahl (Hotkey, Toolbar, Ebenenliste) auf das jeweilige Rad
-    /// abbilden: richtige Seite + richtiges Segment nach oben drehen.
+    /// Map an external selection (hotkey, toolbar, layer list) onto the matching wheel:
+    /// the right side, and rotate the right segment to the top.
     fn sync_radial_selection(&mut self, panel: crate::app::PanelKind) {
         use crate::app::PanelKind;
         match panel {
@@ -2173,7 +2173,7 @@ impl super::app::EditorApp {
         }
     }
 
-    /// Font-Auswahl inkl. persistierter Custom-TTF/OTF-Dateien.
+    /// Font selection, including persisted custom TTF/OTF files.
     fn font_selector(&mut self, ui: &mut egui::Ui, id_salt: &str) {
         let custom_fonts = self.custom_fonts.clone();
         let selected_label = self
@@ -2428,8 +2428,8 @@ impl super::app::EditorApp {
                 .prefix("Size "),
         );
         ui.horizontal(|ui| {
-            ui.checkbox(&mut self.text_params.bold, "Fett");
-            ui.checkbox(&mut self.text_params.italic, "Kursiv");
+            ui.checkbox(&mut self.text_params.bold, "Bold");
+            ui.checkbox(&mut self.text_params.italic, "Italic");
         });
         ui.horizontal(|ui| {
             for align in [
@@ -2559,7 +2559,7 @@ impl super::app::EditorApp {
                     crate::app::can_move_path_up(self.doc.layers(), &path),
                     crate::theme::CornerButton::new("▲").small(),
                 )
-                .on_hover_text("Nach oben")
+                .on_hover_text("Move up")
                 .clicked()
             {
                 self.move_active_layer(1);
@@ -2569,7 +2569,7 @@ impl super::app::EditorApp {
                     crate::app::can_move_path_down(self.doc.layers(), &path),
                     crate::theme::CornerButton::new("▼").small(),
                 )
-                .on_hover_text("Nach unten")
+                .on_hover_text("Move down")
                 .clicked()
             {
                 self.move_active_layer(-1);
@@ -2730,7 +2730,7 @@ impl super::app::EditorApp {
                             self.set_active_path(&row.path);
                         }
                         if response.double_clicked() {
-                            // Doppelklick auf den Ebenennamen öffnet die Eigenschaften.
+                            // Double-clicking the layer name opens properties.
                             self.open_layer_properties_for_path(&row.path);
                         }
                     });
@@ -3053,7 +3053,7 @@ impl super::app::EditorApp {
         let target_color = self.target_color(target);
         let alpha = target_color.a;
 
-        // HSV-Slider für die gewählte Zielfarbe.
+        // HSV sliders for the chosen target color.
         let mut hsv = crate::color_ui::rgb_to_hsv(target_color);
         let mut hsv_changed = false;
         crate::theme::note_slider(ui.ctx());
@@ -3095,7 +3095,7 @@ impl super::app::EditorApp {
             self.set_target_color(target, crate::color_ui::hsv_to_rgb(hsv, alpha));
         }
 
-        // Hex-Feld: ungültige Eingabe ändert nichts.
+        // Hex field: invalid input changes nothing.
         ui.horizontal(|ui| {
             ui.label("Hex:");
             let response = ui.add(
@@ -3122,7 +3122,7 @@ impl super::app::EditorApp {
             }
         });
 
-        // Standardpalette: Klick = Primär, Rechtsklick/Strg/Shift = Sekundär.
+        // default palette: click = primary, right-click/Ctrl/Shift = secondary.
         ui.label("Palette (click = primary, right-click/Ctrl = secondary):");
         for row in crate::color_ui::PALETTE.chunks(12) {
             ui.horizontal(|ui| {
@@ -3391,7 +3391,7 @@ impl super::app::EditorApp {
 
         match self.doc.selection().and_then(|sel| sel.bounds()) {
             Some(bounds) => ui.label(format!(
-                "{}×{} bei ({}, {})",
+                "{}×{} at ({}, {})",
                 bounds.width, bounds.height, bounds.x, bounds.y
             )),
             None => ui.label("No selection"),
@@ -3891,7 +3891,7 @@ impl super::app::EditorApp {
 
     // ------------------------------------------------------------ Dialoge
 
-    /// Generischer Plugin-Dialog: bis zu 4 Slider aus dem Effekt-Deskriptor.
+    /// Generic plugin dialog: up to 4 sliders from the effect descriptor.
     fn plugin_dialog_window(&mut self, ctx: &egui::Context) {
         let Some(index) = self.plugin_dialog else {
             return;
@@ -4462,8 +4462,8 @@ impl super::app::EditorApp {
         }
     }
 
-    /// Immer sichtbare Leiste der zuletzt in vkpaint geöffneten Ordner.
-    /// Liefert den angeklickten Ordner, falls einer gewählt wurde.
+    /// Always-visible bar of folders recently opened in vkpaint.
+    /// Returns the clicked folder when one was chosen.
     pub(crate) fn recent_folder_bar(&self, ui: &mut egui::Ui) -> Option<std::path::PathBuf> {
         let dirs: Vec<std::path::PathBuf> = self
             .recent_dirs
@@ -4619,7 +4619,7 @@ impl super::app::EditorApp {
                     let response = ui.add_sized(
                         [440.0, 22.0],
                         egui::TextEdit::singleline(&mut self.browser_filename)
-                            .hint_text("dateiname.png"),
+                            .hint_text("filename.png"),
                     );
                     if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         submit = true;
@@ -4920,7 +4920,7 @@ impl super::app::EditorApp {
         }
     }
 
-    /// Dialog „Bild skalieren…“: Breite/Höhe, Seitenverhältnis-Lock, Filter.
+    /// “Resize image…” dialog: width/height, aspect-ratio lock, filter.
     fn gmic_dialog(&mut self, ctx: &egui::Context) {
         let mut run = false;
         let mut open = true;
@@ -4970,7 +4970,7 @@ impl super::app::EditorApp {
             .show(ctx, |ui| {
                 ui.set_min_width(380.0);
                 ui.label(format!(
-                    "Aktuell: {}×{}",
+                    "Current: {}×{}",
                     self.doc.width(),
                     self.doc.height()
                 ));
@@ -5073,7 +5073,7 @@ impl super::app::EditorApp {
         }
     }
 
-    /// Dialog „Auswahl weichzeichnen“ (Feather, Radius 0..=64).
+    /// “Feather selection” dialog (feather, radius 0..=64).
     fn feather_dialog(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5128,7 +5128,7 @@ impl super::app::EditorApp {
         }
     }
 
-    /// Dialog „Canvas-Größe“: Breite/Höhe, 3×3-Anker, Info, Anwenden.
+    /// “Canvas size” dialog: width/height, 3×3 anchor, info, apply.
     fn canvas_size_dialog(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5291,7 +5291,7 @@ impl super::app::EditorApp {
         }
     }
 
-    /// Dialog „Drehen“ (freie Rotation, -180..=180 in 0,1°-Schritten).
+    /// “Rotate” dialog (free rotation, -180..=180 in 0.1° steps).
     fn layer_transform_dialog(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5396,9 +5396,9 @@ impl super::app::EditorApp {
                     self.doc.height()
                 ));
                 ui.label(
-                    "Dreht alle Ebenen im Uhrzeigersinn. Der Canvas wächst auf die \
-                     gedrehten Bounds, die Ecken werden transparent. Vielfache von 90° \
-                     sind pixelgenau.",
+                    "Rotates every layer clockwise. The canvas grows to the \
+                     rotated bounds and the corners become transparent. Multiples of 90° \
+                     stay pixel-exact.",
                 );
                 crate::theme::note_slider(ui.ctx());
                 ui.add(
@@ -5453,7 +5453,7 @@ impl super::app::EditorApp {
         }
     }
 
-    /// Dialog des Text-Werkzeugs (mehrzeilig, Größe, Farbe).
+    /// Text-tool dialog (multiline, size, color).
     fn selection_transform_dialog(&mut self, ctx: &egui::Context) {
         let mut window_open = true;
         let mut apply = false;
@@ -5640,7 +5640,7 @@ impl super::app::EditorApp {
                     egui::TextEdit::multiline(&mut self.text_params.text)
                         .desired_rows(4)
                         .desired_width(f32::INFINITY)
-                        .hint_text("Text eingeben…"),
+                        .hint_text("Enter text…"),
                 );
 
                 ui.horizontal(|ui| {
@@ -5672,8 +5672,8 @@ impl super::app::EditorApp {
                 });
 
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.text_params.bold, "Fett");
-                    ui.checkbox(&mut self.text_params.italic, "Kursiv");
+                    ui.checkbox(&mut self.text_params.bold, "Bold");
+                    ui.checkbox(&mut self.text_params.italic, "Italic");
                     ui.separator();
                     ui.label("Ausrichtung:");
                     for align in [
@@ -5688,7 +5688,7 @@ impl super::app::EditorApp {
                     ui.label("Note: not all embedded font variants loaded — fallback is Regular.");
                 }
                 ui.label(format!(
-                    "Stil: {} · Ausrichtung: {}",
+                    "Style: {} · Ausrichtung: {}",
                     crate::text::TextStyle {
                         bold: self.text_params.bold,
                         italic: self.text_params.italic,
@@ -5904,7 +5904,7 @@ impl super::app::EditorApp {
     }
 }
 
-/// Kompaktes Symbol für die 3×3-Anker-Auswahl im Canvas-Größe-Dialog.
+/// Compact symbol for the 3×3 anchor picker in the canvas-size dialog.
 fn canvas_anchor_symbol(anchor: vpaint_core::CanvasAnchor) -> &'static str {
     use vpaint_core::CanvasAnchor;
     match anchor {

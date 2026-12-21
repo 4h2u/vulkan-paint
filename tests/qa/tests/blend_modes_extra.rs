@@ -394,7 +394,7 @@ fn project_roundtrip_preserves_all_modes_with_schema_names() {
     // A grouped document also roundtrips all 14 modes in schema v2.
     let mut grouped = Document::new(2, 2);
     grouped.active_layer_mut().surface = pattern(2, 2, 1);
-    let group = grouped.add_group("Gruppe");
+    let group = grouped.add_group("Group");
     assert!(grouped.add_layer_to_group(group, "Kind").is_some());
     grouped.layers_mut()[0].blend_mode = BlendMode::Xor;
     grouped.layers_mut()[group].blend_mode = BlendMode::ColorBurn;

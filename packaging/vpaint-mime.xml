@@ -1,45 +1,52 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-vpaint">
-    <comment>Vulkan-Paint-Projekt</comment>
+    <comment>Vulkan Paint project</comment>
+    <comment xml:lang="de">Vulkan-Paint-Projekt</comment>
     <comment xml:lang="en">Vulkan Paint project</comment>
     <glob pattern="*.vpaint" case-sensitive="false"/>
     <sub-class-of type="application/octet-stream"/>
   </mime-type>
   <mime-type type="image/x-paintdotnet">
-    <comment>Paint.NET-Bild/projekt</comment>
+    <comment>Paint.NET image/project</comment>
+    <comment xml:lang="de">Paint.NET-Bild/Projekt</comment>
     <comment xml:lang="en">Paint.NET image/project</comment>
     <glob pattern="*.pdn" case-sensitive="false"/>
     <sub-class-of type="image/png"/>
   </mime-type>
-  <!-- Von Vulkan Paint unterstützte Bildformate; ergänzt Globs für Formate,
-       die nicht überall in der System-MIME-Datenbank registriert sind. -->
+  <!-- Image formats supported by Vulkan Paint; adds globs for formats
+       that are not registered everywhere in the system MIME database. -->
   <mime-type type="image/x-tga">
-    <comment>Targa-Bild</comment>
+    <comment>Truevision Targa image</comment>
+    <comment xml:lang="de">Targa-Bild</comment>
     <comment xml:lang="en">Truevision Targa image</comment>
     <glob pattern="*.tga" case-sensitive="false"/>
     <sub-class-of type="image"/>
   </mime-type>
   <mime-type type="image/x-qoi">
-    <comment>QOI-Bild</comment>
+    <comment>Quite OK Image</comment>
+    <comment xml:lang="de">QOI-Bild</comment>
     <comment xml:lang="en">Quite OK Image</comment>
     <glob pattern="*.qoi" case-sensitive="false"/>
     <sub-class-of type="image"/>
   </mime-type>
   <mime-type type="image/vnd-ms.dds">
-    <comment>DirectDraw-Surface</comment>
+    <comment>DirectDraw Surface</comment>
+    <comment xml:lang="de">DirectDraw-Surface</comment>
     <comment xml:lang="en">DirectDraw Surface</comment>
     <glob pattern="*.dds" case-sensitive="false"/>
     <sub-class-of type="image"/>
   </mime-type>
   <mime-type type="image/avif">
-    <comment>AVIF-Bild</comment>
+    <comment>AV1 Image File Format</comment>
+    <comment xml:lang="de">AVIF-Bild</comment>
     <comment xml:lang="en">AV1 Image File Format</comment>
     <glob pattern="*.avif" case-sensitive="false"/>
     <sub-class-of type="image"/>
   </mime-type>
   <mime-type type="image/jxl">
-    <comment>JPEG-XL-Bild</comment>
+    <comment>JPEG XL image</comment>
+    <comment xml:lang="de">JPEG-XL-Bild</comment>
     <comment xml:lang="en">JPEG XL image</comment>
     <glob pattern="*.jxl" case-sensitive="false"/>
     <sub-class-of type="image"/>
