@@ -317,18 +317,38 @@ fn install_and_uninstall_in_a_temporary_prefix_preserves_foreign_files() {
         Path::new("../lib/vpaint/vpaint")
     );
     assert!(symlink.canonicalize().expect("resolve symlink").is_file());
-    if repo_root().join(".git").is_dir() && tool_available("git") {
+    if repo_root().join(".git").exists() && tool_available("git") {
         let marker = fs::read_to_string(prefix.join("lib/vpaint/installed.marker"))
             .expect("install marker for updater/startup check");
         assert!(marker.contains("marker_version=1"));
         assert!(marker.contains("commit="));
         assert!(marker.contains("binary_sha256="));
+        let head = Command::new("git")
+            .args(["-C", repo_root().to_str().unwrap(), "rev-parse", "HEAD"])
+            .output()
+            .expect("git rev-parse");
+        let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
+        assert!(marker.contains(&format!("commit={head}")), "marker commit matches HEAD");
+        let installed_sha = Command::new("sha256sum")
+            .arg(&binary)
+            .output()
+            .expect("sha256sum");
+        let installed_sha = String::from_utf8_lossy(&installed_sha.stdout)
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            marker.contains(&format!("binary_sha256={installed_sha}")),
+            "marker hash matches installed binary"
+        );
         assert_eq!(
             fs::read_to_string(prefix.join("lib/vpaint/source-checkout"))
                 .expect("source checkout path")
                 .trim(),
             repo_root().canonicalize().expect("repo root").to_string_lossy()
         );
+        assert!(prefix.join("lib/vpaint/update.sh").is_file());
     }
     assert_eq!(
         fs::read(prefix.join("share/applications/vpaint.desktop")).expect("desktop"),
@@ -367,6 +387,7 @@ fn install_and_uninstall_in_a_temporary_prefix_preserves_foreign_files() {
     );
     assert!(!prefix.join("lib/vpaint/installed.marker").exists());
     assert!(!prefix.join("lib/vpaint/source-checkout").exists());
+    assert!(!prefix.join("lib/vpaint/update.sh").exists());
     assert!(!prefix.join("share/applications/vpaint.desktop").exists());
     assert!(
         !prefix

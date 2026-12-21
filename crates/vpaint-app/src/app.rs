@@ -1965,9 +1965,11 @@ pub(crate) fn update_notice_from_check_output(stdout: &str) -> Option<String> {
 fn run_update_check(
     script: &Path,
     prefix: Option<&Path>,
+    source: &Path,
     no_pull: bool,
 ) -> Result<Option<String>, ()> {
     let mut cmd = std::process::Command::new(script);
+    cmd.env("VPAINT_UPDATE_SOURCE", source);
     cmd.arg("--check");
     if no_pull {
         cmd.arg("--no-pull");
@@ -3035,13 +3037,17 @@ impl EditorApp {
         if source.is_empty() || source.contains(['\n', '\r']) {
             return;
         }
-        let script = Path::new(source).join("update.sh");
+        // Execute the updater snapshot installed next to the binary, not a
+        // writable live checkout's update.sh. The checkout path is passed
+        // explicitly to that pinned copy.
+        let script = exe_dir.join("update.sh");
         if !std::fs::symlink_metadata(&script)
             .map(|meta| meta.file_type().is_file())
             .unwrap_or(false)
         {
             return;
         }
+        let source = PathBuf::from(source);
         let mut prefix = None;
         // Installed layout: <prefix>/lib/vpaint/vpaint. Pass the exact prefix
         // so a custom PREFIX does not compare against ~/.local.
@@ -3059,8 +3065,8 @@ impl EditorApp {
             // Normal check fetches origin too. If that is unavailable (offline
             // or no remote configured), still detect local commits in the
             // recorded checkout with --no-pull.
-            let result = run_update_check(&script, prefix.as_deref(), false)
-                .or_else(|_| run_update_check(&script, prefix.as_deref(), true))
+            let result = run_update_check(&script, prefix.as_deref(), &source, false)
+                .or_else(|_| run_update_check(&script, prefix.as_deref(), &source, true))
                 .ok()
                 .flatten();
             let _ = tx.send(result);

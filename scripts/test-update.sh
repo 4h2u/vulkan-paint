@@ -420,6 +420,23 @@ test_check_reports_upstream_without_building() {
     settings_unchanged
 }
 
+test_installed_update_helper_uses_source_override() {
+    new_case
+    add_origin
+    invoke "$CASE_REPO/update.sh" --no-pull --prefix "$CASE_PREFIX" >/dev/null
+    local head copy
+    head=$(git -C "$CASE_REPO" rev-parse HEAD)
+    copy="$CASE_DIR/installed-update.sh"
+    cp -- "$CASE_REPO/update.sh" "$copy"
+    chmod 755 -- "$copy"
+    run_capture invoke env VPAINT_UPDATE_SOURCE="$CASE_REPO" "$copy" \
+        --check --no-pull --prefix "$CASE_PREFIX"
+    assert_eq "$CAP_STATUS" "0" "installed helper check exit"
+    assert_contains "$CAP_OUT" "status: up-to-date" "installed helper check status"
+    assert_contains "$CAP_OUT" "source_commit: $head" "installed helper source override"
+    settings_unchanged
+}
+
 test_local_commits_are_update_available() {
     new_case
     add_origin
@@ -695,6 +712,7 @@ run_test dirty_tree_refusal test_dirty_tree_refusal
 run_test install_up_to_date_force_and_check test_install_up_to_date_force_and_check
 run_test check_reports_upstream_without_building test_check_reports_upstream_without_building
 run_test local_commits_are_update_available test_local_commits_are_update_available
+run_test installed_update_helper_uses_source_override test_installed_update_helper_uses_source_override
 run_test fast_forward_update test_fast_forward_update
 run_test master_fallback_and_missing_upstream test_master_fallback_and_missing_upstream
 run_test diverged_and_fetch_failure test_diverged_and_fetch_failure

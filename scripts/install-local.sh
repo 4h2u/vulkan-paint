@@ -9,8 +9,8 @@
 # system tools (update-desktop-database and so on) are missing.
 set -eu
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd -P)
 PREFIX=${PREFIX:-"$HOME/.local"}
 APP_ID=vpaint
 if ! command -v realpath >/dev/null 2>&1; then
@@ -27,12 +27,49 @@ esac
 BIN_NAME=vpaint
 CARGO_PACKAGE=vpaint-app
 
+settings_dir() {
+    if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+        printf '%s\n' "${XDG_CONFIG_HOME%/}/vpaint"
+    elif [ -n "${HOME:-}" ]; then
+        printf '%s\n' "$HOME/.config/vpaint"
+    fi
+}
+
+path_is_inside() {
+    local child=$1 parent=$2 parent_len
+    [ -n "$child" ] && [ -n "$parent" ] || return 1
+    parent_len=${#parent}
+    [ "${#child}" -ge "$parent_len" ] || return 1
+    [ "${child:0:parent_len}" = "$parent" ] || return 1
+    [ "$child" = "$parent" ] && return 0
+    [ "${child:parent_len:1}" = "/" ]
+}
+
+reject_unsafe_prefix() {
+    local settings
+    if [ "${EUID:-1}" -eq 0 ]; then
+        echo "Error: Refusing to run as root. Vulkan Paint installs user-local; do not use sudo." >&2
+        exit 1
+    fi
+    case "$PREFIX" in
+        ""|*$'\n'*|*$'\r'*|*settings.json*)
+            echo "Error: Refusing unsafe installation prefix." >&2
+            exit 2
+            ;;
+    esac
+    settings=$(settings_dir || true)
+    if [ -n "$settings" ] && path_is_inside "$PREFIX" "$settings"; then
+        echo "Error: Refusing to install inside the settings directory ($settings)." >&2
+        exit 2
+    fi
+}
+
 # Record the installed commit and checkout path for update.sh --check and
 # vpaint's startup update notice. Best effort: tarball installs without git
 # still work, but have no update check.
 write_install_metadata() {
-    [ -d "$REPO_ROOT/.git" ] || return 0
     command -v git >/dev/null 2>&1 || return 0
+    git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
     command -v sha256sum >/dev/null 2>&1 || return 0
     case "$REPO_ROOT" in *$'\n'*|*$'\r'*) return 0 ;; esac
     commit=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)
@@ -92,13 +129,14 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
     usage
     exit 0
 fi
-if [ "${1:-}" = "--uninstall" ]; then
-    exec "$SCRIPT_DIR/uninstall-local.sh"
-fi
-if [ "$#" -gt 0 ]; then
+if [ "$#" -gt 0 ] && [ "${1:-}" != "--uninstall" ]; then
     echo "Error: unknown argument: $1" >&2
     usage >&2
     exit 2
+fi
+reject_unsafe_prefix
+if [ "${1:-}" = "--uninstall" ]; then
+    exec "$SCRIPT_DIR/uninstall-local.sh"
 fi
 
 if ! command -v cargo >/dev/null 2>&1; then
@@ -156,7 +194,10 @@ install -d -m 0755 "$PREFIX/share/kio/servicemenus"
 echo "[install] Binary -> $PREFIX/lib/$APP_ID/$BIN_NAME"
 install -m 0755 "$BIN_SRC" "$PREFIX/lib/$APP_ID/$BIN_NAME"
 ln -sfn "../lib/$APP_ID/$BIN_NAME" "$PREFIX/bin/$BIN_NAME"
-write_install_metadata
+if [ -f "$REPO_ROOT/update.sh" ] && [ ! -L "$REPO_ROOT/update.sh" ]; then
+    echo "[install] Updater -> $PREFIX/lib/$APP_ID/update.sh"
+    install -m 0755 "$REPO_ROOT/update.sh" "$PREFIX/lib/$APP_ID/update.sh"
+fi
 
 echo "[install] Icon -> $PREFIX/share/icons/hicolor/scalable/apps/vpaint.svg"
 install -m 0644 "$REPO_ROOT/assets/vpaint.svg" \
@@ -203,6 +244,9 @@ fi
 if command -v xdg-mime >/dev/null 2>&1; then
     xdg-mime default vpaint.desktop application/x-vpaint >/dev/null 2>&1 || true
 fi
+# Only record metadata after every owned file copy has succeeded. A failed
+# install must not leave an "installed" marker for a partial installation.
+write_install_metadata
 
 echo
 echo "Vulkan Paint installed at: $PREFIX"

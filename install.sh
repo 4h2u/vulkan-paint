@@ -12,8 +12,8 @@
 # System packages (Vulkan loader, C linker) are checked, but not installed with sudo.
 set -euo pipefail
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR" && pwd)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR" && pwd -P)
 PREFIX=${PREFIX:-"$HOME/.local"}
 CARGO_HOME=${CARGO_HOME:-"$HOME/.cargo"}
 RUSTUP_HOME=${RUSTUP_HOME:-"$HOME/.rustup"}
@@ -57,6 +57,38 @@ fail() {
     exit 1
 }
 
+settings_dir() {
+    if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+        printf '%s\n' "${XDG_CONFIG_HOME%/}/vpaint"
+    elif [ -n "${HOME:-}" ]; then
+        printf '%s\n' "$HOME/.config/vpaint"
+    fi
+}
+
+path_is_inside() {
+    local child=$1 parent=$2 parent_len
+    [ -n "$child" ] && [ -n "$parent" ] || return 1
+    parent_len=${#parent}
+    [ "${#child}" -ge "$parent_len" ] || return 1
+    [ "${child:0:parent_len}" = "$parent" ] || return 1
+    [ "$child" = "$parent" ] && return 0
+    [ "${child:parent_len:1}" = "/" ]
+}
+
+reject_unsafe_prefix() {
+    local settings
+    if [ "${EUID:-1}" -eq 0 ]; then
+        fail "Refusing to run as root. Vulkan Paint installs user-local; do not use sudo."
+    fi
+    case "$PREFIX" in
+        ""|*$'\n'*|*$'\r'*|*settings.json*) fail "Refusing unsafe installation prefix." ;;
+    esac
+    settings=$(settings_dir || true)
+    if [ -n "$settings" ] && path_is_inside "$PREFIX" "$settings"; then
+        fail "Refusing to install inside the settings directory ($settings)."
+    fi
+}
+
 RUN=0
 NO_BUILD=0
 UNINSTALL=0
@@ -82,6 +114,7 @@ PREFIX=$(realpath -m -- "$PREFIX") || fail "Invalid installation prefix."
 case "$PREFIX" in
     ""|"/") fail "Invalid installation prefix (root directory): '$PREFIX'." ;;
 esac
+reject_unsafe_prefix
 
 if [ "$UNINSTALL" -eq 1 ]; then
     exec "$REPO_ROOT/scripts/install-local.sh" --uninstall

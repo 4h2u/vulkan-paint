@@ -78,6 +78,9 @@ Options:
 Environment:
   PREFIX        Installation prefix when --prefix is omitted
                 (default: \$HOME/.local). An empty PREFIX uses that default.
+  VPAINT_UPDATE_SOURCE
+                Checkout to update when this is the installed copy of
+                update.sh (the startup check sets it to the recorded path).
 
 Status lines (stdout):
   up-to-date, update-available, not-installed, diverged, ahead,
@@ -347,11 +350,19 @@ validate_ref_name() {
 resolve_repo_root() {
     local script_path top inside bare
     require_tool realpath
-    script_path=$(realpath -e -- "$0") || fail "Cannot resolve the path of update.sh."
-    case "$script_path" in
-        *$'\n'*|*$'\r'*) fail "update.sh path contains a newline." ;;
-    esac
-    REPO_ROOT=$(CDPATH= cd -- "$(dirname -- "$script_path")" && pwd)
+    if [ -n "${VPAINT_UPDATE_SOURCE:-}" ]; then
+        REPO_ROOT=$(realpath -e -- "$VPAINT_UPDATE_SOURCE") \
+            || fail "Cannot resolve VPAINT_UPDATE_SOURCE."
+        case "$REPO_ROOT" in
+            ""|*$'\n'*|*$'\r'*) fail "VPAINT_UPDATE_SOURCE contains an unsafe path." ;;
+        esac
+    else
+        script_path=$(realpath -e -- "$0") || fail "Cannot resolve the path of update.sh."
+        case "$script_path" in
+            *$'\n'*|*$'\r'*) fail "update.sh path contains a newline." ;;
+        esac
+        REPO_ROOT=$(CDPATH= cd -- "$(dirname -- "$script_path")" && pwd)
+    fi
     if [ ! -e "$REPO_ROOT/.git" ]; then
         fail "This directory is not a git checkout. Vulkan Paint's updater only updates a git source tree. It does not download GitHub release assets, because none are published. Clone the repository and run ./update.sh there, or reinstall the current sources with ./install.sh."
     fi
