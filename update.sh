@@ -379,14 +379,22 @@ resolve_branch_and_upstream() {
     if upstream=$(git -C "$REPO_ROOT" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null); then
         UPSTREAM=$upstream
     elif [ "$branch" = "master" ] \
-        && git -C "$REPO_ROOT" rev-parse --verify --quiet refs/remotes/origin/master >/dev/null; then
+        && git -C "$REPO_ROOT" remote get-url origin >/dev/null 2>&1; then
         UPSTREAM=origin/master
         UPSTREAM_FALLBACK=1
     fi
     if [ -n "$UPSTREAM" ]; then
         validate_ref_name "$UPSTREAM" || fail "Refusing unsafe upstream ref."
+    fi
+}
+
+# Validate the upstream commit only after an origin fetch (or when --no-pull
+# explicitly uses existing local refs). A configured origin/master ref may
+# not exist locally until fetch recreates it.
+validate_upstream_commit() {
+    if [ -n "$UPSTREAM" ]; then
         git -C "$REPO_ROOT" rev-parse --verify --quiet "${UPSTREAM}^{commit}" >/dev/null \
-            || fail "Upstream does not resolve to a commit."
+            || fail "Upstream '$UPSTREAM' does not resolve to a commit after fetch. The remote branch may be missing or the fetch did not update the tracking ref."
     fi
 }
 
@@ -682,6 +690,7 @@ do_rollback() {
     local marker="$PREFIX/lib/$APP_ID/$MARKER_NAME"
     local backup="$PREFIX/lib/$APP_ID/$BACKUP_NAME"
     local marker_backup="$PREFIX/lib/$APP_ID/$MARKER_BACKUP_NAME"
+    local backup_sha
     acquire_lock
     for path in "$bin" "$backup" "$marker" "$marker_backup"; do
         assert_not_settings_path "$path"
@@ -692,6 +701,15 @@ do_rollback() {
     is_regular_file "$backup" || fail "No regular-file backup to restore ($backup)."
     if [ -e "$bin" ] && [ ! -f "$bin" ]; then
         fail "Installed binary path exists and is not a regular file."
+    fi
+    if is_regular_file "$marker_backup"; then
+        load_marker "$marker_backup"
+        [ "$MARKER_VALID" -eq 1 ] \
+            || fail "The previous install marker is invalid; refusing to restore an unverified backup."
+        backup_sha=$(hash_regular_file "$backup") \
+            || fail "Cannot hash the previous binary backup."
+        [ "$backup_sha" = "$MARKER_SHA" ] \
+            || fail "The previous binary does not match the checksum in the previous install marker; refusing rollback."
     fi
     echo "[update] Restoring the previous binary."
     copy_regular_atomic "$backup" "$bin" 0755
@@ -841,6 +859,7 @@ resolve_repo_root
 echo "[update] Prefix: $PREFIX"
 require_tool cmp
 require_tool mktemp
+require_tool sha256sum
 
 if [ "$ROLLBACK" -eq 1 ]; then
     do_rollback
@@ -858,6 +877,7 @@ if [ "$CHECK" -eq 1 ]; then
         fetch_origin
     fi
     resolve_branch_and_upstream
+    validate_upstream_commit
     report_check
     exit 0
 fi
@@ -867,9 +887,11 @@ if [ "$NO_PULL" -eq 0 ]; then
     require_clean_worktree
     fetch_origin
     resolve_branch_and_upstream
+    validate_upstream_commit
     fast_forward
 else
     [ "$BRANCH" != "DETACHED" ] || fail "Detached HEAD. --no-pull can install a branch checkout only; check out a branch first."
+    validate_upstream_commit
     require_clean_worktree
 fi
 

@@ -40,7 +40,8 @@ The build goes through `./install.sh` (locked Cargo, no sudo). User settings
 (`~/.config/vpaint/settings.json`) are not read or written. The previous
 regular-file binary is kept at `$PREFIX/lib/vpaint/vpaint.prev`.
 `$PREFIX/lib/vpaint/installed.marker` stores the version, commit, and binary
-sha256.
+sha256. Quit a running `vpaint` before updating; it keeps the old binary inode
+until the process exits.
 
 `--check` fetches and prints a `status:` line (`up-to-date`,
 `update-available`, `not-installed`, `diverged`, `ahead`) without building.

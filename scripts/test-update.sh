@@ -537,6 +537,43 @@ test_backup_rollback_and_symlink_refusal() {
     settings_unchanged
 }
 
+test_master_fetch_recreates_missing_tracking_ref() {
+    new_case
+    add_origin
+    git -C "$CASE_REPO" branch --unset-upstream
+    advance_origin "tracking ref missing"
+    local new
+    new=$(git -C "$CASE_DIR/advance" rev-parse HEAD)
+    git -C "$CASE_REPO" update-ref -d refs/remotes/origin/master
+    if git -C "$CASE_REPO" rev-parse --verify --quiet refs/remotes/origin/master >/dev/null; then
+        printf '  tracking ref was not removed\n' >&2
+        return 1
+    fi
+    run_capture invoke "$CASE_REPO/update.sh" --prefix "$CASE_PREFIX"
+    assert_eq "$CAP_STATUS" "0" "missing tracking ref update exit"
+    assert_eq "$(git -C "$CASE_REPO" rev-parse HEAD)" "$new" "fetch recreates tracking ref"
+    settings_unchanged
+}
+
+test_rollback_rejects_tampered_backup() {
+    new_case
+    add_origin
+    invoke "$CASE_REPO/update.sh" --no-pull --prefix "$CASE_PREFIX" >/dev/null
+    printf 'second\n' >> "$CASE_REPO/notes.txt"
+    git_commit "$CASE_REPO" "second" notes.txt
+    invoke "$CASE_REPO/update.sh" --no-pull --prefix "$CASE_PREFIX" >/dev/null
+    local second marker_before
+    second=$(cat "$CASE_PREFIX/lib/vpaint/vpaint")
+    marker_before=$(cat "$CASE_PREFIX/lib/vpaint/installed.marker")
+    printf 'tampered\n' >> "$CASE_PREFIX/lib/vpaint/vpaint.prev"
+    run_capture invoke "$CASE_REPO/update.sh" --rollback --prefix "$CASE_PREFIX"
+    assert_eq "$CAP_STATUS" "1" "tampered rollback exit"
+    assert_contains "$CAP_ERR" "checksum" "tampered backup checksum message"
+    assert_eq "$(cat "$CASE_PREFIX/lib/vpaint/vpaint")" "$second" "binary not restored from tampered backup"
+    assert_eq "$(cat "$CASE_PREFIX/lib/vpaint/installed.marker")" "$marker_before" "marker unchanged on refused rollback"
+    settings_unchanged
+}
+
 test_install_failure_restores_backup() {
     new_case
     invoke "$CASE_REPO/update.sh" --no-pull --prefix "$CASE_PREFIX" >/dev/null
@@ -641,7 +678,9 @@ run_test check_reports_upstream_without_building test_check_reports_upstream_wit
 run_test fast_forward_update test_fast_forward_update
 run_test master_fallback_and_missing_upstream test_master_fallback_and_missing_upstream
 run_test diverged_and_fetch_failure test_diverged_and_fetch_failure
+run_test master_fetch_recreates_missing_tracking_ref test_master_fetch_recreates_missing_tracking_ref
 run_test backup_rollback_and_symlink_refusal test_backup_rollback_and_symlink_refusal
+run_test rollback_rejects_tampered_backup test_rollback_rejects_tampered_backup
 run_test install_failure_restores_backup test_install_failure_restores_backup
 run_test symlink_blocks_update_before_install test_symlink_blocks_update_before_install
 run_test settings_prefix_and_binary_mismatch test_settings_prefix_and_binary_mismatch
