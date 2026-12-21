@@ -4099,7 +4099,9 @@ impl super::app::EditorApp {
                         egui::Stroke::new(1.5_f32, self.accent_color()),
                     );
                 }
-                ui.horizontal(|ui| {
+                // Let the status items wrap to a new line instead of overlapping
+                // the right-aligned GPU backend text on narrow windows.
+                ui.horizontal_wrapped(|ui| {
                     ui.label(format!("{}×{}", self.doc.width(), self.doc.height()));
                     ui.separator();
                     let (dpi_x, dpi_y) = self.doc.dpi();
@@ -4145,9 +4147,8 @@ impl super::app::EditorApp {
                             ui.label("not saved");
                         }
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(self.gpu.backend_info());
-                    });
+                    ui.separator();
+                    ui.label(self.gpu.backend_info());
                 });
                 if let Some(error) = &self.error {
                     ui.colored_label(egui::Color32::from_rgb(255, 110, 110), format!("⚠ {error}"));
