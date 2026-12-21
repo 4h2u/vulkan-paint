@@ -987,11 +987,12 @@ impl super::app::EditorApp {
             if width < 120.0 {
                 return;
             }
-            if self.show_side_panel {
-                self.theme_and_font_content(ui);
-            }
             ui.separator();
             egui::ScrollArea::vertical().show(ui, |ui| {
+                if self.show_side_panel {
+                    self.theme_and_font_content(ui);
+                    ui.separator();
+                }
                 if self.show_layers_panel {
                     self.layers_section(ui);
                     ui.separator();
@@ -2139,6 +2140,16 @@ impl super::app::EditorApp {
                 .collapsible(false)
                 .movable(true)
                 .resizable(true)
+                // Let the window shrink below its content's natural minimum and
+                // scroll instead (important for the tall Settings panel).
+                .min_size(egui::vec2(160.0, 120.0))
+                // Settings content is wrapped in its own ScrollArea below;
+                // other panels use the window's scroll area.
+                .scroll(if panel == crate::app::PanelKind::Settings {
+                    [false, false]
+                } else {
+                    [true, true]
+                })
                 .current_pos(egui::pos2(stored.x, stored.y))
                 .default_size(default_inner)
                 .open(&mut open)
@@ -2150,7 +2161,16 @@ impl super::app::EditorApp {
                     ui.data_mut(|data| {
                         data.insert_temp(heading_width_id, (default_inner.x - 4.0).max(40.0));
                     });
-                    self.panel_content(panel, ui);
+                    if panel == crate::app::PanelKind::Settings {
+                        egui::ScrollArea::both()
+                            .id_salt("vpaint_floating_settings_scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                self.panel_content(panel, ui);
+                            });
+                    } else {
+                        self.panel_content(panel, ui);
+                    }
                     ui.data_mut(|data| {
                         data.remove::<f32>(heading_width_id);
                     });
@@ -4239,13 +4259,15 @@ impl super::app::EditorApp {
             .id(egui::Id::new("vpaint_settings_dialog"))
             .collapsible(false)
             .resizable(true)
+            .min_size(egui::vec2(240.0, 160.0))
             .default_size(egui::vec2(520.0, 700.0))
             .open(&mut window_open)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                ui.set_min_width(440.0);
-                egui::ScrollArea::vertical()
+                ui.set_min_width(220.0);
+                egui::ScrollArea::both()
                     .id_salt("vpaint_settings_dialog_scroll")
+                    .auto_shrink([false, false])
                     .max_height((ctx.screen_rect().height() * 0.7).max(300.0))
                     .show(ui, |ui| {
                         let mut limit = self.undo_limit.clamp(1, 256) as u32;
