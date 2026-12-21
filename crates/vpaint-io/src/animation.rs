@@ -79,12 +79,18 @@ pub fn save_webp_animation(
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos()
     ));
-    std::fs::create_dir_all(&dir)?;
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir)?;
     let output_temp = crate::external::TempPath::reserve(
         crate::external::target_directory(path),
         "animation",
         "webp",
-    );
+    )?;
     let result = (|| -> anyhow::Result<()> {
         let mut command = std::process::Command::new("img2webp");
         command.arg("-loop").arg(if looped { "0" } else { "1" });

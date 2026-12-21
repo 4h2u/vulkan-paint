@@ -4,8 +4,13 @@
 //! `Err`-Text zurückgegeben statt zu panicken.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use vpaint_core::{Document, Rgba8, Surface, geom::Point};
+use vpaint_core::Document;
+#[cfg(test)]
+use vpaint_core::geom::Point;
+#[cfg(test)]
+use vpaint_core::{Rgba8, Surface};
 
 /// Ordnet den Werkzeugen ihre Argumente zu (getrennte Argumente, kein Shell).
 pub(crate) fn screenshot_commands(png: &Path) -> Vec<(String, Vec<String>)> {
@@ -51,6 +56,7 @@ pub(crate) fn find_screenshot_command(png: &Path) -> Option<(String, Vec<String>
 }
 
 /// Eindeutiger Temp-Pfad für ein Screenshot-PNG.
+#[cfg(test)]
 pub(crate) fn unique_temp_png_path() -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -60,6 +66,52 @@ pub(crate) fn unique_temp_png_path() -> PathBuf {
         "vpaint-screenshot-{}-{nanos}.png",
         std::process::id()
     ))
+}
+
+static TEMP_OUTPUT_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempOutput {
+    directory: PathBuf,
+    path: PathBuf,
+}
+
+impl TempOutput {
+    fn new(tag: &str) -> Result<Self, String> {
+        for _ in 0..16 {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|error| error.to_string())?
+                .as_nanos();
+            let unique = TEMP_OUTPUT_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let directory = std::env::temp_dir().join(format!(
+                "vpaint-{tag}-{}-{nanos}-{unique}",
+                std::process::id()
+            ));
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&directory) {
+                Ok(()) => {
+                    return Ok(Self {
+                        path: directory.join("output.png"),
+                        directory,
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        Err("Could not create a private temporary directory.".to_owned())
+    }
+}
+
+impl Drop for TempOutput {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
 }
 
 /// SANE-Scanner: erlaubte Auflösungen (DPI).
@@ -94,8 +146,14 @@ pub(crate) fn scanimage_arguments(output: &Path, dpi: u32) -> Vec<String> {
 /// Prüft, dass `path` eine nicht-leere PNG-Datei ist.
 pub(crate) fn validate_png_file(path: &Path) -> Result<(), String> {
     const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    let metadata = std::fs::metadata(path)
+    let metadata = std::fs::symlink_metadata(path)
         .map_err(|err| format!("Scan file missing ({}): {err}", path.display()))?;
+    if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
+        return Err(format!(
+            "Scan file is not a regular file: {}",
+            path.display()
+        ));
+    }
     if metadata.len() == 0 {
         return Err(format!("Scan file is empty: {}", path.display()));
     }
@@ -127,7 +185,8 @@ pub(crate) fn capture_scan(dpi: u32) -> Result<Document, String> {
                 .to_owned(),
         );
     }
-    let png = unique_temp_png_path();
+    let temp = TempOutput::new("scan")?;
+    let png = temp.path.clone();
     let args = scanimage_arguments(&png, dpi);
     let outcome = match std::process::Command::new("scanimage").args(&args).status() {
         Ok(status) if status.success() => load_scanned_png(&png),
@@ -137,11 +196,11 @@ pub(crate) fn capture_scan(dpi: u32) -> Result<Document, String> {
         }
         Err(err) => Err(format!("scanimage could not be started: {err}")),
     };
-    let _ = std::fs::remove_file(&png);
     outcome
 }
 
 /// Straight-alpha RGBA8 -> Surface (None bei falscher Länge/0-Größe).
+#[cfg(test)]
 pub(crate) fn rgba_to_surface(width: u32, height: u32, bytes: &[u8]) -> Option<Surface> {
     if width == 0 || height == 0 || bytes.len() != width as usize * height as usize * 4 {
         return None;
@@ -159,26 +218,24 @@ pub(crate) fn rgba_to_surface(width: u32, height: u32, bytes: &[u8]) -> Option<S
 ///
 /// Das Temp-PNG wird nach dem Laden (auch im Fehlerfall) entfernt.
 pub(crate) fn capture_screenshot() -> Result<Document, String> {
-    let png = unique_temp_png_path();
+    let temp = TempOutput::new("screenshot")?;
+    let png = temp.path.clone();
     let available = find_screenshot_command(&png);
     let mut errors: Vec<String> = Vec::new();
     for (program, args) in screenshot_commands(&png) {
         match std::process::Command::new(&program).args(&args).status() {
             Ok(status) if status.success() => {
-                if !png.is_file() {
-                    errors.push(format!("{program}: no PNG produced (cancelled?)"));
+                if let Err(error) = validate_png_file(&png) {
+                    errors.push(format!("{program}: {error}"));
                     continue;
                 }
                 let loaded = vpaint_io::load_image(&png);
-                let _ = std::fs::remove_file(&png);
                 return match loaded {
                     Ok(mut doc) => {
                         doc.name = "Screenshot".to_owned();
                         Ok(doc)
                     }
-                    Err(err) => Err(format!(
-                        "Screenshot PNG could not be loaded: {err:#}"
-                    )),
+                    Err(err) => Err(format!("Screenshot PNG could not be loaded: {err:#}")),
                 };
             }
             Ok(status) => errors.push(format!("{program}: Exit {status}")),
@@ -188,7 +245,6 @@ pub(crate) fn capture_screenshot() -> Result<Document, String> {
             Err(err) => errors.push(format!("{program}: {err}")),
         }
     }
-    let _ = std::fs::remove_file(&png);
     let hint = if available.is_some() {
         "The detected tool produced no image."
     } else {
@@ -206,22 +262,17 @@ pub(crate) fn capture_screenshot() -> Result<Document, String> {
 
 /// Übernimmt ein Bild aus der System-Zwischenablage als Dokument.
 pub(crate) fn capture_clipboard_image() -> Result<Document, String> {
-    let mut clipboard = arboard::Clipboard::new()
-        .map_err(|err| format!("Clipboard not available: {err}"))?;
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|err| format!("Clipboard not available: {err}"))?;
     let image = clipboard
         .get_image()
         .map_err(|err| format!("No image in the clipboard: {err}"))?;
-    let width =
-        u32::try_from(image.width).map_err(|_| "Clipboard image is too wide.".to_owned())?;
-    let height =
-        u32::try_from(image.height).map_err(|_| "Clipboard image is too tall.".to_owned())?;
-    let surface = rgba_to_surface(width, height, &image.bytes)
+    let image = crate::clipboard::ClipboardImage::from_arboard(&image).ok_or_else(|| {
+        "Clipboard image exceeds the size budget or has invalid RGBA data.".to_owned()
+    })?;
+    let surface = crate::clipboard::image_to_surface(&image)
         .ok_or_else(|| "Clipboard image has invalid RGBA data.".to_owned())?;
-    let mut doc = Document::new(width.max(1), height.max(1));
-    doc.name = "Zwischenablage".to_owned();
-    doc.active_layer_mut().surface = surface;
-    // Leere Auswahl bleibt leer; Hintergrund-Ebene trägt das Bild.
-    let _ = Point::ZERO;
+    let doc = Document::from_surface(surface, "Zwischenablage");
     Ok(doc)
 }
 
@@ -270,6 +321,26 @@ mod tests {
         assert_eq!(path.parent(), Some(std::env::temp_dir().as_path()));
         assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("png"));
         assert!(path.to_string_lossy().contains("vpaint-screenshot"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_temp_output_rejects_symlink_and_has_restrictive_directory() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let temp = TempOutput::new("test").expect("temp");
+        assert_eq!(
+            std::fs::metadata(&temp.directory)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        let victim = temp.directory.join("victim");
+        std::fs::write(&victim, b"keep").unwrap();
+        symlink(&victim, &temp.path).unwrap();
+        assert!(validate_png_file(&temp.path).is_err());
+        assert_eq!(std::fs::read(victim).unwrap(), b"keep");
     }
 
     #[test]

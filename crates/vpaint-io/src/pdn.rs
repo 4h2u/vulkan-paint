@@ -25,6 +25,7 @@
 //! lossy.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use gfx::{FMT_ARGB, Surface as GfxSurface};
@@ -146,10 +147,17 @@ fn read_pdn_file(path: &Path) -> anyhow::Result<Vec<u8>> {
         }
         .into());
     }
-    let data = fs::read(path).map_err(|source| IoError::ReadFile {
+    let file = fs::File::open(path).map_err(|source| IoError::ReadFile {
         path: path.to_path_buf(),
         source,
     })?;
+    let mut data = Vec::new();
+    file.take(MAX_PROJECT_FILE_BYTES + 1)
+        .read_to_end(&mut data)
+        .map_err(|source| IoError::ReadFile {
+            path: path.to_path_buf(),
+            source,
+        })?;
     if data.len() as u64 > MAX_PROJECT_FILE_BYTES {
         return Err(IoError::PdnTooLarge {
             path: path.to_path_buf(),

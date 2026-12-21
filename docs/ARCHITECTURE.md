@@ -49,6 +49,11 @@ re-uploaded when changed.
 
 ## Security/Scope
 
-- No network, no plugin loading, no execution of foreign code in v0.1.
-- Image files are loaded with bounds/size checks; no unbounded
-  allocations (max dimension/byte budget in `vpaint-io`).
+- Ordinary editing has no telemetry or remote image fetching. Installer/Cargo
+  dependency fetching and explicitly configured external programs are separate
+  trust boundaries.
+- Native plugins and user-configured external tools execute trusted local code;
+  they are not sandboxed.
+- Image, project and clipboard decoders use dimension/byte limits before pixel
+  allocation; native codec and GPU-driver memory safety remain external trust
+  boundaries.

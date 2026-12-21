@@ -5,9 +5,13 @@
 //! und das Maskieren/Clippen sind hier als testbare, UI-freie Helfer umgesetzt.
 
 use std::borrow::Cow;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-use vpaint_core::{Document, Rgba8, Selection, Surface, geom::{Point, Rect}};
+use vpaint_core::{
+    Document, Rgba8, Selection, Surface,
+    geom::{Point, Rect},
+};
 
 /// RGBA8-Bild für die Zwischenablage (testbar, ohne System-Zugriff).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,7 +34,10 @@ pub(crate) struct ClipboardCopy {
 
 impl ClipboardCopy {
     pub(crate) fn new(image: ClipboardImage, selection: Option<Selection>) -> Option<Self> {
-        if selection.as_ref().is_some_and(|selection| selection.bounds().is_none()) {
+        if selection
+            .as_ref()
+            .is_some_and(|selection| selection.bounds().is_none())
+        {
             return None;
         }
         Some(Self { image, selection })
@@ -120,7 +127,10 @@ pub(crate) fn pasted_selection(
             for x in bounds.x..bounds.right() {
                 let coverage = source.coverage(Point::new(x, y));
                 if coverage != 0 {
-                    selection.set_coverage(Point::new(x.saturating_add(dx), y.saturating_add(dy)), coverage);
+                    selection.set_coverage(
+                        Point::new(x.saturating_add(dx), y.saturating_add(dy)),
+                        coverage,
+                    );
                 }
             }
         }
@@ -154,6 +164,17 @@ pub(crate) fn selection_in_document(source: &Selection, width: u32, height: u32)
 }
 
 impl ClipboardImage {
+    fn dimensions_within_budget(width: usize, height: usize) -> bool {
+        width > 0
+            && height > 0
+            && width <= vpaint_io::MAX_IMAGE_DIMENSION as usize
+            && height <= vpaint_io::MAX_IMAGE_DIMENSION as usize
+            && width
+                .checked_mul(height)
+                .and_then(|pixels| pixels.checked_mul(4))
+                .is_some_and(|bytes| bytes as u64 <= vpaint_io::MAX_DECODED_BYTES)
+    }
+
     pub(crate) fn new(width: usize, height: usize, bytes: Vec<u8>) -> Option<Self> {
         let image = Self {
             width,
@@ -166,6 +187,7 @@ impl ClipboardImage {
     pub(crate) fn validate(&self) -> bool {
         self.width > 0
             && self.height > 0
+            && Self::dimensions_within_budget(self.width, self.height)
             && self
                 .width
                 .checked_mul(self.height)
@@ -186,20 +208,76 @@ impl ClipboardImage {
 
     /// Konvertiert aus `arboard::ImageData`, validiert die Länge.
     pub(crate) fn from_arboard(image: &arboard::ImageData<'_>) -> Option<Self> {
+        if !Self::dimensions_within_budget(image.width, image.height)
+            || image
+                .width
+                .checked_mul(image.height)
+                .and_then(|pixels| pixels.checked_mul(4))
+                != Some(image.bytes.len())
+        {
+            return None;
+        }
         Self::new(image.width, image.height, image.bytes.to_vec())
     }
 
     pub(crate) fn from_dynamic(image: image::DynamicImage) -> Option<Self> {
+        if !Self::dimensions_within_budget(image.width() as usize, image.height() as usize) {
+            return None;
+        }
         let rgba = image.to_rgba8();
-        Self::new(rgba.width() as usize, rgba.height() as usize, rgba.into_raw())
+        Self::new(
+            rgba.width() as usize,
+            rgba.height() as usize,
+            rgba.into_raw(),
+        )
     }
 
     pub(crate) fn from_encoded(bytes: &[u8]) -> Option<Self> {
-        Self::from_dynamic(image::load_from_memory(bytes).ok()?)
+        let reader = image::ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()?;
+        let format = reader.format()?;
+        let (width, height) = reader.into_dimensions().ok()?;
+        if !Self::dimensions_within_budget(width as usize, height as usize) {
+            return None;
+        }
+        let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(width);
+        limits.max_image_height = Some(height);
+        limits.max_alloc = Some(vpaint_io::MAX_DECODED_BYTES);
+        reader.limits(limits);
+        let decoded = reader.decode().ok()?;
+        if decoded.width() != width || decoded.height() != height {
+            return None;
+        }
+        Self::from_dynamic(decoded)
     }
 
     pub(crate) fn from_path(path: &Path) -> Option<Self> {
-        Self::from_dynamic(image::open(path).ok()?)
+        let reader = image::ImageReader::open(path)
+            .ok()?
+            .with_guessed_format()
+            .ok()?;
+        let format = reader.format()?;
+        let (width, height) = reader.into_dimensions().ok()?;
+        if !Self::dimensions_within_budget(width as usize, height as usize) {
+            return None;
+        }
+        let mut reader = image::ImageReader::with_format(
+            std::io::BufReader::new(std::fs::File::open(path).ok()?),
+            format,
+        );
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(width);
+        limits.max_image_height = Some(height);
+        limits.max_alloc = Some(vpaint_io::MAX_DECODED_BYTES);
+        reader.limits(limits);
+        let decoded = reader.decode().ok()?;
+        if decoded.width() != width || decoded.height() != height {
+            return None;
+        }
+        Self::from_dynamic(decoded)
     }
 }
 
@@ -597,5 +675,34 @@ mod tests {
         assert_eq!(decoded.width, 2);
         assert_eq!(decoded.height, 1);
         assert_eq!(decoded.bytes, vec![1, 2, 3, 255, 4, 5, 6, 128]);
+    }
+
+    #[test]
+    fn oversized_clipboard_sources_are_rejected_before_decode_or_copy() {
+        assert!(
+            ClipboardImage::new(vpaint_io::MAX_IMAGE_DIMENSION as usize + 1, 1, Vec::new())
+                .is_none()
+        );
+        assert!(
+            ClipboardImage::new(
+                vpaint_io::MAX_IMAGE_DIMENSION as usize,
+                vpaint_io::MAX_IMAGE_DIMENSION as usize,
+                Vec::new(),
+            )
+            .is_none()
+        );
+        let raw = arboard::ImageData {
+            width: vpaint_io::MAX_IMAGE_DIMENSION as usize + 1,
+            height: 1,
+            bytes: Cow::Borrowed(&[]),
+        };
+        assert!(ClipboardImage::from_arboard(&raw).is_none());
+
+        let mut qoi = Vec::new();
+        qoi.extend_from_slice(b"qoif");
+        qoi.extend_from_slice(&(vpaint_io::MAX_IMAGE_DIMENSION + 1).to_be_bytes());
+        qoi.extend_from_slice(&1u32.to_be_bytes());
+        qoi.extend_from_slice(&[4, 0]);
+        assert!(ClipboardImage::from_encoded(&qoi).is_none());
     }
 }

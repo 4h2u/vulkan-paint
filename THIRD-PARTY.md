@@ -14,12 +14,18 @@ Direct dependencies and their licenses:
 | fontdb / fontconfig-parser | MIT |
 | arboard | MIT OR Apache-2.0 |
 | flate2 | MIT OR Apache-2.0 |
+| quick-xml | MIT |
 | libloading | ISC |
 | serde / serde_json | MIT OR Apache-2.0 |
 | anyhow / thiserror | MIT OR Apache-2.0 |
 | env_logger / log | MIT OR Apache-2.0 |
 | bytemuck | Zlib OR Apache-2.0 OR MIT |
 | base64 | MIT OR Apache-2.0 |
+
+Native/system components used when available:
+
+- Little CMS 2 (`liblcms2`): MIT; dynamically loaded for ICC color management.
+- dav1d: BSD-2-Clause; AVIF decoding through `dav1d`/`image` when enabled.
 
 Bundled assets:
 

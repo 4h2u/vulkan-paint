@@ -19,8 +19,12 @@
   4 sliders, Reset/Apply/Cancel/Esc; applied to the active bitmap layer,
   selection masks, one undo step, GPU dirty
 - No EffectPreview for plugin effects (CPU)
-- In-process risk: faulty plugins can affect the process;
-  loader validates descriptors, `apply` error codes are handled
+- Native plugins are **fully trusted machine code** with the user's full
+  privileges. There is no sandbox. Library constructors and the entry function
+  run before descriptor validation, so validation is robustness checking, not a
+  security boundary. Install plugins only from sources you trust; faulty or
+  malicious plugins can crash the process, read/change user files and execute
+  arbitrary code. `apply` error codes are handled, but cannot contain native code.
 
 ## Sample
 

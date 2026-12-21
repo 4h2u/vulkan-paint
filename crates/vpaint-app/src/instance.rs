@@ -12,6 +12,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+const MAX_INSTANCE_MESSAGE_BYTES: u64 = 1024 * 1024;
+
 /// Ergebnis des Single-Instance-Versuchs.
 pub(crate) enum InstanceAcquire {
     /// Erste Instanz: Listener mit Empfänger für Pfad-Batches.
@@ -101,7 +103,11 @@ pub(crate) fn bind_listener(socket: &Path) -> std::io::Result<UnixListener> {
         let _ = std::fs::create_dir_all(parent);
     }
     let listener = UnixListener::bind(socket)?;
-    let _ = std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600));
+    if let Err(error) = std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600)) {
+        drop(listener);
+        let _ = std::fs::remove_file(socket);
+        return Err(error);
+    }
     Ok(listener)
 }
 
@@ -112,11 +118,19 @@ pub(crate) fn spawn_listener(listener: UnixListener, socket: PathBuf) -> Instanc
         .name("vpaint-instance-listener".to_owned())
         .spawn(move || {
             for stream in listener.incoming() {
-                let Ok(mut stream) = stream else {
+                let Ok(stream) = stream else {
                     continue;
                 };
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
                 let mut bytes = Vec::new();
-                let _ = stream.read_to_end(&mut bytes);
+                if stream
+                    .take(MAX_INSTANCE_MESSAGE_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                    .is_err()
+                    || bytes.len() > MAX_INSTANCE_MESSAGE_BYTES as usize
+                {
+                    continue;
+                }
                 let paths = decode_message(&bytes);
                 if !paths.is_empty() && sender.send(paths).is_err() {
                     break;

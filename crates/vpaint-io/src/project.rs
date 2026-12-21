@@ -49,7 +49,7 @@
 //! Files are written atomically via a sibling temp file and `rename`.
 
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::Path;
 
 use base64::Engine as _;
@@ -336,10 +336,17 @@ fn read_project_bytes(path: &Path) -> anyhow::Result<Vec<u8>> {
     if metadata.len() > MAX_PROJECT_FILE_BYTES {
         return Err(project_too_large(path, metadata.len()).into());
     }
-    let data = fs::read(path).map_err(|source| IoError::ReadFile {
+    let file = fs::File::open(path).map_err(|source| IoError::ReadFile {
         path: path.to_path_buf(),
         source,
     })?;
+    let mut data = Vec::new();
+    file.take(MAX_PROJECT_FILE_BYTES + 1)
+        .read_to_end(&mut data)
+        .map_err(|source| IoError::ReadFile {
+            path: path.to_path_buf(),
+            source,
+        })?;
     // Re-check after reading in case the file grew between `metadata` and `read`.
     if data.len() as u64 > MAX_PROJECT_FILE_BYTES {
         return Err(project_too_large(path, data.len() as u64).into());

@@ -6,6 +6,9 @@
 use std::backtrace::Backtrace;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static CRASH_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Zustandsverzeichnis für Crash-Logs.
 pub(crate) fn state_dir() -> PathBuf {
@@ -29,6 +32,7 @@ pub(crate) fn state_dir_in(portable_root: Option<&Path>) -> PathBuf {
 }
 
 /// Crash-Log-Pfad mit optionalem Portable-Verzeichnis.
+#[cfg(test)]
 pub(crate) fn crash_log_path_in(portable_root: Option<&Path>, timestamp: u64) -> PathBuf {
     state_dir_in(portable_root).join(format!("crash-{timestamp}.log"))
 }
@@ -39,6 +43,18 @@ pub(crate) fn unix_timestamp() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or(0)
+}
+
+fn next_crash_log_path(portable_root: Option<&Path>) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let counter = CRASH_COUNTER.fetch_add(1, Ordering::Relaxed);
+    state_dir_in(portable_root).join(format!(
+        "crash-{nanos}-{}-{counter}.log",
+        std::process::id()
+    ))
 }
 
 /// Formatierter Crash-Log-Inhalt (Message, Location, Backtrace).
@@ -63,8 +79,21 @@ pub(crate) fn format_crash_log(
 pub(crate) fn write_crash_log(path: &Path, content: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+        }
     }
-    std::fs::write(path, content)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    std::io::Write::write_all(&mut file, content.as_bytes())
 }
 
 /// Panic-Hook mit optionalem Portable-Verzeichnis.
@@ -81,10 +110,7 @@ pub(crate) fn install_hook_in(portable_root: Option<PathBuf>) {
         let backtrace = Backtrace::force_capture();
         let content = format_crash_log(&message, location.as_deref(), &backtrace);
         // Schreibfehler nie fatal: Crash-Log ist Diagnose, kein Muss.
-        let _ = write_crash_log(
-            &crash_log_path_in(portable_root.as_deref(), unix_timestamp()),
-            &content,
-        );
+        let _ = write_crash_log(&next_crash_log_path(portable_root.as_deref()), &content);
         previous(info);
     }));
 }
@@ -126,6 +152,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         // Unschreibbarer Pfad: Err statt Panik.
         assert!(write_crash_log(Path::new("/dev/null/nope/crash.log"), "x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn crash_logs_are_private_and_never_follow_precreated_symlinks() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = std::env::temp_dir().join(format!("vpaint-crash-secure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("crash.log");
+        write_crash_log(&path, "secret").unwrap();
+        assert_eq!(
+            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(write_crash_log(&path, "replace").is_err());
+
+        let victim = dir.join("victim");
+        std::fs::write(&victim, b"keep").unwrap();
+        let link = dir.join("linked.log");
+        symlink(&victim, &link).unwrap();
+        assert!(write_crash_log(&link, "overwrite").is_err());
+        assert_eq!(std::fs::read(victim).unwrap(), b"keep");
+        let first = next_crash_log_path(None);
+        let second = next_crash_log_path(None);
+        assert_ne!(first, second);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

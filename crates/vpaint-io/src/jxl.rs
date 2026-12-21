@@ -70,8 +70,12 @@ pub(crate) fn save_jxl(doc: &Document, path: &Path) -> anyhow::Result<()> {
 
 fn load_jxl_with(path: &Path, tools: &JxlTools) -> anyhow::Result<Document> {
     // Same directory as the source so the temp file shares permissions/disk.
-    let temp_png = TempPath::reserve(target_directory(path), "load", "png");
-    let _ = fs::remove_file(temp_png.path());
+    let temp_png = TempPath::reserve(target_directory(path), "load", "png").map_err(|source| {
+        IoError::ReadFile {
+            path: path.to_path_buf(),
+            source,
+        }
+    })?;
 
     run_tool(
         &tools.djxl,
@@ -98,7 +102,11 @@ fn save_jxl_with(doc: &Document, path: &Path, tools: &JxlTools) -> anyhow::Resul
     })?;
 
     let parent = target_directory(path);
-    let temp_png = TempPath::reserve(parent, "save", "png");
+    let temp_png =
+        TempPath::reserve(parent, "save", "png").map_err(|source| IoError::WriteFile {
+            path: path.to_path_buf(),
+            source,
+        })?;
     fs::write(temp_png.path(), &png).map_err(|source| IoError::WriteFile {
         path: temp_png.path().to_path_buf(),
         source,
@@ -110,8 +118,10 @@ fn save_jxl_with(doc: &Document, path: &Path, tools: &JxlTools) -> anyhow::Resul
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.is_empty())
         .unwrap_or("output");
-    let temp_jxl = TempPath::reserve(parent, stem, "jxl");
-    let _ = fs::remove_file(temp_jxl.path());
+    let temp_jxl = TempPath::reserve(parent, stem, "jxl").map_err(|source| IoError::WriteFile {
+        path: path.to_path_buf(),
+        source,
+    })?;
 
     let quality = JXL_QUALITY.to_string();
     run_tool(

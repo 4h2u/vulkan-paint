@@ -87,7 +87,7 @@ pub(crate) fn run_tool(program: &str, args: &[&OsStr], path: &Path) -> Result<()
 /// size in bytes.
 pub(crate) fn require_tool_output(tool: &str, temp_path: &Path) -> Result<u64, IoError> {
     let metadata =
-        fs::metadata(temp_path).map_err(|source| IoError::ExternalToolOutputMissing {
+        fs::symlink_metadata(temp_path).map_err(|source| IoError::ExternalToolOutputMissing {
             tool: tool.to_owned(),
             path: temp_path.to_path_buf(),
             source,
@@ -97,6 +97,14 @@ pub(crate) fn require_tool_output(tool: &str, temp_path: &Path) -> Result<u64, I
             path: temp_path.to_path_buf(),
             bytes: metadata.len(),
             max: MAX_TEMP_FILE_BYTES,
+        });
+    }
+    if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
+        return Err(IoError::ExternalToolFailed {
+            tool: tool.to_owned(),
+            path: temp_path.to_path_buf(),
+            status: "invalid output".to_owned(),
+            stderr: "converter output is not a regular file".to_owned(),
         });
     }
     if metadata.len() == 0 {
@@ -125,25 +133,78 @@ fn short_message(text: &str) -> String {
 /// caller or by the converter tool.
 pub(crate) struct TempPath {
     path: PathBuf,
+    directory: PathBuf,
 }
 
 impl TempPath {
-    pub(crate) fn reserve(dir: &Path, tag: &str, extension: &str) -> Self {
-        let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!(
-            ".vpaint-tool-{tag}.{}.{unique}.{extension}",
-            std::process::id()
-        ));
-        Self { path }
+    pub(crate) fn reserve(dir: &Path, tag: &str, extension: &str) -> std::io::Result<Self> {
+        for _ in 0..16 {
+            let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let directory = dir.join(format!(
+                ".vpaint-tool-{tag}.{}.{unique}.d",
+                std::process::id()
+            ));
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&directory) {
+                Ok(()) => {
+                    return Ok(Self {
+                        path: directory.join(format!("output.{extension}")),
+                        directory,
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "could not create a private tool directory",
+        ))
     }
 
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
+
+    #[cfg(test)]
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
 }
 
 impl Drop for TempPath {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        let _ = fs::remove_dir_all(&self.directory);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn private_tool_directory_and_symlink_output_are_safe() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = crate::testutil::TestDir::new("secure-tool-output");
+        let temp = TempPath::reserve(dir.path(), "test", "png").expect("temp");
+        assert_eq!(
+            fs::symlink_metadata(temp.directory())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        let victim = dir.file("victim");
+        fs::write(&victim, b"keep").unwrap();
+        symlink(&victim, temp.path()).unwrap();
+        assert!(require_tool_output("test", temp.path()).is_err());
+        assert_eq!(fs::read(victim).unwrap(), b"keep");
     }
 }

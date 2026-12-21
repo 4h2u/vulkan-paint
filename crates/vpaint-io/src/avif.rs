@@ -71,7 +71,11 @@ fn save_avif_with(doc: &Document, path: &Path, tools: &AvifTools) -> anyhow::Res
     // Keep both temporary files next to the target so the final rename stays on
     // one filesystem.
     let parent = target_directory(path);
-    let temp_png = TempPath::reserve(parent, "avif-save", "png");
+    let temp_png =
+        TempPath::reserve(parent, "avif-save", "png").map_err(|source| IoError::WriteFile {
+            path: path.to_path_buf(),
+            source,
+        })?;
     fs::write(temp_png.path(), &png).map_err(|source| IoError::WriteFile {
         path: temp_png.path().to_path_buf(),
         source,
@@ -82,8 +86,11 @@ fn save_avif_with(doc: &Document, path: &Path, tools: &AvifTools) -> anyhow::Res
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.is_empty())
         .unwrap_or("output");
-    let temp_avif = TempPath::reserve(parent, stem, "avif");
-    let _ = fs::remove_file(temp_avif.path());
+    let temp_avif =
+        TempPath::reserve(parent, stem, "avif").map_err(|source| IoError::WriteFile {
+            path: path.to_path_buf(),
+            source,
+        })?;
 
     let quality = AVIF_QUALITY.to_string();
     let alpha_quality = AVIF_ALPHA_QUALITY.to_string();
