@@ -46,8 +46,9 @@ until the process exits. A git-checkout install also records its checkout path a
 helper beside the binary; vpaint runs that helper with `--check` in the
 background at startup and shows a dismissible “Update available” banner when it
 reports `update-available` (for example, the checkout is newer than the
-installed binary or upstream has advanced). It never builds or installs
-automatically; dirty, detached, or diverged checkouts may report a state the
+installed binary or upstream has advanced). The banner has an **Update**
+button that runs the installed updater in the background; save and restart
+vpaint afterwards. It never installs automatically; dirty, detached, or diverged checkouts may report a state the
 updater refuses to install.
 
 `--check` fetches and prints a `status:` line (`up-to-date`,

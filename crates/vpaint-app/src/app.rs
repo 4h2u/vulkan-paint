@@ -1989,6 +1989,61 @@ fn run_update_check(
     )))
 }
 
+struct UpdateContext {
+    script: PathBuf,
+    source: PathBuf,
+    prefix: Option<PathBuf>,
+}
+
+/// Resolve the installed updater snapshot, checkout path and prefix from the
+/// running binary. Returns None for non-installed / test binaries.
+fn installed_update_context() -> Option<UpdateContext> {
+    let exe = std::env::current_exe().ok()?;
+    let exe_dir = exe.parent()?;
+    let source = std::fs::read_to_string(exe_dir.join("source-checkout")).ok()?;
+    let source = source.trim();
+    if source.is_empty() || source.contains(['\n', '\r']) {
+        return None;
+    }
+    let script = exe_dir.join("update.sh");
+    if !std::fs::symlink_metadata(&script)
+        .map(|meta| meta.file_type().is_file())
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let prefix = if exe_dir.file_name().and_then(|name| name.to_str()) == Some("vpaint")
+        && exe_dir
+            .parent()
+            .and_then(|parent| parent.file_name())
+            .and_then(|name| name.to_str())
+            == Some("lib")
+    {
+        exe_dir.parent().and_then(Path::parent).map(Path::to_path_buf)
+    } else {
+        None
+    };
+    Some(UpdateContext {
+        script,
+        source: PathBuf::from(source),
+        prefix,
+    })
+}
+
+fn update_error_summary(output: &std::process::Output) -> String {
+    let text = String::from_utf8_lossy(&output.stderr);
+    let line = text
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("updater failed");
+    let mut summary: String = line.trim().chars().take(220).collect();
+    if summary.is_empty() {
+        summary = "updater failed".to_owned();
+    }
+    summary
+}
+
 pub(crate) struct EditorApp {
     pub(crate) doc: Document,
     pub(crate) history: History,
@@ -2210,6 +2265,8 @@ pub(crate) struct EditorApp {
     /// newer upstream commit.
     pub(crate) update_notice: Option<String>,
     update_check_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
+    update_install_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    pub(crate) update_can_install: bool,
 
     pub(crate) dialog: Option<FileDialog>,
     pub(crate) path_input: String,
@@ -3013,6 +3070,8 @@ impl EditorApp {
             portable: None,
             update_notice: None,
             update_check_rx: None,
+            update_install_rx: None,
+            update_can_install: false,
         };
         app.sessions.push(app.snapshot_active_session());
         // egui activates new font definitions at the start of the next pass.
@@ -3026,40 +3085,9 @@ impl EditorApp {
     /// first frame. The updater remains opt-in: this only displays a notice
     /// and never builds, downloads, or replaces files.
     fn start_update_check(&mut self, ctx: &egui::Context) {
-        let Ok(exe) = std::env::current_exe() else {
+        let Some(context) = installed_update_context() else {
             return;
         };
-        let Some(exe_dir) = exe.parent() else {
-            return;
-        };
-        let Ok(source) = std::fs::read_to_string(exe_dir.join("source-checkout")) else {
-            return;
-        };
-        let source = source.trim();
-        if source.is_empty() || source.contains(['\n', '\r']) {
-            return;
-        }
-        // Execute the updater snapshot installed next to the binary, not a
-        // writable live checkout's update.sh. The checkout path is passed
-        // explicitly to that pinned copy.
-        let script = exe_dir.join("update.sh");
-        if !std::fs::symlink_metadata(&script)
-            .map(|meta| meta.file_type().is_file())
-            .unwrap_or(false)
-        {
-            return;
-        }
-        let source = PathBuf::from(source);
-        let mut prefix = None;
-        // Installed layout: <prefix>/lib/vpaint/vpaint. Pass the exact prefix
-        // so a custom PREFIX does not compare against ~/.local.
-        if exe_dir.file_name().and_then(|name| name.to_str()) == Some("vpaint") {
-            if let Some(lib_dir) = exe_dir.parent() {
-                if lib_dir.file_name().and_then(|name| name.to_str()) == Some("lib") {
-                    prefix = lib_dir.parent().map(Path::to_path_buf);
-                }
-            }
-        }
         let (tx, rx) = std::sync::mpsc::channel();
         self.update_check_rx = Some(rx);
         let ctx = ctx.clone();
@@ -3067,10 +3095,22 @@ impl EditorApp {
             // Normal check fetches origin too. If that is unavailable (offline
             // or no remote configured), still detect local commits in the
             // recorded checkout with --no-pull.
-            let result = run_update_check(&script, prefix.as_deref(), &source, false)
-                .or_else(|_| run_update_check(&script, prefix.as_deref(), &source, true))
-                .ok()
-                .flatten();
+            let result = run_update_check(
+                &context.script,
+                context.prefix.as_deref(),
+                &context.source,
+                false,
+            )
+            .or_else(|_| {
+                run_update_check(
+                    &context.script,
+                    context.prefix.as_deref(),
+                    &context.source,
+                    true,
+                )
+            })
+            .ok()
+            .flatten();
             let _ = tx.send(result);
             ctx.request_repaint();
         });
@@ -3086,6 +3126,74 @@ impl EditorApp {
             self.update_check_rx = None;
             if let Some(Some(message)) = result {
                 self.update_notice = Some(message);
+                self.update_can_install = true;
+            }
+        }
+    }
+
+    /// Runs the installed updater in the background after the user clicks
+    /// "Update" in the startup banner. The running editor keeps the old binary
+    /// until the user restarts; this never exits or reloads automatically.
+    pub(crate) fn start_update_install(&mut self, ctx: &egui::Context) {
+        if self.update_install_rx.is_some() {
+            return;
+        }
+        let Some(context) = installed_update_context() else {
+            self.update_notice =
+                Some("Update failed: no installed updater/checkout metadata found.".to_owned());
+            self.update_can_install = false;
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update_install_rx = Some(rx);
+        self.update_can_install = false;
+        self.update_notice = Some("Updating vpaint in the background…".to_owned());
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            // The real update action must not pass --check.
+            let mut cmd = std::process::Command::new(&context.script);
+            cmd.env("VPAINT_UPDATE_SOURCE", &context.source);
+            if let Some(prefix) = &context.prefix {
+                cmd.arg("--prefix").arg(prefix);
+            }
+            cmd.stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped());
+            let result = match cmd.output() {
+                Ok(output) if output.status.success() => Ok(()),
+                Ok(output) => Err(update_error_summary(&output)),
+                Err(error) => Err(format!("could not start updater: {error}")),
+            };
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_update_install(&mut self) {
+        let received = self.update_install_rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(result) => Some(Some(result)),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+        });
+        if let Some(result) = received {
+            self.update_install_rx = None;
+            match result {
+                Some(Ok(())) => {
+                    self.update_notice = Some(
+                        "Update installed. Save your work and restart vpaint to use the new version."
+                            .to_owned(),
+                    );
+                    self.update_can_install = false;
+                }
+                Some(Err(error)) => {
+                    self.update_notice = Some(format!("Update failed: {error}"));
+                    self.update_can_install = true;
+                }
+                None => {
+                    self.update_notice =
+                        Some("Update failed: updater stopped unexpectedly.".to_owned());
+                    self.update_can_install = true;
+                }
             }
         }
     }
@@ -5211,6 +5319,7 @@ impl EditorApp {
 impl eframe::App for EditorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_update_check();
+        self.poll_update_install();
         self.poll_ai_colorize();
         self.tick_animation();
         self.apply_theme(ctx);

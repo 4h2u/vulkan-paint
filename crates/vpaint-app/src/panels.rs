@@ -4067,22 +4067,32 @@ impl super::app::EditorApp {
             return;
         };
         let mut dismiss = false;
+        let mut install = false;
         egui::Area::new(egui::Id::new("vpaint_update_notice"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 76.0))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_max_width(620.0);
+                    ui.set_max_width(760.0);
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(message).strong());
+                        if self.update_can_install
+                            && crate::theme::small_button(ui, "Update").clicked()
+                        {
+                            install = true;
+                        }
                         if crate::theme::small_button(ui, "Dismiss").clicked() {
                             dismiss = true;
                         }
                     });
                 });
             });
+        if install {
+            self.start_update_install(ctx);
+        }
         if dismiss {
             self.update_notice = None;
+            self.update_can_install = false;
         }
     }
 
