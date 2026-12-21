@@ -32,6 +32,7 @@ jflib-img-core = "0.2.2"
 jflib-gfx = "0.2.2"
 quick-xml = "0.41.0"
 libloading = "0.8.9"
+libc = "0.2.191"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
 log = "0.4.35"
 serde = { version = "1.0.230", features = ["derive"] }

@@ -29,3 +29,6 @@ vpaint-io = { path = "../vpaint-io" }
 vpaint-plugin = { path = "../vpaint-plugin" }
 libloading = { workspace = true }
 wgpu = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }

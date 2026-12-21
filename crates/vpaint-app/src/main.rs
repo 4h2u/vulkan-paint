@@ -64,6 +64,7 @@ fn window_icon() -> Option<Arc<egui::IconData>> {
 struct Cli {
     action: Option<CliAction>,
     portable: bool,
+    no_detach: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -93,6 +94,7 @@ fn main() -> ExitCode {
     let portable = portable::current(cli.portable);
     crash::install_hook_in(portable.as_ref().map(|paths| paths.crashes.clone()));
 
+    let no_detach = cli.no_detach;
     let initial: Vec<PathBuf> = match cli.action {
         Some(CliAction::Help) => {
             print_help();
@@ -120,6 +122,14 @@ fn main() -> ExitCode {
         None => Vec::new(),
     };
 
+    // A GUI launch from a terminal must not keep the shell blocked. Detach by
+    // re-executing ourselves in a new session with no inherited stdio. Desktop
+    // launchers (no TTY) and --no-detach/VPAINT_NO_DETACH stay foreground.
+    #[cfg(unix)]
+    if let Some(code) = detach_if_terminal(no_detach) {
+        return code;
+    }
+
     let instance_rx = match instance::acquire(&initial) {
         instance::InstanceAcquire::Secondary => {
             // Arguments were handed to the running instance.
@@ -146,6 +156,61 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// Returns Some(success) when this process spawned a detached GUI child and
+/// should exit. Errors fall back to running in the foreground so a broken
+/// detach cannot prevent the editor from starting.
+#[cfg(unix)]
+fn detach_if_terminal(no_detach: bool) -> Option<ExitCode> {
+    use std::io::IsTerminal;
+    if no_detach
+        || std::env::var_os("VPAINT_NO_DETACH").is_some()
+        || std::env::var_os("VPAINT_DETACHED").is_some()
+    {
+        return None;
+    }
+    if !(std::io::stdin().is_terminal()
+        || std::io::stdout().is_terminal()
+        || std::io::stderr().is_terminal())
+    {
+        return None;
+    }
+    match spawn_detached() {
+        Ok(()) => Some(ExitCode::SUCCESS),
+        Err(err) => {
+            eprintln!("vpaint: could not detach from the terminal: {err}");
+            eprintln!("vpaint: continuing in the foreground; use --no-detach to silence this.");
+            None
+        }
+    }
+}
+
+#[cfg(unix)]
+fn spawn_detached() -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+    let exe = std::env::current_exe()?;
+    let mut command = Command::new(exe);
+    command
+        .args(std::env::args_os().skip(1))
+        .env("VPAINT_DETACHED", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: setsid is async-signal-safe and this closure runs in the child
+    // after fork and before exec; it only calls libc::setsid and reads errno.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = command.spawn()?;
+    drop(child);
+    Ok(())
 }
 
 fn run(
@@ -229,6 +294,7 @@ where
     let args: Vec<String> = args.into_iter().collect();
     let mut open: Vec<PathBuf> = Vec::new();
     let mut portable = false;
+    let mut no_detach = false;
     let mut index = 0usize;
     while index < args.len() {
         match args[index].as_str() {
@@ -236,15 +302,18 @@ where
                 return Ok(Cli {
                     action: Some(CliAction::Help),
                     portable,
+                    no_detach,
                 });
             }
             "-V" | "--version" => {
                 return Ok(Cli {
                     action: Some(CliAction::Version),
                     portable,
+                    no_detach,
                 });
             }
             "--portable" => portable = true,
+            "--no-detach" => no_detach = true,
             "--thumbnail" => {
                 if index + 3 >= args.len() {
                     return Err(
@@ -278,6 +347,7 @@ where
                         size,
                     }),
                     portable,
+                    no_detach,
                 });
             }
             flag if flag.starts_with('-') && flag != "-" => {
@@ -290,6 +360,7 @@ where
     Ok(Cli {
         action: (!open.is_empty()).then_some(CliAction::Open(open)),
         portable,
+        no_detach,
     })
 }
 
@@ -303,6 +374,7 @@ fn print_help() {
     println!("  -h, --help            show this help");
     println!("  -V, --version         show version");
     println!("  --portable            settings/plugins/crashes next to the binary");
+    println!("  --no-detach           stay attached to the terminal (default: detach from a TTY)");
     println!("  --thumbnail <in> <out.png> <size>");
     println!("                        render preview (max. side length 16..=1024, PNG)");
     println!();
@@ -346,6 +418,17 @@ mod tests {
             parse_args(args(&["image.png", "-V"])).unwrap().action,
             Some(CliAction::Version)
         );
+    }
+
+    #[test]
+    fn no_detach_flag_is_parsed_and_combines_with_paths() {
+        let cli = parse_args(args(&["--no-detach", "image.png"])).unwrap();
+        assert!(cli.no_detach);
+        assert_eq!(
+            cli.action,
+            Some(CliAction::Open(vec![PathBuf::from("image.png")]))
+        );
+        assert!(!parse_args(args(&["image.png"])).unwrap().no_detach);
     }
 
     #[test]

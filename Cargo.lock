@@ -3134,6 +3134,7 @@ dependencies = [
  "fontdb",
  "fontdue",
  "image",
+ "libc",
  "libloading",
  "log",
  "serde",

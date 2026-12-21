@@ -97,7 +97,13 @@ cargo build --release -p vpaint-app
 ./target/release/vpaint
 ./target/release/vpaint image.png
 ./target/release/vpaint --version
+./target/release/vpaint --no-detach   # keep the terminal attached for debugging
 ```
+
+When started from a terminal, vpaint detaches itself into a new session so the
+shell prompt returns and closing the terminal does not stop the editor. Desktop
+launchers (no TTY) are unaffected. Use `--no-detach` or `VPAINT_NO_DETACH=1` to
+keep stdout/stderr attached.
 
 The editor uses the Vulkan backend explicitly. If no Vulkan adapter is available it reports the problem instead of silently switching to a different display backend.
 
