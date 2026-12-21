@@ -52,6 +52,7 @@ remove_file "$PREFIX/lib/$APP_ID/$BIN_NAME"
 remove_file "$PREFIX/lib/$APP_ID/$BIN_NAME.prev"
 remove_file "$PREFIX/lib/$APP_ID/installed.marker"
 remove_file "$PREFIX/lib/$APP_ID/installed.marker.prev"
+remove_file "$PREFIX/lib/$APP_ID/source-checkout"
 if [ -d "$PREFIX/lib/$APP_ID/.update.lockdir" ] && [ ! -L "$PREFIX/lib/$APP_ID/.update.lockdir" ]; then
     rmdir "$PREFIX/lib/$APP_ID/.update.lockdir" 2>/dev/null || true
 fi

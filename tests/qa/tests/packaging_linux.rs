@@ -317,6 +317,19 @@ fn install_and_uninstall_in_a_temporary_prefix_preserves_foreign_files() {
         Path::new("../lib/vpaint/vpaint")
     );
     assert!(symlink.canonicalize().expect("resolve symlink").is_file());
+    if repo_root().join(".git").is_dir() && tool_available("git") {
+        let marker = fs::read_to_string(prefix.join("lib/vpaint/installed.marker"))
+            .expect("install marker for updater/startup check");
+        assert!(marker.contains("marker_version=1"));
+        assert!(marker.contains("commit="));
+        assert!(marker.contains("binary_sha256="));
+        assert_eq!(
+            fs::read_to_string(prefix.join("lib/vpaint/source-checkout"))
+                .expect("source checkout path")
+                .trim(),
+            repo_root().canonicalize().expect("repo root").to_string_lossy()
+        );
+    }
     assert_eq!(
         fs::read(prefix.join("share/applications/vpaint.desktop")).expect("desktop"),
         fs::read(repo_file("packaging/vpaint.desktop")).expect("source desktop")
@@ -352,6 +365,8 @@ fn install_and_uninstall_in_a_temporary_prefix_preserves_foreign_files() {
         !symlink.exists() && !binary.exists(),
         "own files must be removed"
     );
+    assert!(!prefix.join("lib/vpaint/installed.marker").exists());
+    assert!(!prefix.join("lib/vpaint/source-checkout").exists());
     assert!(!prefix.join("share/applications/vpaint.desktop").exists());
     assert!(
         !prefix

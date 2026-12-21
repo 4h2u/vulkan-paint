@@ -41,7 +41,10 @@ The build goes through `./install.sh` (locked Cargo, no sudo). User settings
 regular-file binary is kept at `$PREFIX/lib/vpaint/vpaint.prev`.
 `$PREFIX/lib/vpaint/installed.marker` stores the version, commit, and binary
 sha256. Quit a running `vpaint` before updating; it keeps the old binary inode
-until the process exits.
+until the process exits. A git-checkout install also records its checkout path;
+vpaint runs `update.sh --check` in the background at startup and shows a
+dismissible “Update available” banner for a newer upstream commit. It never
+builds or installs automatically.
 
 `--check` fetches and prints a `status:` line (`up-to-date`,
 `update-available`, `not-installed`, `diverged`, `ahead`) without building.

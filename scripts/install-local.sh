@@ -27,6 +27,55 @@ esac
 BIN_NAME=vpaint
 CARGO_PACKAGE=vpaint-app
 
+# Record the installed commit and checkout path for update.sh --check and
+# vpaint's startup update notice. Best effort: tarball installs without git
+# still work, but have no update check.
+write_install_metadata() {
+    [ -d "$REPO_ROOT/.git" ] || return 0
+    command -v git >/dev/null 2>&1 || return 0
+    command -v sha256sum >/dev/null 2>&1 || return 0
+    case "$REPO_ROOT" in *$'\n'*|*$'\r'*) return 0 ;; esac
+    commit=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)
+    case "$commit" in ""|*[!0-9a-f]*) return 0 ;; esac
+    [ "${#commit}" -eq 40 ] || return 0
+    version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' "$REPO_ROOT/Cargo.toml" | head -n 1)
+    case "$version" in ""|*[!0-9A-Za-z.+_-]*) return 0 ;; esac
+    branch=$(git -C "$REPO_ROOT" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+    case "$branch" in ""|*[!0-9A-Za-z._/-]*) branch=unknown ;; esac
+    sha=$(sha256sum "$PREFIX/lib/$APP_ID/$BIN_NAME" 2>/dev/null | awk '{ print $1; exit }')
+    case "$sha" in *[!0-9a-f]*) return 0 ;; esac
+    [ "${#sha}" -eq 64 ] || return 0
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf 'unknown')
+    case "$now" in *[!0-9A-Za-z:._TZ-]*) now=unknown ;; esac
+    dir="$PREFIX/lib/$APP_ID"
+    marker_tmp=$(mktemp "$dir/.vpaint-marker.XXXXXX" 2>/dev/null) || return 0
+    if cat > "$marker_tmp" <<EOF
+marker_version=1
+version=$version
+commit=$commit
+branch=$branch
+binary_sha256=$sha
+installed_at=$now
+EOF
+    then
+        chmod 0644 -- "$marker_tmp" 2>/dev/null || true
+        if ! mv -T -- "$marker_tmp" "$dir/installed.marker" 2>/dev/null; then
+            rm -f -- "$marker_tmp"
+            return 0
+        fi
+    else
+        rm -f -- "$marker_tmp"
+        return 0
+    fi
+    source_tmp=$(mktemp "$dir/.vpaint-source.XXXXXX" 2>/dev/null) || return 0
+    if printf '%s\n' "$REPO_ROOT" > "$source_tmp" 2>/dev/null; then
+        chmod 0644 -- "$source_tmp" 2>/dev/null || true
+        mv -T -- "$source_tmp" "$dir/source-checkout" 2>/dev/null || rm -f -- "$source_tmp"
+    else
+        rm -f -- "$source_tmp"
+    fi
+}
+
 usage() {
     cat <<EOF
 Usage: $0 [--uninstall] [--help]
@@ -107,6 +156,7 @@ install -d -m 0755 "$PREFIX/share/kio/servicemenus"
 echo "[install] Binary -> $PREFIX/lib/$APP_ID/$BIN_NAME"
 install -m 0755 "$BIN_SRC" "$PREFIX/lib/$APP_ID/$BIN_NAME"
 ln -sfn "../lib/$APP_ID/$BIN_NAME" "$PREFIX/bin/$BIN_NAME"
+write_install_metadata
 
 echo "[install] Icon -> $PREFIX/share/icons/hicolor/scalable/apps/vpaint.svg"
 install -m 0644 "$REPO_ROOT/assets/vpaint.svg" \

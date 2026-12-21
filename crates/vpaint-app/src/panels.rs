@@ -3992,6 +3992,31 @@ impl super::app::EditorApp {
         self.visualizer = self.visualizer.sanitized();
     }
 
+    /// Dismissible, non-modal startup banner for an available git update.
+    pub(crate) fn update_notice_banner(&mut self, ctx: &egui::Context) {
+        let Some(message) = self.update_notice.clone() else {
+            return;
+        };
+        let mut dismiss = false;
+        egui::Area::new(egui::Id::new("vpaint_update_notice"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 76.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(620.0);
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(message).strong());
+                        if crate::theme::small_button(ui, "Dismiss").clicked() {
+                            dismiss = true;
+                        }
+                    });
+                });
+            });
+        if dismiss {
+            self.update_notice = None;
+        }
+    }
+
     pub(crate) fn status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("vpaint_status")
             .show_separator_line(false)

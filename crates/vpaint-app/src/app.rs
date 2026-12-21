@@ -1915,6 +1915,39 @@ pub(crate) fn layer_transform_is_noop(angle: f32, scale: f32) -> bool {
     sanitize_rotation_degrees(angle) == 0.0 && (sanitize_layer_scale(scale) - 1.0).abs() < 1e-6
 }
 
+/// Converts `update.sh --check` output into a single startup banner line.
+/// Only `status: update-available` triggers a notice; errors, unknown states,
+/// and up-to-date checkouts stay silent.
+pub(crate) fn update_notice_from_check_output(stdout: &str) -> Option<String> {
+    let mut status = None;
+    let mut upstream = None;
+    let mut installed = None;
+    for line in stdout.lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("status:") {
+            status = Some(value.trim());
+        } else if let Some(value) = line.strip_prefix("upstream_commit:") {
+            upstream = Some(value.trim());
+        } else if let Some(value) = line.strip_prefix("installed_commit:") {
+            installed = Some(value.trim());
+        }
+    }
+    if status != Some("update-available") {
+        return None;
+    }
+    let short = |value: Option<&str>| {
+        value
+            .filter(|value| !value.is_empty() && *value != "none")
+            .map(|value| value.chars().take(12).collect::<String>())
+            .unwrap_or_else(|| "unknown".to_owned())
+    };
+    Some(format!(
+        "Update available: {} (installed {}). Run ./update.sh in your checkout to install it.",
+        short(upstream),
+        short(installed)
+    ))
+}
+
 pub(crate) struct EditorApp {
     pub(crate) doc: Document,
     pub(crate) history: History,
@@ -2131,6 +2164,10 @@ pub(crate) struct EditorApp {
 
     pub(crate) status: String,
     pub(crate) error: Option<String>,
+    /// Dismissible startup notice when the background update check finds a
+    /// newer upstream commit.
+    pub(crate) update_notice: Option<String>,
+    update_check_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
 
     pub(crate) dialog: Option<FileDialog>,
     pub(crate) path_input: String,
@@ -2483,6 +2520,7 @@ impl EditorApp {
         for path in initial_paths {
             app.load_path(path);
         }
+        app.start_update_check(&cc.egui_ctx);
         app
     }
 
@@ -2930,6 +2968,8 @@ impl EditorApp {
             active_session: 0,
             instance_rx: None,
             portable: None,
+            update_notice: None,
+            update_check_rx: None,
         };
         app.sessions.push(app.snapshot_active_session());
         // egui activates new font definitions at the start of the next pass.
@@ -2937,6 +2977,75 @@ impl EditorApp {
         // bound when the first frame draws.
         crate::theme::install_ui_font(ctx, app.ui_font, app.custom_font.as_deref());
         app
+    }
+
+    /// Check the git checkout recorded by the installer without blocking the
+    /// first frame. The updater remains opt-in: this only displays a notice
+    /// and never builds, downloads, or replaces files.
+    fn start_update_check(&mut self, ctx: &egui::Context) {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let Some(exe_dir) = exe.parent() else {
+            return;
+        };
+        let Ok(source) = std::fs::read_to_string(exe_dir.join("source-checkout")) else {
+            return;
+        };
+        let source = source.trim();
+        if source.is_empty() || source.contains(['\n', '\r']) {
+            return;
+        }
+        let script = Path::new(source).join("update.sh");
+        if !std::fs::symlink_metadata(&script)
+            .map(|meta| meta.file_type().is_file())
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let mut cmd = std::process::Command::new(&script);
+        cmd.arg("--check");
+        // Installed layout: <prefix>/lib/vpaint/vpaint. Pass the exact prefix
+        // so a custom PREFIX does not compare against ~/.local.
+        if exe_dir.file_name().and_then(|name| name.to_str()) == Some("vpaint") {
+            if let Some(lib_dir) = exe_dir.parent() {
+                if lib_dir.file_name().and_then(|name| name.to_str()) == Some("lib") {
+                    if let Some(prefix) = lib_dir.parent() {
+                        cmd.arg("--prefix").arg(prefix);
+                    }
+                }
+            }
+        }
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.update_check_rx = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = cmd.output().ok().and_then(|output| {
+                if !output.status.success() {
+                    return None;
+                }
+                update_notice_from_check_output(&String::from_utf8_lossy(&output.stdout))
+            });
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_update_check(&mut self) {
+        let received = self.update_check_rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(result) => Some(Some(result)),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+        });
+        if let Some(result) = received {
+            self.update_check_rx = None;
+            if let Some(Some(message)) = result {
+                self.update_notice = Some(message);
+            }
+        }
     }
 
     /// Test constructor without a real wgpu render state (CPU stub).
@@ -5059,6 +5168,7 @@ impl EditorApp {
 
 impl eframe::App for EditorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_update_check();
         self.poll_ai_colorize();
         self.tick_animation();
         self.apply_theme(ctx);
@@ -5107,6 +5217,7 @@ impl eframe::App for EditorApp {
         self.side_ruler_extension(ctx);
         self.floating_panels(ctx);
         self.show_windows(ctx);
+        self.update_notice_banner(ctx);
         self.window_resize_handles(ctx);
         crate::theme::solid_slider_handles(ctx, self.theme, self.accent_color());
         self.finish_live_effect_preview();
@@ -5124,6 +5235,17 @@ impl eframe::App for EditorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_update_notice_only_for_available_update() {
+        let available = "status: update-available\nupstream_commit: 1234567890abcdef1234567890abcdef12345678\ninstalled_commit: fedcba0987654321fedcba0987654321fedcba09\n";
+        let notice = update_notice_from_check_output(available).expect("notice");
+        assert!(notice.contains("Update available: 1234567890ab"));
+        assert!(notice.contains("installed fedcba098765"));
+        assert!(update_notice_from_check_output("status: up-to-date\n").is_none());
+        assert!(update_notice_from_check_output("status: not-installed\n").is_none());
+        assert!(update_notice_from_check_output("Error: fetch failed\n").is_none());
+    }
 
     /// Test helper: tool key via the Paint.NET table.
     fn tool_from_key(key: egui::Key) -> Option<Tool> {
