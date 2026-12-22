@@ -97,6 +97,9 @@ struct VpaintPluginV2 {
   Hiragana/Block ramps, measured coverage-band random glyphs, global luma
   ranking, snap/chroma grading, palette edges and the original cyan-capable
   ImageTintHue ink transform. Defaults follow the real Kanji/random profile.
+  Style 1/2 structurally ports `convert_array`: BOX analysis resize, quantize/
+  label edges, denoise/thin restore, ridge merge/collapse, cell thresholding,
+  idealized contour matching, Manhattan glyph SAD and isolate removal.
   It is preview-only and embeds DejaVu/Zen Kaku fonts; no Qt/KWin/Python process.
   Pointer, audio, video, fluid, mosaic and animated shader effects are not part
   of this static renderer. Normal `./install.sh` installs it under

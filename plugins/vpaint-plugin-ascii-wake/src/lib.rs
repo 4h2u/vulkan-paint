@@ -6,6 +6,7 @@
 //! no Qt, KWin, Python, pointer, audio or video runtime dependency.
 
 #![deny(unsafe_op_in_unsafe_fn)]
+mod exact;
 
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::c_char;
@@ -383,12 +384,15 @@ fn ink_and_fill(rgb: [f32; 3]) -> [f32; 3] {
     }
     out.map(|channel| channel.round().clamp(0.0, 255.0))
 }
+#[allow(dead_code)]
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     distance_squared(a, b).sqrt()
 }
+#[allow(dead_code)]
 fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
 }
+#[allow(dead_code)]
 fn nearest_center(color: [f32; 3], centers: &[[f32; 3]]) -> usize {
     let mut best = 0;
     let mut best_distance = f32::MAX;
@@ -401,6 +405,7 @@ fn nearest_center(color: [f32; 3], centers: &[[f32; 3]]) -> usize {
     }
     best
 }
+#[allow(dead_code)]
 fn quantize(cells: &mut [Cell], count: usize) {
     if cells.is_empty() {
         return;
@@ -501,6 +506,7 @@ fn ramp_glyph(
         .min(pool.len());
     pool[start + hash(x, y, seed) as usize % (end - start)]
 }
+#[allow(dead_code)]
 fn edge_glyph(mask: u8, gx: f32, gy: f32) -> char {
     match mask {
         1 | 2 | 3 => '─',
@@ -657,47 +663,93 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
         return None;
     }
     let settings = Settings::from_slice(values);
+    let graded = if settings.contrast != 0.0
+        || settings.hue != 0.0
+        || settings.saturation != 0.0
+        || settings.brightness != 0.0
+    {
+        let mut bytes = source.to_vec();
+        for pixel in bytes.chunks_exact_mut(4) {
+            let rgb = grade(
+                [
+                    pixel[0] as f32 / 255.0,
+                    pixel[1] as f32 / 255.0,
+                    pixel[2] as f32 / 255.0,
+                ],
+                &settings,
+            );
+            for c in 0..3 {
+                pixel[c] = (rgb[c].clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+        Some(bytes)
+    } else {
+        None
+    };
+    let converted = graded.as_deref().unwrap_or(source);
     let cols = if settings.columns == 0 {
         ((settings.rows as f32 * width as f32 / height as f32).round() as usize).clamp(4, 240)
     } else {
         settings.columns.clamp(4, 240)
     };
     let rows = settings.rows;
+    let analysis = (settings.style > 0).then(|| {
+        exact::analyze(
+            converted,
+            width,
+            height,
+            cols,
+            rows,
+            settings.edge_threshold,
+            settings.edge_colors,
+        )
+    });
+    let cell_rgb = analysis
+        .as_ref()
+        .map(|analysis| analysis.cell_rgb.clone())
+        .unwrap_or_else(|| exact::resize(converted, width, height, cols, rows));
     let mut cells = Vec::with_capacity(cols * rows);
-    for y in 0..rows {
-        for x in 0..cols {
-            let mut rgb = [0.0; 3];
-            let mut alpha = 0.0;
-            for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-                let sx = (x as f32 + ox) * width as f32 / cols as f32 - 0.5;
-                let sy = (y as f32 + oy) * height as f32 / rows as f32 - 0.5;
-                let (c, a) = sample(source, width, height, sx, sy);
-                let c = grade(c, &settings);
-                for channel in 0..3 {
-                    rgb[channel] += c[channel] * 255.0 / 4.0;
-                }
-                alpha += a / 4.0;
-            }
-            let luma = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255.0;
-            cells.push(Cell {
-                color: ink_and_fill(rgb),
-                luma,
-                alpha,
-                label: 0,
-                edge: false,
-                glyph: ' ',
-                level: 0,
-            });
-        }
+    for index in 0..cols * rows {
+        let x = index % cols;
+        let y = index / cols;
+        let raw = cell_rgb[index].map(|v| v as f32);
+        let (_c, alpha) = sample(
+            source,
+            width,
+            height,
+            (x as f32 + 0.5) * width as f32 / cols as f32 - 0.5,
+            (y as f32 + 0.5) * height as f32 / rows as f32 - 0.5,
+        );
+        let luma = (0.299 * raw[0] + 0.587 * raw[1] + 0.114 * raw[2]) / 255.0;
+        let (edge, glyph) = if let Some(analysis) = &analysis {
+            let id = analysis.ids[index] as usize;
+            (
+                id > 0,
+                if id > 0 {
+                    analysis.glyph_chars[id]
+                } else {
+                    ' '
+                },
+            )
+        } else {
+            (false, ' ')
+        };
+        let color = ink_and_fill(raw);
+        cells.push(Cell {
+            color,
+            luma,
+            alpha,
+            label: 0,
+            edge,
+            glyph,
+            level: 0,
+        });
     }
     let mut order: Vec<usize> = (0..cells.len()).collect();
     order.sort_by(|a, b| cells[*a].luma.total_cmp(&cells[*b].luma));
     let last = cells.len().saturating_sub(1).max(1) as f32;
     for (rank, index) in order.iter().enumerate() {
         cells[*index].level = (rank as f32 / last * 9.0).round() as usize;
-    }
-    if settings.style > 0 {
-        quantize(&mut cells, settings.edge_colors);
     }
     if cells.len() > 8 {
         let cutoff = cells[order[(cells.len() as f32 * 0.88) as usize]]
@@ -706,48 +758,6 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
         for cell in &mut cells {
             if cell.luma >= cutoff {
                 cell.color = [255.0; 3];
-            }
-        }
-    }
-    if settings.style > 0 {
-        let original = cells.clone();
-        for y in 0..rows {
-            for x in 0..cols {
-                let i = y * cols + x;
-                let here = original[i].color;
-                let mut mask = 0u8;
-                for (bit, nx, ny) in [
-                    (1, x.wrapping_sub(1), y),
-                    (2, x + 1, y),
-                    (4, x, y.wrapping_sub(1)),
-                    (8, x, y + 1),
-                ] {
-                    if nx >= cols || ny >= rows {
-                        continue;
-                    }
-                    let other = &original[ny * cols + nx];
-                    if here != other.color
-                        && distance(here, other.color) * 255.0
-                            >= (20 + settings.edge_threshold * 8) as f32
-                    {
-                        mask |= bit;
-                    }
-                }
-                let left = original[y * cols + x.saturating_sub(1)].luma;
-                let right = original[y * cols + (x + 1).min(cols - 1)].luma;
-                let up = original[y.saturating_sub(1) * cols + x].luma;
-                let down = original[(y + 1).min(rows - 1) * cols + x].luma;
-                let gx = right - left;
-                let gy = down - up;
-                if (gx * gx + gy * gy).sqrt() > 0.05 + settings.edge_threshold as f32 * 0.01 {
-                    cells[i].edge = true;
-                }
-                if mask != 0 {
-                    cells[i].edge = true;
-                }
-                if cells[i].edge {
-                    cells[i].glyph = edge_glyph(mask, gx, gy);
-                }
             }
         }
     }
