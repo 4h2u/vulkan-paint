@@ -55,7 +55,7 @@ fn real_ascii_wake_descriptor_pixels_flags_and_in_place() {
     assert_eq!(string(desc.name), "ASCII Wake");
     assert_eq!(desc.effect_count, 1);
     let effect = unsafe { &*desc.effects };
-    assert_eq!(effect.param_count, 17);
+    assert_eq!(effect.param_count, 16);
     assert_ne!(effect.flags & EFFECT_FLAG_PREVIEW_COMPOSITE, 0);
     assert_ne!(effect.flags & EFFECT_FLAG_PREVIEW_ONLY, 0);
     assert_ne!(effect.flags & EFFECT_FLAG_TOP_LEVEL_MENU, 0);
@@ -64,11 +64,12 @@ fn real_ascii_wake_descriptor_pixels_flags_and_in_place() {
     assert_eq!(params[2].kind, PARAM_KIND_CHOICE);
     assert_eq!(params[4].kind, PARAM_KIND_BOOL);
     assert_eq!(params[13].kind, PARAM_KIND_COLOR);
+    assert_eq!(params[15].kind, vpaint_plugin::PARAM_KIND_FLOAT);
     assert_eq!(params[3].choice_count, 5);
     assert_eq!(params[0].default_value, 93.0);
     assert_eq!(params[3].default_value, 1.0);
     assert_eq!(params[4].default_value, 1.0);
-    assert_eq!(params[16].default_value, 172.0);
+    assert_eq!(params[15].default_value, 172.0);
     let defaults: Vec<f32> = params.iter().map(|p| p.default_value).collect();
     let apply = effect.apply.unwrap();
     for (w, h) in [(1u32, 1u32), (7, 5), (31, 17)] {

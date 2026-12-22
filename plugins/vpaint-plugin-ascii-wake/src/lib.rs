@@ -24,7 +24,7 @@ use vpaint_plugin::{
 
 const PLUGIN_NAME: &[u8] = b"ASCII Wake\0";
 const EFFECT_NAME: &[u8] = b"Wallpaper Preview\0";
-const NAMES: [&[u8]; 17] = [
+const NAMES: [&[u8]; 16] = [
     b"Rows\0",
     b"Columns (0 = auto)\0",
     b"Style\0",
@@ -38,7 +38,6 @@ const NAMES: [&[u8]; 17] = [
     b"Edge Threshold\0",
     b"Edge Colors\0",
     b"Image Tint\0",
-    b"Ink\0",
     b"Background\0",
     b"Edge Color\0",
     b"Tint Hue (-1 = off)\0",
@@ -51,7 +50,7 @@ const GLYPH_CHOICES: [&[u8]; 5] = [
     b"Hiragana\0",
     b"Blocks\0",
 ];
-const DEFAULTS: [f32; 17] = [
+const DEFAULTS: [f32; 16] = [
     93.0,
     0.0,
     2.0,
@@ -65,7 +64,6 @@ const DEFAULTS: [f32; 17] = [
     3.0,
     8.0,
     1.0,
-    0xe8edf5 as f32,
     0x000000 as f32,
     0x82d8c2 as f32,
     172.0,
@@ -108,7 +106,7 @@ const fn choice(
     }
 }
 
-const PARAMS: [ParamDescV2; 17] = [
+const PARAMS: [ParamDescV2; 16] = [
     param(NAMES[0], PARAM_KIND_INT, 8.0, 180.0, DEFAULTS[0], 1.0),
     param(NAMES[1], PARAM_KIND_INT, 0.0, 240.0, DEFAULTS[1], 1.0),
     choice(
@@ -160,15 +158,7 @@ const PARAMS: [ParamDescV2; 17] = [
         DEFAULTS[14],
         1.0,
     ),
-    param(
-        NAMES[15],
-        PARAM_KIND_COLOR,
-        0.0,
-        0x00ff_ffff as f32,
-        DEFAULTS[15],
-        1.0,
-    ),
-    param(NAMES[16], PARAM_KIND_FLOAT, -1.0, 359.0, DEFAULTS[16], 1.0),
+    param(NAMES[15], PARAM_KIND_FLOAT, -1.0, 359.0, DEFAULTS[15], 1.0),
 ];
 
 struct SyncEffects([EffectDescV2; 1]);
@@ -221,7 +211,6 @@ struct Settings {
     edge_threshold: usize,
     edge_colors: usize,
     image_tint: bool,
-    ink: [u8; 3],
     background: [u8; 3],
     edge_color: [u8; 3],
     tint_hue: f32,
@@ -261,10 +250,9 @@ impl Settings {
             edge_threshold: finite(v[10], 3.0, 1.0, 12.0).round() as usize,
             edge_colors: finite(v[11], 8.0, 2.0, 8.0).round() as usize,
             image_tint: !v[12].is_finite() || v[12] >= 0.5,
-            ink: color(v[13], DEFAULTS[13]),
-            background: color(v[14], DEFAULTS[14]),
-            edge_color: color(v[15], DEFAULTS[15]),
-            tint_hue: finite(v[16], 172.0, -1.0, 359.0),
+            background: color(v[13], DEFAULTS[13]),
+            edge_color: color(v[14], DEFAULTS[14]),
+            tint_hue: finite(v[15], 172.0, -1.0, 359.0),
         }
     }
 }
@@ -823,16 +811,17 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
             }
             let start_x = cell_x + cell_w.saturating_sub(bitmap.width) / 2;
             let start_y = cell_y + cell_h.saturating_sub(bitmap.height) / 2;
+            // Image Tint is the optional neon-hue overlay, not a switch for
+            // using image colours. Without it the glyphs keep the cell colour
+            // from the source image (the real ASCII Wake behavior).
             let rgb = if cell.edge {
                 settings.edge_color
-            } else if settings.image_tint {
+            } else {
                 [
                     cell.color[0].round().clamp(0.0, 255.0) as u8,
                     cell.color[1].round().clamp(0.0, 255.0) as u8,
                     cell.color[2].round().clamp(0.0, 255.0) as u8,
                 ]
-            } else {
-                settings.ink
             };
             for by in 0..bitmap.height {
                 for bx in 0..bitmap.width {
@@ -932,19 +921,19 @@ mod tests {
         let desc = unsafe { &*vpaint_plugin_entry() };
         let effect = unsafe { &*desc.effects };
         assert_eq!(desc.abi_version, ABI_VERSION_V2);
-        assert_eq!(effect.param_count, 17);
+        assert_eq!(effect.param_count, 16);
         assert_eq!(
             effect.flags & EFFECT_FLAG_TOP_LEVEL_MENU,
             EFFECT_FLAG_TOP_LEVEL_MENU
         );
-        let params = unsafe { slice::from_raw_parts(effect.params, 17) };
+        let params = unsafe { slice::from_raw_parts(effect.params, 16) };
         assert_eq!(params[2].kind, PARAM_KIND_CHOICE);
         assert_eq!(params[4].kind, PARAM_KIND_BOOL);
         assert_eq!(params[13].kind, PARAM_KIND_COLOR);
         assert_eq!(params[0].default_value, 93.0);
         assert_eq!(params[3].default_value, 1.0);
         assert_eq!(params[4].default_value, 1.0);
-        assert_eq!(params[16].default_value, 172.0);
+        assert_eq!(params[15].default_value, 172.0);
     }
     #[test]
     fn odd_tiny_transparent_and_deterministic() {
@@ -1015,6 +1004,34 @@ mod tests {
                 .any(|p| p[2] > p[0] + 20 && p[1] > p[0] + 20)
         );
     }
+    #[test]
+    fn image_tint_off_keeps_source_colors() {
+        let mut input = vec![0u8; 64 * 32 * 4];
+        for (i, pixel) in input.chunks_exact_mut(4).enumerate() {
+            let x = i % 64;
+            let color = if x < 32 {
+                [160u8, 40, 40, 255]
+            } else {
+                [40, 40, 160, 255]
+            };
+            pixel.copy_from_slice(&color);
+        }
+        let mut without_tint = DEFAULTS;
+        without_tint[12] = 0.0; // Image Tint off
+        without_tint[2] = 0.0; // Shaded
+        without_tint[4] = 0.0; // no random pool
+        let output = render(&input, 64, 32, &without_tint).unwrap();
+        let has_red = output
+            .chunks_exact(4)
+            .any(|pixel| pixel[0] > pixel[1] + 20 && pixel[0] > pixel[2] + 20);
+        let has_blue = output
+            .chunks_exact(4)
+            .any(|pixel| pixel[2] > pixel[0] + 20 && pixel[2] > pixel[1] + 20);
+        assert!(has_red && has_blue, "Image Tint off must keep source colors");
+        let tinted = render(&input, 64, 32, &DEFAULTS).unwrap();
+        assert_ne!(output, tinted, "Image Tint must change the tinted output");
+    }
+
     #[test]
     fn preview_performance_evidence() {
         for (width, height) in [(512, 512), (1280, 800)] {
