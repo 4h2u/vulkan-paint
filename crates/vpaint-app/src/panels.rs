@@ -3610,19 +3610,39 @@ impl super::app::EditorApp {
     }
 
     fn selection_section(&mut self, ui: &mut egui::Ui) {
+        ui.label("Selection mode:");
         let mut mode = self.selection_mode;
-        egui::ComboBox::from_id_salt("vpaint_selection_combine")
-            .selected_text(crate::selection_ui::combine_label(mode))
-            .show_ui(ui, |ui| {
-                for candidate in vpaint_core::SelectionCombineMode::ALL {
-                    crate::theme::selectable_value(
-                        ui,
-                        &mut mode,
-                        candidate,
-                        crate::selection_ui::combine_label(candidate),
-                    );
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
+            for candidate in vpaint_core::SelectionCombineMode::ALL {
+                let selected = mode == candidate;
+                let response = crate::theme::selectable(
+                    ui,
+                    selected,
+                    crate::selection_ui::combine_label(candidate),
+                )
+                .on_hover_text(match candidate {
+                    vpaint_core::SelectionCombineMode::Replace => {
+                        "Replace the old selection with the new shape"
+                    }
+                    vpaint_core::SelectionCombineMode::Add => {
+                        "Add new shape to the old selection (Shift)"
+                    }
+                    vpaint_core::SelectionCombineMode::Subtract => {
+                        "Subtract new shape from the old selection (Alt)"
+                    }
+                    vpaint_core::SelectionCombineMode::Intersect => {
+                        "Keep only the overlap (Shift+Alt)"
+                    }
+                    vpaint_core::SelectionCombineMode::Xor => {
+                        "Exclude overlap (Ctrl); old selection inside the new one is removed"
+                    }
+                });
+                if response.clicked() {
+                    mode = candidate;
                 }
-            });
+            }
+        });
         if mode != self.selection_mode {
             self.selection_mode = mode;
             self.status = format!(
