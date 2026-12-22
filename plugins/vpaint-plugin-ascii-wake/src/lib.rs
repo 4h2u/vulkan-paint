@@ -651,10 +651,20 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
         return None;
     }
     let settings = Settings::from_slice(values);
-    let graded = if settings.contrast != 0.0
-        || settings.hue != 0.0
-        || settings.saturation != 0.0
-        || settings.brightness != 0.0
+    let tint_active = settings.image_tint && settings.tint_hue >= 0.0;
+    // Image Tint has a strong 73% neon overlay. When it is active, apply the
+    // user's Hue to the final tinted image instead of grading the source before
+    // the tint (where the overlay would hide almost all of the hue change).
+    // Contrast/saturation/brightness still grade the source for conversion.
+    let mut source_grading = settings;
+    if tint_active {
+        source_grading.hue = 0.0;
+        source_grading.saturation = 0.0;
+    }
+    let graded = if source_grading.contrast != 0.0
+        || source_grading.hue != 0.0
+        || source_grading.saturation != 0.0
+        || source_grading.brightness != 0.0
     {
         let mut bytes = source.to_vec();
         for pixel in bytes.chunks_exact_mut(4) {
@@ -664,7 +674,7 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
                     pixel[1] as f32 / 255.0,
                     pixel[2] as f32 / 255.0,
                 ],
-                &settings,
+                &source_grading,
             );
             for c in 0..3 {
                 pixel[c] = (rgb[c].clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -867,6 +877,24 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
             }
         }
     }
+    if tint_active && settings.hue != 0.0 {
+        let mut post = settings;
+        post.contrast = 0.0;
+        post.brightness = 0.0;
+        for pixel in output.chunks_exact_mut(4) {
+            let rgb = grade(
+                [
+                    pixel[0] as f32 / 255.0,
+                    pixel[1] as f32 / 255.0,
+                    pixel[2] as f32 / 255.0,
+                ],
+                &post,
+            );
+            for c in 0..3 {
+                pixel[c] = (rgb[c].clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+    }
     Some(output)
 }
 
@@ -1005,6 +1033,36 @@ mod tests {
         );
     }
     #[test]
+    fn hue_and_saturation_change_source_colors() {
+        let mut input = vec![0u8; 64 * 32 * 4];
+        for (i, pixel) in input.chunks_exact_mut(4).enumerate() {
+            let x = i % 64;
+            let color = if x < 32 {
+                [160u8, 40, 40, 255]
+            } else {
+                [40, 160, 40, 255]
+            };
+            pixel.copy_from_slice(&color);
+        }
+        let mut base = DEFAULTS;
+        base[12] = 0.0; // Image Tint off: regular hue grading must be visible
+        base[2] = 0.0; // Shaded
+        base[4] = 0.0; // no random pool
+        let plain = render(&input, 64, 32, &base).unwrap();
+        let mut rotated = base;
+        rotated[7] = 120.0;
+        let rotated_out = render(&input, 64, 32, &rotated).unwrap();
+        assert_ne!(rotated_out, plain, "Hue must visibly change the preview");
+        let mut saturated = base;
+        saturated[8] = 100.0;
+        assert_ne!(
+            render(&input, 64, 32, &saturated).unwrap(),
+            plain,
+            "Saturation must visibly change the preview"
+        );
+    }
+
+    #[test]
     fn image_tint_off_keeps_source_colors() {
         let mut input = vec![0u8; 64 * 32 * 4];
         for (i, pixel) in input.chunks_exact_mut(4).enumerate() {
@@ -1030,6 +1088,43 @@ mod tests {
         assert!(has_red && has_blue, "Image Tint off must keep source colors");
         let tinted = render(&input, 64, 32, &DEFAULTS).unwrap();
         assert_ne!(output, tinted, "Image Tint must change the tinted output");
+    }
+
+    #[test]
+    fn hue_is_visible_with_default_image_tint() {
+        let mut input = vec![0u8; 96 * 48 * 4];
+        for (i, pixel) in input.chunks_exact_mut(4).enumerate() {
+            let x = i % 96;
+            let color = if x < 48 {
+                [160u8, 40, 40, 255]
+            } else {
+                [40, 160, 40, 255]
+            };
+            pixel.copy_from_slice(&color);
+        }
+        let plain = render(&input, 96, 48, &DEFAULTS).unwrap();
+        let mut rotated = DEFAULTS;
+        rotated[7] = 120.0;
+        let rotated_out = render(&input, 96, 48, &rotated).unwrap();
+        let changed = plain
+            .chunks_exact(4)
+            .zip(rotated_out.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        let total = plain.len() / 4;
+        let mean_delta = plain
+            .chunks_exact(4)
+            .zip(rotated_out.chunks_exact(4))
+            .map(|(a, b)| {
+                (0..3)
+                    .map(|c| (i32::from(a[c]) - i32::from(b[c])).unsigned_abs())
+                    .sum::<u32>()
+            })
+            .sum::<u32>() as f64
+            / (total as f64 * 3.0);
+        eprintln!("hue with default tint changed {changed}/{total} pixels; mean channel delta {mean_delta:.2}");
+        assert!(changed > total / 20, "Hue should visibly affect tinted output");
+        assert!(mean_delta > 20.0, "Hue should be clearly visible through the tint");
     }
 
     #[test]
