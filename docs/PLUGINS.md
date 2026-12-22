@@ -93,9 +93,11 @@ struct VpaintPluginV2 {
   float/bool/choice/color parameters, composite preview-only flag and
   live-preview contract.
 - `plugins/vpaint-plugin-ascii-wake` (ABI v2, "ASCII Wake"): static composite
-  wallpaper preview with Shaded/Edges/Hybrid styles, ASCII/Block/Ink ramps,
-  deterministic random glyphs, grading, palette edges and image/ink/background/
-  edge colors. It is preview-only and embeds a font; no Qt/KWin/Python process.
+  wallpaper preview with Shaded/Edges/Hybrid styles, ASCII/Kanji/Katakana/
+  Hiragana/Block ramps, measured coverage-band random glyphs, global luma
+  ranking, snap/chroma grading, palette edges and the original cyan-capable
+  ImageTintHue ink transform. Defaults follow the real Kanji/random profile.
+  It is preview-only and embeds DejaVu/Zen Kaku fonts; no Qt/KWin/Python process.
   Pointer, audio, video, fluid, mosaic and animated shader effects are not part
   of this static renderer. Normal `./install.sh` installs it under
   `$PREFIX/share/vpaint/plugins`; uninstall removes that owned library.

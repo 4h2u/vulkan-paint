@@ -31,6 +31,8 @@ Bundled assets:
 
 - DejaVu Sans and DejaVu Sans Mono (ASCII Wake plugin): Bitstream Vera + Arev
   license (see `assets/LICENSES.txt` and the plugin's `assets/FONT-LICENSE.txt`)
+- Zen Kaku Gothic New (ASCII Wake CJK glyphs): SIL Open Font License 1.1;
+  see the plugin's `assets/ZenKakuGothicNew-Regular.ttf.OFL.txt`.
 - Sakura Editorial illustration assets (including `assets/vpaint.png` and
   `assets/vpaint.svg`): from the author's ASCII Wake project
   (https://github.com/4h2u/kwin-asciiwake), licensed GPL-2.0-or-later; see

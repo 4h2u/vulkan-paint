@@ -23,7 +23,7 @@ use vpaint_plugin::{
 
 const PLUGIN_NAME: &[u8] = b"ASCII Wake\0";
 const EFFECT_NAME: &[u8] = b"Wallpaper Preview\0";
-const NAMES: [&[u8]; 16] = [
+const NAMES: [&[u8]; 17] = [
     b"Rows\0",
     b"Columns (0 = auto)\0",
     b"Style\0",
@@ -40,26 +40,34 @@ const NAMES: [&[u8]; 16] = [
     b"Ink\0",
     b"Background\0",
     b"Edge Color\0",
+    b"Tint Hue (-1 = off)\0",
 ];
 const STYLE_CHOICES: [&[u8]; 3] = [b"Shaded\0", b"Edges\0", b"Shaded + Edges\0"];
-const GLYPH_CHOICES: [&[u8]; 3] = [b"ASCII Ramp\0", b"Blocks\0", b"Ink\0"];
-const DEFAULTS: [f32; 16] = [
-    64.0,
+const GLYPH_CHOICES: [&[u8]; 5] = [
+    b"ASCII Ramp\0",
+    b"Kanji\0",
+    b"Katakana\0",
+    b"Hiragana\0",
+    b"Blocks\0",
+];
+const DEFAULTS: [f32; 17] = [
+    93.0,
     0.0,
     2.0,
-    0.0,
-    0.0,
     1.0,
-    20.0,
+    1.0,
+    1.0,
     0.0,
-    20.0,
+    0.0,
+    0.0,
     0.0,
     3.0,
-    4.0,
+    8.0,
     1.0,
     0xe8edf5 as f32,
-    0x060606 as f32,
+    0x000000 as f32,
     0x82d8c2 as f32,
+    172.0,
 ];
 
 const fn param(
@@ -99,7 +107,7 @@ const fn choice(
     }
 }
 
-const PARAMS: [ParamDescV2; 16] = [
+const PARAMS: [ParamDescV2; 17] = [
     param(NAMES[0], PARAM_KIND_INT, 8.0, 180.0, DEFAULTS[0], 1.0),
     param(NAMES[1], PARAM_KIND_INT, 0.0, 240.0, DEFAULTS[1], 1.0),
     choice(
@@ -119,9 +127,11 @@ const PARAMS: [ParamDescV2; 16] = [
             GLYPH_CHOICES[0].as_ptr().cast(),
             GLYPH_CHOICES[1].as_ptr().cast(),
             GLYPH_CHOICES[2].as_ptr().cast(),
+            GLYPH_CHOICES[3].as_ptr().cast(),
+            GLYPH_CHOICES[4].as_ptr().cast(),
         ]
         .as_ptr(),
-        3,
+        5,
         DEFAULTS[3],
     ),
     param(NAMES[4], PARAM_KIND_BOOL, 0.0, 1.0, DEFAULTS[4], 1.0),
@@ -157,6 +167,7 @@ const PARAMS: [ParamDescV2; 16] = [
         DEFAULTS[15],
         1.0,
     ),
+    param(NAMES[16], PARAM_KIND_FLOAT, -1.0, 359.0, DEFAULTS[16], 1.0),
 ];
 
 struct SyncEffects([EffectDescV2; 1]);
@@ -192,6 +203,7 @@ struct Cell {
     label: usize,
     edge: bool,
     glyph: char,
+    level: usize,
 }
 #[derive(Clone, Copy)]
 struct Settings {
@@ -211,6 +223,7 @@ struct Settings {
     ink: [u8; 3],
     background: [u8; 3],
     edge_color: [u8; 3],
+    tint_hue: f32,
 }
 fn finite(value: f32, default: f32, min: f32, max: f32) -> f32 {
     if value.is_finite() {
@@ -234,22 +247,23 @@ impl Settings {
             *slot = value;
         }
         Self {
-            rows: finite(v[0], 64.0, 8.0, 180.0).round() as usize,
+            rows: finite(v[0], 93.0, 8.0, 180.0).round() as usize,
             columns: finite(v[1], 0.0, 0.0, 240.0).round() as usize,
             style: finite(v[2], 2.0, 0.0, 2.0).round() as usize,
-            glyph_set: finite(v[3], 0.0, 0.0, 2.0).round() as usize,
-            random: v[4].is_finite() && v[4] >= 0.5,
+            glyph_set: finite(v[3], 1.0, 0.0, 4.0).round() as usize,
+            random: !v[4].is_finite() || v[4] >= 0.5,
             seed: finite(v[5], 1.0, 0.0, 999.0).round() as u32,
-            contrast: finite(v[6], 20.0, -100.0, 100.0),
+            contrast: finite(v[6], 0.0, -100.0, 100.0),
             hue: finite(v[7], 0.0, -180.0, 180.0),
-            saturation: finite(v[8], 20.0, -100.0, 100.0),
+            saturation: finite(v[8], 0.0, -100.0, 100.0),
             brightness: finite(v[9], 0.0, -100.0, 100.0),
             edge_threshold: finite(v[10], 3.0, 1.0, 12.0).round() as usize,
-            edge_colors: finite(v[11], 4.0, 2.0, 8.0).round() as usize,
+            edge_colors: finite(v[11], 8.0, 2.0, 8.0).round() as usize,
             image_tint: !v[12].is_finite() || v[12] >= 0.5,
             ink: color(v[13], DEFAULTS[13]),
             background: color(v[14], DEFAULTS[14]),
             edge_color: color(v[15], DEFAULTS[15]),
+            tint_hue: finite(v[16], 172.0, -1.0, 359.0),
         }
     }
 }
@@ -341,6 +355,34 @@ fn sample(source: &[u8], width: usize, height: usize, x: f32, y: f32) -> ([f32; 
     let bottom = c[3] as f32 + (d[3] as f32 - c[3] as f32) * tx;
     (rgb, (top + (bottom - top) * ty) / 255.0)
 }
+fn snap_channel(value: f32) -> f32 {
+    let mut x = (value / 255.0).clamp(0.0, 1.0);
+    x = (x - 0.5) * 1.25 + 0.5;
+    if x >= 0.9 {
+        let u = (x.min(1.0) - 0.9) / 0.1;
+        x = 0.9 + u.powf(0.55) * 0.1;
+    } else if x <= 0.12 {
+        let u = x.max(0.0) / 0.12;
+        x = u.powf(1.4) * 0.12;
+    }
+    (x * 255.0).clamp(0.0, 255.0)
+}
+fn ink_and_fill(rgb: [f32; 3]) -> [f32; 3] {
+    let mut out = rgb.map(snap_channel);
+    let luma = 0.299 * out[0] + 0.587 * out[1] + 0.114 * out[2];
+    if luma < 210.0 {
+        for channel in &mut out {
+            *channel = luma + (*channel - luma) * 1.65;
+        }
+    }
+    let peak = out[0].max(out[1]).max(out[2]).max(1.0);
+    if peak > 255.0 && luma < 210.0 {
+        for channel in &mut out {
+            *channel *= 255.0 / peak;
+        }
+    }
+    out.map(|channel| channel.round().clamp(0.0, 255.0))
+}
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     distance_squared(a, b).sqrt()
 }
@@ -369,7 +411,10 @@ fn quantize(cells: &mut [Cell], count: usize) {
         let mut best = 0;
         let mut best_distance = -1.0f32;
         for (index, cell) in cells.iter().enumerate() {
-            let distance = centers.iter().map(|center| distance_squared(cell.color, *center)).fold(f32::MAX, f32::min);
+            let distance = centers
+                .iter()
+                .map(|center| distance_squared(cell.color, *center))
+                .fold(f32::MAX, f32::min);
             if distance > best_distance {
                 best_distance = distance;
                 best = index;
@@ -408,22 +453,53 @@ fn hash(x: usize, y: usize, seed: u32) -> u32 {
     h ^= h >> 15;
     h
 }
-fn shaded_glyph(luma: f32, set: usize, random: bool, x: usize, y: usize, seed: u32) -> char {
-    const ASCII: [char; 10] = [' ', '.', ':', '-', '=', '+', '*', '#', '%', '@'];
-    const BLOCKS: [char; 5] = [' ', '░', '▒', '▓', '█'];
-    const INK: [char; 11] = [' ', '.', ',', ';', 'o', 'x', 'X', 'A', 'M', 'W', '@'];
-    let ramp: &[char] = match set {
-        1 => &BLOCKS,
-        2 => &INK,
-        _ => &ASCII,
-    };
-    let rank = (luma.clamp(0.0, 1.0) * (ramp.len() - 1) as f32).round() as usize;
-    if !random || rank == 0 {
-        return ramp[rank];
+const ASCII_RAMP: [char; 10] = [' ', '.', ':', '-', '=', '+', '*', '#', '%', '@'];
+const KANJI_RAMP: [char; 10] = [' ', '一', '二', '三', '口', '日', '林', '田', '森', '龍'];
+const KATAKANA_RAMP: [char; 10] = [' ', '・', 'ー', 'イ', 'ナ', 'メ', 'サ', 'カ', 'タ', 'モ'];
+const HIRAGANA_RAMP: [char; 10] = [' ', '・', 'ー', 'り', 'さ', 'た', 'か', 'な', 'ま', 'あ'];
+const BLOCK_RAMP: [char; 10] = [' ', '.', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+fn ramp(set: usize) -> &'static [char; 10] {
+    match set {
+        1 => &KANJI_RAMP,
+        2 => &KATAKANA_RAMP,
+        3 => &HIRAGANA_RAMP,
+        4 => &BLOCK_RAMP,
+        _ => &ASCII_RAMP,
     }
-    let low = rank.saturating_sub(2).max(1);
-    let high = (rank + 2).min(ramp.len() - 1);
-    ramp[low + (hash(x, y, seed) as usize % (high - low + 1))]
+}
+fn pool_source(set: usize) -> Vec<char> {
+    const KANJI: &str = " 一二三四五六七八九十百千万上下左右中大小日月火水木金土山川田森林石空海花草雨雪風天星雲電気車駅学先生本語国人心手足目耳口体力男女父母子供友達読書食飲歩走開閉龍";
+    const KATAKANA: &str = " ・ーァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲン";
+    const HIRAGANA: &str = " ・ーぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわゐゑをん";
+    match set {
+        0 => (32u8..127).map(char::from).collect(),
+        1 => KANJI.chars().collect(),
+        2 => KATAKANA.chars().collect(),
+        3 => HIRAGANA.chars().collect(),
+        _ => {
+            let mut out: Vec<char> = (0x2580..0x25a0).filter_map(char::from_u32).collect();
+            out.extend("■□▢▣▤▥▦▧▨▩▪▫▬▭▮▯▰▱◆◇○●◐◑◒◓◔◕".chars());
+            out
+        }
+    }
+}
+fn ramp_glyph(
+    level: usize,
+    set: usize,
+    pool: Option<&[char]>,
+    x: usize,
+    y: usize,
+    seed: u32,
+) -> char {
+    let level = level.min(9);
+    let Some(pool) = pool else {
+        return ramp(set)[level];
+    };
+    let start = level * pool.len() / 10;
+    let end = ((level + 1) * pool.len() / 10)
+        .max(start + 1)
+        .min(pool.len());
+    pool[start + hash(x, y, seed) as usize % (end - start)]
 }
 fn edge_glyph(mask: u8, gx: f32, gy: f32) -> char {
     match mask {
@@ -455,6 +531,7 @@ struct GlyphKey {
     ch: char,
     width: u32,
     height: u32,
+    font: u8,
 }
 #[derive(Clone)]
 struct Bitmap {
@@ -464,24 +541,69 @@ struct Bitmap {
 }
 struct FontState {
     font: Font,
+    cjk: Font,
     cache: HashMap<GlyphKey, Bitmap>,
+    random_pools: [Option<Vec<char>>; 5],
 }
 static FONT: OnceLock<Mutex<FontState>> = OnceLock::new();
-fn glyph_bitmaps(glyphs: &BTreeSet<char>, width: u32, height: u32) -> HashMap<char, Bitmap> {
-    let mut result = HashMap::new();
-    if width == 0 || height == 0 {
-        return result;
-    }
-    let state = FONT.get_or_init(|| {
+fn font_state() -> &'static Mutex<FontState> {
+    FONT.get_or_init(|| {
         Mutex::new(FontState {
             font: Font::from_bytes(
                 include_bytes!("../assets/DejaVuSansMono-Bold.ttf") as &[u8],
                 FontSettings::default(),
             )
             .expect("embedded font"),
+            cjk: Font::from_bytes(
+                include_bytes!("../assets/ZenKakuGothicNew-Regular.ttf") as &[u8],
+                FontSettings::default(),
+            )
+            .expect("embedded CJK font"),
             cache: HashMap::new(),
+            random_pools: std::array::from_fn(|_| None),
         })
-    });
+    })
+}
+fn random_pool(set: usize) -> Vec<char> {
+    let mut state = font_state().lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(pool) = &state.random_pools[set] {
+        return pool.clone();
+    }
+    let scale = match set {
+        1..=3 => 0.9,
+        4 => 0.8,
+        _ => 1.2,
+    };
+    let mut measured: Vec<(char, f32)> = pool_source(set)
+        .into_iter()
+        .map(|ch| {
+            let (_metrics, coverage) = if (1..=3).contains(&set) {
+                state.cjk.rasterize(ch, 64.0 * scale)
+            } else {
+                state.font.rasterize(ch, 64.0 * scale)
+            };
+            let ink = coverage.iter().map(|value| *value as u64).sum::<u64>() as f32
+                / (255.0 * 64.0 * 64.0);
+            (ch, ink)
+        })
+        .collect();
+    measured.sort_by(|a, b| a.1.total_cmp(&b.1).then((a.0 as u32).cmp(&(b.0 as u32))));
+    let pool: Vec<char> = measured.into_iter().map(|entry| entry.0).collect();
+    state.random_pools[set] = Some(pool.clone());
+    pool
+}
+fn glyph_bitmaps(
+    glyphs: &BTreeSet<char>,
+    width: u32,
+    height: u32,
+    set: usize,
+    random: bool,
+) -> HashMap<char, Bitmap> {
+    let mut result = HashMap::new();
+    if width == 0 || height == 0 {
+        return result;
+    }
+    let state = font_state();
     let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
     if state.cache.len() > 4096 {
         state.cache.clear();
@@ -490,12 +612,39 @@ fn glyph_bitmaps(glyphs: &BTreeSet<char>, width: u32, height: u32) -> HashMap<ch
         if ch == ' ' {
             continue;
         }
-        let key = GlyphKey { ch, width, height };
+        let edge = "─│┌┐└┘├┤┬┴┼╱╲╳".contains(ch);
+        let font_kind = if (1..=3).contains(&set) && !edge {
+            1
+        } else {
+            0
+        };
+        let key = GlyphKey {
+            ch,
+            width,
+            height,
+            font: font_kind,
+        };
         let bitmap = if let Some(bitmap) = state.cache.get(&key) {
             bitmap.clone()
         } else {
-            let (metrics, coverage) = state.font.rasterize(ch, height as f32 * 1.15);
-            let bitmap = Bitmap { width: metrics.width, height: metrics.height, coverage };
+            let mut scale = match set {
+                1..=3 => 0.9,
+                4 => 0.8,
+                _ => 1.2,
+            };
+            if random {
+                scale *= 0.85;
+            }
+            let (metrics, coverage) = if font_kind == 1 {
+                state.cjk.rasterize(ch, height as f32 * scale)
+            } else {
+                state.font.rasterize(ch, height as f32 * scale)
+            };
+            let bitmap = Bitmap {
+                width: metrics.width,
+                height: metrics.height,
+                coverage,
+            };
             state.cache.insert(key, bitmap.clone());
             bitmap
         };
@@ -531,17 +680,34 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
             }
             let luma = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255.0;
             cells.push(Cell {
-                color: rgb,
+                color: ink_and_fill(rgb),
                 luma,
                 alpha,
                 label: 0,
                 edge: false,
                 glyph: ' ',
+                level: 0,
             });
         }
     }
+    let mut order: Vec<usize> = (0..cells.len()).collect();
+    order.sort_by(|a, b| cells[*a].luma.total_cmp(&cells[*b].luma));
+    let last = cells.len().saturating_sub(1).max(1) as f32;
+    for (rank, index) in order.iter().enumerate() {
+        cells[*index].level = (rank as f32 / last * 9.0).round() as usize;
+    }
     if settings.style > 0 {
         quantize(&mut cells, settings.edge_colors);
+    }
+    if cells.len() > 8 {
+        let cutoff = cells[order[(cells.len() as f32 * 0.88) as usize]]
+            .luma
+            .max(175.0 / 255.0);
+        for cell in &mut cells {
+            if cell.luma >= cutoff {
+                cell.color = [255.0; 3];
+            }
+        }
     }
     if settings.style > 0 {
         let original = cells.clone();
@@ -587,6 +753,11 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
     }
     let mut glyph_ids = Vec::with_capacity(cells.len());
     let mut unique_glyphs = BTreeSet::new();
+    let pool = if settings.random {
+        Some(random_pool(settings.glyph_set))
+    } else {
+        None
+    };
     for (index, cell) in cells.iter().enumerate() {
         let x = index % cols;
         let y = index / cols;
@@ -597,7 +768,14 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
         } else if settings.style == 1 {
             ' '
         } else {
-            shaded_glyph(cell.luma, settings.glyph_set, settings.random, x, y, settings.seed)
+            ramp_glyph(
+                cell.level,
+                settings.glyph_set,
+                pool.as_deref(),
+                x,
+                y,
+                settings.seed,
+            )
         };
         glyph_ids.push(glyph);
         unique_glyphs.insert(glyph);
@@ -606,6 +784,8 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
         &unique_glyphs,
         (width / cols).max(1) as u32,
         (height / rows).max(1) as u32,
+        settings.glyph_set,
+        settings.random,
     );
     let mut output = vec![0u8; width * height * 4];
     for (src, dst) in source.chunks_exact(4).zip(output.chunks_exact_mut(4)) {
@@ -666,6 +846,28 @@ fn render(source: &[u8], width: usize, height: usize, values: &[f32]) -> Option<
             }
         }
     }
+    if settings.image_tint && settings.tint_hue >= 0.0 {
+        let h = settings.tint_hue.rem_euclid(360.0) / 60.0;
+        let hue = |offset: f32| ((h + offset).rem_euclid(6.0) - 3.0).abs() - 1.0;
+        let neon = [
+            hue(0.0).clamp(0.0, 1.0),
+            hue(4.0).clamp(0.0, 1.0),
+            hue(2.0).clamp(0.0, 1.0),
+        ];
+        for pixel in output.chunks_exact_mut(4) {
+            let luma =
+                (0.299 * pixel[0] as f32 + 0.587 * pixel[1] as f32 + 0.114 * pixel[2] as f32)
+                    / 255.0;
+            if luma <= 0.004 {
+                continue;
+            }
+            for c in 0..3 {
+                let base = pixel[c] as f32 / 255.0;
+                let target = neon[c] * (0.55 + 0.45 * luma);
+                pixel[c] = ((base + (target - base) * 0.73).clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+    }
     Some(output)
 }
 
@@ -720,15 +922,19 @@ mod tests {
         let desc = unsafe { &*vpaint_plugin_entry() };
         let effect = unsafe { &*desc.effects };
         assert_eq!(desc.abi_version, ABI_VERSION_V2);
-        assert_eq!(effect.param_count, 16);
+        assert_eq!(effect.param_count, 17);
         assert_eq!(
             effect.flags & EFFECT_FLAG_TOP_LEVEL_MENU,
             EFFECT_FLAG_TOP_LEVEL_MENU
         );
-        let params = unsafe { slice::from_raw_parts(effect.params, 16) };
+        let params = unsafe { slice::from_raw_parts(effect.params, 17) };
         assert_eq!(params[2].kind, PARAM_KIND_CHOICE);
         assert_eq!(params[4].kind, PARAM_KIND_BOOL);
         assert_eq!(params[13].kind, PARAM_KIND_COLOR);
+        assert_eq!(params[0].default_value, 93.0);
+        assert_eq!(params[3].default_value, 1.0);
+        assert_eq!(params[4].default_value, 1.0);
+        assert_eq!(params[16].default_value, 172.0);
     }
     #[test]
     fn odd_tiny_transparent_and_deterministic() {
@@ -769,6 +975,35 @@ mod tests {
         p[0] = 16.0;
         p[8] = 100.0;
         assert_ne!(render(&input, 32, 16, &p).unwrap(), base);
+    }
+    #[test]
+    fn real_kanji_pool_bands_and_cyan_ink_are_active() {
+        let pool = random_pool(1);
+        assert!(pool.len() > 50);
+        assert!(pool.contains(&'一') && pool.contains(&'龍'));
+        assert_eq!(ramp(1)[9], '龍');
+        let first = ramp_glyph(7, 1, Some(&pool), 3, 4, 1);
+        assert_eq!(first, ramp_glyph(7, 1, Some(&pool), 3, 4, 1));
+        let start = 7 * pool.len() / 10;
+        let end = (8 * pool.len() / 10).max(start + 1);
+        assert!(pool[start..end].contains(&first));
+
+        let mut input = vec![0u8; 512 * 512 * 4];
+        for pixel in input.chunks_exact_mut(4) {
+            pixel.copy_from_slice(&[180, 120, 80, 255]);
+        }
+        let output = render(&input, 512, 512, &DEFAULTS).unwrap();
+        assert_eq!(Settings::from_slice(&DEFAULTS).background, [0; 3]);
+        assert!(
+            output
+                .chunks_exact(4)
+                .any(|p| p[0] == 0 && p[1] == 0 && p[2] == 0)
+        );
+        assert!(
+            output
+                .chunks_exact(4)
+                .any(|p| p[2] > p[0] + 20 && p[1] > p[0] + 20)
+        );
     }
     #[test]
     fn preview_performance_evidence() {
