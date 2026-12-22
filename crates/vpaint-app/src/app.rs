@@ -420,11 +420,14 @@ impl PasteTransform {
         let selection = vpaint_core::Selection::from_mask(mask.width(), mask.height(), coverage)
             .unwrap_or_else(|| vpaint_core::Selection::empty(mask.width(), mask.height()));
         self.geometry_rebuilds += 1;
-        let can_translate = self.coarse_preview
-            || self.base_uniform
-            || content.pixels().iter().all(|pixel| pixel.a == 255);
-        let composited = if !self.coarse_preview
-            && self.base_uniform
+        // copy_from(content) replaces the whole destination with the
+        // transformed content. That is only safe when the content is opaque,
+        // or when it was pre-composited over a uniform layer base. Especially
+        // during coarse shear/perspective previews, copying transparent content
+        // would otherwise punch checkerboard holes into the background.
+        let content_opaque = content.pixels().iter().all(|pixel| pixel.a == 255);
+        let can_translate = self.base_uniform || content_opaque;
+        let composited = if self.base_uniform
             && content.pixels().iter().any(|pixel| pixel.a != 255)
         {
             let base = self

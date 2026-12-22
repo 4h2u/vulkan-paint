@@ -6895,6 +6895,43 @@ mod tests {
     }
 
     #[test]
+    fn paste_perspective_preview_keeps_uniform_background() {
+        let mut doc = Document::new(8, 8);
+        doc.active_layer_mut().surface.fill(Rgba8::WHITE);
+        let layer_base = doc.active_layer().surface.clone();
+        let mut content = Surface::transparent(2, 2);
+        content.set(Point::ZERO, Rgba8::RED);
+        let selection = Selection::rectangle(8, 8, Rect::new(3, 3, 2, 2));
+        let mut app = crate::app::EditorApp::test_new(doc);
+        app.paste_transform = Some(crate::app::PasteTransform::new(
+            content,
+            &selection,
+            layer_base,
+            vec![0],
+            Point::new(3, 3),
+            Tool::Brush,
+            false,
+            0,
+        ));
+        app.tool = Tool::Move;
+        app.apply_paste_transform();
+        app.set_freeform_options(0.3, 0.0, 0.35, false, true);
+        let composite = app.doc.composite();
+        assert!(
+            composite.pixels().iter().all(|pixel| pixel.a == 255),
+            "perspective preview must not punch transparent holes into an opaque background"
+        );
+        assert_eq!(composite.get(Point::ZERO), Some(Rgba8::WHITE));
+        assert!(
+            composite
+                .pixels()
+                .iter()
+                .any(|pixel| i16::from(pixel.r) > i16::from(pixel.g) + 80 && i16::from(pixel.r) > i16::from(pixel.b) + 80),
+            "transformed content must still be present"
+        );
+    }
+
+    #[test]
     fn free_transform_bottom_layer_and_group_child_have_explicit_base_semantics() {
         let mut bottom_doc = Document::new(3, 3);
         bottom_doc
