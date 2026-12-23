@@ -494,3 +494,18 @@ destination pixel.
 - **Chroma Bleed** (89): horizontal chroma smear with luma restored. Radius is
   0–24 (default 8); radius 0 with pair 0 is the exact identity.
 - **Pixel Sort** (86): stable luma-run sort. Not dispatched to `effect.wgsl`.
+
+## Atkinson Dither (95)
+
+- `EffectSpec::Atkinson { threshold, amount }`; threshold 0–1 (default 0.5),
+  strength 0–1 (default 1). Strength 0 is an exact identity and creates no
+  history step. Non-finite values sanitize to their defaults.
+- Rec.601 luma is quantized to one-bit black/white in left-to-right,
+  top-to-bottom order. Six neighbours receive 1/8 of the error each:
+  `(x+1,y)`, `(x+2,y)`, `(x-1,y+1)`, `(x,y+1)`, `(x+1,y+1)`, `(x,y+2)`.
+  The remaining quarter is discarded, as in classic Atkinson dithering.
+- Strength blends the monochrome result with the original RGB after diffusion;
+  alpha is preserved. The GPU engine explicitly delegates this sequential
+  effect to the same CPU function rather than running an inexact parallel pass.
+- The dialog provides live preview, threshold/strength, Reset/Apply/Cancel/Esc;
+  Apply uses the standard selection mask and one-step Undo path.

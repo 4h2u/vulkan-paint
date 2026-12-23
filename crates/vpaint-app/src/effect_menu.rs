@@ -148,10 +148,11 @@ pub(crate) enum EffectMenuId {
     MacroblockCopy,
     BitCrush,
     SignalDropout,
+    Atkinson,
 }
 
 impl EffectMenuId {
-    pub(crate) const ALL: [Self; 93] = [
+    pub(crate) const ALL: [Self; 94] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast,
@@ -245,6 +246,7 @@ impl EffectMenuId {
         Self::MacroblockCopy,
         Self::BitCrush,
         Self::SignalDropout,
+        Self::Atkinson,
     ];
 
     pub(crate) const fn category(self) -> EffectCategory {
@@ -289,10 +291,9 @@ impl EffectMenuId {
             | Self::SurfaceBlur
             | Self::Fragment
             | Self::Soften => EffectCategory::Blur,
-            Self::RedEye
-            | Self::ReduceNoise
-            | Self::Sharpen
-            | Self::BleachBypass => EffectCategory::Photo,
+            Self::RedEye | Self::ReduceNoise | Self::Sharpen | Self::BleachBypass => {
+                EffectCategory::Photo
+            }
             Self::Glow
             | Self::OilPaint
             | Self::Vignette
@@ -321,6 +322,7 @@ impl EffectMenuId {
             | Self::MacroblockCopy
             | Self::BitCrush
             | Self::SignalDropout => EffectCategory::Glitch,
+            Self::Atkinson => EffectCategory::Glitch,
             Self::PencilSketch
             | Self::InkSketch
             | Self::XdogInk
@@ -433,6 +435,7 @@ impl EffectMenuId {
             Self::MacroblockCopy => "Macroblock Copy…",
             Self::BitCrush => "Bit Crush…",
             Self::SignalDropout => "Signal Dropout…",
+            Self::Atkinson => "Atkinson Dither…",
             Self::XdogInk => "XDoG Ink…",
             Self::SobelLines => "Sobel Lines…",
             Self::Hatching => "Hatching…",
@@ -536,6 +539,7 @@ impl EffectMenuId {
             Self::MacroblockCopy => "macroblock_copy",
             Self::BitCrush => "bit_crush",
             Self::SignalDropout => "signal_dropout",
+            Self::Atkinson => "atkinson",
         }
     }
 
@@ -643,6 +647,7 @@ impl EffectMenuId {
             EffectSpec::MacroblockCopy { .. } => Self::MacroblockCopy,
             EffectSpec::BitCrush { .. } => Self::BitCrush,
             EffectSpec::SignalDropout { .. } => Self::SignalDropout,
+            EffectSpec::Atkinson { .. } => Self::Atkinson,
         })
     }
 
@@ -791,6 +796,7 @@ impl EditorApp {
             EffectMenuId::MacroblockCopy => self.open_macroblock_dialog(),
             EffectMenuId::BitCrush => self.open_bit_crush_dialog(),
             EffectMenuId::SignalDropout => self.open_signal_dropout_dialog(),
+            EffectMenuId::Atkinson => self.open_atkinson_dialog(),
         }
     }
 

@@ -1476,7 +1476,7 @@ impl GpuEngine {
     /// padded readback buffer -> map) because the CPU document stays the source
     /// of truth and the UI applies the result as one action. Shader, readback and
     /// size failures are reported as [`GpuError`]. Specs marked
-    /// `runs_on_cpu_only` (Neonfy, PixelSort, line art, recolor) are delegated
+    /// `runs_on_cpu_only` (Neonfy, PixelSort, Atkinson, line art, recolor) are delegated
     /// to the CPU reference so they cannot be hidden by the identity fallback.
     ///
     /// The output has the same dimensions as `input`; the effect never changes

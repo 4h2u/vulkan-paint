@@ -7,15 +7,15 @@ fn solid(width: u32, height: u32, color: Rgba8) -> Surface {
 }
 
 #[test]
-fn glitch_mode_ids_are_85_through_94_and_only_pixel_sort_is_cpu_only() {
-    assert_eq!(EffectSpec::COUNT, 95);
-    assert_eq!(EffectSpec::from_mode_id(95), None);
+fn glitch_mode_ids_are_85_through_94_and_pixel_sort_is_their_cpu_only_effect() {
+    assert_eq!(EffectSpec::COUNT, 96);
+    assert_eq!(EffectSpec::from_mode_id(96), None);
     assert_eq!(
         EffectSpec::ALL
             .iter()
             .filter(|spec| spec.runs_on_cpu_only())
             .count(),
-        12
+        13
     );
     let neonfy = EffectSpec::from_mode_id(84).expect("Neonfy");
     assert_eq!(neonfy.label(), "Neonfy");
@@ -41,6 +41,9 @@ fn glitch_mode_ids_are_85_through_94_and_only_pixel_sort_is_cpu_only() {
         let decoded: EffectSpec = serde_json::from_str(&encoded).expect("decode");
         assert_eq!(decoded, spec.sanitized());
     }
+    let atkinson = EffectSpec::from_mode_id(95).expect("Atkinson");
+    assert_eq!(atkinson.label(), "Atkinson Dither");
+    assert!(atkinson.runs_on_cpu_only());
 }
 
 #[test]

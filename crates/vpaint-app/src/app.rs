@@ -17,21 +17,21 @@ use vpaint_core::{
 use crate::{
     actions,
     effects::{
-        BayerParams, BevelParams, BlackAndWhiteParams, BleachParams, BlockShiftParams, BlurParams,
-        BrightnessContrastParams, BulgeParams, ChromaticParams, CloudsParams, ColorBalanceParams,
-        ColorTransferParams, ColorizeParams, CubeLutParams, CurvesParams, CyanotypeParams,
-        DentsParams, DesaturateParams, DropShadowParams, DuotoneParams, EdgeDetectParams,
-        EmbossParams, ExposureParams, FragmentBlurParams, FrostedParams, GlowParams,
-        GradientMapParams, HalftoneParams, HighlightsShadowsParams, HistogramMatchParams,
-        HueSaturationParams, InkSketchParams, JuliaFractalParams, KaleidoscopeParams, LensParams,
-        LevelsParams, MandelbrotParams, MedianBlurParams, MirrorParams, MotionBlurParams,
-        NeonfyParams, NightParams, NoiseParams, OffsetParams, OilPaintParams, OklchTintParams,
-        OutlineParams, PaletteMapParams, PencilSketchParams, PixelateParams, PolarInversionParams,
-        PosterizeParams, RadialBlurParams, RedEyeParams, ReduceNoiseParams, RippleParams,
-        ScanlinesParams, SelectiveChromaParams, SharpenParams, ShearParams, SliceParams,
-        SoftenParams, SolarizeParams, SplitToneParams, SurfaceBlurParams, TemperatureTintParams,
-        ThermalParams, ThresholdParams, TileParams, TwistParams, VibranceParams, VignetteParams,
-        WaveParams, ZoomBlurParams,
+        AtkinsonParams, BayerParams, BevelParams, BlackAndWhiteParams, BleachParams,
+        BlockShiftParams, BlurParams, BrightnessContrastParams, BulgeParams, ChromaticParams,
+        CloudsParams, ColorBalanceParams, ColorTransferParams, ColorizeParams, CubeLutParams,
+        CurvesParams, CyanotypeParams, DentsParams, DesaturateParams, DropShadowParams,
+        DuotoneParams, EdgeDetectParams, EmbossParams, ExposureParams, FragmentBlurParams,
+        FrostedParams, GlowParams, GradientMapParams, HalftoneParams, HighlightsShadowsParams,
+        HistogramMatchParams, HueSaturationParams, InkSketchParams, JuliaFractalParams,
+        KaleidoscopeParams, LensParams, LevelsParams, MandelbrotParams, MedianBlurParams,
+        MirrorParams, MotionBlurParams, NeonfyParams, NightParams, NoiseParams, OffsetParams,
+        OilPaintParams, OklchTintParams, OutlineParams, PaletteMapParams, PencilSketchParams,
+        PixelateParams, PolarInversionParams, PosterizeParams, RadialBlurParams, RedEyeParams,
+        ReduceNoiseParams, RippleParams, ScanlinesParams, SelectiveChromaParams, SharpenParams,
+        ShearParams, SliceParams, SoftenParams, SolarizeParams, SplitToneParams, SurfaceBlurParams,
+        TemperatureTintParams, ThermalParams, ThresholdParams, TileParams, TwistParams,
+        VibranceParams, VignetteParams, WaveParams, ZoomBlurParams,
     },
     glitch_ui::GlitchDialogs,
     gpu::GpuBridge,
@@ -427,8 +427,7 @@ impl PasteTransform {
         // would otherwise punch checkerboard holes into the background.
         let content_opaque = content.pixels().iter().all(|pixel| pixel.a == 255);
         let can_translate = self.base_uniform || content_opaque;
-        let composited = if self.base_uniform
-            && content.pixels().iter().any(|pixel| pixel.a != 255)
+        let composited = if self.base_uniform && content.pixels().iter().any(|pixel| pixel.a != 255)
         {
             let base = self
                 .layer_base
@@ -2022,7 +2021,10 @@ fn installed_update_context() -> Option<UpdateContext> {
             .and_then(|name| name.to_str())
             == Some("lib")
     {
-        exe_dir.parent().and_then(Path::parent).map(Path::to_path_buf)
+        exe_dir
+            .parent()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
     } else {
         None
     };
@@ -2508,6 +2510,8 @@ pub(crate) struct EditorApp {
     pub(crate) ripple_params: RippleParams,
     pub(crate) show_bayer_dialog: bool,
     pub(crate) bayer_params: BayerParams,
+    pub(crate) show_atkinson_dialog: bool,
+    pub(crate) atkinson_params: AtkinsonParams,
     pub(crate) show_block_shift_dialog: bool,
     pub(crate) block_shift_params: BlockShiftParams,
     pub(crate) show_split_tone_dialog: bool,
@@ -3029,6 +3033,8 @@ impl EditorApp {
             ripple_params: RippleParams::default(),
             show_bayer_dialog: false,
             bayer_params: BayerParams::default(),
+            show_atkinson_dialog: false,
+            atkinson_params: AtkinsonParams::default(),
             show_block_shift_dialog: false,
             block_shift_params: BlockShiftParams::default(),
             show_split_tone_dialog: false,
@@ -3120,11 +3126,14 @@ impl EditorApp {
     }
 
     fn poll_update_check(&mut self) {
-        let received = self.update_check_rx.as_ref().and_then(|rx| match rx.try_recv() {
-            Ok(result) => Some(Some(result)),
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-        });
+        let received = self
+            .update_check_rx
+            .as_ref()
+            .and_then(|rx| match rx.try_recv() {
+                Ok(result) => Some(Some(result)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            });
         if let Some(result) = received {
             self.update_check_rx = None;
             if let Some(Some(message)) = result {
@@ -3173,11 +3182,14 @@ impl EditorApp {
     }
 
     fn poll_update_install(&mut self) {
-        let received = self.update_install_rx.as_ref().and_then(|rx| match rx.try_recv() {
-            Ok(result) => Some(Some(result)),
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-        });
+        let received = self
+            .update_install_rx
+            .as_ref()
+            .and_then(|rx| match rx.try_recv() {
+                Ok(result) => Some(Some(result)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            });
         if let Some(result) = received {
             self.update_install_rx = None;
             match result {
@@ -3656,10 +3668,7 @@ impl EditorApp {
             }
         }
         self.show_side_panel = visible;
-        self.status = format!(
-            "Panels: {}",
-            if visible { "visible" } else { "hidden" }
-        );
+        self.status = format!("Panels: {}", if visible { "visible" } else { "hidden" });
     }
 
     /// Fits the document into the canvas on the next frame (Ctrl+B).
@@ -3974,6 +3983,7 @@ impl EditorApp {
             || self.show_shear_dialog
             || self.show_ripple_dialog
             || self.show_bayer_dialog
+            || self.show_atkinson_dialog
             || self.show_block_shift_dialog
             || self.show_split_tone_dialog
             || self.show_bleach_dialog
@@ -4186,6 +4196,7 @@ impl EditorApp {
             self.show_shear_dialog = false;
             self.show_ripple_dialog = false;
             self.show_bayer_dialog = false;
+            self.show_atkinson_dialog = false;
             self.show_block_shift_dialog = false;
             self.show_split_tone_dialog = false;
             self.show_bleach_dialog = false;
@@ -6327,10 +6338,7 @@ mod tests {
     }
     #[test]
     fn pdn_file_dialog_has_title_and_hint() {
-        assert_eq!(
-            FileDialog::SavePdn.title(),
-            "Save as Paint.NET (.pdn)"
-        );
+        assert_eq!(FileDialog::SavePdn.title(), "Save as Paint.NET (.pdn)");
         assert!(FileDialog::SavePdn.hint().contains(".pdn"));
         // Other dialog titles stay unchanged.
         assert_eq!(FileDialog::ExportPdf.title(), "Export as PDF");
@@ -6913,10 +6921,7 @@ mod tests {
         // F5–F8 toggle (each false, then true again).
         for panel in PanelKind::ALL {
             app.toggle_panel(panel);
-            assert!(
-                !app.panel_visible(panel),
-                "{panel:?} must be hidden"
-            );
+            assert!(!app.panel_visible(panel), "{panel:?} must be hidden");
         }
         assert!(!app.show_tools_panel);
         assert!(!app.show_history_panel);

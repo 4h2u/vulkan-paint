@@ -2767,6 +2767,31 @@ impl BayerParams {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct AtkinsonParams {
+    pub(crate) threshold: f32,
+    pub(crate) amount: f32,
+}
+impl Default for AtkinsonParams {
+    fn default() -> Self {
+        Self {
+            threshold: 0.5,
+            amount: 1.0,
+        }
+    }
+}
+impl AtkinsonParams {
+    pub(crate) fn is_noop(&self) -> bool {
+        blend_amount_byte(self.amount.clamp(0.0, 1.0)) == 0
+    }
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::Atkinson {
+            threshold: self.threshold.clamp(0.0, 1.0),
+            amount: self.amount.clamp(0.0, 1.0),
+        }
+    }
+}
+
 /// Block shift. Offset `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BlockShiftParams {
@@ -3552,6 +3577,10 @@ impl EditorApp {
         self.bayer_params = BayerParams::default();
         self.show_bayer_dialog = true;
     }
+    pub(crate) fn open_atkinson_dialog(&mut self) {
+        self.atkinson_params = AtkinsonParams::default();
+        self.show_atkinson_dialog = true;
+    }
 
     pub(crate) fn open_block_shift_dialog(&mut self) {
         self.block_shift_params = BlockShiftParams::default();
@@ -3790,6 +3819,9 @@ impl EditorApp {
         }
         if self.show_bayer_dialog {
             self.show_bayer_window(ctx);
+        }
+        if self.show_atkinson_dialog {
+            self.show_atkinson_window(ctx);
         }
         if self.show_block_shift_dialog {
             self.show_block_shift_window(ctx);
@@ -8379,6 +8411,44 @@ impl EditorApp {
         }
     }
 
+    fn show_atkinson_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) =
+            effect_dialog_frame(ctx, "Atkinson Dither", "vpaint_effect_atkinson", |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.atkinson_params.into_spec());
+                ui.separator();
+                crate::theme::note_slider(ui.ctx());
+                ui.add(
+                    egui::Slider::new(&mut self.atkinson_params.threshold, 0.0..=1.0)
+                        .text("Threshold"),
+                );
+                crate::theme::note_slider(ui.ctx());
+                ui.add(
+                    egui::Slider::new(&mut self.atkinson_params.amount, 0.0..=1.0).text("Strength"),
+                );
+                ui.label(if self.atkinson_params.is_noop() {
+                    "Strength 0 = no change (no undo step)."
+                } else {
+                    "1-bit Atkinson: six neighbours receive 1/8 error each. Alpha is preserved."
+                });
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.atkinson_params = AtkinsonParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            });
+        if apply {
+            self.show_atkinson_dialog = false;
+            self.apply_effect_to_active_layer(self.atkinson_params.into_spec());
+        } else if close {
+            self.show_atkinson_dialog = false;
+        }
+    }
+
     fn show_block_shift_window(&mut self, ctx: &egui::Context) {
         let (apply, close) =
             effect_dialog_frame(ctx, "Block Shift", "vpaint_effect_block_shift", |ui| {
@@ -8868,7 +8938,7 @@ mod tests {
         assert!(app.show_neonfy_dialog && app.any_effect_dialog_open());
         app.close_transient_dialogs();
         assert!(!app.show_neonfy_dialog);
-        assert_eq!(EffectSpec::COUNT, 95);
+        assert_eq!(EffectSpec::COUNT, 96);
     }
 
     #[test]
@@ -10645,6 +10715,49 @@ mod tests {
             }
             other => panic!("expected ReduceNoise, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn atkinson_dialog_selection_mask_undo_and_noop_work() {
+        let params = AtkinsonParams::default();
+        assert_eq!(params.threshold, 0.5);
+        assert!(!params.is_noop());
+        let mut app = EditorApp::test_new(vpaint_core::Document::new(4, 1));
+        app.open_atkinson_dialog();
+        assert!(app.show_atkinson_dialog);
+        app.doc
+            .active_layer_mut()
+            .surface
+            .fill(vpaint_core::Rgba8::new(120, 120, 120, 255));
+        let before = app.doc.active_layer().surface.clone();
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                4,
+                1,
+                vpaint_core::Rect::new(0, 0, 2, 1),
+            )));
+        app.apply_effect_to_active_layer(params.into_spec());
+        assert_eq!(app.history.undo_len(), 1);
+        assert_eq!(app.doc.active_layer().surface.pixels()[0].r, 0);
+        assert_eq!(app.doc.active_layer().surface.pixels()[1].r, 255);
+        assert_eq!(
+            app.doc.active_layer().surface.pixels()[2],
+            before.pixels()[2]
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.pixels()[3],
+            before.pixels()[3]
+        );
+        app.undo();
+        assert_eq!(app.doc.active_layer().surface, before);
+        app.apply_effect_to_active_layer(
+            AtkinsonParams {
+                threshold: 0.5,
+                amount: 0.0,
+            }
+            .into_spec(),
+        );
+        assert_eq!(app.history.undo_len(), 0);
     }
 
     #[test]
