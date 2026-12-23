@@ -509,3 +509,22 @@ destination pixel.
   effect to the same CPU function rather than running an inexact parallel pass.
 - The dialog provides live preview, threshold/strength, Reset/Apply/Cancel/Esc;
   Apply uses the standard selection mask and one-step Undo path.
+
+## Dither category: Floyd–Steinberg (96), Palette Dither (97), Blue-Noise (98)
+
+- The dedicated **Dither** menu contains Bayer, Atkinson and these three
+  effects. Halftone remains under Stylize.
+- **Floyd–Steinberg** `{ threshold, amount }`: Rec.601 luma to one-bit BW with
+  7/16 right, 3/16 down-left, 5/16 down and 1/16 down-right. Sequential
+  CPU-only, threshold 0–1 (0.5), strength 0–1 (1), exact alpha and identity at
+  strength zero.
+- **Palette Dither** `{ kernel, amount }`: OkLab error diffusion onto the
+  existing six PaletteMap colours. Neutral distance is luminance-only;
+  chromatic distance uses the same L/a/b metric as PaletteMap. Kernel 0 is
+  Floyd–Steinberg, 1 is Atkinson. CPU-only, exact alpha and identity at zero.
+- **Blue-Noise Dither** `{ levels, amount }`: a fixed committed 64×64
+  void-and-cluster threshold mask, 2–4 gray levels (default 2), deterministic
+  integer quantization and post-dither strength blend. The pointwise GPU path
+  reads the same 4096-byte mask from the aux buffer and matches CPU exactly.
+- All three provide live preview, Reset/Apply/Cancel/Esc, selection masking and
+  one-step Undo. Non-finite strengths/thresholds sanitize to their defaults.

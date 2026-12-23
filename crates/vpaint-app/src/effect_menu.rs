@@ -19,19 +19,21 @@ pub(crate) enum EffectCategory {
     Photo,
     Stylize,
     Glitch,
+    Dither,
     LineArt,
     Distort,
     Render,
 }
 
 impl EffectCategory {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Color,
         Self::Tone,
         Self::Blur,
         Self::Photo,
         Self::Stylize,
         Self::Glitch,
+        Self::Dither,
         Self::LineArt,
         Self::Distort,
         Self::Render,
@@ -45,6 +47,7 @@ impl EffectCategory {
             Self::Photo => "Photo",
             Self::Stylize => "Stylize",
             Self::Glitch => "Glitch",
+            Self::Dither => "Dither",
             Self::LineArt => "Line Art",
             Self::Distort => "Distort",
             Self::Render => "Render",
@@ -149,10 +152,13 @@ pub(crate) enum EffectMenuId {
     BitCrush,
     SignalDropout,
     Atkinson,
+    FloydSteinberg,
+    PaletteDither,
+    BlueNoise,
 }
 
 impl EffectMenuId {
-    pub(crate) const ALL: [Self; 94] = [
+    pub(crate) const ALL: [Self; 97] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast,
@@ -247,6 +253,9 @@ impl EffectMenuId {
         Self::BitCrush,
         Self::SignalDropout,
         Self::Atkinson,
+        Self::FloydSteinberg,
+        Self::PaletteDither,
+        Self::BlueNoise,
     ];
 
     pub(crate) const fn category(self) -> EffectCategory {
@@ -306,7 +315,6 @@ impl EffectMenuId {
             | Self::Noise
             | Self::FrostedGlass
             | Self::Halftone
-            | Self::Bayer
             | Self::Neonfy => EffectCategory::Stylize,
             Self::Scanlines
             | Self::Slice
@@ -322,7 +330,11 @@ impl EffectMenuId {
             | Self::MacroblockCopy
             | Self::BitCrush
             | Self::SignalDropout => EffectCategory::Glitch,
-            Self::Atkinson => EffectCategory::Glitch,
+            Self::Bayer
+            | Self::Atkinson
+            | Self::FloydSteinberg
+            | Self::PaletteDither
+            | Self::BlueNoise => EffectCategory::Dither,
             Self::PencilSketch
             | Self::InkSketch
             | Self::XdogInk
@@ -436,6 +448,9 @@ impl EffectMenuId {
             Self::BitCrush => "Bit Crush…",
             Self::SignalDropout => "Signal Dropout…",
             Self::Atkinson => "Atkinson Dither…",
+            Self::FloydSteinberg => "Floyd–Steinberg Dither…",
+            Self::PaletteDither => "Palette Dither…",
+            Self::BlueNoise => "Blue-Noise Dither…",
             Self::XdogInk => "XDoG Ink…",
             Self::SobelLines => "Sobel Lines…",
             Self::Hatching => "Hatching…",
@@ -540,6 +555,9 @@ impl EffectMenuId {
             Self::BitCrush => "bit_crush",
             Self::SignalDropout => "signal_dropout",
             Self::Atkinson => "atkinson",
+            Self::FloydSteinberg => "floyd_steinberg",
+            Self::PaletteDither => "palette_dither",
+            Self::BlueNoise => "blue_noise",
         }
     }
 
@@ -648,6 +666,9 @@ impl EffectMenuId {
             EffectSpec::BitCrush { .. } => Self::BitCrush,
             EffectSpec::SignalDropout { .. } => Self::SignalDropout,
             EffectSpec::Atkinson { .. } => Self::Atkinson,
+            EffectSpec::FloydSteinberg { .. } => Self::FloydSteinberg,
+            EffectSpec::PaletteDither { .. } => Self::PaletteDither,
+            EffectSpec::BlueNoise { .. } => Self::BlueNoise,
         })
     }
 
@@ -797,6 +818,9 @@ impl EditorApp {
             EffectMenuId::BitCrush => self.open_bit_crush_dialog(),
             EffectMenuId::SignalDropout => self.open_signal_dropout_dialog(),
             EffectMenuId::Atkinson => self.open_atkinson_dialog(),
+            EffectMenuId::FloydSteinberg => self.open_floyd_steinberg_dialog(),
+            EffectMenuId::PaletteDither => self.open_palette_dither_dialog(),
+            EffectMenuId::BlueNoise => self.open_blue_noise_dialog(),
         }
     }
 
@@ -947,6 +971,21 @@ mod tests {
             vec!["invert".to_owned(), "blur".to_owned()]
         );
         assert!(app.pending_direct_effect.is_some() || app.last_effect == Some(EffectSpec::Invert));
+    }
+
+    #[test]
+    fn dither_category_contains_all_dithers_but_not_halftone() {
+        assert!(EffectCategory::ALL.contains(&EffectCategory::Dither));
+        for id in [
+            EffectMenuId::Bayer,
+            EffectMenuId::Atkinson,
+            EffectMenuId::FloydSteinberg,
+            EffectMenuId::PaletteDither,
+            EffectMenuId::BlueNoise,
+        ] {
+            assert_eq!(id.category(), EffectCategory::Dither);
+        }
+        assert_eq!(EffectMenuId::Halftone.category(), EffectCategory::Stylize);
     }
 
     #[test]

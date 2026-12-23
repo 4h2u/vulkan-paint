@@ -386,6 +386,42 @@ fn atkinson_engine_uses_exact_cpu_fallback() {
 }
 
 #[test]
+fn dither3_gpu_parity_and_sequential_fallbacks() {
+    let Some(mut engine) = headless_engine("dither3") else {
+        return;
+    };
+    let surface = gradient_surface(65, 65);
+    for levels in 2..=4 {
+        let spec = EffectSpec::BlueNoise {
+            levels,
+            amount: 0.5,
+        };
+        let gpu = engine.apply_effect(&surface, &spec).unwrap();
+        assert_eq!(gpu, apply_effect(&surface, &spec));
+    }
+    for spec in [
+        EffectSpec::FloydSteinberg {
+            threshold: 0.5,
+            amount: 1.0,
+        },
+        EffectSpec::PaletteDither {
+            kernel: 0,
+            amount: 1.0,
+        },
+        EffectSpec::PaletteDither {
+            kernel: 1,
+            amount: 1.0,
+        },
+    ] {
+        assert!(spec.runs_on_cpu_only());
+        assert_eq!(
+            engine.apply_effect(&surface, &spec).unwrap(),
+            apply_effect(&surface, &spec)
+        );
+    }
+}
+
+#[test]
 fn gpu_effect_handles_odd_tiny_and_padded_widths() {
     let Some(mut engine) = headless_engine("effects") else {
         return;

@@ -8,14 +8,14 @@ fn solid(width: u32, height: u32, color: Rgba8) -> Surface {
 
 #[test]
 fn glitch_mode_ids_are_85_through_94_and_pixel_sort_is_their_cpu_only_effect() {
-    assert_eq!(EffectSpec::COUNT, 96);
-    assert_eq!(EffectSpec::from_mode_id(96), None);
+    assert_eq!(EffectSpec::COUNT, 99);
+    assert_eq!(EffectSpec::from_mode_id(99), None);
     assert_eq!(
         EffectSpec::ALL
             .iter()
             .filter(|spec| spec.runs_on_cpu_only())
             .count(),
-        13
+        15
     );
     let neonfy = EffectSpec::from_mode_id(84).expect("Neonfy");
     assert_eq!(neonfy.label(), "Neonfy");

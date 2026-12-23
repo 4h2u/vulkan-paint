@@ -18,18 +18,19 @@ use crate::{
     actions,
     effects::{
         AtkinsonParams, BayerParams, BevelParams, BlackAndWhiteParams, BleachParams,
-        BlockShiftParams, BlurParams, BrightnessContrastParams, BulgeParams, ChromaticParams,
-        CloudsParams, ColorBalanceParams, ColorTransferParams, ColorizeParams, CubeLutParams,
-        CurvesParams, CyanotypeParams, DentsParams, DesaturateParams, DropShadowParams,
-        DuotoneParams, EdgeDetectParams, EmbossParams, ExposureParams, FragmentBlurParams,
-        FrostedParams, GlowParams, GradientMapParams, HalftoneParams, HighlightsShadowsParams,
-        HistogramMatchParams, HueSaturationParams, InkSketchParams, JuliaFractalParams,
-        KaleidoscopeParams, LensParams, LevelsParams, MandelbrotParams, MedianBlurParams,
-        MirrorParams, MotionBlurParams, NeonfyParams, NightParams, NoiseParams, OffsetParams,
-        OilPaintParams, OklchTintParams, OutlineParams, PaletteMapParams, PencilSketchParams,
-        PixelateParams, PolarInversionParams, PosterizeParams, RadialBlurParams, RedEyeParams,
-        ReduceNoiseParams, RippleParams, ScanlinesParams, SelectiveChromaParams, SharpenParams,
-        ShearParams, SliceParams, SoftenParams, SolarizeParams, SplitToneParams, SurfaceBlurParams,
+        BlockShiftParams, BlueNoiseParams, BlurParams, BrightnessContrastParams, BulgeParams,
+        ChromaticParams, CloudsParams, ColorBalanceParams, ColorTransferParams, ColorizeParams,
+        CubeLutParams, CurvesParams, CyanotypeParams, DentsParams, DesaturateParams,
+        DropShadowParams, DuotoneParams, EdgeDetectParams, EmbossParams, ExposureParams,
+        FloydSteinbergParams, FragmentBlurParams, FrostedParams, GlowParams, GradientMapParams,
+        HalftoneParams, HighlightsShadowsParams, HistogramMatchParams, HueSaturationParams,
+        InkSketchParams, JuliaFractalParams, KaleidoscopeParams, LensParams, LevelsParams,
+        MandelbrotParams, MedianBlurParams, MirrorParams, MotionBlurParams, NeonfyParams,
+        NightParams, NoiseParams, OffsetParams, OilPaintParams, OklchTintParams, OutlineParams,
+        PaletteDitherParams, PaletteMapParams, PencilSketchParams, PixelateParams,
+        PolarInversionParams, PosterizeParams, RadialBlurParams, RedEyeParams, ReduceNoiseParams,
+        RippleParams, ScanlinesParams, SelectiveChromaParams, SharpenParams, ShearParams,
+        SliceParams, SoftenParams, SolarizeParams, SplitToneParams, SurfaceBlurParams,
         TemperatureTintParams, ThermalParams, ThresholdParams, TileParams, TwistParams,
         VibranceParams, VignetteParams, WaveParams, ZoomBlurParams,
     },
@@ -2512,6 +2513,12 @@ pub(crate) struct EditorApp {
     pub(crate) bayer_params: BayerParams,
     pub(crate) show_atkinson_dialog: bool,
     pub(crate) atkinson_params: AtkinsonParams,
+    pub(crate) show_floyd_steinberg_dialog: bool,
+    pub(crate) floyd_steinberg_params: FloydSteinbergParams,
+    pub(crate) show_palette_dither_dialog: bool,
+    pub(crate) palette_dither_params: PaletteDitherParams,
+    pub(crate) show_blue_noise_dialog: bool,
+    pub(crate) blue_noise_params: BlueNoiseParams,
     pub(crate) show_block_shift_dialog: bool,
     pub(crate) block_shift_params: BlockShiftParams,
     pub(crate) show_split_tone_dialog: bool,
@@ -3035,6 +3042,12 @@ impl EditorApp {
             bayer_params: BayerParams::default(),
             show_atkinson_dialog: false,
             atkinson_params: AtkinsonParams::default(),
+            show_floyd_steinberg_dialog: false,
+            floyd_steinberg_params: FloydSteinbergParams::default(),
+            show_palette_dither_dialog: false,
+            palette_dither_params: PaletteDitherParams::default(),
+            show_blue_noise_dialog: false,
+            blue_noise_params: BlueNoiseParams::default(),
             show_block_shift_dialog: false,
             block_shift_params: BlockShiftParams::default(),
             show_split_tone_dialog: false,
@@ -3984,6 +3997,9 @@ impl EditorApp {
             || self.show_ripple_dialog
             || self.show_bayer_dialog
             || self.show_atkinson_dialog
+            || self.show_floyd_steinberg_dialog
+            || self.show_palette_dither_dialog
+            || self.show_blue_noise_dialog
             || self.show_block_shift_dialog
             || self.show_split_tone_dialog
             || self.show_bleach_dialog
@@ -4197,6 +4213,9 @@ impl EditorApp {
             self.show_ripple_dialog = false;
             self.show_bayer_dialog = false;
             self.show_atkinson_dialog = false;
+            self.show_floyd_steinberg_dialog = false;
+            self.show_palette_dither_dialog = false;
+            self.show_blue_noise_dialog = false;
             self.show_block_shift_dialog = false;
             self.show_split_tone_dialog = false;
             self.show_bleach_dialog = false;

@@ -2792,6 +2792,72 @@ impl AtkinsonParams {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FloydSteinbergParams {
+    pub(crate) threshold: f32,
+    pub(crate) amount: f32,
+}
+impl Default for FloydSteinbergParams {
+    fn default() -> Self {
+        Self {
+            threshold: 0.5,
+            amount: 1.0,
+        }
+    }
+}
+impl FloydSteinbergParams {
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::FloydSteinberg {
+            threshold: self.threshold.clamp(0.0, 1.0),
+            amount: self.amount.clamp(0.0, 1.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PaletteDitherParams {
+    pub(crate) kernel: u32,
+    pub(crate) amount: f32,
+}
+impl Default for PaletteDitherParams {
+    fn default() -> Self {
+        Self {
+            kernel: 0,
+            amount: 1.0,
+        }
+    }
+}
+impl PaletteDitherParams {
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::PaletteDither {
+            kernel: self.kernel.min(1),
+            amount: self.amount.clamp(0.0, 1.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BlueNoiseParams {
+    pub(crate) levels: u32,
+    pub(crate) amount: f32,
+}
+impl Default for BlueNoiseParams {
+    fn default() -> Self {
+        Self {
+            levels: 2,
+            amount: 1.0,
+        }
+    }
+}
+impl BlueNoiseParams {
+    pub(crate) fn into_spec(self) -> EffectSpec {
+        EffectSpec::BlueNoise {
+            levels: self.levels.clamp(2, 4),
+            amount: self.amount.clamp(0.0, 1.0),
+        }
+    }
+}
+
 /// Block shift. Offset `0` is the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BlockShiftParams {
@@ -3581,6 +3647,18 @@ impl EditorApp {
         self.atkinson_params = AtkinsonParams::default();
         self.show_atkinson_dialog = true;
     }
+    pub(crate) fn open_floyd_steinberg_dialog(&mut self) {
+        self.floyd_steinberg_params = FloydSteinbergParams::default();
+        self.show_floyd_steinberg_dialog = true;
+    }
+    pub(crate) fn open_palette_dither_dialog(&mut self) {
+        self.palette_dither_params = PaletteDitherParams::default();
+        self.show_palette_dither_dialog = true;
+    }
+    pub(crate) fn open_blue_noise_dialog(&mut self) {
+        self.blue_noise_params = BlueNoiseParams::default();
+        self.show_blue_noise_dialog = true;
+    }
 
     pub(crate) fn open_block_shift_dialog(&mut self) {
         self.block_shift_params = BlockShiftParams::default();
@@ -3822,6 +3900,15 @@ impl EditorApp {
         }
         if self.show_atkinson_dialog {
             self.show_atkinson_window(ctx);
+        }
+        if self.show_floyd_steinberg_dialog {
+            self.show_floyd_steinberg_window(ctx);
+        }
+        if self.show_palette_dither_dialog {
+            self.show_palette_dither_window(ctx);
+        }
+        if self.show_blue_noise_dialog {
+            self.show_blue_noise_window(ctx);
         }
         if self.show_block_shift_dialog {
             self.show_block_shift_window(ctx);
@@ -8449,6 +8536,124 @@ impl EditorApp {
         }
     }
 
+    fn show_floyd_steinberg_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "Floyd–Steinberg Dither",
+            "vpaint_effect_floyd_steinberg",
+            |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.floyd_steinberg_params.into_spec());
+                ui.separator();
+                ui.add(
+                    egui::Slider::new(&mut self.floyd_steinberg_params.threshold, 0.0..=1.0)
+                        .text("Threshold"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.floyd_steinberg_params.amount, 0.0..=1.0)
+                        .text("Strength"),
+                );
+                ui.label("1-bit FS: 7/16 right, 3/16 down-left, 5/16 down, 1/16 down-right. Alpha preserved.");
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.floyd_steinberg_params = FloydSteinbergParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            },
+        );
+        if apply {
+            self.show_floyd_steinberg_dialog = false;
+            self.apply_effect_to_active_layer(self.floyd_steinberg_params.into_spec());
+        } else if close {
+            self.show_floyd_steinberg_dialog = false;
+        }
+    }
+    fn show_palette_dither_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "Palette Dither",
+            "vpaint_effect_palette_dither",
+            |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.palette_dither_params.into_spec());
+                ui.separator();
+                egui::ComboBox::from_label("Kernel")
+                    .selected_text(if self.palette_dither_params.kernel == 0 {
+                        "Floyd–Steinberg"
+                    } else {
+                        "Atkinson"
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.palette_dither_params.kernel,
+                            0,
+                            "Floyd–Steinberg",
+                        );
+                        ui.selectable_value(&mut self.palette_dither_params.kernel, 1, "Atkinson");
+                    });
+                ui.add(
+                    egui::Slider::new(&mut self.palette_dither_params.amount, 0.0..=1.0)
+                        .text("Strength"),
+                );
+                ui.label(
+                    "OkLab error diffusion onto the existing six-colour palette. Alpha preserved.",
+                );
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.palette_dither_params = PaletteDitherParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            },
+        );
+        if apply {
+            self.show_palette_dither_dialog = false;
+            self.apply_effect_to_active_layer(self.palette_dither_params.into_spec());
+        } else if close {
+            self.show_palette_dither_dialog = false;
+        }
+    }
+    fn show_blue_noise_window(&mut self, ctx: &egui::Context) {
+        let (apply, close) = effect_dialog_frame(
+            ctx,
+            "Blue-Noise Dither",
+            "vpaint_effect_blue_noise",
+            |ui| {
+                self.effect_layer_caption(ui);
+                self.effect_preview_section(ui, self.blue_noise_params.into_spec());
+                ui.separator();
+                ui.add(egui::Slider::new(&mut self.blue_noise_params.levels, 2..=4).text("Levels"));
+                ui.add(
+                    egui::Slider::new(&mut self.blue_noise_params.amount, 0.0..=1.0)
+                        .text("Strength"),
+                );
+                ui.label("Fixed 64×64 void-and-cluster mask, 2–4 gray levels. CPU/GPU parity; alpha preserved.");
+                match effect_dialog_buttons(ui) {
+                    EffectDialogClick::Reset => {
+                        self.blue_noise_params = BlueNoiseParams::default();
+                        (false, false)
+                    }
+                    EffectDialogClick::Apply => (true, false),
+                    EffectDialogClick::Cancel => (false, true),
+                    EffectDialogClick::None => (false, false),
+                }
+            },
+        );
+        if apply {
+            self.show_blue_noise_dialog = false;
+            self.apply_effect_to_active_layer(self.blue_noise_params.into_spec());
+        } else if close {
+            self.show_blue_noise_dialog = false;
+        }
+    }
+
     fn show_block_shift_window(&mut self, ctx: &egui::Context) {
         let (apply, close) =
             effect_dialog_frame(ctx, "Block Shift", "vpaint_effect_block_shift", |ui| {
@@ -8938,7 +9143,7 @@ mod tests {
         assert!(app.show_neonfy_dialog && app.any_effect_dialog_open());
         app.close_transient_dialogs();
         assert!(!app.show_neonfy_dialog);
-        assert_eq!(EffectSpec::COUNT, 96);
+        assert_eq!(EffectSpec::COUNT, 99);
     }
 
     #[test]
@@ -10753,6 +10958,50 @@ mod tests {
         app.apply_effect_to_active_layer(
             AtkinsonParams {
                 threshold: 0.5,
+                amount: 0.0,
+            }
+            .into_spec(),
+        );
+        assert_eq!(app.history.undo_len(), 0);
+    }
+
+    #[test]
+    fn dither3_dialogs_selection_undo_and_noop_work() {
+        let mut app = EditorApp::test_new(vpaint_core::Document::new(2, 1));
+        app.open_floyd_steinberg_dialog();
+        assert!(app.show_floyd_steinberg_dialog);
+        app.open_palette_dither_dialog();
+        assert!(app.show_palette_dither_dialog);
+        app.open_blue_noise_dialog();
+        assert!(app.show_blue_noise_dialog);
+        for spec in [
+            FloydSteinbergParams::default().into_spec(),
+            PaletteDitherParams::default().into_spec(),
+            BlueNoiseParams::default().into_spec(),
+        ] {
+            app.doc
+                .active_layer_mut()
+                .surface
+                .fill(vpaint_core::Rgba8::new(50, 50, 50, 91));
+            app.doc
+                .set_selection(Some(vpaint_core::Selection::rectangle(
+                    2,
+                    1,
+                    vpaint_core::Rect::new(0, 0, 1, 1),
+                )));
+            let before = app.doc.active_layer().surface.clone();
+            app.apply_effect_to_active_layer(spec);
+            assert_eq!(app.history.undo_len(), 1);
+            assert_eq!(
+                app.doc.active_layer().surface.pixels()[1],
+                before.pixels()[1]
+            );
+            app.undo();
+            assert_eq!(app.doc.active_layer().surface, before);
+        }
+        app.apply_effect_to_active_layer(
+            BlueNoiseParams {
+                levels: 2,
                 amount: 0.0,
             }
             .into_spec(),

@@ -116,6 +116,14 @@ fn bayer_channel(channel: u32, x: u32, y: u32, levels: u32) -> u32 {
     return quant * 255u / steps;
 }
 
+fn blue_noise_channel(luma: u32, x: u32, y: u32, levels: u32) -> u32 {
+    let steps = clamp(levels, 2u, 4u) - 1u;
+    let mask = u32(aux[(y % 64u) * 64u + x % 64u] + 0.5);
+    let scaled = 2u * luma * steps * 256u + (2u * mask + 1u) * 255u;
+    let quant = min(scaled / 130560u, steps);
+    return quant * 255u / steps;
+}
+
 fn triangle_shift(dist: u32, period: u32, amplitude: u32) -> i32 {
     if (amplitude == 0u) {
         return 0;
@@ -1280,6 +1288,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 f32(blend_byte(r, bayer_channel(r, x, y, levels), amount)) / 255.0,
                 f32(blend_byte(g, bayer_channel(g, x, y, levels), amount)) / 255.0,
                 f32(blend_byte(b, bayer_channel(b, x, y, levels), amount)) / 255.0,
+            );
+        }
+    } else if (params.mode == 98u) {
+        let amount = params.seed;
+        let r = u32(round(exact_channel(c.r) * 255.0));
+        let g = u32(round(exact_channel(c.g) * 255.0));
+        let b = u32(round(exact_channel(c.b) * 255.0));
+        if (amount == 0u) {
+            out = vec3<f32>(f32(r) / 255.0, f32(g) / 255.0, f32(b) / 255.0);
+        } else {
+            let mono = blue_noise_channel(luma3(vec3<u32>(r,g,b)), u32(coord.x), u32(coord.y), u32(params.p0));
+            out = vec3<f32>(
+                f32(blend_byte(r, mono, amount)) / 255.0,
+                f32(blend_byte(g, mono, amount)) / 255.0,
+                f32(blend_byte(b, mono, amount)) / 255.0,
             );
         }
     } else if (params.mode == 68u) {

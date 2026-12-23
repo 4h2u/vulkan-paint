@@ -350,6 +350,10 @@ impl EffectParams {
                 params.p0 = sanitize_bayer_levels(levels) as f32;
                 params.seed = u32::from(blend_amount_byte(amount));
             }
+            EffectSpec::BlueNoise { levels, amount } => {
+                params.p0 = levels.clamp(2, 4) as f32;
+                params.seed = u32::from(blend_amount_byte(amount));
+            }
             EffectSpec::BlockShift { cell, amount, seed } => {
                 params.p0 = sanitize_block_cell(cell) as f32;
                 params.p1 = sanitize_block_amount(amount) as f32;
@@ -2020,6 +2024,12 @@ impl GpuEngine {
                 aux_data = fractal_axis_maps(width, height, zoom);
             }
             _ => {}
+        }
+        if matches!(spec, EffectSpec::BlueNoise { .. }) {
+            aux_data = vpaint_core::effects::BLUE_NOISE_64
+                .iter()
+                .map(|v| *v as f32)
+                .collect();
         }
         if aux_data.is_empty() {
             aux_data = vec![0.0; 32];
