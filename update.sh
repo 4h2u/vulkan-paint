@@ -782,6 +782,11 @@ validate_prefix() {
     case "$prefix_input" in
         ""|*$'\n'*|*$'\r'*) usage_error "Invalid installation prefix." ;;
     esac
+    # Check the user-supplied entry before realpath resolves it; otherwise a
+    # symlinked prefix silently passes as its target directory.
+    if [ -L "$prefix_input" ]; then
+        usage_error "Invalid installation prefix (symlink): '$prefix_input'."
+    fi
     require_tool realpath
     PREFIX=$(realpath -m -- "$prefix_input") || usage_error "Invalid installation prefix."
     case "$PREFIX" in

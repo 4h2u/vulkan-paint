@@ -644,6 +644,19 @@ test_symlink_blocks_update_before_install() {
     settings_unchanged
 }
 
+test_symlink_prefix_refused_cli_and_env() {
+    new_case
+    ln -s -- "$CASE_PREFIX" "$CASE_DIR/prefix-link"
+    run_capture invoke "$CASE_REPO/update.sh" --check --no-pull --prefix "$CASE_DIR/prefix-link"
+    assert_eq "$CAP_STATUS" "2" "symlink prefix CLI exit"
+    assert_contains "$CAP_ERR" "symlink" "symlink prefix CLI message"
+    run_capture invoke env PREFIX="$CASE_DIR/prefix-link" "$CASE_REPO/update.sh" --no-pull
+    assert_eq "$CAP_STATUS" "2" "symlink prefix env exit"
+    assert_contains "$CAP_ERR" "symlink" "symlink prefix env message"
+    assert_eq "$(log_count)" "0" "symlink prefix must not install"
+    settings_unchanged
+}
+
 test_settings_prefix_and_binary_mismatch() {
     new_case
     invoke "$CASE_REPO/update.sh" --no-pull --prefix "$CASE_PREFIX" >/dev/null
@@ -721,6 +734,7 @@ run_test backup_rollback_and_symlink_refusal test_backup_rollback_and_symlink_re
 run_test rollback_rejects_tampered_backup test_rollback_rejects_tampered_backup
 run_test install_failure_restores_backup test_install_failure_restores_backup
 run_test symlink_blocks_update_before_install test_symlink_blocks_update_before_install
+run_test symlink_prefix_refused_cli_and_env test_symlink_prefix_refused_cli_and_env
 run_test settings_prefix_and_binary_mismatch test_settings_prefix_and_binary_mismatch
 run_test rollback_without_backup_and_lock test_rollback_without_backup_and_lock
 run_test run_after_update test_run_after_update
