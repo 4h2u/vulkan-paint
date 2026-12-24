@@ -528,3 +528,17 @@ destination pixel.
   reads the same 4096-byte mask from the aux buffer and matches CPU exactly.
 - All three provide live preview, Reset/Apply/Cancel/Esc, selection masking and
   one-step Undo. Non-finite strengths/thresholds sanitize to their defaults.
+
+### Color and palette options
+
+- Atkinson, Floyd–Steinberg and Blue-Noise also accept `color: bool`, with
+  `#[serde(default)] = false` so old projects keep their monochrome output.
+  RGB mode diffuses/quantizes R, G and B independently with the same kernel,
+  threshold/mask and strength. Blue-Noise uses the same fixed mask per channel
+  and retains exact CPU/GPU parity. Dialogs expose **Color (RGB)**.
+- Palette Dither accepts `palette: u32`, default 0 = the unchanged six
+  PaletteMap colours. Choice 1 = **Extended 16**, a varied PICO-8-style palette:
+  `#000000 #1d2b53 #7e2553 #008751 #ab5236 #5f574f #c2c3c7 #fff1e8`
+  `#ff004d #ffa300 #ffec27 #00e436 #29adff #83769c #ff77a8 #ffccaa`.
+  OkLab distance and kernel semantics are identical for both palettes. The
+  dialog exposes **Default 6 / Extended 16**; old serialized specs load as 0.

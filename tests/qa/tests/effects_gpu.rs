@@ -376,6 +376,7 @@ fn atkinson_engine_uses_exact_cpu_fallback() {
     let spec = EffectSpec::Atkinson {
         threshold: 0.5,
         amount: 1.0,
+        color: false,
     };
     let output = engine
         .apply_effect(&surface, &spec)
@@ -391,26 +392,32 @@ fn dither3_gpu_parity_and_sequential_fallbacks() {
         return;
     };
     let surface = gradient_surface(65, 65);
-    for levels in 2..=4 {
-        let spec = EffectSpec::BlueNoise {
-            levels,
-            amount: 0.5,
-        };
-        let gpu = engine.apply_effect(&surface, &spec).unwrap();
-        assert_eq!(gpu, apply_effect(&surface, &spec));
+    for color in [false, true] {
+        for levels in 2..=4 {
+            let spec = EffectSpec::BlueNoise {
+                levels,
+                amount: 0.5,
+                color,
+            };
+            let gpu = engine.apply_effect(&surface, &spec).unwrap();
+            assert_eq!(gpu, apply_effect(&surface, &spec));
+        }
     }
     for spec in [
         EffectSpec::FloydSteinberg {
             threshold: 0.5,
             amount: 1.0,
+            color: false,
         },
         EffectSpec::PaletteDither {
             kernel: 0,
             amount: 1.0,
+            palette: 0,
         },
         EffectSpec::PaletteDither {
             kernel: 1,
             amount: 1.0,
+            palette: 1,
         },
     ] {
         assert!(spec.runs_on_cpu_only());

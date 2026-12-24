@@ -350,8 +350,13 @@ impl EffectParams {
                 params.p0 = sanitize_bayer_levels(levels) as f32;
                 params.seed = u32::from(blend_amount_byte(amount));
             }
-            EffectSpec::BlueNoise { levels, amount } => {
+            EffectSpec::BlueNoise {
+                levels,
+                amount,
+                color,
+            } => {
                 params.p0 = levels.clamp(2, 4) as f32;
+                params.p1 = if color { 1.0 } else { 0.0 };
                 params.seed = u32::from(blend_amount_byte(amount));
             }
             EffectSpec::BlockShift { cell, amount, seed } => {

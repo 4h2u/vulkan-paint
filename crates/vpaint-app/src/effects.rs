@@ -2771,12 +2771,14 @@ impl BayerParams {
 pub(crate) struct AtkinsonParams {
     pub(crate) threshold: f32,
     pub(crate) amount: f32,
+    pub(crate) color: bool,
 }
 impl Default for AtkinsonParams {
     fn default() -> Self {
         Self {
             threshold: 0.5,
             amount: 1.0,
+            color: false,
         }
     }
 }
@@ -2788,6 +2790,7 @@ impl AtkinsonParams {
         EffectSpec::Atkinson {
             threshold: self.threshold.clamp(0.0, 1.0),
             amount: self.amount.clamp(0.0, 1.0),
+            color: self.color,
         }
     }
 }
@@ -2796,12 +2799,14 @@ impl AtkinsonParams {
 pub(crate) struct FloydSteinbergParams {
     pub(crate) threshold: f32,
     pub(crate) amount: f32,
+    pub(crate) color: bool,
 }
 impl Default for FloydSteinbergParams {
     fn default() -> Self {
         Self {
             threshold: 0.5,
             amount: 1.0,
+            color: false,
         }
     }
 }
@@ -2810,6 +2815,7 @@ impl FloydSteinbergParams {
         EffectSpec::FloydSteinberg {
             threshold: self.threshold.clamp(0.0, 1.0),
             amount: self.amount.clamp(0.0, 1.0),
+            color: self.color,
         }
     }
 }
@@ -2818,12 +2824,14 @@ impl FloydSteinbergParams {
 pub(crate) struct PaletteDitherParams {
     pub(crate) kernel: u32,
     pub(crate) amount: f32,
+    pub(crate) palette: u32,
 }
 impl Default for PaletteDitherParams {
     fn default() -> Self {
         Self {
             kernel: 0,
             amount: 1.0,
+            palette: 0,
         }
     }
 }
@@ -2832,6 +2840,7 @@ impl PaletteDitherParams {
         EffectSpec::PaletteDither {
             kernel: self.kernel.min(1),
             amount: self.amount.clamp(0.0, 1.0),
+            palette: self.palette.min(1),
         }
     }
 }
@@ -2840,12 +2849,14 @@ impl PaletteDitherParams {
 pub(crate) struct BlueNoiseParams {
     pub(crate) levels: u32,
     pub(crate) amount: f32,
+    pub(crate) color: bool,
 }
 impl Default for BlueNoiseParams {
     fn default() -> Self {
         Self {
             levels: 2,
             amount: 1.0,
+            color: false,
         }
     }
 }
@@ -2854,6 +2865,7 @@ impl BlueNoiseParams {
         EffectSpec::BlueNoise {
             levels: self.levels.clamp(2, 4),
             amount: self.amount.clamp(0.0, 1.0),
+            color: self.color,
         }
     }
 }
@@ -8513,6 +8525,7 @@ impl EditorApp {
                 ui.add(
                     egui::Slider::new(&mut self.atkinson_params.amount, 0.0..=1.0).text("Strength"),
                 );
+                ui.checkbox(&mut self.atkinson_params.color, "Color (RGB)");
                 ui.label(if self.atkinson_params.is_noop() {
                     "Strength 0 = no change (no undo step)."
                 } else {
@@ -8553,6 +8566,7 @@ impl EditorApp {
                     egui::Slider::new(&mut self.floyd_steinberg_params.amount, 0.0..=1.0)
                         .text("Strength"),
                 );
+                ui.checkbox(&mut self.floyd_steinberg_params.color, "Color (RGB)");
                 ui.label("1-bit FS: 7/16 right, 3/16 down-left, 5/16 down, 1/16 down-right. Alpha preserved.");
                 match effect_dialog_buttons(ui) {
                     EffectDialogClick::Reset => {
@@ -8581,6 +8595,24 @@ impl EditorApp {
                 self.effect_layer_caption(ui);
                 self.effect_preview_section(ui, self.palette_dither_params.into_spec());
                 ui.separator();
+                egui::ComboBox::from_label("Palette")
+                    .selected_text(if self.palette_dither_params.palette == 0 {
+                        "Default 6"
+                    } else {
+                        "Extended 16"
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.palette_dither_params.palette,
+                            0,
+                            "Default 6",
+                        );
+                        ui.selectable_value(
+                            &mut self.palette_dither_params.palette,
+                            1,
+                            "Extended 16",
+                        );
+                    });
                 egui::ComboBox::from_label("Kernel")
                     .selected_text(if self.palette_dither_params.kernel == 0 {
                         "Floyd–Steinberg"
@@ -8634,6 +8666,7 @@ impl EditorApp {
                     egui::Slider::new(&mut self.blue_noise_params.amount, 0.0..=1.0)
                         .text("Strength"),
                 );
+                ui.checkbox(&mut self.blue_noise_params.color, "Color (RGB)");
                 ui.label("Fixed 64×64 void-and-cluster mask, 2–4 gray levels. CPU/GPU parity; alpha preserved.");
                 match effect_dialog_buttons(ui) {
                     EffectDialogClick::Reset => {
@@ -10959,6 +10992,7 @@ mod tests {
             AtkinsonParams {
                 threshold: 0.5,
                 amount: 0.0,
+                color: false,
             }
             .into_spec(),
         );
@@ -11003,6 +11037,7 @@ mod tests {
             BlueNoiseParams {
                 levels: 2,
                 amount: 0.0,
+                color: false,
             }
             .into_spec(),
         );

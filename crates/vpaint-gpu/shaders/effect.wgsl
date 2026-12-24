@@ -1299,10 +1299,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             out = vec3<f32>(f32(r) / 255.0, f32(g) / 255.0, f32(b) / 255.0);
         } else {
             let mono = blue_noise_channel(luma3(vec3<u32>(r,g,b)), u32(coord.x), u32(coord.y), u32(params.p0));
+            let mono_r = select(mono, blue_noise_channel(r, u32(coord.x), u32(coord.y), u32(params.p0)), params.p1 > 0.5);
+            let mono_g = select(mono, blue_noise_channel(g, u32(coord.x), u32(coord.y), u32(params.p0)), params.p1 > 0.5);
+            let mono_b = select(mono, blue_noise_channel(b, u32(coord.x), u32(coord.y), u32(params.p0)), params.p1 > 0.5);
             out = vec3<f32>(
-                f32(blend_byte(r, mono, amount)) / 255.0,
-                f32(blend_byte(g, mono, amount)) / 255.0,
-                f32(blend_byte(b, mono, amount)) / 255.0,
+                f32(blend_byte(r, mono_r, amount)) / 255.0,
+                f32(blend_byte(g, mono_g, amount)) / 255.0,
+                f32(blend_byte(b, mono_b, amount)) / 255.0,
             );
         }
     } else if (params.mode == 68u) {

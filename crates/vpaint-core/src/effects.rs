@@ -3887,18 +3887,26 @@ pub enum EffectSpec {
     Atkinson {
         threshold: f32,
         amount: f32,
+        #[serde(default)]
+        color: bool,
     },
     FloydSteinberg {
         threshold: f32,
         amount: f32,
+        #[serde(default)]
+        color: bool,
     },
     PaletteDither {
         kernel: u32,
         amount: f32,
+        #[serde(default)]
+        palette: u32,
     },
     BlueNoise {
         levels: u32,
         amount: f32,
+        #[serde(default)]
+        color: bool,
     },
 }
 
@@ -4320,18 +4328,22 @@ impl EffectSpec {
         Self::Atkinson {
             threshold: 0.5,
             amount: 1.0,
+            color: false,
         },
         Self::FloydSteinberg {
             threshold: 0.5,
             amount: 1.0,
+            color: false,
         },
         Self::PaletteDither {
             kernel: 0,
             amount: 1.0,
+            palette: 0,
         },
         Self::BlueNoise {
             levels: 2,
             amount: 1.0,
+            color: false,
         },
     ];
 
@@ -4894,18 +4906,22 @@ impl EffectSpec {
             95 => Some(Self::Atkinson {
                 threshold: 0.5,
                 amount: 1.0,
+                color: false,
             }),
             96 => Some(Self::FloydSteinberg {
                 threshold: 0.5,
                 amount: 1.0,
+                color: false,
             }),
             97 => Some(Self::PaletteDither {
                 kernel: 0,
                 amount: 1.0,
+                palette: 0,
             }),
             98 => Some(Self::BlueNoise {
                 levels: 2,
                 amount: 1.0,
+                color: false,
             }),
             _ => None,
         }
@@ -5596,7 +5612,11 @@ impl EffectSpec {
                 seed,
                 axis: crate::glitch_effects::sanitize_dropout_axis(axis),
             },
-            Self::Atkinson { threshold, amount } => Self::Atkinson {
+            Self::Atkinson {
+                threshold,
+                amount,
+                color,
+            } => Self::Atkinson {
                 threshold: if threshold.is_finite() {
                     threshold.clamp(0.0, 1.0)
                 } else {
@@ -5607,8 +5627,13 @@ impl EffectSpec {
                 } else {
                     1.0
                 },
+                color,
             },
-            Self::FloydSteinberg { threshold, amount } => Self::FloydSteinberg {
+            Self::FloydSteinberg {
+                threshold,
+                amount,
+                color,
+            } => Self::FloydSteinberg {
                 threshold: if threshold.is_finite() {
                     threshold.clamp(0.0, 1.0)
                 } else {
@@ -5619,22 +5644,33 @@ impl EffectSpec {
                 } else {
                     1.0
                 },
+                color,
             },
-            Self::PaletteDither { kernel, amount } => Self::PaletteDither {
+            Self::PaletteDither {
+                kernel,
+                amount,
+                palette,
+            } => Self::PaletteDither {
                 kernel: kernel.min(1),
                 amount: if amount.is_finite() {
                     amount.clamp(0.0, 1.0)
                 } else {
                     1.0
                 },
+                palette: palette.min(1),
             },
-            Self::BlueNoise { levels, amount } => Self::BlueNoise {
+            Self::BlueNoise {
+                levels,
+                amount,
+                color,
+            } => Self::BlueNoise {
                 levels: levels.clamp(2, 4),
                 amount: if amount.is_finite() {
                     amount.clamp(0.0, 1.0)
                 } else {
                     1.0
                 },
+                color,
             },
             Self::Levels {
                 black,
@@ -7011,6 +7047,77 @@ pub fn atkinson(input: &Surface, threshold: f32, amount: f32) -> Surface {
     out
 }
 
+fn diffuse_rgb(input: &Surface, threshold: f32, amount: f32, kernel: u32) -> Surface {
+    let amount_byte = blend_amount_byte(amount);
+    let mut out = input.clone();
+    if amount_byte == 0 || input.is_empty() {
+        return out;
+    }
+    let threshold = if threshold.is_finite() {
+        threshold.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let w = input.width() as usize;
+    let h = input.height() as usize;
+    let mut work: Vec<[f32; 3]> = input
+        .pixels()
+        .iter()
+        .map(|p| [p.r as f32 / 255.0, p.g as f32 / 255.0, p.b as f32 / 255.0])
+        .collect();
+    const FS: [(isize, isize, f32); 4] = [
+        (1, 0, 7.0 / 16.0),
+        (-1, 1, 3.0 / 16.0),
+        (0, 1, 5.0 / 16.0),
+        (1, 1, 1.0 / 16.0),
+    ];
+    const AT: [(isize, isize, f32); 6] = [
+        (1, 0, 1.0 / 8.0),
+        (2, 0, 1.0 / 8.0),
+        (-1, 1, 1.0 / 8.0),
+        (0, 1, 1.0 / 8.0),
+        (1, 1, 1.0 / 8.0),
+        (0, 2, 1.0 / 8.0),
+    ];
+    let neighbors = if kernel == 0 { &FS[..] } else { &AT[..] };
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let old = work[i];
+            let mut q = [0.0; 3];
+            let mut error = [0.0; 3];
+            for c in 0..3 {
+                q[c] = if old[c] >= threshold { 1.0 } else { 0.0 };
+                error[c] = old[c] - q[c];
+            }
+            for (dx, dy, weight) in neighbors {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
+                if nx >= 0 && nx < w as isize && ny < h as isize {
+                    for c in 0..3 {
+                        work[ny as usize * w + nx as usize][c] += error[c] * weight;
+                    }
+                }
+            }
+            let p = input.pixels()[i];
+            out.pixels_mut()[i] = Rgba8::new(
+                blend_byte(p.r, (q[0] * 255.0) as u8, amount_byte),
+                blend_byte(p.g, (q[1] * 255.0) as u8, amount_byte),
+                blend_byte(p.b, (q[2] * 255.0) as u8, amount_byte),
+                p.a,
+            );
+        }
+    }
+    out
+}
+pub fn atkinson_with_color(input: &Surface, threshold: f32, amount: f32, color: bool) -> Surface {
+    if color {
+        diffuse_rgb(input, threshold, amount, 1)
+    } else {
+        atkinson(input, threshold, amount)
+    }
+}
+
 /// Classic Floyd–Steinberg 1-bit diffusion (7/16, 3/16, 5/16, 1/16).
 pub fn floyd_steinberg(input: &Surface, threshold: f32, amount: f32) -> Surface {
     let amount_byte = blend_amount_byte(amount);
@@ -7060,18 +7167,63 @@ pub fn floyd_steinberg(input: &Surface, threshold: f32, amount: f32) -> Surface 
     }
     out
 }
+pub fn floyd_steinberg_with_color(
+    input: &Surface,
+    threshold: f32,
+    amount: f32,
+    color: bool,
+) -> Surface {
+    if color {
+        diffuse_rgb(input, threshold, amount, 0)
+    } else {
+        floyd_steinberg(input, threshold, amount)
+    }
+}
 
 /// Error diffusion onto PaletteMap's exact six colours and OkLab metric.
 /// Kernel 0 = Floyd–Steinberg, 1 = Atkinson. Alpha and amount semantics match
 /// the other dithers; the source palette itself is not user-serialized here.
+pub const DITHER_PALETTE_EXTENDED_16: [Rgba8; 16] = [
+    Rgba8::BLACK,
+    Rgba8::opaque(0x1d, 0x2b, 0x53),
+    Rgba8::opaque(0x7e, 0x25, 0x53),
+    Rgba8::opaque(0x00, 0x87, 0x51),
+    Rgba8::opaque(0xab, 0x52, 0x36),
+    Rgba8::opaque(0x5f, 0x57, 0x4f),
+    Rgba8::opaque(0xc2, 0xc3, 0xc7),
+    Rgba8::opaque(0xff, 0xf1, 0xe8),
+    Rgba8::opaque(0xff, 0x00, 0x4d),
+    Rgba8::opaque(0xff, 0xa3, 0x00),
+    Rgba8::opaque(0xff, 0xec, 0x27),
+    Rgba8::opaque(0x00, 0xe4, 0x36),
+    Rgba8::opaque(0x29, 0xad, 0xff),
+    Rgba8::opaque(0x83, 0x76, 0x9c),
+    Rgba8::opaque(0xff, 0x77, 0xa8),
+    Rgba8::opaque(0xff, 0xcc, 0xaa),
+];
 pub fn palette_dither(input: &Surface, kernel: u32, amount: f32) -> Surface {
+    palette_dither_with_palette(input, kernel, amount, 0)
+}
+pub fn palette_dither_with_palette(
+    input: &Surface,
+    kernel: u32,
+    amount: f32,
+    palette_choice: u32,
+) -> Surface {
     let amount_byte = blend_amount_byte(amount);
     let mut out = input.clone();
     if amount_byte == 0 || input.is_empty() {
         return out;
     }
-    let colors = crate::recolor_effects::PALETTE_MAP_DEFAULT_COLORS;
-    let palette = colors.map(crate::recolor_effects::rgba_to_oklab);
+    let colors: &[Rgba8] = if palette_choice == 0 {
+        &crate::recolor_effects::PALETTE_MAP_DEFAULT_COLORS
+    } else {
+        &DITHER_PALETTE_EXTENDED_16
+    };
+    let palette: Vec<[f32; 3]> = colors
+        .iter()
+        .map(|p| crate::recolor_effects::rgba_to_oklab(*p))
+        .collect();
     let mut work: Vec<[f32; 3]> = input
         .pixels()
         .iter()
@@ -7170,6 +7322,36 @@ pub fn blue_noise(input: &Surface, levels: u32, amount: f32) -> Surface {
                 blend_byte(source.g, mono, amount_byte),
                 blend_byte(source.b, mono, amount_byte),
                 source.a,
+            );
+        }
+    }
+    out
+}
+
+pub fn blue_noise_with_color(input: &Surface, levels: u32, amount: f32, color: bool) -> Surface {
+    if !color {
+        return blue_noise(input, levels, amount);
+    }
+    let amount_byte = blend_amount_byte(amount);
+    let mut out = input.clone();
+    if amount_byte == 0 || input.is_empty() {
+        return out;
+    }
+    for (y, row) in out
+        .pixels_mut()
+        .chunks_exact_mut(input.width() as usize)
+        .enumerate()
+    {
+        for (x, pixel) in row.iter_mut().enumerate() {
+            let p = *pixel;
+            let r = blue_noise_channel(p.r, x as u32, y as u32, levels);
+            let g = blue_noise_channel(p.g, x as u32, y as u32, levels);
+            let b = blue_noise_channel(p.b, x as u32, y as u32, levels);
+            *pixel = Rgba8::new(
+                blend_byte(p.r, r, amount_byte),
+                blend_byte(p.g, g, amount_byte),
+                blend_byte(p.b, b, amount_byte),
+                p.a,
             );
         }
     }
@@ -7623,14 +7805,30 @@ pub fn apply_effect(input: &Surface, spec: &EffectSpec) -> Surface {
             wavelength,
             amplitude,
         } => return ripple(input, wavelength, amplitude),
-        EffectSpec::Atkinson { threshold, amount } => return atkinson(input, threshold, amount),
-        EffectSpec::FloydSteinberg { threshold, amount } => {
-            return floyd_steinberg(input, threshold, amount);
+        EffectSpec::Atkinson {
+            threshold,
+            amount,
+            color,
+        } => return atkinson_with_color(input, threshold, amount, color),
+        EffectSpec::FloydSteinberg {
+            threshold,
+            amount,
+            color,
+        } => {
+            return floyd_steinberg_with_color(input, threshold, amount, color);
         }
-        EffectSpec::PaletteDither { kernel, amount } => {
-            return palette_dither(input, kernel, amount);
+        EffectSpec::PaletteDither {
+            kernel,
+            amount,
+            palette,
+        } => {
+            return palette_dither_with_palette(input, kernel, amount, palette);
         }
-        EffectSpec::BlueNoise { levels, amount } => return blue_noise(input, levels, amount),
+        EffectSpec::BlueNoise {
+            levels,
+            amount,
+            color,
+        } => return blue_noise_with_color(input, levels, amount, color),
         EffectSpec::Bayer { levels, amount } => return bayer(input, levels, amount),
         EffectSpec::BlockShift { cell, amount, seed } => {
             return block_shift(input, cell, amount, seed);
@@ -16767,7 +16965,8 @@ mod tests {
         assert!(
             EffectSpec::Atkinson {
                 threshold: f32::NAN,
-                amount: 1.0
+                amount: 1.0,
+                color: false,
             }
             .sanitized()
             .is_identity()
@@ -16776,6 +16975,7 @@ mod tests {
         let spec = EffectSpec::Atkinson {
             threshold: 0.5,
             amount: 1.0,
+            color: false,
         };
         assert_eq!(spec.mode_id(), 95);
         assert_eq!(EffectSpec::from_mode_id(95), Some(spec));
@@ -16787,13 +16987,15 @@ mod tests {
         assert!(
             EffectSpec::Atkinson {
                 threshold: 0.5,
-                amount: 0.0
+                amount: 0.0,
+                color: false,
             }
             .is_identity()
         );
         let clean = EffectSpec::Atkinson {
             threshold: f32::NAN,
             amount: f32::NAN,
+            color: false,
         }
         .sanitized();
         assert_eq!(clean, spec);
@@ -16819,14 +17021,16 @@ mod tests {
         assert!(
             EffectSpec::FloydSteinberg {
                 threshold: 0.5,
-                amount: 1.0
+                amount: 1.0,
+                color: false,
             }
             .runs_on_cpu_only()
         );
         assert_eq!(
             EffectSpec::FloydSteinberg {
                 threshold: f32::NAN,
-                amount: f32::NAN
+                amount: f32::NAN,
+                color: false,
             }
             .sanitized(),
             EffectSpec::from_mode_id(96).unwrap()
@@ -16849,18 +17053,21 @@ mod tests {
         assert_eq!(
             EffectSpec::PaletteDither {
                 kernel: 9,
-                amount: f32::NAN
+                amount: f32::NAN,
+                palette: 0,
             }
             .sanitized(),
             EffectSpec::PaletteDither {
                 kernel: 1,
-                amount: 1.0
+                amount: 1.0,
+                palette: 0,
             }
         );
         assert!(
             EffectSpec::PaletteDither {
                 kernel: 0,
-                amount: 1.0
+                amount: 1.0,
+                palette: 0,
             }
             .runs_on_cpu_only()
         );
@@ -16874,19 +17081,22 @@ mod tests {
         assert!(
             !EffectSpec::BlueNoise {
                 levels: 2,
-                amount: 1.0
+                amount: 1.0,
+                color: false,
             }
             .runs_on_cpu_only()
         );
         assert_eq!(
             EffectSpec::BlueNoise {
                 levels: 99,
-                amount: f32::NAN
+                amount: f32::NAN,
+                color: false,
             }
             .sanitized(),
             EffectSpec::BlueNoise {
                 levels: 4,
-                amount: 1.0
+                amount: 1.0,
+                color: false,
             }
         );
         for spec in [
@@ -16900,6 +17110,85 @@ mod tests {
             );
             assert!(EffectSpec::from_mode_id(99).is_none());
         }
+    }
+
+    #[test]
+    fn dither_color_and_extended_palette_are_backward_compatible() {
+        let old_a: EffectSpec =
+            serde_json::from_str(r#"{"atkinson":{"threshold":0.5,"amount":1.0}}"#).unwrap();
+        let old_f: EffectSpec =
+            serde_json::from_str(r#"{"floyd_steinberg":{"threshold":0.5,"amount":1.0}}"#).unwrap();
+        let old_p: EffectSpec =
+            serde_json::from_str(r#"{"palette_dither":{"kernel":0,"amount":1.0}}"#).unwrap();
+        let old_b: EffectSpec =
+            serde_json::from_str(r#"{"blue_noise":{"levels":2,"amount":1.0}}"#).unwrap();
+        assert!(matches!(old_a, EffectSpec::Atkinson { color: false, .. }));
+        assert!(matches!(
+            old_f,
+            EffectSpec::FloydSteinberg { color: false, .. }
+        ));
+        assert!(matches!(
+            old_p,
+            EffectSpec::PaletteDither { palette: 0, .. }
+        ));
+        assert!(matches!(old_b, EffectSpec::BlueNoise { color: false, .. }));
+
+        let rgb = Surface::new(1, 1, Rgba8::new(100, 50, 200, 77));
+        assert_eq!(
+            atkinson_with_color(&rgb, 0.5, 1.0, true).pixels()[0],
+            Rgba8::new(0, 0, 255, 77)
+        );
+        assert_eq!(
+            floyd_steinberg_with_color(&rgb, 0.5, 1.0, true).pixels()[0],
+            Rgba8::new(0, 0, 255, 77)
+        );
+        assert_eq!(atkinson_with_color(&rgb, 0.5, 0.0, true), rgb);
+        assert_eq!(floyd_steinberg_with_color(&rgb, 0.5, 0.0, true), rgb);
+        let mut pixels = vec![Rgba8::BLACK; 17];
+        pixels[16] = Rgba8::new(100, 50, 251, 91);
+        let wide = Surface::from_pixels(17, 1, pixels).unwrap();
+        assert_eq!(
+            blue_noise_with_color(&wide, 2, 1.0, true).pixels()[16],
+            Rgba8::new(0, 0, 255, 91)
+        );
+        assert_eq!(blue_noise_with_color(&wide, 2, 0.0, true), wide);
+
+        for i in 0..16 {
+            for j in 0..i {
+                assert_ne!(DITHER_PALETTE_EXTENDED_16[i], DITHER_PALETTE_EXTENDED_16[j]);
+            }
+        }
+        let colored = Surface::new(1, 1, Rgba8::new(200, 40, 50, 66));
+        let extended = palette_dither_with_palette(&colored, 0, 1.0, 1);
+        assert!(DITHER_PALETTE_EXTENDED_16.contains(&extended.pixels()[0].with_alpha(255)));
+        assert_eq!(extended.pixels()[0].a, 66);
+        assert_eq!(
+            palette_dither(&colored, 0, 1.0),
+            palette_dither_with_palette(&colored, 0, 1.0, 0)
+        );
+        assert_eq!(palette_dither_with_palette(&colored, 0, 0.0, 1), colored);
+        let spec = EffectSpec::PaletteDither {
+            kernel: 1,
+            amount: 1.0,
+            palette: 1,
+        };
+        assert_eq!(
+            serde_json::from_str::<EffectSpec>(&serde_json::to_string(&spec).unwrap()).unwrap(),
+            spec
+        );
+        assert_eq!(
+            EffectSpec::PaletteDither {
+                kernel: 0,
+                amount: 1.0,
+                palette: 99
+            }
+            .sanitized(),
+            EffectSpec::PaletteDither {
+                kernel: 0,
+                amount: 1.0,
+                palette: 1
+            }
+        );
     }
 
     #[test]
