@@ -130,7 +130,7 @@ fn kde_service_menu_opens_images_and_projects_with_vpaint() {
     );
     assert_eq!(keys.get("X-KDE-Priority"), Some(&"TopLevel"));
     assert_eq!(keys.get("Actions"), Some(&"EditWithVpaint;"));
-    assert_eq!(keys.get("Exec"), Some(&"vpaint %U"));
+    assert_eq!(keys.get("Exec"), Some(&"vpaint %F"));
     assert_eq!(keys.get("Icon"), Some(&"vpaint"));
     let mime = keys.get("MimeType").expect("MimeType");
     for expected in [

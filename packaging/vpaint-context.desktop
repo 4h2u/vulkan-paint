@@ -10,5 +10,5 @@ Actions=EditWithVpaint;
 [Desktop Action EditWithVpaint]
 Name=Edit with Vulkan Paint
 Name[de]=Mit Vulkan Paint bearbeiten
-Exec=vpaint %U
+Exec=vpaint %F
 Icon=vpaint

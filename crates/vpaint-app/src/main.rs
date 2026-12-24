@@ -287,6 +287,17 @@ fn vulkan_wgpu_config() -> WgpuConfiguration {
     }
 }
 
+/// Convert a local path or a file:// URI (KDE `%U`, desktop metadata) into a
+/// filesystem path. Other arguments stay untouched.
+fn argument_path(argument: &str) -> PathBuf {
+    if argument.starts_with("file://") {
+        if let Some(path) = clipboard::local_path_from_text(argument) {
+            return path;
+        }
+    }
+    PathBuf::from(argument)
+}
+
 fn parse_args<I>(args: I) -> Result<Cli, String>
 where
     I: IntoIterator<Item = String>,
@@ -321,8 +332,8 @@ where
                             .to_owned(),
                     );
                 }
-                let input = PathBuf::from(&args[index + 1]);
-                let output = PathBuf::from(&args[index + 2]);
+                let input = argument_path(&args[index + 1]);
+                let output = argument_path(&args[index + 2]);
                 let size = args[index + 3].parse::<u32>().map_err(|_| {
                     "--thumbnail: size must be an integer between 16 and 1024.".to_owned()
                 })?;
@@ -353,7 +364,7 @@ where
             flag if flag.starts_with('-') && flag != "-" => {
                 return Err(format!("Unknown option `{flag}`"));
             }
-            path => open.push(PathBuf::from(path)),
+            path => open.push(argument_path(path)),
         }
         index += 1;
     }
@@ -446,6 +457,15 @@ mod tests {
                 .portable
         );
         assert!(!parse_args(args(&["image.png"])).unwrap().portable);
+    }
+
+    #[test]
+    fn file_url_arguments_are_converted_to_local_paths() {
+        let cli = parse_args(args(&["file:///tmp/a%20picture.png"])).unwrap();
+        assert_eq!(
+            cli.action,
+            Some(CliAction::Open(vec![PathBuf::from("/tmp/a picture.png")]))
+        );
     }
 
     #[test]
