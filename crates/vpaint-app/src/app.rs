@@ -2117,6 +2117,7 @@ pub(crate) struct EditorApp {
     pub(crate) theme: crate::settings::Theme,
     /// UI font family.
     pub(crate) ui_font: crate::settings::UiFont,
+    pub(crate) ui_font_size: f32,
     /// Imported custom font files (TTF/OTF).
     pub(crate) custom_fonts: Vec<PathBuf>,
     /// Active custom font file; None = built-in UiFont.
@@ -2721,6 +2722,7 @@ impl EditorApp {
             show_rulers: settings.show_rulers,
             theme: settings.theme,
             ui_font: settings.ui_font,
+            ui_font_size: settings.ui_font_size,
             custom_fonts: settings.custom_fonts.clone(),
             custom_font: settings.custom_font.clone(),
             theme_accent: settings.theme_accent,
@@ -3103,6 +3105,7 @@ impl EditorApp {
         // Install them before the first update so custom radial families are
         // bound when the first frame draws.
         crate::theme::install_ui_font(ctx, app.ui_font, app.custom_font.as_deref());
+        crate::theme::install_ui_font_size(ctx, app.ui_font_size);
         app
     }
 
@@ -3265,6 +3268,7 @@ impl EditorApp {
             show_rulers: self.show_rulers,
             theme: self.theme,
             ui_font: self.ui_font,
+            ui_font_size: self.ui_font_size,
             custom_fonts: self.custom_fonts.clone(),
             custom_font: self.custom_font.clone(),
             theme_accent: self.theme_accent,
@@ -4294,6 +4298,9 @@ impl EditorApp {
     // ------------------------------------------------------- Eingabe-Hooks
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.pending.is_some() {
+            return;
+        }
         if let Some(focused) = ctx.memory(|memory| memory.focused()) {
             // Native TextEdit/DragValue keeps its own copy/cut/paste.
             if egui::widgets::text_edit::TextEditState::load(ctx, focused).is_some() {
@@ -4771,6 +4778,7 @@ impl EditorApp {
             ctx.data_mut(|data| data.insert_temp(id, stamp));
         }
         crate::theme::install_ui_font(ctx, self.ui_font, self.custom_font.as_deref());
+        crate::theme::install_ui_font_size(ctx, self.ui_font_size);
     }
 
     /// Root directory in portable mode (None = XDG default).

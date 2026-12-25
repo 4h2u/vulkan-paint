@@ -9,6 +9,46 @@ fn midpoint(a: egui::Pos2, b: egui::Pos2) -> egui::Pos2 {
     egui::pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn brush_cursor_geometry_is_scaled_and_tool_scoped() {
+        assert_eq!(brush_cursor_screen_radius(8.0, 2.0), Some(16.0));
+        assert_eq!(brush_cursor_screen_radius(0.01, 1.0), Some(0.5));
+        assert_eq!(brush_cursor_screen_radius(0.0, 1.0), None);
+        assert_eq!(brush_cursor_screen_radius(f32::NAN, 1.0), None);
+        assert!(tool_brush_cursor_radius(Tool::Brush, 8.0).is_some());
+        assert!(tool_brush_cursor_radius(Tool::Eraser, 8.0).is_some());
+        assert!(tool_brush_cursor_radius(Tool::BlurBrush, 8.0).is_some());
+        assert!(tool_brush_cursor_radius(Tool::RectSelect, 8.0).is_none());
+        assert!(tool_brush_cursor_radius(Tool::Fill, 8.0).is_none());
+    }
+}
+
+fn brush_cursor_screen_radius(radius: f32, zoom: f32) -> Option<f32> {
+    if radius.is_finite() && zoom.is_finite() && radius > 0.0 && zoom > 0.0 {
+        Some((radius * zoom).max(0.5))
+    } else {
+        None
+    }
+}
+fn tool_brush_cursor_radius(tool: Tool, radius: f32) -> Option<f32> {
+    match tool {
+        Tool::Brush
+        | Tool::Eraser
+        | Tool::Smudge
+        | Tool::BlurBrush
+        | Tool::SharpenBrush
+        | Tool::Dodge
+        | Tool::Burn
+        | Tool::Healing
+        | Tool::CloneStamp
+        | Tool::Recolor => brush_cursor_screen_radius(radius, 1.0),
+        _ => None,
+    }
+}
+
 impl EditorApp {
     /// Rebuilds the fill runs when the mask has changed.
     ///
@@ -270,7 +310,10 @@ impl EditorApp {
                     pos + egui::vec2(6.0, -6.0),
                     egui::Align2::LEFT_BOTTOM,
                     format!("{}", index + 1),
-                    egui::FontId::monospace(11.0),
+                    egui::FontId::monospace(crate::theme::scaled_font_size(
+                        11.0,
+                        self.ui_font_size,
+                    )),
                     self.accent_color(),
                 );
             }
@@ -422,7 +465,7 @@ impl EditorApp {
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "Drop a file here to open it",
-                egui::FontId::proportional(24.0),
+                egui::FontId::proportional(crate::theme::scaled_font_size(24.0, self.ui_font_size)),
                 egui::Color32::WHITE,
             );
         }
@@ -431,6 +474,22 @@ impl EditorApp {
         self.draw_path(painter);
         self.draw_paste_transform(painter);
         self.draw_rulers(painter, rect, image_rect);
+        if let Some(radius) = tool_brush_cursor_radius(self.tool, self.brush.radius * self.zoom)
+            && let Some(pointer) = ctx
+                .input(|input| input.pointer.hover_pos())
+                .filter(|p| rect.contains(*p))
+        {
+            painter.circle_stroke(
+                pointer,
+                radius + 1.0_f32,
+                egui::Stroke::new(1.0_f32, egui::Color32::BLACK),
+            );
+            painter.circle_stroke(
+                pointer,
+                radius,
+                egui::Stroke::new(1.0_f32, egui::Color32::WHITE),
+            );
+        }
     }
 
     fn plugin_canvas_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureId> {
@@ -485,7 +544,7 @@ impl EditorApp {
                 b + egui::vec2(10.0, -10.0),
                 egui::Align2::LEFT_BOTTOM,
                 format!("{distance:.2} {} · {angle:.1}°", self.measure_unit.label()),
-                egui::FontId::proportional(12.0),
+                egui::FontId::proportional(crate::theme::scaled_font_size(12.0, self.ui_font_size)),
                 match self.theme {
                     crate::settings::Theme::Dark => egui::Color32::WHITE,
                     _ => egui::Color32::BLACK,
@@ -557,7 +616,7 @@ impl EditorApp {
             handle,
             egui::Align2::CENTER_CENTER,
             "↻",
-            egui::FontId::proportional(10.0),
+            egui::FontId::proportional(crate::theme::scaled_font_size(10.0, self.ui_font_size)),
             accent,
         );
     }
@@ -595,7 +654,8 @@ impl EditorApp {
                     ],
                     egui::Stroke::new(1.0_f32, colors.border),
                 );
-                let font = egui::FontId::monospace(9.0);
+                let font =
+                    egui::FontId::monospace(crate::theme::scaled_font_size(9.0, self.ui_font_size));
                 let step = crate::app::ruler_step_doc(self.zoom, 50.0);
                 let start_doc = ((band.left() - image_left) / self.zoom).floor() as i32;
                 let end_doc = ((band.right() - image_left) / self.zoom).ceil() as i32;
@@ -645,7 +705,7 @@ impl EditorApp {
         let border = colors.border;
         let tick_color = colors.tick;
         let label_color = colors.label;
-        let font = egui::FontId::monospace(9.0);
+        let font = egui::FontId::monospace(crate::theme::scaled_font_size(9.0, self.ui_font_size));
 
         let top_band = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), thickness));
         let left_band = egui::Rect::from_min_size(
@@ -1108,8 +1168,8 @@ impl EditorApp {
             }
             Tool::Move => {
                 if point_inside && response.drag_started_by(primary) {
-                    let selection_started = self.paste_transform.is_none()
-                        && self.start_selection_transform();
+                    let selection_started =
+                        self.paste_transform.is_none() && self.start_selection_transform();
                     if selection_started {
                         let last = response
                             .interact_pointer_pos()

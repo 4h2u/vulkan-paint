@@ -41,11 +41,16 @@ pub(crate) const DEFAULT_SHOW_RULERS: bool = true;
 pub(crate) const DEFAULT_THEME_ACCENT: [u8; 3] = [0xe7, 0xa3, 0xb4];
 /// Default transparency of the selected-area tint (percent).
 pub(crate) const DEFAULT_SELECTION_FILL_TRANSPARENCY: u8 = 75;
+pub(crate) const DEFAULT_UI_FONT_SIZE: f32 = 18.0;
+pub(crate) const MIN_UI_FONT_SIZE: f32 = 12.0;
+pub(crate) const MAX_UI_FONT_SIZE: f32 = 30.0;
+fn default_ui_font_size() -> f32 {
+    DEFAULT_UI_FONT_SIZE
+}
 
 fn default_selection_fill_transparency() -> u8 {
     DEFAULT_SELECTION_FILL_TRANSPARENCY
 }
-
 
 /// Maximum number of stored custom font files.
 pub(crate) const MAX_CUSTOM_FONTS: usize = 16;
@@ -382,6 +387,8 @@ pub(crate) struct PersistedSettings {
     pub(crate) theme: Theme,
     /// UI font family.
     pub(crate) ui_font: UiFont,
+    #[serde(default = "default_ui_font_size")]
+    pub(crate) ui_font_size: f32,
     /// Additionally imported TTF/OTF files.
     pub(crate) custom_fonts: Vec<PathBuf>,
     /// Active custom font file; `None` = bundled UiFont.
@@ -470,6 +477,7 @@ impl Default for PersistedSettings {
             show_rulers: DEFAULT_SHOW_RULERS,
             theme: Theme::default(),
             ui_font: UiFont::default(),
+            ui_font_size: DEFAULT_UI_FONT_SIZE,
             custom_fonts: Vec::new(),
             custom_font: None,
             theme_accent: DEFAULT_THEME_ACCENT,
@@ -539,6 +547,12 @@ impl PersistedSettings {
         );
         self.brush_hardness = clamp_or(self.brush_hardness, 0.0, 1.0, defaults.brush_hardness);
         self.brush_opacity = clamp_or(self.brush_opacity, 0.01, 1.0, defaults.brush_opacity);
+        self.ui_font_size = clamp_or(
+            self.ui_font_size,
+            MIN_UI_FONT_SIZE,
+            MAX_UI_FONT_SIZE,
+            defaults.ui_font_size,
+        );
         self.shape_stroke_width = clamp_or(
             self.shape_stroke_width,
             MIN_STROKE_WIDTH,
@@ -837,6 +851,42 @@ mod tests {
         assert!((0.0..=1.0).contains(&settings.brush_hardness));
         assert_eq!(settings.brush_presets, default_brush_presets());
         assert!(!settings.brush_airbrush);
+        assert_eq!(settings.ui_font_size, DEFAULT_UI_FONT_SIZE);
+    }
+
+    #[test]
+    fn ui_font_size_is_backward_compatible_and_sanitized() {
+        let mut value = serde_json::to_value(PersistedSettings::default()).unwrap();
+        value.as_object_mut().unwrap().remove("ui_font_size");
+        let old: PersistedSettings = serde_json::from_value(value).unwrap();
+        assert_eq!(old.ui_font_size, DEFAULT_UI_FONT_SIZE);
+        assert_eq!(
+            PersistedSettings {
+                ui_font_size: f32::NAN,
+                ..Default::default()
+            }
+            .sanitized()
+            .ui_font_size,
+            DEFAULT_UI_FONT_SIZE
+        );
+        assert_eq!(
+            PersistedSettings {
+                ui_font_size: 99.0,
+                ..Default::default()
+            }
+            .sanitized()
+            .ui_font_size,
+            MAX_UI_FONT_SIZE
+        );
+        assert_eq!(
+            PersistedSettings {
+                ui_font_size: 0.0,
+                ..Default::default()
+            }
+            .sanitized()
+            .ui_font_size,
+            MIN_UI_FONT_SIZE
+        );
     }
 
     #[test]

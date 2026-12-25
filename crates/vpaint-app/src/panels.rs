@@ -9,6 +9,30 @@ use vpaint_core::{
 
 use crate::app::{FileDialog, PasteCanvasChoice, PendingAction, ResizeDialogState};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConfirmShortcut {
+    Save,
+    SaveCopy,
+    Discard,
+    Cancel,
+}
+fn confirm_shortcut(input: &egui::InputState) -> Option<ConfirmShortcut> {
+    let ctrl = input.modifiers.ctrl || input.modifiers.command;
+    if input.key_pressed(egui::Key::Escape) {
+        return Some(ConfirmShortcut::Cancel);
+    }
+    if ctrl && input.modifiers.shift && input.key_pressed(egui::Key::S) {
+        return Some(ConfirmShortcut::SaveCopy);
+    }
+    if ctrl && input.key_pressed(egui::Key::S) {
+        return Some(ConfirmShortcut::Save);
+    }
+    if ctrl && input.key_pressed(egui::Key::D) {
+        return Some(ConfirmShortcut::Discard);
+    }
+    None
+}
+
 /// Submenu trigger in the chip/button look. Style must be set directly on the
 /// parent UI (no ui.scope), otherwise the submenu stays open while hovering
 /// other entries.
@@ -2422,6 +2446,16 @@ impl super::app::EditorApp {
                     }
                 });
         });
+        crate::theme::note_slider(ui.ctx());
+        if ui
+            .add(egui::Slider::new(&mut self.ui_font_size, 12.0..=30.0).text("UI font size"))
+            .changed()
+        {
+            self.ui_font_size = self.ui_font_size.clamp(12.0, 30.0);
+            crate::theme::install_ui_font_size(ui.ctx(), self.ui_font_size);
+            ui.ctx().request_repaint();
+        }
+        ui.label("Text only; panel size and document zoom stay unchanged.");
         ui.horizontal(|ui| {
             if crate::theme::button(ui, "Add custom font…").clicked() {
                 self.open_dialog(FileDialog::ImportFont);
@@ -6176,6 +6210,25 @@ impl super::app::EditorApp {
         let mut save_copy = false;
         let mut discard = false;
         let mut cancel = false;
+        if let Some(shortcut) = ctx.input(confirm_shortcut) {
+            match shortcut {
+                ConfirmShortcut::Save => save = true,
+                ConfirmShortcut::SaveCopy => save_copy = true,
+                ConfirmShortcut::Discard => discard = true,
+                ConfirmShortcut::Cancel => cancel = true,
+            }
+            ctx.input_mut(|input| {
+                input.events.retain(|event| {
+                    !matches!(
+                        event,
+                        egui::Event::Key {
+                            key: egui::Key::S | egui::Key::D | egui::Key::Escape,
+                            ..
+                        }
+                    )
+                })
+            });
+        }
         egui::Window::new(title)
             .id(egui::Id::new("vpaint_confirm_dialog"))
             .collapsible(false)
@@ -6194,19 +6247,19 @@ impl super::app::EditorApp {
                     .on_hover_text(copy_path.display().to_string());
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
-                    if crate::theme::button(ui, "Save and continue").clicked() {
+                    if crate::theme::button(ui, "Save and continue (Ctrl+S)").clicked() {
                         save = true;
                     }
-                    if crate::theme::button(ui, "Save under new name")
+                    if crate::theme::button(ui, "Save under new name (Ctrl+Shift+S)")
                         .on_hover_text(format!("Save as {} and continue", copy_path.display()))
                         .clicked()
                     {
                         save_copy = true;
                     }
-                    if crate::theme::button(ui, "Discard").clicked() {
+                    if crate::theme::button(ui, "Discard (Ctrl+D)").clicked() {
                         discard = true;
                     }
-                    if crate::theme::button(ui, "Cancel").clicked() {
+                    if crate::theme::button(ui, "Cancel (Esc)").clicked() {
                         cancel = true;
                     }
                 });
@@ -6529,6 +6582,36 @@ fn paint_visualizer(
 mod tests {
     use super::*;
     use crate::radial::RadialAction;
+
+    #[test]
+    fn confirm_shortcuts_are_specific_and_prioritize_save_as() {
+        let event = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let mut input = egui::InputState::default();
+        input.modifiers = egui::Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
+        input.events = vec![event(egui::Key::S, input.modifiers)];
+        assert_eq!(confirm_shortcut(&input), Some(ConfirmShortcut::SaveCopy));
+        input.modifiers = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        input.events = vec![event(egui::Key::S, input.modifiers)];
+        assert_eq!(confirm_shortcut(&input), Some(ConfirmShortcut::Save));
+        input.events = vec![event(egui::Key::D, input.modifiers)];
+        assert_eq!(confirm_shortcut(&input), Some(ConfirmShortcut::Discard));
+        input = egui::InputState::default();
+        input.events = vec![event(egui::Key::Escape, egui::Modifiers::NONE)];
+        assert_eq!(confirm_shortcut(&input), Some(ConfirmShortcut::Cancel));
+    }
 
     #[test]
     fn every_radial_panel_has_actions_and_uses_existing_state() {

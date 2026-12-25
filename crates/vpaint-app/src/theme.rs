@@ -214,6 +214,26 @@ pub(crate) fn install_ui_font(
     ctx.data_mut(|data| data.insert_temp(id, stamp));
 }
 
+pub(crate) fn scaled_font_size(base: f32, configured: f32) -> f32 {
+    base * configured.clamp(12.0, 30.0) / 18.0
+}
+pub(crate) fn install_ui_font_size(ctx: &egui::Context, configured: f32) {
+    let size = configured.clamp(12.0, 30.0);
+    let id = egui::Id::new("vpaint_ui_font_size");
+    if ctx.data(|data| data.get_temp::<f32>(id)) == Some(size) {
+        return;
+    }
+    let defaults = egui::Style::default();
+    let mut style = (*ctx.style()).clone();
+    for (name, font) in &mut style.text_styles {
+        if let Some(base) = defaults.text_styles.get(name) {
+            font.size = scaled_font_size(base.size, size);
+        }
+    }
+    ctx.set_style(style);
+    ctx.data_mut(|data| data.insert_temp(id, size));
+}
+
 pub(crate) fn path_fingerprint(path: Option<&std::path::Path>) -> u64 {
     let Some(path) = path else {
         return 0;
@@ -317,12 +337,15 @@ fn vertical_kanji(ui: &egui::Ui, text: &str, right_edge: bool, color: egui::Colo
     let y = rect.top() + 132.0;
     let angle = std::f32::consts::FRAC_PI_2;
     let id = egui::Id::new(("vpaint_vertical_kanji", text, color));
-    let galley = if let Some(galley) = ui.ctx().data(|data| data.get_temp::<std::sync::Arc<egui::Galley>>(id))
+    let galley = if let Some(galley) = ui
+        .ctx()
+        .data(|data| data.get_temp::<std::sync::Arc<egui::Galley>>(id))
     {
         galley
     } else {
         let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
-        ui.ctx().data_mut(|data| data.insert_temp(id, galley.clone()));
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(id, galley.clone()));
         galley
     };
     let mut shape = egui::epaint::TextShape::new(egui::pos2(x, y), galley, color);
@@ -630,15 +653,21 @@ pub(crate) fn enlarge_panel_text(ui: &mut egui::Ui) {
 /// Layers bar: buttons and names one step larger than the rest.
 pub(crate) fn enlarge_layers_text(ui: &mut egui::Ui) {
     let style = ui.style_mut();
+    let body = style
+        .text_styles
+        .get(&egui::TextStyle::Body)
+        .map(|font| font.size)
+        .unwrap_or(18.0);
+    style.text_styles.insert(
+        egui::TextStyle::Small,
+        egui::FontId::proportional((body - 2.0).max(10.0)),
+    );
     style
         .text_styles
-        .insert(egui::TextStyle::Small, egui::FontId::proportional(16.0));
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(body));
     style
         .text_styles
-        .insert(egui::TextStyle::Body, egui::FontId::proportional(18.0));
-    style
-        .text_styles
-        .insert(egui::TextStyle::Button, egui::FontId::proportional(18.0));
+        .insert(egui::TextStyle::Button, egui::FontId::proportional(body));
 }
 
 /// In egui the slider knob is fill = rail, stroke = text color. After that, only
@@ -655,7 +684,10 @@ pub(crate) fn slider_recolor_needed(drawn: bool) -> bool {
 }
 
 pub(crate) fn solid_slider_handles(ctx: &egui::Context, theme: Theme, accent: egui::Color32) {
-    let drawn = ctx.data(|data| data.get_temp::<bool>(egui::Id::new(SLIDER_DRAWN)).unwrap_or(false));
+    let drawn = ctx.data(|data| {
+        data.get_temp::<bool>(egui::Id::new(SLIDER_DRAWN))
+            .unwrap_or(false)
+    });
     ctx.data_mut(|data| data.insert_temp(egui::Id::new(SLIDER_DRAWN), false));
     if !slider_recolor_needed(drawn) {
         return;
