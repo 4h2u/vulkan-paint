@@ -1322,8 +1322,8 @@ impl super::app::EditorApp {
                                 |ui| match index {
                                     0 => crate::theme::icon_button(ui, "−"),
                                     1 => crate::theme::icon_button(ui, "+"),
-                                    2 => crate::theme::small_button(ui, "1:1"),
-                                    _ => crate::theme::small_button(ui, "Fit"),
+                                    2 => crate::theme::small_button_no_wrap(ui, "1:1"),
+                                    _ => crate::theme::small_button_no_wrap(ui, "Fit"),
                                 },
                             );
                             let response = response.inner;

@@ -790,6 +790,15 @@ pub(crate) fn small_button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>)
     ui.add(CornerButton::new(text).small())
 }
 
+/// Compact button whose short label must never wrap (e.g. `1:1` in the
+/// responsive floating-toolbar zoom row).
+pub(crate) fn small_button_no_wrap(
+    ui: &mut egui::Ui,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    ui.add(CornerButton::new(text).small().no_wrap())
+}
+
 /// Compact icon button: same height as `small_button`, but a larger glyph.
 pub(crate) fn icon_button(ui: &mut egui::Ui, glyph: &str) -> egui::Response {
     ui.add(CornerButton::new(egui::RichText::new(glyph).size(17.0)).icon())
@@ -850,6 +859,7 @@ pub(crate) struct CornerButton {
     text: egui::WidgetText,
     small: bool,
     icon: bool,
+    no_wrap: bool,
 }
 
 impl CornerButton {
@@ -858,7 +868,13 @@ impl CornerButton {
             text: text.into(),
             small: false,
             icon: false,
+            no_wrap: false,
         }
+    }
+
+    pub(crate) fn no_wrap(mut self) -> Self {
+        self.no_wrap = true;
+        self
     }
 
     pub(crate) fn small(mut self) -> Self {
@@ -955,7 +971,11 @@ impl egui::Widget for CornerButton {
         } else {
             egui::vec2(11.0, 5.0)
         };
-        let wrap = (ui.available_width() - padding.x * 2.0).max(0.0);
+        let wrap = if self.no_wrap {
+            f32::INFINITY
+        } else {
+            (ui.available_width() - padding.x * 2.0).max(0.0)
+        };
         let style = if self.small {
             egui::TextStyle::Small
         } else {
