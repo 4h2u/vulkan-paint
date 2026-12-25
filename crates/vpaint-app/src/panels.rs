@@ -1165,8 +1165,47 @@ impl super::app::EditorApp {
         let cell = 26.0 * scale;
         let gap = 6.0 * scale;
         let columns = if width >= 2.0 * cell + gap { 2 } else { 1 };
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.add_space(4.0);
+        // Straight top-down layout: icon grid first, then the vertical zoom
+        // controls. The old bottom-up wrapper let the vertical zoom column
+        // overlap the grid and collapsed the scroll area to a few rows.
+        ui.vertical(|ui| {
+            let max_grid_height = (ui.ctx().screen_rect().height() * 0.65).max(180.0);
+            egui::ScrollArea::vertical()
+                .id_salt("vpaint_compact_tools_scroll")
+                .auto_shrink([false, true])
+                .max_height(max_grid_height)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                    for chunk in Tool::ALL.chunks(columns) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            for tool in chunk {
+                                let hint = match tool.shortcut() {
+                                    Some(key) if tool.shortcut_group().is_some() => format!(
+                                        "{} (group: press repeatedly, Shift backwards) — {}",
+                                        key.to_ascii_uppercase(),
+                                        tool.label()
+                                    ),
+                                    Some(key) => {
+                                        format!("{} — {}", key.to_ascii_uppercase(), tool.label())
+                                    }
+                                    None => format!("{} (drag)", tool.label()),
+                                };
+                                if crate::tool_icon::tool_icon_button(
+                                    ui,
+                                    self.tool == *tool,
+                                    *tool,
+                                )
+                                .on_hover_text(hint)
+                                .clicked()
+                                {
+                                    self.select_tool(*tool);
+                                }
+                            }
+                        });
+                    }
+                });
+            ui.separator();
             ui.vertical(|ui| {
                 if crate::theme::icon_button(ui, "−").clicked() {
                     self.zoom_by(0.8);
@@ -1181,42 +1220,6 @@ impl super::app::EditorApp {
                     self.fit_pending = true;
                 }
             });
-            ui.separator();
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-                        for chunk in Tool::ALL.chunks(columns) {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap;
-                                for tool in chunk {
-                                    let hint = match tool.shortcut() {
-                                        Some(key) if tool.shortcut_group().is_some() => format!(
-                                            "{} (group: press repeatedly, Shift backwards) — {}",
-                                            key.to_ascii_uppercase(),
-                                            tool.label()
-                                        ),
-                                        Some(key) => {
-                                            format!("{} — {}", key.to_ascii_uppercase(), tool.label())
-                                        }
-                                        None => format!("{} (drag)", tool.label()),
-                                    };
-                                    if crate::tool_icon::tool_icon_button(
-                                        ui,
-                                        self.tool == *tool,
-                                        *tool,
-                                    )
-                                    .on_hover_text(hint)
-                                    .clicked()
-                                    {
-                                        self.select_tool(*tool);
-                                    }
-                                }
-                            });
-                        }
-                    });
-                });
         });
     }
 
