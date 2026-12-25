@@ -1072,7 +1072,8 @@ impl super::app::EditorApp {
             return;
         }
         let amount = crate::theme::fold_amount(ctx, "vpaint_tools_fold", open);
-        let width = crate::theme::fold_width(amount, 200.0);
+        let tool_scale = self.ui_font_size.clamp(12.0, 30.0) / 18.0;
+        let width = crate::theme::fold_width(amount, 200.0 * tool_scale);
         let frame = crate::theme::toolbar_frame(&ctx.style(), self.theme)
             .inner_margin(egui::Margin::same(6));
         egui::SidePanel::left("vpaint_toolbar")

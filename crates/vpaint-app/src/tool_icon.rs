@@ -9,19 +9,24 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, selected: bool, tool: Tool) -> egui::R
     let width = ui.available_width();
     let text_color = ui.visuals().text_color();
     let accent = ui.visuals().selection.stroke.color;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
+    let scale = crate::theme::configured_ui_font_size(ui.ctx()) / 18.0;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, 22.0 * scale), egui::Sense::click());
     let icon_color = if selected || response.hovered() {
         accent
     } else {
         text_color
     };
-    let icon = egui::Rect::from_min_size(rect.min + egui::vec2(2.0, 3.0), egui::vec2(16.0, 16.0));
+    let icon = egui::Rect::from_min_size(
+        rect.min + egui::vec2(2.0 * scale, 3.0 * scale),
+        egui::vec2(16.0 * scale, 16.0 * scale),
+    );
     paint(ui.painter(), icon, tool, icon_color);
     ui.painter().text(
-        rect.min + egui::vec2(22.0, 3.0),
+        rect.min + egui::vec2(22.0 * scale, 3.0 * scale),
         egui::Align2::LEFT_TOP,
         tool.label(),
-        egui::FontId::proportional(12.5),
+        egui::FontId::proportional(12.5 * scale),
         text_color,
     );
     // Show the keyboard shortcut next to the tool while hovering. Tooltips
@@ -34,16 +39,16 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, selected: bool, tool: Tool) -> egui::R
         } else {
             key.to_ascii_uppercase().to_string()
         };
-        let font = egui::FontId::proportional(11.0);
+        let font = egui::FontId::proportional(11.0 * scale);
         let galley = ui
             .painter()
             .layout_no_wrap(label.clone(), font.clone(), accent);
         let badge = egui::Rect::from_center_size(
-            egui::pos2(rect.right() - 5.0 - galley.size().x / 2.0, rect.center().y),
-            galley.size() + egui::vec2(8.0, 4.0),
+            egui::pos2(rect.right() - 5.0 * scale - galley.size().x / 2.0, rect.center().y),
+            galley.size() + egui::vec2(8.0 * scale, 4.0 * scale),
         );
         ui.painter()
-            .rect_filled(badge, 3.0, accent.gamma_multiply(0.16));
+            .rect_filled(badge, 3.0 * scale, accent.gamma_multiply(0.16));
         ui.painter().text(
             badge.center(),
             egui::Align2::CENTER_CENTER,
@@ -56,10 +61,10 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, selected: bool, tool: Tool) -> egui::R
         let y = rect.bottom() - 1.0;
         ui.painter().line_segment(
             [
-                egui::pos2(rect.left() + 22.0, y),
-                egui::pos2(rect.right() - 4.0, y),
+                egui::pos2(rect.left() + 22.0 * scale, y),
+                egui::pos2(rect.right() - 4.0 * scale, y),
             ],
-            egui::Stroke::new(2.0_f32, accent),
+            egui::Stroke::new((2.0 * scale).max(1.0), accent),
         );
     }
     response

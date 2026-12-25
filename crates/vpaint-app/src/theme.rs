@@ -247,6 +247,12 @@ pub(crate) fn install_ui_font_size(ctx: &egui::Context, configured: f32) {
     ctx.data_mut(|data| data.insert_temp(id, size));
 }
 
+pub(crate) fn configured_ui_font_size(ctx: &egui::Context) -> f32 {
+    ctx.data(|data| data.get_temp::<f32>(egui::Id::new("vpaint_ui_font_size")))
+        .unwrap_or(18.0)
+        .clamp(12.0, 30.0)
+}
+
 pub(crate) fn path_fingerprint(path: Option<&std::path::Path>) -> u64 {
     let Some(path) = path else {
         return 0;
@@ -792,9 +798,10 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, glyph: &str) -> egui::Response {
 /// Group subheading in the toolbar, readable in every theme.
 pub(crate) fn tool_group_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
     let accent = ui_accent(ui);
+    let size = scaled_font_size(12.0, configured_ui_font_size(ui.ctx()));
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(en).size(12.0).strong().color(accent));
-        ui.label(egui::RichText::new(jp).size(12.0).color(accent));
+        ui.label(egui::RichText::new(en).size(size).strong().color(accent));
+        ui.label(egui::RichText::new(jp).size(size).color(accent));
     });
 }
 
