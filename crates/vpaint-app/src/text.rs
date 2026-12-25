@@ -501,6 +501,122 @@ fn render_text_impl(
     painted > 0
 }
 
+/// Renders `text` into a new transparent surface sized to the text bounds.
+///
+/// Returns `(surface, origin)` where `origin` is the top-left position of the
+/// text within the surface (may be negative due to glyph bearings). The
+/// surface is sized to fit all rendered pixels. Returns `None` for empty text
+/// or when no pixels were painted.
+///
+/// This is used to create a floating text layer that can be transformed
+/// (moved/scaled/rotated) before being committed to the document.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_text_to_surface(
+    text: &str,
+    position: Point,
+    size: f32,
+    color: Rgba8,
+    style: TextStyle,
+    align: TextAlign,
+    family: &str,
+    canvas_width: u32,
+    canvas_height: u32,
+) -> Option<(Surface, Point)> {
+    let font = font_for_family(family, style)?;
+    if text.is_empty() || color.a == 0 || canvas_width == 0 || canvas_height == 0 {
+        return None;
+    }
+    let size = clamp_size(size);
+    let available_width = (canvas_width as i32 - position.x).max(1) as f32;
+    let lines = layout_text_impl(font, text, size, available_width);
+    if lines.is_empty() {
+        return None;
+    }
+    let (new_line_size, ascent) = line_height(font, size);
+
+    // First pass: compute bounds of all glyphs.
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    let mut baseline = position.y as f32 + ascent;
+
+    for line in &lines {
+        let align_offset = line_align_offset(align, available_width, line.width);
+        for glyph in &line.glyphs {
+            let (metrics, _) = font.rasterize(glyph.character, size);
+            if metrics.width == 0 || metrics.height == 0 {
+                continue;
+            }
+            let glyph_left = position.x as f32 + align_offset + glyph.x + metrics.xmin as f32;
+            let glyph_top = baseline - (metrics.height as f32 + metrics.ymin as f32);
+            let left = glyph_left as i32;
+            let top = glyph_top as i32;
+            let right = left + metrics.width as i32;
+            let bottom = top + metrics.height as i32;
+            min_x = min_x.min(left);
+            min_y = min_y.min(top);
+            max_x = max_x.max(right);
+            max_y = max_y.max(bottom);
+        }
+        baseline += new_line_size;
+    }
+
+    if min_x > max_x || min_y > max_y {
+        return None;
+    }
+
+    let width = (max_x - min_x) as u32;
+    let height = (max_y - min_y) as u32;
+    if width == 0 || height == 0 {
+        return None;
+    }
+
+    let origin = Point::new(min_x, min_y);
+    let mut surface = Surface::transparent(width, height);
+    let mut painted = 0usize;
+    baseline = position.y as f32 + ascent;
+
+    for line in &lines {
+        let align_offset = line_align_offset(align, available_width, line.width);
+        for glyph in &line.glyphs {
+            let (metrics, bitmap) = font.rasterize(glyph.character, size);
+            if metrics.width == 0 || metrics.height == 0 {
+                continue;
+            }
+            let glyph_left = position.x as f32 + align_offset + glyph.x + metrics.xmin as f32;
+            let glyph_top = baseline - (metrics.height as f32 + metrics.ymin as f32);
+            for (index, coverage) in bitmap.iter().enumerate() {
+                if *coverage == 0 {
+                    continue;
+                }
+                let px = glyph_left as i32 + (index % metrics.width) as i32 - min_x;
+                let py = glyph_top as i32 + (index / metrics.width) as i32 - min_y;
+                let point = Point::new(px, py);
+                let alpha = (u32::from(*coverage) * u32::from(color.a) / 255) as u8;
+                if alpha == 0 {
+                    continue;
+                }
+                let Some(destination) = surface.get(point) else {
+                    continue;
+                };
+                let blended =
+                    blend_over(destination, color.with_alpha(alpha), BlendMode::Normal, 1.0);
+                if surface.set(point, blended) {
+                    painted += 1;
+                }
+            }
+        }
+        baseline += new_line_size;
+    }
+
+    if painted > 0 {
+        Some((surface, origin))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

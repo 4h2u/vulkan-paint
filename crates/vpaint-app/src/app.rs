@@ -3963,6 +3963,8 @@ impl EditorApp {
             self.status = "Text: click inside the canvas needed.".to_owned();
             return;
         }
+        // Commit any active text transform before opening a new dialog.
+        self.commit_paste_transform();
         self.text_position = position;
         self.text_params = TextParams {
             color: self.color,
