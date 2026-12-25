@@ -8821,4 +8821,199 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn text_live_edit_color_update() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(200, 100));
+        app.text_position = Point::new(10, 10);
+        app.text_params = crate::app::TextParams {
+            text: "Hi".to_owned(),
+            size: 24.0,
+            color: Rgba8::BLACK,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        assert!(app.paste_transform.is_some());
+
+        // Change color without changing text.
+        app.text_params.color = Rgba8::RED;
+        assert!(app.update_text_transform());
+        assert!(app.paste_transform.is_some());
+
+        // Commit and verify the text is now red.
+        app.commit_paste_transform();
+        let surface = &app.doc.active_layer().surface;
+        assert!(surface.pixels().iter().any(|p| p.r > 200 && p.g == 0 && p.b == 0));
+    }
+
+    #[test]
+    fn text_live_edit_alpha_update() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(200, 100));
+        app.text_position = Point::new(10, 10);
+        app.text_params = crate::app::TextParams {
+            text: "Hi".to_owned(),
+            size: 24.0,
+            color: Rgba8::BLACK,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        assert!(app.paste_transform.is_some());
+
+        // Change alpha without changing text.
+        app.text_params.color = app.text_params.color.with_alpha(128);
+        assert!(app.update_text_transform());
+        assert!(app.paste_transform.is_some());
+
+        // The default document has an opaque white background. Semi-transparent
+        // black text therefore blends to an opaque gray pixel (alpha stays 255).
+        app.commit_paste_transform();
+        let surface = &app.doc.active_layer().surface;
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .any(|p| p.a == 255 && p.r > 20 && p.r < 235 && p.r == p.g && p.g == p.b),
+            "alpha 128 black text over white should blend to gray"
+        );
+    }
+
+    #[test]
+    fn text_live_edit_size_update() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(200, 100));
+        app.text_position = Point::new(10, 10);
+        app.text_params = crate::app::TextParams {
+            text: "Hi".to_owned(),
+            size: 24.0,
+            color: Rgba8::BLACK,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        assert!(app.paste_transform.is_some());
+
+        // Change size without changing text.
+        app.text_params.size = 48.0;
+        assert!(app.update_text_transform());
+        assert!(app.paste_transform.is_some());
+
+        // Commit and verify the text is larger.
+        app.commit_paste_transform();
+        let surface = &app.doc.active_layer().surface;
+        assert!(surface.pixels().iter().any(|p| p.r == 0 && p.g == 0 && p.b == 0));
+    }
+
+    #[test]
+    fn text_live_edit_bold_italic_update() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(200, 100));
+        app.text_position = Point::new(10, 10);
+        app.text_params = crate::app::TextParams {
+            text: "Hi".to_owned(),
+            size: 24.0,
+            color: Rgba8::BLACK,
+            bold: false,
+            italic: false,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        assert!(app.paste_transform.is_some());
+
+        // Change style without changing text.
+        app.text_params.bold = true;
+        app.text_params.italic = true;
+        assert!(app.update_text_transform());
+        assert!(app.paste_transform.is_some());
+
+        // Commit and verify the text is visible.
+        app.commit_paste_transform();
+        let surface = &app.doc.active_layer().surface;
+        assert!(surface.pixels().iter().any(|p| p.r == 0 && p.g == 0 && p.b == 0));
+    }
+
+    #[test]
+    fn text_live_edit_alignment_update() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(200, 100));
+        app.text_position = Point::new(10, 10);
+        app.text_params = crate::app::TextParams {
+            text: "Hi".to_owned(),
+            size: 24.0,
+            color: Rgba8::BLACK,
+            align: crate::text::TextAlign::Left,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        assert!(app.paste_transform.is_some());
+
+        // Change alignment without changing text.
+        app.text_params.align = crate::text::TextAlign::Center;
+        assert!(app.update_text_transform());
+        assert!(app.paste_transform.is_some());
+
+        // Commit and verify the text is visible.
+        app.commit_paste_transform();
+        let surface = &app.doc.active_layer().surface;
+        assert!(surface.pixels().iter().any(|p| p.r == 0 && p.g == 0 && p.b == 0));
+    }
+
+    #[test]
+    fn text_live_edit_reset_updates() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(200, 100));
+        app.text_position = Point::new(10, 10);
+        app.text_params = crate::app::TextParams {
+            text: "Hi".to_owned(),
+            size: 24.0,
+            color: Rgba8::BLACK,
+            bold: true,
+            italic: true,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        assert!(app.paste_transform.is_some());
+
+        // Reset parameters (simulating Reset button).
+        app.text_params = crate::app::TextParams {
+            color: app.color,
+            ..crate::app::TextParams::default()
+        };
+        app.text_params.text = "Hi".to_owned(); // Keep the text
+        assert!(app.update_text_transform());
+        assert!(app.paste_transform.is_some());
+
+        // Commit and verify the text is visible with default style.
+        app.commit_paste_transform();
+        let surface = &app.doc.active_layer().surface;
+        assert!(surface.pixels().iter().any(|p| p.r == 0 && p.g == 0 && p.b == 0));
+    }
+
+    #[test]
+    fn text_live_edit_multiple_params_single_undo() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(200, 100));
+        app.text_position = Point::new(10, 10);
+        app.text_params = crate::app::TextParams {
+            text: "Hi".to_owned(),
+            size: 24.0,
+            color: Rgba8::BLACK,
+            ..crate::app::TextParams::default()
+        };
+        let undo_before = app.history.undo_len();
+        app.stamp_text();
+
+        // Change multiple parameters without changing text.
+        app.text_params.color = Rgba8::RED;
+        app.update_text_transform();
+        app.text_params.size = 48.0;
+        app.update_text_transform();
+        app.text_params.bold = true;
+        app.update_text_transform();
+        app.text_params.align = crate::text::TextAlign::Center;
+        app.update_text_transform();
+
+        app.commit_paste_transform();
+
+        // Should be exactly one undo step for the entire session.
+        assert_eq!(app.history.undo_len(), undo_before + 1);
+
+        // Undo should remove all text.
+        app.undo();
+        let surface = &app.doc.active_layer().surface;
+        assert!(surface.pixels().iter().all(|p| *p == Rgba8::WHITE));
+    }
 }

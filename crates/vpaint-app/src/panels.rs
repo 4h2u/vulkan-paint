@@ -6469,7 +6469,8 @@ impl super::app::EditorApp {
             .collapsible(false)
             .resizable(false)
             .open(&mut window_open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.screen_rect().center())
             .show(ctx, |ui| {
                 ui.set_min_width(460.0);
                 ui.label(format!(
@@ -6484,10 +6485,11 @@ impl super::app::EditorApp {
                         "Editing active text — transform handles remain visible. Move/scale/rotate with handles, edit text below.",
                     );
                 }
+                let mut params_changed = false;
                 ui.horizontal(|ui| {
                     ui.label("Font:");
                     let families = crate::text::system_families();
-                    egui::ComboBox::from_id_salt("vpaint_text_family")
+                    let family_response = egui::ComboBox::from_id_salt("vpaint_text_family")
                         .selected_text(self.text_params.family.clone())
                         .width(240.0)
                         .show_ui(ui, |ui| {
@@ -6500,6 +6502,9 @@ impl super::app::EditorApp {
                                 );
                             }
                         });
+                    if family_response.response.changed() {
+                        params_changed = true;
+                    }
                     if !families
                         .iter()
                         .any(|family| family == &self.text_params.family)
@@ -6514,14 +6519,20 @@ impl super::app::EditorApp {
                         .desired_width(f32::INFINITY)
                         .hint_text("Enter text…"),
                 );
+                if text_response.changed() {
+                    params_changed = true;
+                }
 
                 ui.horizontal(|ui| {
                     ui.label("Size:");
-                    ui.add(
+                    let size_response = ui.add(
                         egui::DragValue::new(&mut self.text_params.size)
                             .range(crate::text::MIN_TEXT_SIZE..=crate::text::MAX_TEXT_SIZE)
                             .speed(1.0),
                     );
+                    if size_response.changed() {
+                        params_changed = true;
+                    }
                     ui.label("Color:");
                     let mut rgb = [
                         self.text_params.color.r,
@@ -6532,6 +6543,7 @@ impl super::app::EditorApp {
                         let alpha = self.text_params.color.a;
                         self.text_params.color =
                             vpaint_core::Rgba8::new(rgb[0], rgb[1], rgb[2], alpha);
+                        params_changed = true;
                     }
                     let mut alpha = u32::from(self.text_params.color.a);
                     crate::theme::note_slider(ui.ctx());
@@ -6540,12 +6552,17 @@ impl super::app::EditorApp {
                         .changed()
                     {
                         self.text_params.color = self.text_params.color.with_alpha(alpha as u8);
+                        params_changed = true;
                     }
                 });
 
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.text_params.bold, "Bold");
-                    ui.checkbox(&mut self.text_params.italic, "Italic");
+                    if ui.checkbox(&mut self.text_params.bold, "Bold").changed() {
+                        params_changed = true;
+                    }
+                    if ui.checkbox(&mut self.text_params.italic, "Italic").changed() {
+                        params_changed = true;
+                    }
                     ui.separator();
                     ui.label("Ausrichtung:");
                     for align in [
@@ -6553,7 +6570,9 @@ impl super::app::EditorApp {
                         crate::text::TextAlign::Center,
                         crate::text::TextAlign::Right,
                     ] {
-                        ui.radio_value(&mut self.text_params.align, align, align.label());
+                        if ui.radio_value(&mut self.text_params.align, align, align.label()).changed() {
+                            params_changed = true;
+                        }
                     }
                 });
                 if !crate::text::fonts_loaded() {
@@ -6587,6 +6606,7 @@ impl super::app::EditorApp {
                             color: self.color,
                             ..crate::app::TextParams::default()
                         };
+                        params_changed = true;
                     }
                     let can_apply = !self.text_params.text.trim().is_empty();
                     if has_active_transform {
@@ -6614,8 +6634,8 @@ impl super::app::EditorApp {
                     }
                 });
 
-                // Live update: if text changed while transform is active, update immediately.
-                if has_active_transform && text_response.changed() {
+                // Live update: if any text parameter changed while transform is active, update immediately.
+                if has_active_transform && params_changed {
                     self.update_text_transform();
                 }
             });
