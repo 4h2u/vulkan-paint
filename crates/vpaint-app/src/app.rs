@@ -2113,6 +2113,10 @@ pub(crate) struct EditorApp {
     pub(crate) show_rulers: bool,
     /// Manually chosen theme accent color.
     pub(crate) theme_accent: [u8; 3],
+    /// Scale vector-rendered egui UI independently of document/canvas zoom.
+    pub(crate) vector_zoom_enabled: bool,
+    /// Vector-rendered UI scale in percent (50..=150).
+    pub(crate) vector_zoom_percent: u16,
     /// Hell/Dunkel-Theme.
     pub(crate) theme: crate::settings::Theme,
     /// UI font family.
@@ -2655,10 +2659,12 @@ impl EditorApp {
         // built-in whole-UI zoom. Disable that global UI zoom so Ctrl+Plus
         // only scales the document and never rescales the panels/status bar.
         ctx.options_mut(|options| options.zoom_with_keyboard = false);
-        // The editor's intended compact UI scale. This equals the previous
-        // Ctrl+- three times (1.0 -> 0.7) and avoids the canvas-zoom shortcut
-        // colliding with egui's global UI zoom.
-        ctx.set_zoom_factor(0.7);
+        // Apply the persisted UI-only scale at startup. Document zoom remains
+        // independent and keeps using the shortcuts handled below.
+        ctx.set_zoom_factor(crate::settings::effective_vector_zoom_factor(
+            settings.vector_zoom_enabled,
+            settings.vector_zoom_percent,
+        ));
         let color_hex_input = crate::color_ui::format_hex(settings.color());
         let recent_effects = crate::effect_menu::ids_from_settings(&settings.recent_effects);
         let mut history = History::new(settings.undo_limit.max(1));
@@ -2724,6 +2730,8 @@ impl EditorApp {
             custom_fonts: settings.custom_fonts.clone(),
             custom_font: settings.custom_font.clone(),
             theme_accent: settings.theme_accent,
+            vector_zoom_enabled: settings.vector_zoom_enabled,
+            vector_zoom_percent: settings.vector_zoom_percent,
             show_tools_panel: settings.show_tools_panel,
             show_history_panel: settings.show_history_panel,
             show_layers_panel: settings.show_layers_panel,
@@ -3268,6 +3276,8 @@ impl EditorApp {
             custom_fonts: self.custom_fonts.clone(),
             custom_font: self.custom_font.clone(),
             theme_accent: self.theme_accent,
+            vector_zoom_enabled: self.vector_zoom_enabled,
+            vector_zoom_percent: self.vector_zoom_percent,
             selection_fill_transparency: self.selection_fill_transparency,
             show_tools_panel: self.show_tools_panel,
             show_history_panel: self.show_history_panel,
@@ -4771,6 +4781,49 @@ impl EditorApp {
             ctx.data_mut(|data| data.insert_temp(id, stamp));
         }
         crate::theme::install_ui_font(ctx, self.ui_font, self.custom_font.as_deref());
+    }
+
+    /// Applies the UI-only vector scale. egui activates a changed factor on
+    /// the next pass; `canvas` observes pixels_per_point and re-fits then.
+    pub(crate) fn apply_vector_zoom(&self, ctx: &egui::Context) {
+        ctx.set_zoom_factor(crate::settings::effective_vector_zoom_factor(
+            self.vector_zoom_enabled,
+            self.vector_zoom_percent,
+        ));
+    }
+
+    pub(crate) fn set_vector_zoom_enabled(&mut self, ctx: &egui::Context, enabled: bool) {
+        if self.vector_zoom_enabled == enabled {
+            return;
+        }
+        self.vector_zoom_enabled = enabled;
+        self.apply_vector_zoom(ctx);
+        self.settings_dirty = true;
+        self.status = if enabled {
+            format!("Vector zoom: {}% (UI only)", self.vector_zoom_percent)
+        } else {
+            "Vector zoom off: native 100% UI; document zoom unchanged".to_owned()
+        };
+    }
+
+    pub(crate) fn set_vector_zoom_percent(&mut self, ctx: &egui::Context, percent: u16) {
+        let percent = percent.clamp(
+            crate::settings::MIN_VECTOR_ZOOM_PERCENT,
+            crate::settings::MAX_VECTOR_ZOOM_PERCENT,
+        );
+        if self.vector_zoom_percent == percent {
+            return;
+        }
+        self.vector_zoom_percent = percent;
+        if self.vector_zoom_enabled {
+            self.apply_vector_zoom(ctx);
+        }
+        self.settings_dirty = true;
+        self.status = if self.vector_zoom_enabled {
+            format!("Vector zoom: {percent}% (UI only)")
+        } else {
+            format!("Vector zoom scale set to {percent}%; enable to apply")
+        };
     }
 
     /// Root directory in portable mode (None = XDG default).
@@ -7547,5 +7600,150 @@ mod tests {
             &ctx,
         );
         assert_eq!(app.theme, crate::settings::Theme::Light);
+    }
+
+    #[test]
+    fn vector_zoom_startup_live_changes_and_document_shortcuts() {
+        let settings = crate::settings::PersistedSettings {
+            vector_zoom_enabled: true,
+            vector_zoom_percent: 125,
+            ..crate::settings::PersistedSettings::default()
+        };
+        let ctx = egui::Context::default();
+        let mut app = EditorApp::from_loaded(
+            Document::new(4, 4),
+            GpuBridge::test_stub(),
+            None,
+            None,
+            "Test".to_owned(),
+            None,
+            settings,
+            &ctx,
+        );
+        // egui applies a requested zoom factor at the beginning of the next pass.
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        assert_eq!(ctx.zoom_factor(), 1.25, "startup applies saved UI scale");
+        assert!(!ctx.options(|options| options.zoom_with_keyboard));
+        assert!(app.vector_zoom_enabled);
+        assert_eq!(app.vector_zoom_percent, 125);
+
+        let document_zoom = app.zoom;
+        app.set_vector_zoom_percent(&ctx, 90);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        assert_eq!(ctx.zoom_factor(), 0.9);
+        assert_eq!(
+            app.zoom, document_zoom,
+            "UI scale leaves document zoom alone"
+        );
+        app.set_vector_zoom_enabled(&ctx, false);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        assert_eq!(ctx.zoom_factor(), 1.0);
+        assert_eq!(
+            app.vector_zoom_percent, 90,
+            "disabled UI retains chosen scale"
+        );
+        app.set_vector_zoom_enabled(&ctx, true);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        assert_eq!(ctx.zoom_factor(), 0.9);
+        let current = app.current_settings();
+        assert!(current.vector_zoom_enabled);
+        assert_eq!(current.vector_zoom_percent, 90);
+
+        // Ctrl+Plus/Minus/0 still target only the document, never egui zoom.
+        let ctrl = egui::Modifiers {
+            command: true,
+            ctrl: true,
+            ..Default::default()
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: ctrl,
+        };
+        let ui_zoom = ctx.zoom_factor();
+        let _ = ctx.run(
+            egui::RawInput {
+                modifiers: ctrl,
+                events: vec![key(egui::Key::Plus)],
+                ..Default::default()
+            },
+            |ctx| app.handle_shortcuts(ctx),
+        );
+        assert_eq!(app.zoom, document_zoom * 1.25);
+        assert_eq!(ctx.zoom_factor(), ui_zoom);
+        let _ = ctx.run(
+            egui::RawInput {
+                modifiers: ctrl,
+                events: vec![key(egui::Key::Minus)],
+                ..Default::default()
+            },
+            |ctx| app.handle_shortcuts(ctx),
+        );
+        assert!((app.zoom - document_zoom).abs() < 1e-6);
+        assert_eq!(ctx.zoom_factor(), ui_zoom);
+        app.set_zoom(2.0);
+        let _ = ctx.run(
+            egui::RawInput {
+                modifiers: ctrl,
+                events: vec![key(egui::Key::Num0)],
+                ..Default::default()
+            },
+            |ctx| app.handle_shortcuts(ctx),
+        );
+        assert_eq!(app.zoom, 1.0);
+        assert_eq!(ctx.zoom_factor(), ui_zoom);
+        assert!(!ctx.options(|options| options.zoom_with_keyboard));
+    }
+
+    #[test]
+    fn vector_zoom_startup_disabled_uses_native_ui() {
+        let ctx = egui::Context::default();
+        let app = EditorApp::from_loaded(
+            Document::new(4, 4),
+            GpuBridge::test_stub(),
+            None,
+            None,
+            "Test".to_owned(),
+            None,
+            crate::settings::PersistedSettings {
+                vector_zoom_enabled: false,
+                vector_zoom_percent: 140,
+                ..crate::settings::PersistedSettings::default()
+            },
+            &ctx,
+        );
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        assert_eq!(ctx.zoom_factor(), 1.0);
+        assert!(!app.vector_zoom_enabled);
+        assert_eq!(app.vector_zoom_percent, 140);
+    }
+
+    #[test]
+    fn vector_zoom_pixels_per_point_change_refits_document() {
+        let ctx = egui::Context::default();
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input(), |ctx| app.canvas(ctx));
+        app.fit_retry_frames = 0;
+        app.fit_pending = false;
+        app.zoom = 2.0;
+        app.offset = egui::vec2(17.0, 19.0);
+        app.set_vector_zoom_percent(&ctx, 125);
+        let _ = ctx.run(input(), |ctx| app.canvas(ctx));
+        assert_eq!(ctx.pixels_per_point(), 1.25);
+        assert_ne!(
+            app.zoom, 2.0,
+            "new UI scale triggers the existing canvas fit"
+        );
+        assert_ne!(app.offset, egui::vec2(17.0, 19.0));
+        assert!(!app.fit_pending);
     }
 }
