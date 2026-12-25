@@ -1183,7 +1183,7 @@ impl super::app::EditorApp {
             });
             ui.separator();
             egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
@@ -2445,6 +2445,9 @@ impl super::app::EditorApp {
                 (stored.height - frame_margin.y).max(80.0),
             );
             let heading_width_id = egui::Id::new("vpaint_floating_heading_width");
+            let tool_scale = self.ui_font_size.clamp(12.0, 30.0) / 18.0;
+            let compact_tools = panel == crate::app::PanelKind::Tools
+                && default_inner.x < 170.0 * tool_scale;
             // Floating panels are identified by their theme-colored inner
             // headings (COLOR/LAYERS/PAINT/...); an empty window title keeps
             // the drag/close title bar without duplicating the white title.
@@ -2452,7 +2455,7 @@ impl super::app::EditorApp {
                 .id(egui::Id::new(format!("vpaint_panel_{panel:?}")))
                 .collapsible(false)
                 .movable(true)
-                .resizable(true)
+                .resizable(if compact_tools { [true, false] } else { [true, true] })
                 // Let the window shrink below its content's natural minimum and
                 // scroll instead (important for the tall Settings panel).
                 .min_size(egui::vec2(160.0, 120.0))
