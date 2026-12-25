@@ -213,6 +213,31 @@ fn spawn_detached() -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn x11_authority_file_available() -> bool {
+    x11_authority_path_exists(
+        std::env::var_os("XAUTHORITY").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn x11_authority_path_exists(
+    xauthority: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> bool {
+    if let Some(path) = xauthority {
+        let path = std::path::Path::new(path);
+        if !path.as_os_str().is_empty() && path.is_file() {
+            return true;
+        }
+    }
+    home.is_some_and(|home| {
+        let path = std::path::Path::new(home);
+        !path.as_os_str().is_empty() && path.join(".Xauthority").is_file()
+    })
+}
+
 fn run(
     initial: Vec<PathBuf>,
     instance_rx: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
@@ -234,13 +259,13 @@ fn run(
         ..Default::default()
     };
     // winit 0.30 has no file drag & drop on Wayland. Under KDE we run through
-    // XWayland instead, where XDND delivers dropped files to the app.
+    // XWayland instead, where XDND delivers dropped files to the app. Only
+    // force X11 when an actual authority file exists: KDE launchers can inherit
+    // a stale XAUTHORITY path after the X socket was recreated; forcing a dead
+    // X11 connection would hide a perfectly usable Wayland session.
     #[cfg(target_os = "linux")]
-    if std::env::var_os("DISPLAY").is_some()
-        && (std::env::var_os("XAUTHORITY").is_some()
-            || std::path::Path::new(&std::env::var("HOME").unwrap_or_default())
-                .join(".Xauthority")
-                .exists())
+    if std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty())
+        && x11_authority_file_available()
     {
         use winit::platform::x11::EventLoopBuilderExtX11 as _;
         native_options.event_loop_builder = Some(Box::new(|builder| {
@@ -457,6 +482,28 @@ mod tests {
                 .portable
         );
         assert!(!parse_args(args(&["image.png"])).unwrap().portable);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn x11_is_only_forced_when_authority_file_exists() {
+        use std::ffi::OsStr;
+        assert!(!x11_authority_path_exists(None, None));
+        let dir = std::env::temp_dir().join(format!("vpaint-xauth-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("xauth");
+        std::fs::write(&file, b"test").expect("temp xauth");
+        assert!(x11_authority_path_exists(Some(file.as_os_str()), None));
+        assert!(x11_authority_path_exists(
+            Some(OsStr::new("/nonexistent/vpaint-xauth")),
+            Some(dir.as_os_str())
+        ) == false);
+        std::fs::write(dir.join(".Xauthority"), b"test").expect("home xauth");
+        assert!(x11_authority_path_exists(
+            Some(OsStr::new("/nonexistent/vpaint-xauth")),
+            Some(dir.as_os_str())
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
