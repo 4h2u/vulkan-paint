@@ -71,6 +71,7 @@ Vulkan Paint (`vpaint`) is a Paint.NET-inspired raster editor with a native egui
 ### Interface
 
 - Sakura, Dark and Light themes with a configurable accent color, UI font selector and custom TTF/OTF fonts.
+- **Vector zoom** in the Settings sidebar/dialog: optional **Smooth** bicubic image magnification or **Vectorize** edge-directed display reconstruction. It never changes UI scale, document pixels, tools, or canvas zoom/pointer mapping.
 - **Docked**, **Floating** and **Radial (experimental)** window designs.
 - Radial tool, history, colors, layers and settings menus with curved labels, hotkeys and drag-to-move/resize panels.
 - Configurable toolbars, panels and settings; keyboard shortcuts documented in-app.
@@ -232,6 +233,7 @@ These are deliberate, documented MVP boundaries — not hidden behavior:
 - PDN export bakes masks, adjustments and the new blend modes to a Normal composite.
 - G'MIC is an optional external GPL program; it is not linked or bundled.
 - The `.cube` 3D LUT effect runs on the GPU effect path with trilinear lookup, preserves alpha and falls back to the CPU reference if the device is unavailable. Sizes stay 2–4; larger files are rejected.
+- Vector zoom's **Vectorize** mode is a Scale2x/AdvMAME2x-style raster approximation, not SVG/contour tracing. It reconstructs hard diagonal edges from exact colour neighbours; photographic gradients do not gain new detail. The 2x/4x/8x cache is capped at 64 MiB of RGBA pixels and falls back to ordinary filtering above that limit. Smooth uses cached Catmull-Rom bicubic upscaling; the ordinary GPU display path already uses linear filtering.
 
 ## Documentation
 

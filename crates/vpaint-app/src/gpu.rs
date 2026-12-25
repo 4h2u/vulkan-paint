@@ -11,6 +11,14 @@ use eframe::egui_wgpu::RenderState;
 use vpaint_core::{Document, EffectSpec, Surface};
 use vpaint_gpu::GpuEngine;
 
+fn texture_options(smooth: bool) -> egui::TextureOptions {
+    if smooth {
+        egui::TextureOptions::LINEAR
+    } else {
+        egui::TextureOptions::NEAREST
+    }
+}
+
 pub(crate) struct GpuBridge {
     /// Present once eframe has provided a wgpu render state.
     state: Option<RenderState>,
@@ -22,7 +30,9 @@ pub(crate) struct GpuBridge {
     texture_size: (u32, u32),
     /// CPU-fallback texture (used only when no GPU engine is running).
     cpu_texture: Option<egui::TextureHandle>,
+    cpu_texture_options: egui::TextureOptions,
     display_active: bool,
+    smooth: bool,
     /// Plain-text error for the status bar when the GPU is unusable.
     pub(crate) error: Option<String>,
     /// Backend/adapter description for the status bar.
@@ -37,7 +47,9 @@ impl GpuBridge {
             texture: None,
             texture_size: (0, 0),
             cpu_texture: None,
+            cpu_texture_options: egui::TextureOptions::NEAREST,
             display_active: false,
+            smooth: false,
             error: None,
             backend: "CPU fallback".to_owned(),
         };
@@ -73,7 +85,7 @@ impl GpuBridge {
                 bridge.state = Some(state);
                 // First composite plus registration, so the first frame
                 // already has a texture.
-                let _ = bridge.texture(&cc.egui_ctx, true, doc, None, None);
+                let _ = bridge.texture(&cc.egui_ctx, true, doc, None, None, false);
             }
             Err(err) => {
                 bridge.error = Some(format!("GpuEngine::new failed: {err}"));
@@ -94,7 +106,12 @@ impl GpuBridge {
         doc: &Document,
         partial: Option<vpaint_gpu::PartialUpload>,
         display: Option<&Surface>,
+        smooth: bool,
     ) -> Option<egui::TextureId> {
+        let filter_changed = self.smooth != smooth;
+        self.smooth = smooth;
+        let dirty = dirty || filter_changed;
+        self.cpu_texture_options = texture_options(smooth);
         if display.is_some() {
             self.display_active = true;
         } else if dirty {
@@ -110,12 +127,12 @@ impl GpuBridge {
                     composite.as_bytes(),
                 );
                 match &mut self.cpu_texture {
-                    Some(handle) => handle.set(image, egui::TextureOptions::NEAREST),
+                    Some(handle) => handle.set(image, texture_options(smooth)),
                     None => {
                         self.cpu_texture = Some(ctx.load_texture(
                             "vpaint-softproof-cpu",
                             image,
-                            egui::TextureOptions::NEAREST,
+                            texture_options(smooth),
                         ));
                     }
                 }
@@ -130,6 +147,11 @@ impl GpuBridge {
                 return self.texture;
             }
             let (size, id) = {
+                let filter = if smooth {
+                    wgpu::FilterMode::Linear
+                } else {
+                    wgpu::FilterMode::Nearest
+                };
                 // Composite first (may update the texture size),
                 // then query size and view separately.
                 engine.composite_with_partial(doc, partial);
@@ -143,16 +165,17 @@ impl GpuBridge {
                             .update_egui_texture_from_wgpu_texture(
                                 &state.device,
                                 view,
-                                wgpu::FilterMode::Linear,
+                                filter,
                                 existing,
                             );
                         existing
                     }
-                    None => state.renderer.write().register_native_texture(
-                        &state.device,
-                        view,
-                        wgpu::FilterMode::Linear,
-                    ),
+                    None => {
+                        state
+                            .renderer
+                            .write()
+                            .register_native_texture(&state.device, view, filter)
+                    }
                 };
                 (size, id)
             };
@@ -169,13 +192,10 @@ impl GpuBridge {
         let size = [composite.width() as usize, composite.height() as usize];
         let image = egui::ColorImage::from_rgba_unmultiplied(size, composite.as_bytes());
         match &mut self.cpu_texture {
-            Some(handle) => handle.set(image, egui::TextureOptions::NEAREST),
+            Some(handle) => handle.set(image, texture_options(smooth)),
             None => {
-                self.cpu_texture = Some(ctx.load_texture(
-                    "vpaint-canvas-cpu",
-                    image,
-                    egui::TextureOptions::NEAREST,
-                ));
+                self.cpu_texture =
+                    Some(ctx.load_texture("vpaint-canvas-cpu", image, texture_options(smooth)));
             }
         }
         self.cpu_texture.as_ref().map(|handle| handle.id())
@@ -226,9 +246,40 @@ impl GpuBridge {
             texture: None,
             texture_size: (0, 0),
             cpu_texture: None,
+            cpu_texture_options: egui::TextureOptions::NEAREST,
             display_active: false,
+            smooth: false,
             error: None,
             backend: "Test (CPU-Stub)".to_owned(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smooth_selects_linear_and_off_preserves_nearest() {
+        assert_eq!(texture_options(false), egui::TextureOptions::NEAREST);
+        assert_eq!(texture_options(true), egui::TextureOptions::LINEAR);
+    }
+
+    #[test]
+    fn cpu_fallback_texture_refilters_without_document_mutation() {
+        let ctx = egui::Context::default();
+        let doc = Document::new(2, 2);
+        let before = doc.composite();
+        let mut bridge = GpuBridge::test_stub();
+        let nearest = bridge.texture(&ctx, true, &doc, None, None, false);
+        assert!(bridge.cpu_texture.is_some());
+        assert_eq!(bridge.cpu_texture_options, egui::TextureOptions::NEAREST);
+        let smooth = bridge.texture(&ctx, false, &doc, None, None, true);
+        assert_eq!(smooth, nearest, "the native texture id is retained");
+        assert_eq!(bridge.cpu_texture_options, egui::TextureOptions::LINEAR);
+        assert_eq!(doc.composite(), before);
+        let off = bridge.texture(&ctx, false, &doc, None, None, false);
+        assert_eq!(off, nearest);
+        assert_eq!(bridge.cpu_texture_options, egui::TextureOptions::NEAREST);
     }
 }

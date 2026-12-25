@@ -1300,7 +1300,32 @@ impl super::app::EditorApp {
             }
         });
         self.font_selector(ui, "vpaint_font_sidebar");
+        self.vector_zoom_content(ui, "sidebar");
         self.selection_fill_transparency_slider(ui);
+    }
+
+    fn vector_zoom_content(&mut self, ui: &mut egui::Ui, id_salt: &str) {
+        let mut enabled = self.vector_zoom;
+        let mut mode = self.vector_zoom_mode;
+        let enabled_before = enabled;
+        let mode_before = mode;
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut enabled, "Vector zoom").on_hover_text(
+                "Enhance image display when zoomed in; does not change the UI or document pixels.",
+            );
+            ui.add_enabled_ui(enabled, |ui| {
+                egui::ComboBox::from_id_salt(format!("vpaint_vector_zoom_{id_salt}"))
+                    .selected_text(mode.label())
+                    .show_ui(ui, |ui| {
+                        for choice in crate::settings::VectorZoomMode::ALL {
+                            crate::theme::selectable_value(ui, &mut mode, choice, choice.label());
+                        }
+                    });
+            });
+        });
+        if enabled != enabled_before || mode != mode_before {
+            self.set_vector_zoom(enabled, mode);
+        }
     }
 
     fn settings_content(&mut self, ui: &mut egui::Ui) {
@@ -4754,6 +4779,7 @@ impl super::app::EditorApp {
                             }
                         });
                         self.font_selector(ui, "vpaint_font");
+                        self.vector_zoom_content(ui, "dialog");
                         self.selection_fill_transparency_slider(ui);
                         ui.separator();
                         self.radial_settings_section(ui, "dialog");
@@ -4805,6 +4831,10 @@ impl super::app::EditorApp {
                                 ) = crate::app::reset_settings_values();
                                 self.theme = crate::settings::Theme::Sakura;
                                 self.theme_accent = crate::settings::DEFAULT_THEME_ACCENT;
+                                self.set_vector_zoom(
+                                    false,
+                                    crate::settings::VectorZoomMode::Smooth,
+                                );
                                 self.selection_fill_transparency =
                                     crate::settings::DEFAULT_SELECTION_FILL_TRANSPARENCY;
                                 self.undo_limit = limit;

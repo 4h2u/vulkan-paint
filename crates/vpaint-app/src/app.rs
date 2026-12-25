@@ -2118,6 +2118,10 @@ pub(crate) struct EditorApp {
     /// UI font family.
     pub(crate) ui_font: crate::settings::UiFont,
     pub(crate) ui_font_size: f32,
+    /// Enhanced filtering of the image only; never scales the UI.
+    pub(crate) vector_zoom: bool,
+    pub(crate) vector_zoom_mode: crate::settings::VectorZoomMode,
+    pub(crate) vector_zoom_cache: crate::image_zoom::ImageZoomCache,
     /// Imported custom font files (TTF/OTF).
     pub(crate) custom_fonts: Vec<PathBuf>,
     /// Active custom font file; None = built-in UiFont.
@@ -2613,7 +2617,7 @@ impl EditorApp {
         }
 
         let mut gpu = GpuBridge::new(cc, &doc);
-        let texture_id = gpu.texture(&cc.egui_ctx, false, &doc, None, None);
+        let texture_id = gpu.texture(&cc.egui_ctx, false, &doc, None, None, false);
 
         let mut app = Self::from_loaded(
             doc,
@@ -2723,6 +2727,9 @@ impl EditorApp {
             theme: settings.theme,
             ui_font: settings.ui_font,
             ui_font_size: settings.ui_font_size,
+            vector_zoom: settings.vector_zoom,
+            vector_zoom_mode: settings.vector_zoom_mode,
+            vector_zoom_cache: crate::image_zoom::ImageZoomCache::default(),
             custom_fonts: settings.custom_fonts.clone(),
             custom_font: settings.custom_font.clone(),
             theme_accent: settings.theme_accent,
@@ -3269,6 +3276,8 @@ impl EditorApp {
             theme: self.theme,
             ui_font: self.ui_font,
             ui_font_size: self.ui_font_size,
+            vector_zoom: self.vector_zoom,
+            vector_zoom_mode: self.vector_zoom_mode,
             custom_fonts: self.custom_fonts.clone(),
             custom_font: self.custom_font.clone(),
             theme_accent: self.theme_accent,
@@ -3330,6 +3339,18 @@ impl EditorApp {
         .sanitized()
     }
 
+    /// Select display-only image filtering without changing the document,
+    /// canvas zoom/offset, or egui's global zoom factor.
+    pub(crate) fn set_vector_zoom(&mut self, enabled: bool, mode: crate::settings::VectorZoomMode) {
+        if self.vector_zoom == enabled && self.vector_zoom_mode == mode {
+            return;
+        }
+        self.vector_zoom = enabled;
+        self.vector_zoom_mode = mode;
+        self.vector_zoom_cache.invalidate();
+        self.settings_dirty = true;
+    }
+
     pub(crate) fn apply_brush_preset(&mut self, index: usize) {
         let Some(preset) = self
             .brush_presets
@@ -3379,7 +3400,7 @@ impl EditorApp {
         self.status = "Brush preset saved".to_owned();
     }
 
-    fn animation_display(&self) -> Surface {
+    pub(crate) fn animation_display(&self) -> Surface {
         let mut surface = self.doc.composite();
         if self.animation_index > 0 {
             let previous = self.animation_frames[self.animation_index - 1]
@@ -3397,7 +3418,28 @@ impl EditorApp {
         surface
     }
 
-    fn softproof_composite(&self) -> Result<Surface, String> {
+    /// The same overlay priority for the ordinary texture and enhanced zoom:
+    /// softproof wins when both overlays are enabled.
+    pub(crate) fn enhanced_display_source(&self) -> Option<Surface> {
+        if self.softproof {
+            match self.softproof_composite() {
+                Ok(surface) => Some(surface),
+                Err(message) => {
+                    // The ordinary update path reports this same error. The
+                    // display-only zoom path deliberately does not mutate app
+                    // state while painting the canvas.
+                    log::warn!("Softproof preview: {message}");
+                    None
+                }
+            }
+        } else if self.onion_skin {
+            Some(self.animation_display())
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn softproof_composite(&self) -> Result<Surface, String> {
         let target_path = self
             .softproof_profile
             .as_ref()
@@ -5379,23 +5421,19 @@ impl eframe::App for EditorApp {
             .take_partial_upload()
             .map(|(layer_id, rect)| vpaint_gpu::PartialUpload { layer_id, rect });
         let display = if dirty && (self.softproof || self.onion_skin) {
-            if self.onion_skin && !self.softproof {
-                Some(self.animation_display())
-            } else {
-                match self.softproof_composite() {
-                    Ok(surface) => Some(surface),
-                    Err(message) => {
-                        self.error = Some(message);
-                        None
-                    }
-                }
-            }
+            let display = self.enhanced_display_source();
+            display
         } else {
             None
         };
-        self.texture_id = self
-            .gpu
-            .texture(ctx, dirty, &self.doc, partial, display.as_ref());
+        self.texture_id = self.gpu.texture(
+            ctx,
+            dirty,
+            &self.doc,
+            partial,
+            display.as_ref(),
+            self.vector_zoom,
+        );
         if dirty {
             self.refresh_layer_thumbnails(ctx);
         }
@@ -6785,6 +6823,70 @@ mod tests {
         assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Tabs"));
         assert!(UNSUPPORTED_HOTKEY_FEATURES.contains(&"Acquire/Scanner"));
     }
+    #[test]
+    fn vector_zoom_mode_changes_display_only_and_preserves_mapping() {
+        let mut app = EditorApp::test_new(Document::new(20, 10));
+        app.canvas_rect =
+            egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(400.0, 300.0));
+        app.zoom = 3.25;
+        app.offset = egui::vec2(17.0, -9.0);
+        let before = app.doc.composite();
+        let zoom = app.zoom;
+        let offset = app.offset;
+        let pointer = egui::pos2(123.0, 145.0);
+        let mapped = app.screen_to_doc_float(pointer);
+        let ui_zoom = egui::Context::default().zoom_factor();
+        app.set_vector_zoom(true, crate::settings::VectorZoomMode::Vectorize);
+        assert!(app.vector_zoom);
+        assert_eq!(
+            app.vector_zoom_mode,
+            crate::settings::VectorZoomMode::Vectorize
+        );
+        assert_eq!(
+            app.current_settings().vector_zoom_mode,
+            crate::settings::VectorZoomMode::Vectorize
+        );
+        assert!(app.settings_dirty);
+        assert_eq!(app.doc.composite(), before);
+        assert_eq!(app.zoom, zoom);
+        assert_eq!(app.offset, offset);
+        assert_eq!(app.screen_to_doc_float(pointer), mapped);
+        assert_eq!(ui_zoom, 1.0, "mode selection does not alter UI zoom");
+        let ctx = egui::Context::default();
+        let original = egui::TextureId::Managed(77);
+        let enhanced = app.vector_zoom_cache.texture(
+            &ctx,
+            &app.doc,
+            Some(original),
+            app.zoom,
+            crate::image_zoom::ImageFilter::from_settings(app.vector_zoom, app.vector_zoom_mode),
+            crate::image_zoom::DisplayRevision::default(),
+            None,
+        );
+        assert_ne!(enhanced, Some(original), "Vectorize uses its own texture");
+        app.set_vector_zoom(true, crate::settings::VectorZoomMode::Smooth);
+        assert_eq!(
+            app.vector_zoom_mode,
+            crate::settings::VectorZoomMode::Smooth
+        );
+        app.set_vector_zoom(false, crate::settings::VectorZoomMode::Smooth);
+        assert!(!app.vector_zoom);
+        let off = app.vector_zoom_cache.texture(
+            &ctx,
+            &app.doc,
+            Some(original),
+            app.zoom,
+            crate::image_zoom::ImageFilter::from_settings(app.vector_zoom, app.vector_zoom_mode),
+            crate::image_zoom::DisplayRevision::default(),
+            None,
+        );
+        assert_eq!(off, Some(original), "Off keeps the original texture");
+        assert_eq!(app.doc.composite(), before);
+        assert_eq!(app.zoom, zoom);
+        assert_eq!(app.offset, offset);
+        assert_eq!(app.screen_to_doc_float(pointer), mapped);
+    }
+
     #[test]
     fn live_effect_preview_updates_restores_and_applies_once() {
         // Throttle-Helfer: 30 fps (~50 ms).

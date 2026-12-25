@@ -166,7 +166,40 @@ impl EditorApp {
             } else {
                 painter.rect_filled(image_rect, 0.0, crate::theme::canvas_paper_fill(self.theme));
             }
-            if let Some(texture) = plugin_texture.or(self.texture_id) {
+            let filter = crate::image_zoom::ImageFilter::from_settings(
+                self.vector_zoom,
+                self.vector_zoom_mode,
+            );
+            let enhanced_texture = if plugin_texture.is_none() {
+                let display_revision = crate::image_zoom::display_revision(
+                    self.softproof,
+                    self.onion_skin,
+                    self.animation_index,
+                    self.onion_opacity,
+                    self.softproof_profile.as_deref(),
+                    self.display_profile.as_deref(),
+                    self.rendering_intent,
+                );
+                let rebuild = self.vector_zoom_cache.needs_rebuild(
+                    &self.doc,
+                    self.zoom,
+                    filter,
+                    &display_revision,
+                );
+                let display = rebuild.then(|| self.enhanced_display_source()).flatten();
+                self.vector_zoom_cache.texture(
+                    ctx,
+                    &self.doc,
+                    self.texture_id,
+                    self.zoom,
+                    filter,
+                    display_revision,
+                    display.as_ref(),
+                )
+            } else {
+                None
+            };
+            if let Some(texture) = plugin_texture.or(enhanced_texture).or(self.texture_id) {
                 painter.image(
                     texture,
                     image_rect,

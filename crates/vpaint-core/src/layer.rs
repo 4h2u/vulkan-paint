@@ -59,7 +59,7 @@ pub type LayerId = u64;
 
 /// Structural, allocation-free cache revision for ordinary bitmap layers.
 /// Groups allocate only the small child-revision vector, never pixel data.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LayerRevision {
     Bitmap {
         surface: crate::surface::SurfaceRevision,
@@ -69,7 +69,7 @@ pub enum LayerRevision {
     Group(Vec<LayerRevision>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LayerMaskRevision {
     pub surface: crate::surface::SurfaceRevision,
     pub density: u32,
@@ -78,7 +78,7 @@ pub struct LayerMaskRevision {
     pub enabled: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AdjustmentRevision {
     pub encoded: Vec<u8>,
     pub enabled: bool,

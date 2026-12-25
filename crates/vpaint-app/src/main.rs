@@ -18,6 +18,7 @@ mod effect_menu;
 mod effects;
 mod glitch_ui;
 mod gpu;
+mod image_zoom;
 mod instance;
 mod lineart_ui;
 mod ops;

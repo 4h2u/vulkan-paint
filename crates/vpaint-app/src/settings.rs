@@ -48,6 +48,26 @@ fn default_ui_font_size() -> f32 {
     DEFAULT_UI_FONT_SIZE
 }
 
+/// Display-only image filtering used when the canvas is magnified.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum VectorZoomMode {
+    #[default]
+    Smooth,
+    Vectorize,
+}
+
+impl VectorZoomMode {
+    pub(crate) const ALL: [Self; 2] = [Self::Smooth, Self::Vectorize];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Smooth => "Smooth",
+            Self::Vectorize => "Vectorize",
+        }
+    }
+}
+
 fn default_selection_fill_transparency() -> u8 {
     DEFAULT_SELECTION_FILL_TRANSPARENCY
 }
@@ -182,7 +202,7 @@ impl MeasureUnit {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum RenderingIntent {
     #[default]
@@ -389,6 +409,11 @@ pub(crate) struct PersistedSettings {
     pub(crate) ui_font: UiFont,
     #[serde(default = "default_ui_font_size")]
     pub(crate) ui_font_size: f32,
+    /// Enable enhanced image filtering on the magnified canvas. This never
+    /// changes egui's UI scale or the document's pixels.
+    pub(crate) vector_zoom: bool,
+    /// Smooth interpolation or edge-directed, vector-like reconstruction.
+    pub(crate) vector_zoom_mode: VectorZoomMode,
     /// Additionally imported TTF/OTF files.
     pub(crate) custom_fonts: Vec<PathBuf>,
     /// Active custom font file; `None` = bundled UiFont.
@@ -478,6 +503,8 @@ impl Default for PersistedSettings {
             theme: Theme::default(),
             ui_font: UiFont::default(),
             ui_font_size: DEFAULT_UI_FONT_SIZE,
+            vector_zoom: false,
+            vector_zoom_mode: VectorZoomMode::Smooth,
             custom_fonts: Vec::new(),
             custom_font: None,
             theme_accent: DEFAULT_THEME_ACCENT,
@@ -835,6 +862,8 @@ mod tests {
         assert!(settings.show_rulers);
         assert_eq!(settings.theme, Theme::Sakura);
         assert_eq!(settings.theme_accent, DEFAULT_THEME_ACCENT);
+        assert!(!settings.vector_zoom);
+        assert_eq!(settings.vector_zoom_mode, VectorZoomMode::Smooth);
         assert_eq!(settings.window_design, WindowDesign::Docked);
         assert_eq!(settings.panel_geometry, default_panel_geometry());
         assert_eq!(settings.radial_outer_radius, DEFAULT_RADIAL_OUTER_RADIUS);
@@ -905,6 +934,8 @@ mod tests {
             show_rulers: false,
             theme: Theme::Light,
             theme_accent: [12, 34, 56],
+            vector_zoom: true,
+            vector_zoom_mode: VectorZoomMode::Vectorize,
             custom_fonts: vec![PathBuf::from("/tmp/TestFont.ttf")],
             custom_font: Some(PathBuf::from("/tmp/TestFont.ttf")),
             show_tools_panel: false,
@@ -950,6 +981,8 @@ mod tests {
         assert!(!loaded.show_rulers);
         assert_eq!(loaded.theme, Theme::Light);
         assert_eq!(loaded.theme_accent, [12, 34, 56]);
+        assert!(loaded.vector_zoom);
+        assert_eq!(loaded.vector_zoom_mode, VectorZoomMode::Vectorize);
         assert_eq!(
             loaded.custom_fonts,
             vec![PathBuf::from("/tmp/TestFont.ttf")]
@@ -1095,6 +1128,35 @@ mod tests {
                 MIN_RADIAL_OUTER_RADIUS,
                 140.0,
             ]
+        );
+    }
+
+    #[test]
+    fn vector_zoom_defaults_legacy_serde_and_roundtrip() {
+        let legacy: PersistedSettings =
+            serde_json::from_slice(br#"{"version":1,"theme":"dark"}"#).expect("legacy settings");
+        assert!(!legacy.vector_zoom);
+        assert_eq!(legacy.vector_zoom_mode, VectorZoomMode::Smooth);
+
+        for mode in VectorZoomMode::ALL {
+            let settings = PersistedSettings {
+                vector_zoom: true,
+                vector_zoom_mode: mode,
+                ..PersistedSettings::default()
+            };
+            let encoded = serde_json::to_vec(&settings).expect("serialize");
+            let decoded: PersistedSettings = serde_json::from_slice(&encoded).expect("deserialize");
+            assert!(decoded.vector_zoom);
+            assert_eq!(decoded.vector_zoom_mode, mode);
+            assert_eq!(decoded.sanitized(), settings);
+        }
+        assert_eq!(
+            serde_json::to_string(&VectorZoomMode::Smooth).expect("smooth json"),
+            "\"smooth\""
+        );
+        assert_eq!(
+            serde_json::to_string(&VectorZoomMode::Vectorize).expect("vectorize json"),
+            "\"vectorize\""
         );
     }
 
