@@ -1186,13 +1186,35 @@ impl super::app::EditorApp {
         // Straight top-down layout: icon grid first, then the vertical zoom
         // controls. The old bottom-up wrapper let the vertical zoom column
         // overlap the grid and collapsed the scroll area to a few rows.
-        let zoom_height = if scrollable {
-            ui.ctx().data(|data| {
-                data.get_temp::<f32>(egui::Id::new("vpaint_tools_zoom_height"))
-            }).unwrap_or(4.0 * 22.0 + 3.0 * gap)
+        let zoom_widths = ui.ctx().data(|data| {
+            data.get_temp::<[f32; 4]>(egui::Id::new("vpaint_tools_zoom_widths"))
+        }).unwrap_or([18.0, 18.0, 28.0, 26.0]);
+        let zoom_heights = ui.ctx().data(|data| {
+            data.get_temp::<[f32; 4]>(egui::Id::new("vpaint_tools_zoom_heights"))
+        }).unwrap_or([22.0; 4]);
+        let zoom_columns = if columns <= 2 {
+            1
         } else {
-            4.0 * 22.0 + 3.0 * gap
+            (((grid_width + gap) / (18.0 + gap)).floor() as usize).clamp(1, 4)
         };
+        let mut zoom_row_width = 0.0;
+        let mut zoom_row_count = 0usize;
+        let mut zoom_row_height = 0.0f32;
+        let mut zoom_height = 0.0;
+        for (index, width) in zoom_widths.into_iter().enumerate() {
+            let needed = if zoom_row_width == 0.0 { width } else { zoom_row_width + gap + width };
+            if zoom_row_count >= zoom_columns || (zoom_row_width > 0.0 && needed > grid_width) {
+                zoom_height += zoom_row_height + gap;
+                zoom_row_width = width;
+                zoom_row_count = 1;
+                zoom_row_height = zoom_heights[index];
+            } else {
+                zoom_row_width = needed;
+                zoom_row_count += 1;
+                zoom_row_height = zoom_row_height.max(zoom_heights[index]);
+            }
+        }
+        zoom_height += zoom_row_height;
         ui.allocate_ui_with_layout(
             egui::vec2(grid_width, grid_height + zoom_height + 2.0 * gap),
             egui::Layout::top_down(egui::Align::Min),
@@ -1269,21 +1291,72 @@ impl super::app::EditorApp {
                 }
                 ui.add(egui::Separator::default().shrink(ui.available_width() - grid_width));
                 let zoom = ui.allocate_ui_with_layout(
-                    egui::vec2(grid_width, 4.0 * 22.0 + 3.0 * gap),
+                    egui::vec2(grid_width, zoom_height),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                    if crate::theme::icon_button(ui, "−").clicked() {
-                        self.zoom_by(0.8);
-                    }
-                    if crate::theme::icon_button(ui, "+").clicked() {
-                        self.zoom_by(1.25);
-                    }
-                    if crate::theme::small_button(ui, "1:1").clicked() {
-                        self.set_zoom(1.0);
-                    }
-                    if crate::theme::small_button(ui, "Fit").clicked() {
-                        self.fit_pending = true;
-                    }
+                        let mut row_width = 0.0;
+                        let mut row_start = ui.cursor().min;
+                        let mut row_count = 0usize;
+                        let mut row_height = 0.0f32;
+                        let mut actual_widths = [0.0; 4];
+                        let mut actual_heights = [0.0; 4];
+                        for (index, name) in ["minus", "plus", "reset", "fit"].into_iter().enumerate() {
+                            let width = zoom_widths[index];
+                            let needed = if row_width == 0.0 { width } else { row_width + gap + width };
+                            if row_count >= zoom_columns || (row_width > 0.0 && needed > grid_width) {
+                                row_width = 0.0;
+                                row_count = 0;
+                                row_start = egui::pos2(
+                                    row_start.x,
+                                    row_start.y + row_height + gap,
+                                );
+                                row_height = 0.0;
+                            }
+                            let height = zoom_heights[index];
+                            let rect = egui::Rect::from_min_size(
+                                row_start + egui::vec2(row_width, 0.0),
+                                egui::vec2(width, height),
+                            );
+                            let response = ui.allocate_new_ui(
+                                egui::UiBuilder::new().max_rect(rect),
+                                |ui| match index {
+                                    0 => crate::theme::icon_button(ui, "−"),
+                                    1 => crate::theme::icon_button(ui, "+"),
+                                    2 => crate::theme::small_button(ui, "1:1"),
+                                    _ => crate::theme::small_button(ui, "Fit"),
+                                },
+                            );
+                            let response = response.inner;
+                            actual_widths[index] = response.rect.width();
+                            actual_heights[index] = response.rect.height();
+                            row_height = row_height.max(height);
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|data| {
+                                data.insert_temp(
+                                    egui::Id::new(("vpaint_test_zoom_rect", name)),
+                                    response.rect,
+                                );
+                            });
+                            match index {
+                                0 if response.clicked() => self.zoom_by(0.8),
+                                1 if response.clicked() => self.zoom_by(1.25),
+                                2 if response.clicked() => self.set_zoom(1.0),
+                                3 if response.clicked() => self.fit_pending = true,
+                                _ => {}
+                            }
+                            row_width = if row_count == 0 { width } else { row_width + gap + width };
+                            row_count += 1;
+                        }
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(
+                                egui::Id::new("vpaint_tools_zoom_widths"),
+                                actual_widths,
+                            );
+                            data.insert_temp(
+                                egui::Id::new("vpaint_tools_zoom_heights"),
+                                actual_heights,
+                            );
+                        });
                     },
                 );
                 ui.ctx().data_mut(|data| {
@@ -7447,6 +7520,88 @@ mod tests {
         assert!(narrowed.width < wide.width - 200.0, "narrow resize failed: {wide:?} -> {narrowed:?}");
         assert!(columns.len() < expected_columns, "columns did not shrink: {columns:?}");
         eprintln!("dynamic widths initial={initial:?} wide={wide:?} narrowed={narrowed:?}; wide_columns={expected_columns}, narrow_columns={}", columns.len());
+    }
+
+    #[test]
+    fn compact_zoom_controls_flow_with_toolbar_width_and_remain_clickable() {
+        for font_size in [18.0, 21.5, 30.0] {
+            let ctx = egui::Context::default();
+            let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
+            app.window_design = crate::settings::WindowDesign::Floating;
+            app.set_all_panels_visible(false);
+            app.show_tools_panel = true;
+            app.ui_font_size = font_size;
+            app.apply_theme(&ctx);
+            app.set_panel_rect(
+                crate::app::PanelKind::Tools,
+                crate::settings::PanelWindowRect::new(16.0, 80.0, 160.0, 520.0),
+            );
+            let _ = floating_tool_passes(&ctx, &mut app, 4);
+            let initial = app.panel_rect(crate::app::PanelKind::Tools);
+            let narrow_zoom = compact_zoom_rects(&ctx);
+            assert_eq!(narrow_zoom.len(), 4);
+            assert_eq!(unique_rows(&narrow_zoom), 4, "font {font_size}: narrow={narrow_zoom:?}");
+
+            let right = egui::pos2(initial.x + initial.width, initial.y + initial.height * 0.5);
+            floating_tool_drag(&ctx, &mut app, right, egui::pos2(400.0, right.y));
+            let _ = floating_tool_passes(&ctx, &mut app, 4);
+            let wide = app.panel_rect(crate::app::PanelKind::Tools);
+            let wide_zoom = compact_zoom_rects(&ctx);
+            assert_eq!(wide_zoom.len(), 4);
+            assert!(unique_rows(&wide_zoom) < 4, "font {font_size}: wide={wide_zoom:?}");
+            assert!(wide_zoom[0].top() == wide_zoom[1].top(), "−/+ should share first row: {wide_zoom:?}");
+            assert!(wide_zoom[0].left() < wide_zoom[1].left());
+            assert!(wide_zoom[2].left() < wide_zoom[3].left());
+            assert!(wide_zoom[3].bottom() <= wide.y + wide.height + 1.0);
+
+            let zoom_before = app.zoom;
+            let target = wide_zoom[1].center();
+            let mut click = floating_tool_input();
+            click.events = vec![
+                egui::Event::PointerMoved(target),
+                egui::Event::PointerButton {
+                    pos: target,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: target,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
+            let _ = ctx.run(click, |ctx| app.floating_panels(ctx));
+            assert!(app.zoom > zoom_before, "+ button must remain clickable");
+
+            floating_tool_drag(
+                &ctx,
+                &mut app,
+                egui::pos2(wide.x + wide.width, wide.y + wide.height * 0.5),
+                egui::pos2(initial.x + initial.width, wide.y + wide.height * 0.5),
+            );
+            let _ = floating_tool_passes(&ctx, &mut app, 4);
+            let narrow_again = compact_zoom_rects(&ctx);
+            assert_eq!(unique_rows(&narrow_again), 4, "font {font_size}: narrow again={narrow_again:?}");
+            eprintln!("zoom font={font_size}: narrow={narrow_zoom:?}, wide={wide_zoom:?}, wide_panel={wide:?}");
+        }
+    }
+
+    fn compact_zoom_rects(ctx: &egui::Context) -> Vec<egui::Rect> {
+        ["minus", "plus", "reset", "fit"]
+            .iter()
+            .filter_map(|name| {
+                ctx.data(|data| data.get_temp(egui::Id::new(("vpaint_test_zoom_rect", *name))))
+            })
+            .collect()
+    }
+
+    fn unique_rows(rects: &[egui::Rect]) -> usize {
+        let mut rows: Vec<f32> = rects.iter().map(|rect| rect.top()).collect();
+        rows.sort_by(f32::total_cmp);
+        rows.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+        rows.len()
     }
 
     #[test]
