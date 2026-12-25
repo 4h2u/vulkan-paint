@@ -238,11 +238,47 @@ fn x11_authority_path_exists(
     })
 }
 
+/// KDE service menus can inherit an old XAUTHORITY path after XWayland
+/// recreated its auth file. Recover the current path from the systemd user
+/// session so we can keep using X11 consistently (matching the normal launch
+/// scale and retaining XDND drag & drop). If recovery fails, Wayland remains
+/// available and is selected by the backend check below.
+#[cfg(target_os = "linux")]
+fn recover_session_x11_authority() {
+    if std::env::var_os("DISPLAY").is_none_or(|value| value.is_empty())
+        || x11_authority_file_available()
+    {
+        return;
+    }
+    let Ok(output) = std::process::Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .stderr(std::process::Stdio::null())
+        .output()
+    else {
+        return;
+    };
+    if !output.status.success() {
+        return;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    if let Some(path) = text.lines().find_map(|line| {
+        let value = line.strip_prefix("XAUTHORITY=")?;
+        let path = std::path::PathBuf::from(value);
+        path.is_file().then_some(path)
+    }) {
+        // SAFETY: called once on the main thread before any worker threads and
+        // before winit starts reading the environment.
+        unsafe { std::env::set_var("XAUTHORITY", path) };
+    }
+}
+
 fn run(
     initial: Vec<PathBuf>,
     instance_rx: Option<std::sync::mpsc::Receiver<Vec<PathBuf>>>,
     portable: Option<portable::PortablePaths>,
 ) -> eframe::Result {
+    #[cfg(target_os = "linux")]
+    recover_session_x11_authority();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(APP_NAME)
         .with_decorations(false)
