@@ -1095,7 +1095,7 @@ impl super::app::EditorApp {
         let available_width = ui.available_width();
         let tool_scale = self.ui_font_size.clamp(12.0, 30.0) / 18.0;
         if self.window_design.uses_floating_panels() || available_width < 170.0 * tool_scale {
-            self.compact_tools_content(ui, available_width, tool_scale);
+            self.compact_tools_content(ui, tool_scale);
             return;
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -1161,10 +1161,10 @@ impl super::app::EditorApp {
         });
     }
 
-    fn compact_tools_content(&mut self, ui: &mut egui::Ui, width: f32, scale: f32) {
+    fn compact_tools_content(&mut self, ui: &mut egui::Ui, scale: f32) {
         let cell = 26.0 * scale;
         let gap = 6.0 * scale;
-        let columns = if width >= 2.0 * cell + gap { 2 } else { 1 };
+        let grid_width = 2.0 * cell + gap;
         // Straight top-down layout: icon grid first, then the vertical zoom
         // controls. The old bottom-up wrapper let the vertical zoom column
         // overlap the grid and collapsed the scroll area to a few rows.
@@ -1175,14 +1175,13 @@ impl super::app::EditorApp {
                 egui::ScrollArea::vertical()
                     .id_salt("vpaint_compact_tools_scroll")
                     .auto_shrink([true, true])
-                    // The icon grid is narrower than egui's generic 64 px
-                    // scrolled-content minimum. Without this, that hidden minimum
-                    // keeps the compact window wider than its actual icons.
-                    .min_scrolled_width(cell)
+                    // Match the viewport minimum to the fixed two-column grid;
+                    // auto_shrink can then contract to the actual row width.
+                    .min_scrolled_width(grid_width)
                     .max_height(max_grid_height)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-                        for chunk in Tool::ALL.chunks(columns) {
+                        for chunk in Tool::ALL.chunks(2) {
                             // `Ui::horizontal` initially claims all available
                             // width, which would reintroduce blank space beside
                             // the icons. Allocate only the actual row width.
@@ -1233,7 +1232,7 @@ impl super::app::EditorApp {
                             );
                         }
                     });
-                ui.add(egui::Separator::default().shrink(ui.available_width() - width));
+                ui.add(egui::Separator::default().shrink(ui.available_width() - grid_width));
                 ui.vertical(|ui| {
                     if crate::theme::icon_button(ui, "−").clicked() {
                         self.zoom_by(0.8);
@@ -7035,7 +7034,86 @@ mod tests {
     }
 
     #[test]
-    fn compact_content_falls_back_to_one_column_when_two_do_not_fit() {
+    fn compact_floating_toolbar_renders_two_columns_at_every_ui_scale() {
+        for font_size in [18.0, 21.5, 30.0] {
+            let ctx = egui::Context::default();
+            let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
+            app.window_design = crate::settings::WindowDesign::Floating;
+            app.set_all_panels_visible(false);
+            app.show_tools_panel = true;
+            app.ui_font_size = font_size;
+            app.apply_theme(&ctx);
+            app.set_panel_rect(
+                crate::app::PanelKind::Tools,
+                crate::settings::PanelWindowRect::new(16.0, 80.0, 160.0, 520.0),
+            );
+            let widths = floating_tool_passes(&ctx, &mut app, 4);
+            let icons = compact_tool_rects(&ctx);
+            let scale = font_size / 18.0;
+            let expected = expected_compact_width(&ctx, 2, scale);
+            let mut columns: Vec<f32> = icons.iter().map(|rect| rect.left()).collect();
+            columns.sort_by(f32::total_cmp);
+            columns.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+            assert_eq!(
+                columns.len(),
+                2,
+                "font {font_size}: widths {widths:?}, icon x positions {columns:?}"
+            );
+            assert_eq!(icons.len(), Tool::COUNT);
+            let left_count = icons
+                .iter()
+                .filter(|rect| (rect.left() - columns[0]).abs() < 0.01)
+                .count();
+            let right_count = icons
+                .iter()
+                .filter(|rect| (rect.left() - columns[1]).abs() < 0.01)
+                .count();
+            assert_eq!((left_count, right_count), (17, 16));
+            assert!((columns[1] - columns[0] - 32.0 * scale).abs() <= 1.0);
+            assert!(
+                widths.iter().all(|width| (*width - expected).abs() <= 1.0),
+                "font {font_size}: widths {widths:?}, expected {expected}"
+            );
+            eprintln!(
+                "compact toolbar font={font_size}: outer={:?}, grid={}, columns={columns:?}, counts={left_count}/{right_count}",
+                widths.last(),
+                58.0 * scale,
+            );
+        }
+    }
+
+    #[test]
+    fn compact_floating_toolbar_recomputes_columns_and_width_on_live_font_change() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
+        app.window_design = crate::settings::WindowDesign::Floating;
+        app.set_all_panels_visible(false);
+        app.show_tools_panel = true;
+        app.apply_theme(&ctx);
+        app.set_panel_rect(
+            crate::app::PanelKind::Tools,
+            crate::settings::PanelWindowRect::new(16.0, 80.0, 160.0, 520.0),
+        );
+        for font_size in [18.0, 21.5, 30.0, 18.0] {
+            app.ui_font_size = font_size;
+            let widths = floating_tool_passes(&ctx, &mut app, 4);
+            let icons = compact_tool_rects(&ctx);
+            let scale = font_size / 18.0;
+            let mut columns: Vec<f32> = icons.iter().map(|rect| rect.left()).collect();
+            columns.sort_by(f32::total_cmp);
+            columns.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+            assert_eq!(columns.len(), 2, "font {font_size}: {columns:?}");
+            assert!((columns[1] - columns[0] - 32.0 * scale).abs() <= 1.0);
+            let expected = expected_compact_width(&ctx, 2, scale);
+            assert!(
+                widths.iter().all(|width| (*width - expected).abs() <= 1.0),
+                "font {font_size}: {widths:?} != {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn compact_content_keeps_two_columns_even_with_narrow_available_width() {
         let ctx = egui::Context::default();
         let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
         app.apply_theme(&ctx);
@@ -7050,19 +7128,18 @@ mod tests {
                         ))
                         .layout(egui::Layout::top_down(egui::Align::Min)),
                     |ui| {
-                        app.compact_tools_content(ui, 26.0, 1.0);
+                        app.compact_tools_content(ui, 1.0);
                         grid_width = ui.min_rect().width();
                     },
                 );
             });
         });
-        // A single 26 px cell plus no inter-column gap; the outer vertical
-        // zoom controls are allowed to be wider than the icon grid.
-        assert!(grid_width >= 26.0);
-        assert!(
-            grid_width < 58.0,
-            "one-column content retained two-column blank space: {grid_width}"
-        );
+        let icons = compact_tool_rects(&ctx);
+        let mut columns: Vec<f32> = icons.iter().map(|rect| rect.left()).collect();
+        columns.sort_by(f32::total_cmp);
+        columns.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+        assert_eq!(columns.len(), 2, "icon x positions: {columns:?}");
+        assert!(grid_width >= 58.0);
     }
 
     #[test]
