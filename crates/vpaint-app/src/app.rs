@@ -266,6 +266,8 @@ pub(crate) struct PasteTransform {
     pub(crate) applied_key: Option<PasteGeometryKey>,
     base_uniform: bool,
     pub(crate) geometry_rebuilds: u64,
+    /// Original selection before the text transform was applied (for text editing).
+    pub(crate) original_selection: Option<vpaint_core::Selection>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -302,6 +304,30 @@ impl PasteTransform {
         previous_tool: Tool,
         previous_dirty: bool,
         history_undo_len: usize,
+    ) -> Self {
+        Self::with_original_selection(
+            content,
+            selection,
+            layer_base,
+            layer_path,
+            at,
+            previous_tool,
+            previous_dirty,
+            history_undo_len,
+            None,
+        )
+    }
+
+    pub(crate) fn with_original_selection(
+        content: Surface,
+        selection: &vpaint_core::Selection,
+        layer_base: Surface,
+        layer_path: Vec<usize>,
+        at: Point,
+        previous_tool: Tool,
+        previous_dirty: bool,
+        history_undo_len: usize,
+        original_selection: Option<vpaint_core::Selection>,
     ) -> Self {
         let bounds = selection.bounds().unwrap_or(vpaint_core::geom::Rect::new(
             0,
@@ -348,6 +374,7 @@ impl PasteTransform {
             applied_key: None,
             base_uniform,
             geometry_rebuilds: 0,
+            original_selection,
         }
     }
 

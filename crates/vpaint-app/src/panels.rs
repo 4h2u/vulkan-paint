@@ -6196,6 +6196,8 @@ impl super::app::EditorApp {
         let mut window_open = true;
         let mut apply = false;
         let mut cancel = false;
+        let mut commit = false;
+        let has_active_transform = self.paste_transform.is_some();
         egui::Window::new("Text")
             .id(egui::Id::new("vpaint_text_dialog"))
             .collapsible(false)
@@ -6210,6 +6212,12 @@ impl super::app::EditorApp {
                     self.text_position.y,
                     self.doc.active_index() + 1
                 ));
+                if has_active_transform {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(100, 180, 255),
+                        "Editing active text — transform handles remain visible. Move/scale/rotate with handles, edit text below.",
+                    );
+                }
                 ui.horizontal(|ui| {
                     ui.label("Font:");
                     let families = crate::text::system_families();
@@ -6234,7 +6242,7 @@ impl super::app::EditorApp {
                     }
                 });
                 ui.label("Text (Enter = new line, wraps at canvas width):");
-                ui.add(
+                let text_response = ui.add(
                     egui::TextEdit::multiline(&mut self.text_params.text)
                         .desired_rows(4)
                         .desired_width(f32::INFINITY)
@@ -6315,23 +6323,54 @@ impl super::app::EditorApp {
                         };
                     }
                     let can_apply = !self.text_params.text.trim().is_empty();
-                    if ui
-                        .add_enabled(can_apply, crate::theme::CornerButton::new("Stempeln"))
-                        .clicked()
-                    {
-                        apply = true;
+                    if has_active_transform {
+                        // While a transform is active, show Update and Commit buttons.
+                        if ui
+                            .add_enabled(can_apply, crate::theme::CornerButton::new("Update"))
+                            .clicked()
+                        {
+                            apply = true;
+                        }
+                        if crate::theme::button(ui, "Commit").clicked() {
+                            commit = true;
+                        }
+                    } else {
+                        // No active transform: show Apply button.
+                        if ui
+                            .add_enabled(can_apply, crate::theme::CornerButton::new("Apply"))
+                            .clicked()
+                        {
+                            apply = true;
+                        }
                     }
                     if crate::theme::button(ui, "Cancel").clicked() {
                         cancel = true;
                     }
                 });
+
+                // Live update: if text changed while transform is active, update immediately.
+                if has_active_transform && text_response.changed() {
+                    self.update_text_transform();
+                }
             });
 
         if apply {
+            if has_active_transform {
+                // Update the existing transform with new content.
+                self.update_text_transform();
+            } else {
+                // Create a new text transform.
+                self.stamp_text();
+            }
+            // Keep the dialog open for further editing.
+        } else if commit {
             self.show_text_dialog = false;
-            self.stamp_text();
+            self.commit_paste_transform();
         } else if cancel || !window_open {
             self.show_text_dialog = false;
+            if has_active_transform {
+                self.cancel_paste_transform();
+            }
         }
     }
 
