@@ -1162,78 +1162,97 @@ impl super::app::EditorApp {
     }
 
     fn compact_tools_content(&mut self, ui: &mut egui::Ui, scale: f32) {
+        self.compact_tools_content_with_scroll(ui, scale, true);
+    }
+
+    fn compact_tools_content_with_scroll(&mut self, ui: &mut egui::Ui, scale: f32, scrollable: bool) {
         let cell = 26.0 * scale;
         let gap = 6.0 * scale;
         let grid_width = 2.0 * cell + gap;
+        let rows = Tool::COUNT.div_ceil(2) as f32;
+        let grid_height = rows * cell + (rows - 1.0) * gap;
         // Straight top-down layout: icon grid first, then the vertical zoom
         // controls. The old bottom-up wrapper let the vertical zoom column
         // overlap the grid and collapsed the scroll area to a few rows.
-        ui.allocate_new_ui(
-            egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
+        let zoom_height = if scrollable {
+            ui.ctx().data(|data| {
+                data.get_temp::<f32>(egui::Id::new("vpaint_tools_zoom_height"))
+            }).unwrap_or(4.0 * 22.0 + 3.0 * gap)
+        } else {
+            4.0 * 22.0 + 3.0 * gap
+        };
+        ui.allocate_ui_with_layout(
+            egui::vec2(grid_width, grid_height + zoom_height + 2.0 * gap),
+            egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                let max_grid_height = (ui.ctx().screen_rect().height() * 0.65).max(180.0);
+                let content_top = ui.min_rect().top();
+                let max_grid_height = ui
+                    .available_height()
+                    .max(2.0 * cell)
+                    .min(grid_height);
+                let mut grid = |ui: &mut egui::Ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                    for chunk in Tool::ALL.chunks(2) {
+                        let row_width = chunk.len() as f32 * cell
+                            + chunk.len().saturating_sub(1) as f32 * gap;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(row_width, cell),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                for tool in chunk {
+                                    let hint = match tool.shortcut() {
+                                        Some(key) if tool.shortcut_group().is_some() => format!(
+                                            "{} (group: press repeatedly, Shift backwards) — {}",
+                                            key.to_ascii_uppercase(),
+                                            tool.label()
+                                        ),
+                                        Some(key) => format!(
+                                            "{} — {}",
+                                            key.to_ascii_uppercase(),
+                                            tool.label()
+                                        ),
+                                        None => format!("{} (drag)", tool.label()),
+                                    };
+                                    let response = crate::tool_icon::tool_icon_button(
+                                        ui,
+                                        self.tool == *tool,
+                                        *tool,
+                                    );
+                                    #[cfg(test)]
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(
+                                            egui::Id::new(("vpaint_test_tool_rect", *tool)),
+                                            response.rect,
+                                        );
+                                    });
+                                    if response.on_hover_text(hint).clicked() {
+                                        self.select_tool(*tool);
+                                    }
+                                }
+                            },
+                        );
+                    }
+                };
+                if scrollable {
                 egui::ScrollArea::vertical()
                     .id_salt("vpaint_compact_tools_scroll")
                     .auto_shrink([true, true])
                     // Match the viewport minimum to the fixed two-column grid;
                     // auto_shrink can then contract to the actual row width.
                     .min_scrolled_width(grid_width)
+                    .min_scrolled_height(max_grid_height)
                     .max_height(max_grid_height)
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-                        for chunk in Tool::ALL.chunks(2) {
-                            // `Ui::horizontal` initially claims all available
-                            // width, which would reintroduce blank space beside
-                            // the icons. Allocate only the actual row width.
-                            let row_width = chunk.len() as f32 * cell
-                                + chunk.len().saturating_sub(1) as f32 * gap;
-                            ui.allocate_new_ui(
-                                egui::UiBuilder::new()
-                                    .max_rect(egui::Rect::from_min_size(
-                                        ui.cursor().min,
-                                        egui::vec2(row_width, cell),
-                                    ))
-                                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                                |ui| {
-                                    ui.spacing_mut().item_spacing.x = gap;
-                                    for tool in chunk {
-                                        let hint = match tool.shortcut() {
-                                            Some(key) if tool.shortcut_group().is_some() => format!(
-                                                "{} (group: press repeatedly, Shift backwards) — {}",
-                                                key.to_ascii_uppercase(),
-                                                tool.label()
-                                            ),
-                                            Some(key) => {
-                                                format!(
-                                                    "{} — {}",
-                                                    key.to_ascii_uppercase(),
-                                                    tool.label()
-                                                )
-                                            }
-                                            None => format!("{} (drag)", tool.label()),
-                                        };
-                                        let response = crate::tool_icon::tool_icon_button(
-                                            ui,
-                                            self.tool == *tool,
-                                            *tool,
-                                        );
-                                        #[cfg(test)]
-                                        ui.ctx().data_mut(|data| {
-                                            data.insert_temp(
-                                                egui::Id::new(("vpaint_test_tool_rect", *tool)),
-                                                response.rect,
-                                            );
-                                        });
-                                        if response.on_hover_text(hint).clicked() {
-                                            self.select_tool(*tool);
-                                        }
-                                    }
-                                },
-                            );
-                        }
-                    });
+                    .max_width(grid_width)
+                    .show(ui, |ui| grid(ui));
+                } else {
+                    grid(ui);
+                }
                 ui.add(egui::Separator::default().shrink(ui.available_width() - grid_width));
-                ui.vertical(|ui| {
+                let zoom = ui.allocate_ui_with_layout(
+                    egui::vec2(grid_width, 4.0 * 22.0 + 3.0 * gap),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
                     if crate::theme::icon_button(ui, "−").clicked() {
                         self.zoom_by(0.8);
                     }
@@ -1246,6 +1265,17 @@ impl super::app::EditorApp {
                     if crate::theme::small_button(ui, "Fit").clicked() {
                         self.fit_pending = true;
                     }
+                    },
+                );
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        egui::Id::new("vpaint_tools_zoom_height"),
+                        zoom.response.rect.height(),
+                    );
+                    data.insert_temp(
+                        egui::Id::new("vpaint_tools_natural_height"),
+                        zoom.response.rect.bottom() - content_top,
+                    );
                 });
             },
         );
@@ -2484,6 +2514,11 @@ impl super::app::EditorApp {
                 (stored.height - frame_margin.y).max(80.0),
             );
             let compact_tools = panel == crate::app::PanelKind::Tools;
+            let manual_tools_size = if compact_tools {
+                self.floating_tools_manual_size
+            } else {
+                [false, false]
+            };
             // Once the compact width has shrunk, deriving the column count from
             // the stored width can lock the toolbar into one column forever.
             // The floating toolbar is always a 2-column icon grid; its width is
@@ -2515,8 +2550,25 @@ impl super::app::EditorApp {
                 2.0 * (title_left_pad + title_button_size + ctx.style().spacing.item_spacing.x);
             let compact_inner_width = compact_inner_width.max(close_chrome_inner_width);
             let compact_width = compact_inner_width + window_chrome.x;
+            let compact_auto_height = if compact_tools {
+                let cell = 26.0 * tool_scale;
+                let gap = 6.0 * tool_scale;
+                let rows = Tool::COUNT.div_ceil(2) as f32;
+                let grid = rows * cell + (rows - 1.0) * gap;
+                let zoom = ctx.data(|data| {
+                    data.get_temp::<f32>(egui::Id::new("vpaint_tools_zoom_height"))
+                }).unwrap_or(4.0 * 27.0);
+                grid + zoom + 2.0 * gap
+            } else {
+                stored.height
+            };
+            if compact_tools && !manual_tools_size.iter().any(|manual| *manual) {
+                stored.height = ctx.data(|data| {
+                    data.get_temp::<f32>(egui::Id::new("vpaint_tools_natural_height"))
+                }).map_or(compact_auto_height, |height| height + title_inner_height + window_chrome.y);
+            }
             let default_inner = if compact_tools {
-                egui::vec2(compact_inner_width, default_inner.y)
+                egui::vec2(compact_inner_width, compact_auto_height)
             } else {
                 default_inner
             };
@@ -2537,12 +2589,26 @@ impl super::app::EditorApp {
             let title = egui::RichText::new(title)
                 .heading()
                 .color(self.accent_color());
+            if compact_tools {
+                let edge_id = egui::Id::new(egui::LayerId::new(
+                    egui::Order::Middle,
+                    egui::Id::new("vpaint_panel_Tools_compact"),
+                ))
+                .with("edge_drag");
+                for (axis, edges) in [
+                    (0, ["left", "right"]),
+                    (1, ["top", "bottom"]),
+                ] {
+                    if edges.iter().any(|edge| {
+                        ctx.read_response(edge_id.with(*edge))
+                            .is_some_and(|response| response.dragged() || response.is_pointer_button_down_on())
+                    }) {
+                        self.floating_tools_manual_size[axis] = true;
+                    }
+                }
+            }
             let window_id = if panel == crate::app::PanelKind::Tools {
-                egui::Id::new(if compact_tools {
-                    "vpaint_panel_Tools_compact"
-                } else {
-                    "vpaint_panel_Tools_wide"
-                })
+                egui::Id::new("vpaint_panel_Tools_compact")
             } else {
                 egui::Id::new(format!("vpaint_panel_{panel:?}"))
             };
@@ -2553,9 +2619,7 @@ impl super::app::EditorApp {
                 // Compact toolbar and History/Layers auto-height; Settings and
                 // the other panels keep their resizable height.
                 .resizable(if compact_tools {
-                    // Compact toolbar: width is user-resizable; height stays
-                    // auto-sized to the icon grid and zoom controls.
-                    [true, false]
+                    [true, true]
                 } else if auto_scroll_panel {
                     [true, false]
                 } else {
@@ -2568,21 +2632,17 @@ impl super::app::EditorApp {
                 } else {
                     egui::vec2(160.0, 120.0)
                 })
-                .current_pos(egui::pos2(stored.x, stored.y))
-                .default_size(default_inner);
+                .current_pos(egui::pos2(stored.x, stored.y));
+            if !compact_tools || !manual_tools_size.iter().any(|manual| *manual) {
+                window = window.default_size(default_inner);
+            }
             if panel == crate::app::PanelKind::Settings || auto_scroll_panel {
                 window = window.scroll([false, false]);
             } else if compact_tools {
-                // The grid has its own vertical ScrollArea. A second pair of
-                // window scrollbars only adds blank width and nested scrolling.
                 window = window
-                    .scroll([false, false])
-                    // Keep the explicit minimum (2-column grid + frame) but do
-                    // not cap the width: the user can resize the floating
-                    // toolbar horizontally. Height remains auto.
-                    .resize(|resize| resize.with_stroke(false))
-                    .min_width(compact_width)
-                    .default_width(compact_inner_width);
+                    .scroll([false, manual_tools_size[1]])
+                    .resize(|resize| resize.with_stroke(manual_tools_size.iter().any(|manual| *manual)))
+                    .min_width(compact_width);
             } else {
                 window = window.scroll([true, true]);
             }
@@ -2619,9 +2679,19 @@ impl super::app::EditorApp {
                             });
                     } else {
                         if compact_tools {
-                            ui.set_max_width(compact_inner_width);
+                            // The grid owns its content width; the window edge
+                            // owns user resizing. Never feed the automatic
+                            // width back as a content maximum.
                         }
-                        self.panel_content(panel, ui);
+                        if compact_tools {
+                            self.compact_tools_content_with_scroll(
+                                ui,
+                                tool_scale,
+                                manual_tools_size[1],
+                            );
+                        } else {
+                            self.panel_content(panel, ui);
+                        }
                     }
                     ui.data_mut(|data| {
                         data.remove::<f32>(heading_width_id);
@@ -6890,11 +6960,7 @@ mod tests {
             app.apply_theme(ctx);
             let _ = ctx.run(floating_tool_input(), |ctx| {
                 app.floating_panels(ctx);
-                let area_id = if app.panel_rect(crate::app::PanelKind::Tools).width < 170.0 {
-                    egui::Id::new("vpaint_panel_Tools_compact")
-                } else {
-                    egui::Id::new("vpaint_panel_Tools_wide")
-                };
+                let area_id = egui::Id::new("vpaint_panel_Tools_compact");
                 if let Some(rect) = ctx.memory(|memory| memory.area_rect(area_id)) {
                     widths.push(rect.width());
                 }
@@ -7141,6 +7207,142 @@ mod tests {
         columns.dedup_by(|a, b| (*a - *b).abs() < 0.01);
         assert_eq!(columns.len(), 2, "icon x positions: {columns:?}");
         assert!(grid_width >= 58.0);
+    }
+
+    fn floating_tool_event_pass(
+        ctx: &egui::Context,
+        app: &mut crate::app::EditorApp,
+        events: Vec<egui::Event>,
+    ) {
+        let mut input = floating_tool_input();
+        input.events = events;
+        let _ = ctx.run(input, |ctx| app.floating_panels(ctx));
+    }
+
+    fn floating_tool_drag(
+        ctx: &egui::Context,
+        app: &mut crate::app::EditorApp,
+        start: egui::Pos2,
+        end: egui::Pos2,
+    ) {
+        floating_tool_event_pass(ctx, app, vec![egui::Event::PointerMoved(start)]);
+        floating_tool_event_pass(
+            ctx,
+            app,
+            vec![egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        floating_tool_event_pass(ctx, app, Vec::new());
+        floating_tool_event_pass(ctx, app, vec![egui::Event::PointerMoved(end)]);
+        floating_tool_event_pass(
+            ctx,
+            app,
+            vec![egui::Event::PointerButton {
+                pos: end,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+    }
+
+    #[test]
+    fn compact_toolbar_edge_drags_resize_and_persist_both_axes() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
+        app.window_design = crate::settings::WindowDesign::Floating;
+        app.set_all_panels_visible(false);
+        app.show_tools_panel = true;
+        app.apply_theme(&ctx);
+        app.set_panel_rect(
+            crate::app::PanelKind::Tools,
+            crate::settings::PanelWindowRect::new(16.0, 80.0, 160.0, 520.0),
+        );
+        let _ = floating_tool_passes(&ctx, &mut app, 4);
+        let initial = app.panel_rect(crate::app::PanelKind::Tools);
+        let initial_outer = ctx
+            .memory(|memory| memory.area_rect(egui::Id::new("vpaint_panel_Tools_compact")))
+            .expect("initial auto rect");
+        assert!(initial_outer.height() <= 710.0, "initial auto height must contain grid/zoom, not stored 520px feedback: {initial_outer:?}");
+        let edge_id = egui::Id::new(egui::LayerId::new(
+            egui::Order::Middle,
+            egui::Id::new("vpaint_panel_Tools_compact"),
+        ))
+        .with("edge_drag");
+        let outer = ctx
+            .memory(|memory| memory.area_rect(egui::Id::new("vpaint_panel_Tools_compact")))
+            .expect("compact outer rect");
+        let bottom = egui::pos2(outer.left() + 12.0, outer.bottom());
+        floating_tool_event_pass(&ctx, &mut app, vec![egui::Event::PointerMoved(bottom)]);
+        floating_tool_event_pass(&ctx, &mut app, vec![egui::Event::PointerMoved(bottom)]);
+        assert!(
+            ctx.read_response(edge_id.with("bottom"))
+                .is_some_and(|response| response.hovered()),
+            "bottom resize edge must exist and hover"
+        );
+        let corner = outer.right_bottom();
+        floating_tool_event_pass(&ctx, &mut app, vec![egui::Event::PointerMoved(corner)]);
+        floating_tool_event_pass(&ctx, &mut app, vec![egui::Event::PointerMoved(corner)]);
+        assert!(
+            ctx.read_response(edge_id.with("right_bottom"))
+                .is_some_and(|response| response.hovered()),
+            "visible bottom-right resize handle must hover"
+        );
+
+        let right = egui::pos2(initial_outer.right(), initial_outer.center().y);
+        floating_tool_event_pass(&ctx, &mut app, vec![egui::Event::PointerMoved(right)]);
+        floating_tool_drag(
+            &ctx,
+            &mut app,
+            right,
+            right + egui::vec2(45.0, 0.0),
+        );
+        let _ = floating_tool_passes(&ctx, &mut app, 4);
+        let widened = app.panel_rect(crate::app::PanelKind::Tools);
+        assert!(widened.width >= initial.width + 40.0, "{initial:?} -> {widened:?}");
+
+        floating_tool_drag(
+            &ctx,
+            &mut app,
+            egui::pos2(widened.x + 12.0, widened.y + widened.height),
+            egui::pos2(widened.x + 12.0, widened.y + widened.height - 100.0),
+        );
+        let _ = floating_tool_passes(&ctx, &mut app, 4);
+        let shortened = app.panel_rect(crate::app::PanelKind::Tools);
+        assert!(shortened.height <= widened.height - 95.0, "{widened:?} -> {shortened:?}");
+        assert!((shortened.width - widened.width).abs() <= 1.0);
+        let icons = compact_tool_rects(&ctx);
+        let mut columns: Vec<f32> = icons.iter().map(|rect| rect.left()).collect();
+        columns.sort_by(f32::total_cmp);
+        columns.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+        assert_eq!(columns.len(), 2, "resized toolbar columns: {columns:?}");
+        assert_eq!(icons.len(), Tool::COUNT);
+
+        floating_tool_drag(
+            &ctx,
+            &mut app,
+            egui::pos2(shortened.x + shortened.width, shortened.y + shortened.height * 0.5),
+            egui::pos2(shortened.x + shortened.width - 25.0, shortened.y + shortened.height * 0.5),
+        );
+        let _ = floating_tool_passes(&ctx, &mut app, 4);
+        let narrowed = app.panel_rect(crate::app::PanelKind::Tools);
+        assert!(narrowed.width <= shortened.width - 20.0, "{shortened:?} -> {narrowed:?}");
+        assert!((narrowed.height - shortened.height).abs() <= 1.0);
+
+        let title_start = egui::pos2(narrowed.x + narrowed.width * 0.5, narrowed.y + 12.0);
+        floating_tool_drag(&ctx, &mut app, title_start, title_start + egui::vec2(30.0, 20.0));
+        let _ = floating_tool_passes(&ctx, &mut app, 4);
+        let moved = app.panel_rect(crate::app::PanelKind::Tools);
+        assert!((moved.width - narrowed.width).abs() <= 1.0);
+        assert!((moved.height - narrowed.height).abs() <= 1.0);
+        assert!(moved.x > narrowed.x || moved.y > narrowed.y, "panel drag must still move");
+        eprintln!(
+            "compact resize: initial={initial:?}, widened={widened:?}, shortened={shortened:?}, narrowed={narrowed:?}, moved={moved:?}"
+        );
     }
 
     #[test]

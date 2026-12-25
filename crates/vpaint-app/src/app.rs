@@ -2180,7 +2180,9 @@ pub(crate) struct EditorApp {
     pub(crate) show_side_panel: bool,
     pub(crate) window_design: crate::settings::WindowDesign,
     pub(crate) panel_geometry: [crate::settings::PanelWindowRect; 5],
-    /// Floating Tools uses the icon grid until the user explicitly expands it.
+    /// Once the user drags a compact Tools edge, keep that axis manual instead
+    /// of feeding the automatic icon-grid size back into egui every frame.
+    pub(crate) floating_tools_manual_size: [bool; 2],
     /// Current page of each single-panel wheel; not persisted.
     pub(crate) radial_pages: [usize; 5],
     pub(crate) radial_outer_radius: f32,
@@ -2787,6 +2789,7 @@ impl EditorApp {
             show_side_panel: settings.show_side_panel,
             window_design: settings.window_design,
             panel_geometry: settings.panel_geometry,
+            floating_tools_manual_size: [false, false],
             radial_pages: [0; 5],
             radial_outer_radius: settings.radial_outer_radius,
             radial_radii: settings.radial_radii,
