@@ -70,6 +70,32 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, selected: bool, tool: Tool) -> egui::R
     response
 }
 
+/// Compact, label-free icon button used by the narrow floating toolbar.
+pub(crate) fn tool_icon_button(ui: &mut egui::Ui, selected: bool, tool: Tool) -> egui::Response {
+    let scale = crate::theme::configured_ui_font_size(ui.ctx()) / 18.0;
+    let cell = 26.0 * scale;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(cell, cell), egui::Sense::click());
+    let accent = ui.visuals().selection.stroke.color;
+    let color = if selected || response.hovered() {
+        accent
+    } else {
+        ui.visuals().text_color()
+    };
+    if selected {
+        ui.painter()
+            .rect_filled(rect, 4.0 * scale, accent.gamma_multiply(0.16));
+        ui.painter().rect_stroke(
+            rect,
+            4.0 * scale,
+            egui::Stroke::new((1.0 * scale).max(1.0), accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let icon = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0 * scale, 16.0 * scale));
+    paint(ui.painter(), icon, tool, color);
+    response
+}
+
 fn at(rect: egui::Rect, x: f32, y: f32) -> egui::Pos2 {
     rect.min + egui::vec2(rect.width() * x / 16.0, rect.height() * y / 16.0)
 }

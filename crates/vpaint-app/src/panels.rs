@@ -1092,6 +1092,12 @@ impl super::app::EditorApp {
     }
 
     fn tools_content(&mut self, ui: &mut egui::Ui) {
+        let available_width = ui.available_width();
+        let tool_scale = self.ui_font_size.clamp(12.0, 30.0) / 18.0;
+        if available_width < 170.0 * tool_scale {
+            self.compact_tools_content(ui, available_width, tool_scale);
+            return;
+        }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(4.0);
             ui.label(format!("Zoom: {:.0} %", self.zoom * 100.0));
@@ -1147,6 +1153,67 @@ impl super::app::EditorApp {
                             {
                                 self.select_tool(tool);
                             }
+                        }
+                    });
+                });
+        });
+    }
+
+    fn compact_tools_content(&mut self, ui: &mut egui::Ui, width: f32, scale: f32) {
+        let cell = 26.0 * scale;
+        let gap = 6.0 * scale;
+        let columns = if width >= 2.0 * cell + gap { 2 } else { 1 };
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if crate::theme::icon_button(ui, "−").clicked() {
+                    self.zoom_by(0.8);
+                }
+                if crate::theme::icon_button(ui, "+").clicked() {
+                    self.zoom_by(1.25);
+                }
+                ui.separator();
+                if crate::theme::small_button(ui, "1:1").clicked() {
+                    self.set_zoom(1.0);
+                }
+                if crate::theme::small_button(ui, "Fit").clicked() {
+                    self.fit_pending = true;
+                }
+            });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                        for chunk in Tool::ALL.chunks(columns) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                for tool in chunk {
+                                    let hint = match tool.shortcut() {
+                                        Some(key) if tool.shortcut_group().is_some() => format!(
+                                            "{} (group: press repeatedly, Shift backwards) — {}",
+                                            key.to_ascii_uppercase(),
+                                            tool.label()
+                                        ),
+                                        Some(key) => {
+                                            format!("{} — {}", key.to_ascii_uppercase(), tool.label())
+                                        }
+                                        None => format!("{} (drag)", tool.label()),
+                                    };
+                                    if crate::tool_icon::tool_icon_button(
+                                        ui,
+                                        self.tool == *tool,
+                                        *tool,
+                                    )
+                                    .on_hover_text(hint)
+                                    .clicked()
+                                    {
+                                        self.select_tool(*tool);
+                                    }
+                                }
+                            });
                         }
                     });
                 });
