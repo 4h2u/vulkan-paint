@@ -41,31 +41,6 @@ pub(crate) const DEFAULT_SHOW_RULERS: bool = true;
 pub(crate) const DEFAULT_THEME_ACCENT: [u8; 3] = [0xe7, 0xa3, 0xb4];
 /// Default transparency of the selected-area tint (percent).
 pub(crate) const DEFAULT_SELECTION_FILL_TRANSPARENCY: u8 = 75;
-/// Default for scaling the vector-rendered egui UI (not the document).
-pub(crate) const DEFAULT_VECTOR_ZOOM_ENABLED: bool = true;
-/// Default UI scale in percent; preserves the editor's previous compact UI.
-pub(crate) const DEFAULT_VECTOR_ZOOM_PERCENT: u16 = 70;
-/// Bounds of the vector-rendered UI scale in percent.
-pub(crate) const MIN_VECTOR_ZOOM_PERCENT: u16 = 50;
-pub(crate) const MAX_VECTOR_ZOOM_PERCENT: u16 = 150;
-
-fn default_vector_zoom_enabled() -> bool {
-    DEFAULT_VECTOR_ZOOM_ENABLED
-}
-
-fn default_vector_zoom_percent() -> u16 {
-    DEFAULT_VECTOR_ZOOM_PERCENT
-}
-
-/// Effective egui zoom factor. Disabling vector zoom selects native (100%) UI;
-/// the stored percentage is retained so re-enabling restores the chosen scale.
-pub(crate) fn effective_vector_zoom_factor(enabled: bool, percent: u16) -> f32 {
-    if enabled {
-        f32::from(percent.clamp(MIN_VECTOR_ZOOM_PERCENT, MAX_VECTOR_ZOOM_PERCENT)) / 100.0
-    } else {
-        1.0
-    }
-}
 
 fn default_selection_fill_transparency() -> u8 {
     DEFAULT_SELECTION_FILL_TRANSPARENCY
@@ -417,12 +392,6 @@ pub(crate) struct PersistedSettings {
     /// Transparency of the selected-area tint in percent (0 = opaque, 100 = invisible).
     #[serde(default = "default_selection_fill_transparency")]
     pub(crate) selection_fill_transparency: u8,
-    /// Scale vector-rendered egui UI independently of document/canvas zoom.
-    #[serde(default = "default_vector_zoom_enabled")]
-    pub(crate) vector_zoom_enabled: bool,
-    /// Vector-rendered UI scale in percent (50..=150).
-    #[serde(default = "default_vector_zoom_percent")]
-    pub(crate) vector_zoom_percent: u16,
     /// Panel visibility (F5/F6/F7/F8).
     pub(crate) show_tools_panel: bool,
     pub(crate) show_history_panel: bool,
@@ -505,8 +474,6 @@ impl Default for PersistedSettings {
             custom_font: None,
             theme_accent: DEFAULT_THEME_ACCENT,
             selection_fill_transparency: DEFAULT_SELECTION_FILL_TRANSPARENCY,
-            vector_zoom_enabled: DEFAULT_VECTOR_ZOOM_ENABLED,
-            vector_zoom_percent: DEFAULT_VECTOR_ZOOM_PERCENT,
             show_tools_panel: DEFAULT_SHOW_TOOLS_PANEL,
             show_history_panel: DEFAULT_SHOW_HISTORY_PANEL,
             show_layers_panel: DEFAULT_SHOW_LAYERS_PANEL,
@@ -585,9 +552,6 @@ impl PersistedSettings {
             .undo_memory_mb
             .clamp(MIN_UNDO_MEMORY_MB, MAX_UNDO_MEMORY_MB);
         self.selection_fill_transparency = self.selection_fill_transparency.min(100);
-        self.vector_zoom_percent = self
-            .vector_zoom_percent
-            .clamp(MIN_VECTOR_ZOOM_PERCENT, MAX_VECTOR_ZOOM_PERCENT);
         self.visualizer = self.visualizer.sanitized();
         let geometry_defaults = default_panel_geometry();
         for (index, geometry) in self.panel_geometry.iter_mut().enumerate() {
@@ -857,8 +821,6 @@ mod tests {
         assert!(settings.show_rulers);
         assert_eq!(settings.theme, Theme::Sakura);
         assert_eq!(settings.theme_accent, DEFAULT_THEME_ACCENT);
-        assert!(settings.vector_zoom_enabled);
-        assert_eq!(settings.vector_zoom_percent, DEFAULT_VECTOR_ZOOM_PERCENT);
         assert_eq!(settings.window_design, WindowDesign::Docked);
         assert_eq!(settings.panel_geometry, default_panel_geometry());
         assert_eq!(settings.radial_outer_radius, DEFAULT_RADIAL_OUTER_RADIUS);
@@ -893,8 +855,6 @@ mod tests {
             show_rulers: false,
             theme: Theme::Light,
             theme_accent: [12, 34, 56],
-            vector_zoom_enabled: false,
-            vector_zoom_percent: 125,
             custom_fonts: vec![PathBuf::from("/tmp/TestFont.ttf")],
             custom_font: Some(PathBuf::from("/tmp/TestFont.ttf")),
             show_tools_panel: false,
@@ -940,8 +900,6 @@ mod tests {
         assert!(!loaded.show_rulers);
         assert_eq!(loaded.theme, Theme::Light);
         assert_eq!(loaded.theme_accent, [12, 34, 56]);
-        assert!(!loaded.vector_zoom_enabled);
-        assert_eq!(loaded.vector_zoom_percent, 125);
         assert_eq!(
             loaded.custom_fonts,
             vec![PathBuf::from("/tmp/TestFont.ttf")]
@@ -1338,64 +1296,6 @@ mod tests {
         }
         .sanitized();
         assert_eq!(too_large.selection_fill_transparency, 100);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn vector_zoom_defaults_legacy_json_and_effective_factor() {
-        let defaults = PersistedSettings::default();
-        assert!(defaults.vector_zoom_enabled);
-        assert_eq!(defaults.vector_zoom_percent, 70);
-        assert_eq!(effective_vector_zoom_factor(true, 70), 0.7);
-        assert_eq!(effective_vector_zoom_factor(false, 70), 1.0);
-        assert_eq!(effective_vector_zoom_factor(true, 0), 0.5);
-        assert_eq!(effective_vector_zoom_factor(true, u16::MAX), 1.5);
-        assert_eq!(effective_vector_zoom_factor(false, u16::MAX), 1.0);
-
-        // Files written before vector zoom existed retain the former 70% UI.
-        let legacy: PersistedSettings =
-            serde_json::from_slice(br#"{"version":1,"theme":"dark"}"#).expect("legacy settings");
-        assert!(legacy.vector_zoom_enabled);
-        assert_eq!(legacy.vector_zoom_percent, 70);
-        assert_eq!(
-            effective_vector_zoom_factor(legacy.vector_zoom_enabled, legacy.vector_zoom_percent),
-            0.7
-        );
-    }
-
-    #[test]
-    fn vector_zoom_clamps_and_save_load_roundtrips() {
-        let low = PersistedSettings {
-            vector_zoom_percent: 0,
-            ..PersistedSettings::default()
-        }
-        .sanitized();
-        assert_eq!(low.vector_zoom_percent, MIN_VECTOR_ZOOM_PERCENT);
-        let high = PersistedSettings {
-            vector_zoom_percent: u16::MAX,
-            ..PersistedSettings::default()
-        }
-        .sanitized();
-        assert_eq!(high.vector_zoom_percent, MAX_VECTOR_ZOOM_PERCENT);
-
-        let dir = temp_dir("vector-zoom");
-        let path = dir.join("settings.json");
-        let settings = PersistedSettings {
-            vector_zoom_enabled: false,
-            vector_zoom_percent: 135,
-            ..PersistedSettings::default()
-        };
-        save_to(&path, &settings).expect("save");
-        let loaded = load_from(&path);
-        assert!(!loaded.vector_zoom_enabled);
-        assert_eq!(loaded.vector_zoom_percent, 135);
-
-        // Saving also sanitizes hand-edited/out-of-range state.
-        save_to(&path, &high).expect("save clamped");
-        assert_eq!(
-            load_from(&path).vector_zoom_percent,
-            MAX_VECTOR_ZOOM_PERCENT
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

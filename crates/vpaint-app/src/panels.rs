@@ -1248,48 +1248,6 @@ impl super::app::EditorApp {
         });
     }
 
-    fn vector_zoom_controls(&mut self, ui: &mut egui::Ui, id_salt: &str) {
-        const HELP: &str = "Scale only the vector-rendered egui interface: menus, panels, dialogs and the status bar. This does not change document/canvas zoom. Off uses native 100% UI; Ctrl+Plus/Minus/0 still zoom the document.";
-        // Both settings surfaces can be visible in the same pass, so their
-        // widget IDs must have independent roots.
-        ui.push_id(id_salt, |ui| {
-            let mut enabled = self.vector_zoom_enabled;
-            if ui
-                .checkbox(&mut enabled, "Vector zoom")
-                .on_hover_text(HELP)
-                .changed()
-            {
-                self.set_vector_zoom_enabled(ui.ctx(), enabled);
-            }
-            ui.horizontal(|ui| {
-                ui.add_enabled_ui(self.vector_zoom_enabled, |ui| {
-                    let mut percent = self.vector_zoom_percent.clamp(
-                        crate::settings::MIN_VECTOR_ZOOM_PERCENT,
-                        crate::settings::MAX_VECTOR_ZOOM_PERCENT,
-                    );
-                    crate::theme::note_slider(ui.ctx());
-                    if ui
-                        .add(
-                            egui::Slider::new(
-                                &mut percent,
-                                crate::settings::MIN_VECTOR_ZOOM_PERCENT
-                                    ..=crate::settings::MAX_VECTOR_ZOOM_PERCENT,
-                            )
-                            .text("UI scale")
-                            .suffix("%"),
-                        )
-                        .on_hover_text(HELP)
-                        .changed()
-                    {
-                        self.set_vector_zoom_percent(ui.ctx(), percent);
-                    }
-                });
-            });
-            ui.label("Vector UI only — not document zoom (50–150%).")
-                .on_hover_text(HELP);
-        });
-    }
-
     fn theme_and_font_content(&mut self, ui: &mut egui::Ui) {
         self.window_design_selector(ui, "vpaint_window_design_sidebar");
         ui.horizontal(|ui| {
@@ -1318,7 +1276,6 @@ impl super::app::EditorApp {
             }
         });
         self.font_selector(ui, "vpaint_font_sidebar");
-        self.vector_zoom_controls(ui, "vpaint_vector_zoom_sidebar");
         self.selection_fill_transparency_slider(ui);
     }
 
@@ -4763,7 +4720,6 @@ impl super::app::EditorApp {
                             }
                         });
                         self.font_selector(ui, "vpaint_font");
-                        self.vector_zoom_controls(ui, "vpaint_vector_zoom_dialog");
                         self.selection_fill_transparency_slider(ui);
                         ui.separator();
                         self.radial_settings_section(ui, "dialog");
@@ -4815,11 +4771,6 @@ impl super::app::EditorApp {
                                 ) = crate::app::reset_settings_values();
                                 self.theme = crate::settings::Theme::Sakura;
                                 self.theme_accent = crate::settings::DEFAULT_THEME_ACCENT;
-                                self.vector_zoom_enabled =
-                                    crate::settings::DEFAULT_VECTOR_ZOOM_ENABLED;
-                                self.vector_zoom_percent =
-                                    crate::settings::DEFAULT_VECTOR_ZOOM_PERCENT;
-                                self.apply_vector_zoom(ctx);
                                 self.selection_fill_transparency =
                                     crate::settings::DEFAULT_SELECTION_FILL_TRANSPARENCY;
                                 self.undo_limit = limit;
@@ -6578,33 +6529,6 @@ fn paint_visualizer(
 mod tests {
     use super::*;
     use crate::radial::RadialAction;
-
-    #[test]
-    fn vector_zoom_controls_render_in_both_settings_locations() {
-        let ctx = egui::Context::default();
-        let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
-        app.vector_zoom_enabled = false;
-        app.show_settings_dialog = true;
-        let _ = ctx.run(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1400.0, 1000.0),
-                )),
-                ..Default::default()
-            },
-            |ctx| {
-                egui::SidePanel::right("vector_zoom_sidebar_test").show(ctx, |ui| {
-                    app.theme_and_font_content(ui);
-                });
-                app.settings_dialog(ctx);
-            },
-        );
-        assert!(!app.vector_zoom_enabled);
-        assert_eq!(app.vector_zoom_percent, 70);
-        let _ = ctx.run(egui::RawInput::default(), |_| {});
-        assert_eq!(ctx.zoom_factor(), 1.0);
-    }
 
     #[test]
     fn every_radial_panel_has_actions_and_uses_existing_state() {
