@@ -514,13 +514,8 @@ impl EditorApp {
         {
             painter.circle_stroke(
                 pointer,
-                radius + 1.0_f32,
-                egui::Stroke::new(1.0_f32, egui::Color32::BLACK),
-            );
-            painter.circle_stroke(
-                pointer,
                 radius,
-                egui::Stroke::new(1.0_f32, egui::Color32::WHITE),
+                egui::Stroke::new(1.5_f32, self.accent_color()),
             );
         }
     }
