@@ -21,6 +21,10 @@ const FONT_BOLD: &[u8] = include_bytes!("../../../assets/DejaVuSans-Bold.ttf");
 const FONT_OBLIQUE: &[u8] = include_bytes!("../../../assets/DejaVuSans-Oblique.ttf");
 const FONT_BOLD_OBLIQUE: &[u8] = include_bytes!("../../../assets/DejaVuSans-BoldOblique.ttf");
 const FONT_BYTES: [&[u8]; 4] = [FONT_REGULAR, FONT_BOLD, FONT_OBLIQUE, FONT_BOLD_OBLIQUE];
+const LATO_THIN: &[u8] = include_bytes!("../../../assets/Lato-Thin.ttf");
+const LATO_LIGHT: &[u8] = include_bytes!("../../../assets/Lato-Light.ttf");
+const LATO_REGULAR: &[u8] = include_bytes!("../../../assets/Lato-Regular.ttf");
+const SHIPPORI_REGULAR: &[u8] = include_bytes!("../../../assets/ShipporiMincho-Regular.ttf");
 
 /// Default font family (embedded DejaVu Sans).
 pub(crate) fn default_family() -> &'static str {
@@ -37,17 +41,56 @@ fn system_database() -> &'static Mutex<fontdb::Database> {
     })
 }
 
-/// All available font families (deduplicated, sorted, including DejaVu Sans).
+/// Bundled families that are always available in the text tool, independent of
+/// the system font database. DejaVu Sans is the default and is handled by
+/// [`font_for_style`]; the others are mapped in [`bundled_font`].
+const BUNDLED_FAMILIES: [&str; 4] = ["Lato", "Lato Light", "Lato Thin", "Shippori Mincho"];
+
+fn load_bundled_font(
+    cell: &'static OnceLock<Option<fontdue::Font>>,
+    bytes: &'static [u8],
+) -> Option<&'static fontdue::Font> {
+    cell.get_or_init(|| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok())
+        .as_ref()
+}
+
+fn bundled_font(family: &str) -> Option<&'static fontdue::Font> {
+    static LATO_FONT: OnceLock<Option<fontdue::Font>> = OnceLock::new();
+    static LATO_LIGHT_FONT: OnceLock<Option<fontdue::Font>> = OnceLock::new();
+    static LATO_THIN_FONT: OnceLock<Option<fontdue::Font>> = OnceLock::new();
+    static SHIPPORI: OnceLock<Option<fontdue::Font>> = OnceLock::new();
+    match family.to_ascii_lowercase().as_str() {
+        "lato" => load_bundled_font(&LATO_FONT, LATO_REGULAR),
+        "lato light" => load_bundled_font(&LATO_LIGHT_FONT, LATO_LIGHT),
+        "lato thin" => load_bundled_font(&LATO_THIN_FONT, LATO_THIN),
+        "shippori mincho" => load_bundled_font(&SHIPPORI, SHIPPORI_REGULAR),
+        _ => None,
+    }
+}
+
+/// All available font families (deduplicated, sorted, including DejaVu Sans
+/// and the bundled Lato/Shippori families). Noto system collections are
+/// deliberately skipped: their variable/collection faces do not load through
+/// fontdue reliably and silently fell back to DejaVu while appearing selected.
 pub(crate) fn system_families() -> Vec<String> {
     let mut families = BTreeSet::new();
     families.insert(default_family().to_owned());
+    for family in BUNDLED_FAMILIES {
+        families.insert(family.to_owned());
+    }
     if let Ok(database) = system_database().lock() {
         for face in database.faces() {
             for (name, _language) in &face.families {
                 let name = name.trim();
-                if !name.is_empty() {
-                    families.insert(name.to_owned());
+                if name.is_empty() {
+                    continue;
                 }
+                // A comma-separated family entry can be an alias list; keep
+                // each real family separately, but skip broken Noto faces.
+                if name.to_ascii_lowercase().starts_with("noto") {
+                    continue;
+                }
+                families.insert(name.to_owned());
             }
         }
     }
@@ -116,9 +159,13 @@ pub(crate) fn font_for_family(family: &str, style: TextStyle) -> Option<&'static
     {
         return Some(*font);
     }
-    let loaded = query_system_font(family, style)
-        .or_else(|| query_system_font(family, TextStyle::default()))
-        .map(|font| &*Box::leak(Box::new(font)));
+    let loaded = bundled_font(family)
+        .map(|font| font as &'static fontdue::Font)
+        .or_else(|| {
+            query_system_font(family, style)
+                .or_else(|| query_system_font(family, TextStyle::default()))
+                .map(|font| &*Box::leak(Box::new(font)))
+        });
     let font = loaded.or_else(|| font_for_style(style))?;
     if let Ok(mut cache) = family_cache().lock() {
         cache.insert(key, font);
@@ -954,6 +1001,45 @@ mod tests {
         assert!(families.iter().all(|family| !family.trim().is_empty()));
         // A second call returns the same list (database/cache).
         assert_eq!(families, system_families());
+    }
+
+    #[test]
+    fn bundled_fonts_are_listed_and_render_distinctly() {
+        let families = system_families();
+        for expected in ["DejaVu Sans", "Lato", "Lato Light", "Lato Thin", "Shippori Mincho"] {
+            assert!(families.iter().any(|f| f == expected), "missing {expected}");
+        }
+        assert!(
+            families.iter().all(|f| !f.to_ascii_lowercase().starts_with("noto")),
+            "broken Noto families must not appear"
+        );
+        let mut surface = Surface::new(160, 48, Rgba8::WHITE);
+        assert!(render_text_with_family(
+            &mut surface,
+            None,
+            "Hamburgefonstiv",
+            Point::new(2, 2),
+            24.0,
+            Rgba8::BLACK,
+            TextStyle::default(),
+            TextAlign::Left,
+            "DejaVu Sans",
+        ));
+        let dejavu = surface.clone();
+        let mut lato = Surface::new(160, 48, Rgba8::WHITE);
+        assert!(render_text_with_family(
+            &mut lato,
+            None,
+            "Hamburgefonstiv",
+            Point::new(2, 2),
+            24.0,
+            Rgba8::BLACK,
+            TextStyle::default(),
+            TextAlign::Left,
+            "Lato",
+        ));
+        assert_ne!(dejavu, lato, "bundled Lato must render different pixels");
+        assert!(font_for_family("Shippori Mincho", TextStyle::default()).is_some());
     }
 
     #[test]

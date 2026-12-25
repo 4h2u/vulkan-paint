@@ -6135,6 +6135,34 @@ mod tests {
     }
 
     #[test]
+    fn path_renders_optional_text_along_the_polyline() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(120, 64));
+        app.tool = Tool::Path;
+        app.color = Rgba8::BLACK;
+        app.path_text_size = 24.0;
+        app.add_path_point(Point::new(8, 24));
+        app.add_path_point(Point::new(110, 24));
+        app.path_text = "AB".to_owned();
+        let before = app.doc.active_layer().surface.clone();
+        app.commit_path();
+        let after = &app.doc.active_layer().surface;
+        assert_ne!(after, &before);
+        // The stroke alone is thin; the two glyphs add substantially more dark
+        // pixels above the line.
+        let dark_above = after
+            .pixels()
+            .iter()
+            .enumerate()
+            .filter(|(index, pixel)| {
+                let y = *index as u32 / after.width();
+                y < 24 && pixel.r < 200
+            })
+            .count();
+        assert!(dark_above > 8, "text with glyphs must render above path line");
+        assert_eq!(app.history.undo_len(), 1);
+    }
+
+    #[test]
     fn path_and_freeform_reject_outside_points_and_tool_switch_cancels() {
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 6));
         app.tool = Tool::Path;

@@ -623,6 +623,58 @@ impl EditorApp {
         for segment in points.windows(2) {
             painter.line_segment([segment[0], segment[1]], egui::Stroke::new(1.5_f32, accent));
         }
+        // Live preview of optional text along the current polyline. The final
+        // commit uses the same character spacing and offset with fontdue.
+        if !self.path_text.is_empty() && self.path_points.len() >= 2 {
+            let mut lengths = Vec::with_capacity(self.path_points.len());
+            let mut total = 0.0f32;
+            lengths.push(0.0f32);
+            for segment in self.path_points.windows(2) {
+                total += ((segment[1].x - segment[0].x) as f32)
+                    .hypot((segment[1].y - segment[0].y) as f32);
+                lengths.push(total);
+            }
+            let count = self.path_text.chars().count().max(1);
+            let color = egui::Color32::from_rgba_unmultiplied(
+                self.color.r,
+                self.color.g,
+                self.color.b,
+                235,
+            );
+            let font = egui::FontId::proportional((self.path_text_size * self.zoom).max(1.0));
+            for (index, ch) in self.path_text.chars().enumerate() {
+                let distance = if count == 1 {
+                    0.0
+                } else {
+                    total * index as f32 / (count - 1) as f32
+                };
+                let mut doc_position = self.path_points[0];
+                for (segment_index, segment) in self.path_points.windows(2).enumerate() {
+                    let a = lengths[segment_index];
+                    let b = a
+                        + ((segment[1].x - segment[0].x) as f32)
+                            .hypot((segment[1].y - segment[0].y) as f32);
+                    if distance <= b || segment_index + 2 == self.path_points.len() {
+                        let t = ((distance - a) / (b - a).max(1e-6)).clamp(0.0, 1.0);
+                        doc_position = vpaint_core::geom::Point::new(
+                            (segment[0].x as f32 + (segment[1].x - segment[0].x) as f32 * t).round()
+                                as i32,
+                            (segment[0].y as f32 + (segment[1].y - segment[0].y) as f32 * t
+                                - self.path_offset)
+                                .round() as i32,
+                        );
+                        break;
+                    }
+                }
+                painter.text(
+                    self.doc_to_screen(doc_position),
+                    egui::Align2::LEFT_BOTTOM,
+                    ch.to_string(),
+                    font.clone(),
+                    color,
+                );
+            }
+        }
         for point in points {
             painter.circle_filled(point, 4.0, egui::Color32::WHITE);
             painter.circle_stroke(point, 4.0, egui::Stroke::new(1.5_f32, accent));

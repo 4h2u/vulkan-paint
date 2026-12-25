@@ -3017,6 +3017,11 @@ impl super::app::EditorApp {
                 ui.label("Drag warps the active layer. The complete stroke is undoable.");
             }
             Tool::Path => {
+                ui.label("Path + optional text on path");
+                ui.label(
+                    "1. Click the canvas to add path points.  2. Type text below.  3. Double-click, press Enter, or click Commit path.",
+                );
+                ui.label(format!("Path points: {}", self.path_points.len()));
                 crate::theme::note_slider(ui.ctx());
                 ui.add(
                     egui::Slider::new(&mut self.path_stroke_width, 1.0..=64.0).text("Stroke width"),
@@ -3027,13 +3032,19 @@ impl super::app::EditorApp {
                 ui.add(
                     egui::Slider::new(&mut self.path_offset, -256.0..=256.0).text("Text offset"),
                 );
-                ui.add(egui::TextEdit::singleline(&mut self.path_text).hint_text("Text on path"));
-                if crate::theme::button(ui, "Commit path").clicked() {
+                ui.label("Text on path (optional):");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.path_text)
+                        .hint_text("Type text to place along the path"),
+                );
+                if !self.path_text.is_empty() {
+                    ui.label("Preview: text is shown along the path on the canvas.");
+                } else {
+                    ui.label("Leave empty for a stroke-only path.");
+                }
+                if crate::theme::button(ui, "Commit path (Enter / double-click)").clicked() {
                     self.commit_path();
                 }
-                ui.label(
-                    "Click adds points; double-click or Enter commits stroke and optional text.",
-                );
             }
             Tool::Crop => {
                 ui.label("Drag out a rectangle. Releasing crops the document.");
