@@ -2546,6 +2546,8 @@ pub(crate) struct EditorApp {
     pub(crate) selection_transform_state: SelectionTransformDialogState,
     /// Magic-wand parameters (tolerance 0..=255, contiguous or global).
     pub(crate) magic_wand_tolerance: u8,
+    /// Fill bucket RGBA tolerance; zero preserves exact-seed matching.
+    pub(crate) fill_tolerance: u8,
     pub(crate) magic_wand_contiguous: bool,
     /// Last magic-wand click for live updates of tolerance/contiguous.
     pub(crate) magic_wand_live: Option<MagicWandLive>,
@@ -3071,6 +3073,7 @@ impl EditorApp {
             show_selection_transform_dialog: false,
             selection_transform_state: SelectionTransformDialogState::default(),
             magic_wand_tolerance: 24,
+            fill_tolerance: 0,
             magic_wand_contiguous: true,
             magic_wand_live: None,
             selection_preview: None,

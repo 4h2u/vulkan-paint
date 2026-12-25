@@ -811,6 +811,7 @@ impl EditorApp {
             selection.as_ref(),
             p,
             color,
+            self.fill_tolerance,
         );
         if changed {
             self.status = format!("Filled at ({}, {})", p.x, p.y);
@@ -2317,8 +2318,7 @@ impl EditorApp {
         }
         let before = self.doc.snapshot();
         if self.doc.move_layer_relative(source, target, after) {
-            self.history
-                .begin_transition_labeled(before, "Layer: move");
+            self.history.begin_transition_labeled(before, "Layer: move");
             self.clear_collapsed_groups();
             self.dirty = true;
             self.gpu_dirty = true;
@@ -4016,7 +4016,10 @@ impl EditorApp {
         if self.paste_transform.is_some() || self.doc.selection().is_none() {
             return false;
         }
-        if self.active_bitmap_layer_mut("Transform selection").is_none() {
+        if self
+            .active_bitmap_layer_mut("Transform selection")
+            .is_none()
+        {
             return false;
         }
         let selection = self
@@ -4029,7 +4032,8 @@ impl EditorApp {
         };
         let base = self.doc.active_layer().surface.clone();
         let Some(lifted) = ops::lift_selection(&base, &selection) else {
-            self.status = "Transform selection: selection does not intersect the active layer.".to_owned();
+            self.status =
+                "Transform selection: selection does not intersect the active layer.".to_owned();
             return false;
         };
         let previous_tool = self.tool;
@@ -5896,7 +5900,11 @@ mod tests {
         assert_eq!(app.history.undo_len(), 1);
         app.undo();
         let restored = app.doc.active_layer().surface.pixels();
-        assert!(restored.iter().all(|pixel| *pixel == Rgba8::new(20, 40, 60, 255)));
+        assert!(
+            restored
+                .iter()
+                .all(|pixel| *pixel == Rgba8::new(20, 40, 60, 255))
+        );
     }
 
     #[test]
@@ -5907,12 +5915,22 @@ mod tests {
         doc.add_layer("C");
         let mut app = crate::app::EditorApp::test_new(doc);
         app.move_layer_path_relative(&[3], &[0], false);
-        let names: Vec<&str> = app.doc.layers().iter().map(|layer| layer.name.as_str()).collect();
+        let names: Vec<&str> = app
+            .doc
+            .layers()
+            .iter()
+            .map(|layer| layer.name.as_str())
+            .collect();
         assert_eq!(names, ["C", "Background", "A", "B"]);
         assert_eq!(app.doc.active_path(), &[0]);
         assert_eq!(app.history.undo_len(), 1);
         app.undo();
-        let names: Vec<&str> = app.doc.layers().iter().map(|layer| layer.name.as_str()).collect();
+        let names: Vec<&str> = app
+            .doc
+            .layers()
+            .iter()
+            .map(|layer| layer.name.as_str())
+            .collect();
         assert_eq!(names, ["Background", "A", "B", "C"]);
         // A child can be dragged across its group's order.
         let mut doc = Document::new(4, 4);
@@ -5923,7 +5941,11 @@ mod tests {
         let mut app = crate::app::EditorApp::test_new(doc);
         app.move_layer_path_relative(&[group, 1], &[group, 0], false);
         let group_layer = &app.doc.layers()[group];
-        let names: Vec<&str> = group_layer.children().iter().map(|layer| layer.name.as_str()).collect();
+        let names: Vec<&str> = group_layer
+            .children()
+            .iter()
+            .map(|layer| layer.name.as_str())
+            .collect();
         assert_eq!(names, ["Two", "One"]);
         assert_eq!(app.doc.active_path(), &[group, 0]);
 
@@ -5947,7 +5969,12 @@ mod tests {
         let top = doc.add_layer("Top");
         let mut app = crate::app::EditorApp::test_new(doc);
         app.move_layer_path_relative(&[g0, 0], &[top], false);
-        let names: Vec<&str> = app.doc.layers().iter().map(|layer| layer.name.as_str()).collect();
+        let names: Vec<&str> = app
+            .doc
+            .layers()
+            .iter()
+            .map(|layer| layer.name.as_str())
+            .collect();
         assert_eq!(names, ["Background", "G0", "C", "Top"]);
         assert_eq!(app.doc.active_path(), &[2]);
 
@@ -6456,6 +6483,36 @@ mod tests {
     }
 
     #[test]
+    fn fill_tolerance_changes_region_and_keeps_one_undo_step() {
+        let mut app = EditorApp::test_new(vpaint_core::Document::new(2, 1));
+        assert_eq!(app.fill_tolerance, 0);
+        let seed = vpaint_core::Rgba8::new(100, 100, 100, 100);
+        app.doc.active_layer_mut().surface.fill(seed);
+        app.doc.active_layer_mut().surface.set(
+            Point::new(1, 0),
+            vpaint_core::Rgba8::new(109, 109, 109, 100),
+        );
+        app.color = vpaint_core::Rgba8::new(105, 105, 105, 105);
+        app.fill_tolerance = 10;
+        app.flood_fill_at(Point::new(0, 0));
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.status.starts_with("Filled at"));
+        assert_eq!(app.doc.active_layer().surface.pixels()[1], app.color);
+        app.undo();
+        assert_eq!(
+            app.doc.active_layer().surface.pixels()[1],
+            vpaint_core::Rgba8::new(109, 109, 109, 100)
+        );
+        app.fill_tolerance = 0;
+        app.flood_fill_at(Point::new(0, 0));
+        assert_eq!(app.history.undo_len(), 1);
+        assert_ne!(app.doc.active_layer().surface.pixels()[1], app.color);
+        app.flood_fill_at(Point::new(0, 0));
+        assert_eq!(app.history.undo_len(), 1);
+        assert_eq!(app.status, "Fill: area already has this color.");
+    }
+
+    #[test]
     fn magic_wand_live_preview_keeps_the_base_selection_for_combine_modes() {
         let mut app = crate::app::EditorApp::test_new(Document::new(6, 3));
         app.doc
@@ -6926,7 +6983,8 @@ mod tests {
             composite
                 .pixels()
                 .iter()
-                .any(|pixel| i16::from(pixel.r) > i16::from(pixel.g) + 80 && i16::from(pixel.r) > i16::from(pixel.b) + 80),
+                .any(|pixel| i16::from(pixel.r) > i16::from(pixel.g) + 80
+                    && i16::from(pixel.r) > i16::from(pixel.b) + 80),
             "transformed content must still be present"
         );
     }

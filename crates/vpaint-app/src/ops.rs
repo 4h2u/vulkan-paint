@@ -93,9 +93,21 @@ pub(crate) fn translated_surface_into(src: &Surface, dx: i32, dy: i32, out: &mut
 
 /// Checks whether a pixel still belongs to the fill region (same color as the
 /// start point and allowed by the selection).
-fn fill_candidate(surface: &Surface, selection: Option<&Selection>, seed: Rgba8, p: Point) -> bool {
+fn fill_candidate(
+    surface: &Surface,
+    selection: Option<&Selection>,
+    seed: Rgba8,
+    tolerance: u8,
+    visited: &[bool],
+    p: Point,
+) -> bool {
     match surface.get(p) {
-        Some(px) => px == seed && selection.is_none_or(|s| s.coverage(p) > 0),
+        Some(px) => {
+            let index = surface.index(p).unwrap_or(usize::MAX);
+            !visited[index]
+                && vpaint_core::recolor_matches(px, seed, tolerance)
+                && selection.is_none_or(|s| s.coverage(p) > 0)
+        }
         None => false,
     }
 }
@@ -109,6 +121,7 @@ pub(crate) fn flood_fill(
     selection: Option<&Selection>,
     start: Point,
     color: Rgba8,
+    tolerance: u8,
 ) -> bool {
     let w = surface.width() as i32;
     let h = surface.height() as i32;
@@ -126,17 +139,36 @@ pub(crate) fn flood_fill(
     }
 
     let mut filled = false;
+    let mut visited = vec![false; surface.pixels().len()];
     let mut stack: Vec<Point> = vec![start];
     while let Some(p) = stack.pop() {
-        if !fill_candidate(surface, selection, seed, p) {
+        if !fill_candidate(surface, selection, seed, tolerance, &visited, p) {
             continue;
         }
         let mut xl = p.x;
-        while xl > 0 && fill_candidate(surface, selection, seed, Point::new(xl - 1, p.y)) {
+        while xl > 0
+            && fill_candidate(
+                surface,
+                selection,
+                seed,
+                tolerance,
+                &visited,
+                Point::new(xl - 1, p.y),
+            )
+        {
             xl -= 1;
         }
         let mut xr = p.x;
-        while xr + 1 < w && fill_candidate(surface, selection, seed, Point::new(xr + 1, p.y)) {
+        while xr + 1 < w
+            && fill_candidate(
+                surface,
+                selection,
+                seed,
+                tolerance,
+                &visited,
+                Point::new(xr + 1, p.y),
+            )
+        {
             xr += 1;
         }
         for x in xl..=xr {
@@ -151,6 +183,7 @@ pub(crate) fn flood_fill(
             if surface.set(pt, out) {
                 filled = true;
             }
+            visited[surface.index(pt).unwrap_or(usize::MAX)] = true;
         }
         for ny in [p.y - 1, p.y + 1] {
             if ny < 0 || ny >= h {
@@ -158,9 +191,25 @@ pub(crate) fn flood_fill(
             }
             let mut x = xl;
             while x <= xr {
-                if fill_candidate(surface, selection, seed, Point::new(x, ny)) {
+                if fill_candidate(
+                    surface,
+                    selection,
+                    seed,
+                    tolerance,
+                    &visited,
+                    Point::new(x, ny),
+                ) {
                     stack.push(Point::new(x, ny));
-                    while x <= xr && fill_candidate(surface, selection, seed, Point::new(x, ny)) {
+                    while x <= xr
+                        && fill_candidate(
+                            surface,
+                            selection,
+                            seed,
+                            tolerance,
+                            &visited,
+                            Point::new(x, ny),
+                        )
+                    {
                         x += 1;
                     }
                 } else {
@@ -774,7 +823,8 @@ mod tests {
             &mut s,
             None,
             Point::new(0, 0),
-            Rgba8::opaque(255, 0, 0)
+            Rgba8::opaque(255, 0, 0),
+            0
         ));
         assert_eq!(s.get(Point::new(0, 0)), Some(Rgba8::opaque(255, 0, 0)));
         assert_eq!(s.get(Point::new(1, 4)), Some(Rgba8::opaque(255, 0, 0)));
@@ -786,14 +836,16 @@ mod tests {
             &mut s,
             None,
             Point::new(0, 0),
-            Rgba8::opaque(255, 0, 0)
+            Rgba8::opaque(255, 0, 0),
+            0
         ));
         // Clicking the barrier fills only the barrier.
         assert!(flood_fill(
             &mut s,
             None,
             Point::new(2, 0),
-            Rgba8::opaque(0, 255, 0)
+            Rgba8::opaque(0, 255, 0),
+            0
         ));
         assert_eq!(s.get(Point::new(2, 4)), Some(Rgba8::opaque(0, 255, 0)));
         assert_eq!(s.get(Point::new(3, 0)), Some(Rgba8::WHITE));
@@ -807,7 +859,8 @@ mod tests {
             &mut s,
             Some(&sel),
             Point::new(0, 0),
-            Rgba8::BLACK
+            Rgba8::BLACK,
+            0
         ));
         assert_eq!(s.get(Point::new(1, 3)), Some(Rgba8::BLACK));
         assert_eq!(s.get(Point::new(2, 0)), Some(Rgba8::WHITE));
@@ -817,7 +870,8 @@ mod tests {
             &mut s,
             Some(&sel),
             Point::new(3, 0),
-            Rgba8::BLACK
+            Rgba8::BLACK,
+            0
         ));
     }
 
@@ -835,6 +889,54 @@ mod tests {
         assert!(!clear_surface(&mut empty, None));
         assert!(clear_surface(&mut s, None));
         assert_eq!(s.get(Point::new(0, 0)).unwrap().a, 0);
+    }
+
+    #[test]
+    fn flood_fill_tolerance_rgba_boundaries_and_visited_are_exact() {
+        let seed = Rgba8::new(100, 100, 100, 100);
+        let target = Rgba8::new(105, 105, 105, 105);
+        let mut s = Surface::from_pixels(
+            4,
+            1,
+            vec![
+                seed,
+                Rgba8::new(109, 109, 109, 110),
+                Rgba8::new(111, 100, 100, 100),
+                seed,
+            ],
+        )
+        .unwrap();
+        assert!(flood_fill(&mut s, None, Point::new(0, 0), target, 10));
+        assert_eq!(s.pixels()[0], target);
+        assert_eq!(s.pixels()[1], target);
+        assert_eq!(s.pixels()[2], Rgba8::new(111, 100, 100, 100));
+        assert_eq!(s.pixels()[3], seed);
+        assert!(!flood_fill(&mut s, None, Point::new(0, 0), target, 10));
+
+        let mut exact =
+            Surface::from_pixels(2, 1, vec![seed, Rgba8::new(101, 100, 100, 100)]).unwrap();
+        assert!(flood_fill(
+            &mut exact,
+            None,
+            Point::new(0, 0),
+            Rgba8::RED,
+            0
+        ));
+        assert_eq!(exact.pixels()[0], Rgba8::RED);
+        assert_eq!(exact.pixels()[1], Rgba8::new(101, 100, 100, 100));
+
+        let mut selected = Surface::new(3, 1, seed);
+        let selection = Selection::rectangle(3, 1, Rect::new(0, 0, 2, 1));
+        assert!(flood_fill(
+            &mut selected,
+            Some(&selection),
+            Point::new(0, 0),
+            target,
+            20
+        ));
+        assert_eq!(selected.pixels()[0], target);
+        assert_eq!(selected.pixels()[1], target);
+        assert_eq!(selected.pixels()[2], seed);
     }
 
     #[test]

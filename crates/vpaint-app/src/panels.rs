@@ -2483,6 +2483,9 @@ impl super::app::EditorApp {
             Tool::Text => self.text_tool_section(ui),
             Tool::Fill => {
                 ui.label("Click fills the connected area with the primary color.");
+                crate::theme::note_slider(ui.ctx());
+                ui.add(egui::Slider::new(&mut self.fill_tolerance, 0..=255).text("Threshold"));
+                ui.label("0 = exact seed color. Higher values accept similar RGB/A colors (maximum channel difference).");
             }
             Tool::Eyedropper => {
                 ui.label("Click picks the color under the pointer as the primary color.");
