@@ -391,6 +391,10 @@ fn install_and_uninstall_in_a_temporary_prefix_preserves_foreign_files() {
             .expect("KDE context menu"),
         fs::read(repo_file("packaging/vpaint-context.desktop")).expect("source context menu")
     );
+    assert!(
+        is_executable(&prefix.join("share/kio/servicemenus/vpaint-context.desktop")),
+        "KDE service menu must be executable for user-local installs"
+    );
 
     // Foreign files survived the installation.
     assert!(applications.join("foreign.desktop").is_file());

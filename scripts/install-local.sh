@@ -219,7 +219,9 @@ install -m 0644 "$REPO_ROOT/packaging/vpaint.desktop" \
     "$PREFIX/share/applications/vpaint.desktop"
 
 echo "[install] KDE context menu -> $PREFIX/share/kio/servicemenus/vpaint-context.desktop"
-install -m 0644 "$REPO_ROOT/packaging/vpaint-context.desktop" \
+# KDE refuses user-owned service-menu files without the executable flag
+# ("not owned by root and executable flag not set").
+install -m 0755 "$REPO_ROOT/packaging/vpaint-context.desktop" \
     "$PREFIX/share/kio/servicemenus/vpaint-context.desktop"
 
 echo "[install] MIME database -> $PREFIX/share/mime/packages/vpaint.xml"
