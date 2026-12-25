@@ -6277,19 +6277,19 @@ impl super::app::EditorApp {
                     .on_hover_text(copy_path.display().to_string());
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
-                    if crate::theme::button(ui, "Save and continue (Ctrl+S)").clicked() {
+                    if crate::theme::hotkey_button(ui, "Save and continue", "Ctrl+S").clicked() {
                         save = true;
                     }
-                    if crate::theme::button(ui, "Save under new name (Ctrl+Shift+S)")
+                    if crate::theme::hotkey_button(ui, "Save under new name", "Ctrl+Shift+S")
                         .on_hover_text(format!("Save as {} and continue", copy_path.display()))
                         .clicked()
                     {
                         save_copy = true;
                     }
-                    if crate::theme::button(ui, "Discard (Ctrl+D)").clicked() {
+                    if crate::theme::hotkey_button(ui, "Discard", "Ctrl+D").clicked() {
                         discard = true;
                     }
-                    if crate::theme::button(ui, "Cancel (Esc)").clicked() {
+                    if crate::theme::hotkey_button(ui, "Cancel", "Esc").clicked() {
                         cancel = true;
                     }
                 });

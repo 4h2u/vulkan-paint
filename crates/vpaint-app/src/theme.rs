@@ -135,6 +135,7 @@ const LATO_THIN: &[u8] = include_bytes!("../../../assets/Lato-Thin.ttf");
 const LATO_LIGHT: &[u8] = include_bytes!("../../../assets/Lato-Light.ttf");
 const LATO_REGULAR: &[u8] = include_bytes!("../../../assets/Lato-Regular.ttf");
 const DEJAVU_SANS: &[u8] = include_bytes!("../../../assets/DejaVuSans.ttf");
+const DEJAVU_SANS_BOLD: &[u8] = include_bytes!("../../../assets/DejaVuSans-Bold.ttf");
 const SAKURA_BRANCH: &[u8] = include_bytes!("../../../assets/sakura-branch.png");
 const SAKURA_ENSO: &[u8] = include_bytes!("../../../assets/enso-circle.png");
 const SAKURA_CAT: &[u8] = include_bytes!("../../../assets/sakura-cat.png");
@@ -160,6 +161,7 @@ pub(crate) fn install_ui_font(
         ("lato-light", LATO_LIGHT),
         ("lato-regular", LATO_REGULAR),
         ("dejavu-sans", DEJAVU_SANS),
+        ("dejavu-sans-bold", DEJAVU_SANS_BOLD),
         ("shippori-mincho", SAKURA_FONT),
     ] {
         fonts
@@ -206,6 +208,17 @@ pub(crate) fn install_ui_font(
         egui::FontFamily::Name("vpaint-radial".into()),
         vec![
             "lato-regular".to_owned(),
+            "dejavu-sans".to_owned(),
+            "shippori-mincho".to_owned(),
+        ],
+    );
+    // Bold hotkey segments in dialog buttons. DejaVu has a real bold face;
+    // egui's `strong()` alone cannot synthesize weight for the bundled Lato
+    // Thin/Light/Regular files.
+    fonts.families.insert(
+        egui::FontFamily::Name("vpaint-bold".into()),
+        vec![
+            "dejavu-sans-bold".to_owned(),
             "dejavu-sans".to_owned(),
             "shippori-mincho".to_owned(),
         ],
@@ -726,6 +739,45 @@ fn recolor_slider_knob(shape: &mut egui::Shape, rail: egui::Color32, accent: egu
 
 pub(crate) fn button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
     ui.add(CornerButton::new(text))
+}
+
+/// Button with a normal label and a bold, theme-colored `(Ctrl+…)` hint.
+pub(crate) fn hotkey_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    hotkey: &str,
+) -> egui::Response {
+    let accent = ui_accent(ui);
+    let body = ui
+        .style()
+        .text_styles
+        .get(&egui::TextStyle::Button)
+        .cloned()
+        .unwrap_or_else(|| egui::FontId::proportional(14.0));
+    let bold = egui::FontId::new(
+        body.size,
+        egui::FontFamily::Name("vpaint-bold".into()),
+    );
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        label,
+        0.0,
+        egui::TextFormat {
+            font_id: body,
+            color: ui.visuals().text_color(),
+            ..Default::default()
+        },
+    );
+    job.append(
+        &format!(" ({hotkey})"),
+        0.0,
+        egui::TextFormat {
+            font_id: bold,
+            color: accent,
+            ..Default::default()
+        },
+    );
+    button(ui, job)
 }
 
 pub(crate) fn small_button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
