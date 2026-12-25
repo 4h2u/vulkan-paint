@@ -1172,7 +1172,7 @@ impl super::app::EditorApp {
             let max_grid_height = (ui.ctx().screen_rect().height() * 0.65).max(180.0);
             egui::ScrollArea::vertical()
                 .id_salt("vpaint_compact_tools_scroll")
-                .auto_shrink([false, true])
+                .auto_shrink([true, true])
                 .max_height(max_grid_height)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
@@ -2474,14 +2474,20 @@ impl super::app::EditorApp {
                 .movable(true)
                 // Compact toolbar and History/Layers auto-height; Settings and
                 // the other panels keep their resizable height.
-                .resizable(if compact_tools || auto_scroll_panel {
+                .resizable(if compact_tools {
+                    [false, false]
+                } else if auto_scroll_panel {
                     [true, false]
                 } else {
                     [true, true]
                 })
                 // Let the window shrink below its content's natural minimum and
                 // scroll instead (important for the tall Settings panel).
-                .min_size(egui::vec2(160.0, 120.0))
+                .min_size(if compact_tools {
+                    egui::vec2(70.0, 80.0)
+                } else {
+                    egui::vec2(160.0, 120.0)
+                })
                 .current_pos(egui::pos2(stored.x, stored.y))
                 .default_size(default_inner);
             if panel == crate::app::PanelKind::Settings || auto_scroll_panel {
