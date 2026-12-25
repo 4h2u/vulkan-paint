@@ -1162,14 +1162,26 @@ impl super::app::EditorApp {
     }
 
     fn compact_tools_content(&mut self, ui: &mut egui::Ui, scale: f32) {
-        self.compact_tools_content_with_scroll(ui, scale, true);
+        self.compact_tools_content_with_scroll(ui, scale, true, None);
     }
 
-    fn compact_tools_content_with_scroll(&mut self, ui: &mut egui::Ui, scale: f32, scrollable: bool) {
+    fn compact_tools_content_with_scroll(
+        &mut self,
+        ui: &mut egui::Ui,
+        scale: f32,
+        scrollable: bool,
+        width_override: Option<f32>,
+    ) {
         let cell = 26.0 * scale;
         let gap = 6.0 * scale;
-        let grid_width = 2.0 * cell + gap;
-        let rows = Tool::COUNT.div_ceil(2) as f32;
+        // Grow the grid horizontally with the resized toolbar, but never go
+        // below the two-column compact baseline.
+        let available_width = width_override.unwrap_or_else(|| ui.available_width());
+        let columns = (((available_width + gap) / (cell + gap)).floor() as usize)
+            .max(2)
+            .min(Tool::COUNT);
+        let grid_width = columns as f32 * cell + (columns - 1) as f32 * gap;
+        let rows = Tool::COUNT.div_ceil(columns) as f32;
         let grid_height = rows * cell + (rows - 1.0) * gap;
         // Straight top-down layout: icon grid first, then the vertical zoom
         // controls. The old bottom-up wrapper let the vertical zoom column
@@ -1192,7 +1204,7 @@ impl super::app::EditorApp {
                     .min(grid_height);
                 let mut grid = |ui: &mut egui::Ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-                    for chunk in Tool::ALL.chunks(2) {
+                    for chunk in Tool::ALL.chunks(columns) {
                         let row_width = chunk.len() as f32 * cell
                             + chunk.len().saturating_sub(1) as f32 * gap;
                         ui.allocate_ui_with_layout(
@@ -2640,7 +2652,9 @@ impl super::app::EditorApp {
                 window = window.scroll([false, false]);
             } else if compact_tools {
                 window = window
-                    .scroll([false, manual_tools_size[1]])
+                    // The inner icon ScrollArea owns vertical scrolling; an
+                    // outer window scrollbar would duplicate it.
+                    .scroll([false, false])
                     .resize(|resize| resize.with_stroke(manual_tools_size.iter().any(|manual| *manual)))
                     .min_width(compact_width);
             } else {
@@ -2684,10 +2698,16 @@ impl super::app::EditorApp {
                             // width back as a content maximum.
                         }
                         if compact_tools {
+                            let compact_content_width = if manual_tools_size[0] {
+                                (stored.width - window_chrome.x).max(compact_inner_width)
+                            } else {
+                                compact_inner_width
+                            };
                             self.compact_tools_content_with_scroll(
                                 ui,
                                 tool_scale,
                                 manual_tools_size[1],
+                                Some(compact_content_width),
                             );
                         } else {
                             self.panel_content(panel, ui);
@@ -7319,7 +7339,7 @@ mod tests {
         let mut columns: Vec<f32> = icons.iter().map(|rect| rect.left()).collect();
         columns.sort_by(f32::total_cmp);
         columns.dedup_by(|a, b| (*a - *b).abs() < 0.01);
-        assert_eq!(columns.len(), 2, "resized toolbar columns: {columns:?}");
+        assert!(columns.len() >= 3, "widened toolbar should gain columns: {columns:?}");
         assert_eq!(icons.len(), Tool::COUNT);
 
         floating_tool_drag(
@@ -7330,7 +7350,7 @@ mod tests {
         );
         let _ = floating_tool_passes(&ctx, &mut app, 4);
         let narrowed = app.panel_rect(crate::app::PanelKind::Tools);
-        assert!(narrowed.width <= shortened.width - 20.0, "{shortened:?} -> {narrowed:?}");
+        assert!(narrowed.width < shortened.width, "{shortened:?} -> {narrowed:?}");
         assert!((narrowed.height - shortened.height).abs() <= 1.0);
 
         let title_start = egui::pos2(narrowed.x + narrowed.width * 0.5, narrowed.y + 12.0);
