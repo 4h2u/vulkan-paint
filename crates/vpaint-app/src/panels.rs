@@ -1117,7 +1117,9 @@ impl super::app::EditorApp {
                     self.fit_pending = true;
                 }
             });
-            crate::theme::jp_heading(ui, "VIEW", "表示");
+            if !self.window_design.uses_floating_panels() {
+                crate::theme::jp_heading(ui, "VIEW", "表示");
+            }
             ui.separator();
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -1165,15 +1167,13 @@ impl super::app::EditorApp {
         let columns = if width >= 2.0 * cell + gap { 2 } else { 1 };
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+            ui.vertical(|ui| {
                 if crate::theme::icon_button(ui, "−").clicked() {
                     self.zoom_by(0.8);
                 }
                 if crate::theme::icon_button(ui, "+").clicked() {
                     self.zoom_by(1.25);
                 }
-                ui.separator();
                 if crate::theme::small_button(ui, "1:1").clicked() {
                     self.set_zoom(1.0);
                 }
@@ -2448,26 +2448,44 @@ impl super::app::EditorApp {
             let tool_scale = self.ui_font_size.clamp(12.0, 30.0) / 18.0;
             let compact_tools = panel == crate::app::PanelKind::Tools
                 && default_inner.x < 170.0 * tool_scale;
-            // Floating panels are identified by their theme-colored inner
-            // headings (COLOR/LAYERS/PAINT/...); an empty window title keeps
-            // the drag/close title bar without duplicating the white title.
-            let mut window = egui::Window::new("")
+            let auto_scroll_panel = matches!(
+                panel,
+                crate::app::PanelKind::History | crate::app::PanelKind::Layers
+            );
+            // Keep the theme-colored heading in the title bar (next to the
+            // close button), but not the white "Window" title. Toolbar has no
+            // heading at all.
+            let title = match panel {
+                crate::app::PanelKind::Colors => "COLOR 色",
+                crate::app::PanelKind::History => "HISTORY 履歴",
+                crate::app::PanelKind::Layers => "LAYERS 層",
+                crate::app::PanelKind::Settings => "SETTINGS 設定",
+                crate::app::PanelKind::Tools => "",
+            };
+            let title = egui::RichText::new(title)
+                .heading()
+                .color(self.accent_color());
+            let mut window = egui::Window::new(title)
                 .id(egui::Id::new(format!("vpaint_panel_{panel:?}")))
                 .collapsible(false)
                 .movable(true)
-                .resizable(if compact_tools { [true, false] } else { [true, true] })
-                // Let the window shrink below its content's natural minimum and
-                // scroll instead (important for the tall Settings panel).
-                .min_size(egui::vec2(160.0, 120.0))
-                // Settings content is wrapped in its own ScrollArea below;
-                // other panels use the window's scroll area.
-                .scroll(if panel == crate::app::PanelKind::Settings {
-                    [false, false]
+                // Compact toolbar and History/Layers auto-height; Settings and
+                // the other panels keep their resizable height.
+                .resizable(if compact_tools || auto_scroll_panel {
+                    [true, false]
                 } else {
                     [true, true]
                 })
+                // Let the window shrink below its content's natural minimum and
+                // scroll instead (important for the tall Settings panel).
+                .min_size(egui::vec2(160.0, 120.0))
                 .current_pos(egui::pos2(stored.x, stored.y))
                 .default_size(default_inner);
+            if panel == crate::app::PanelKind::Settings || auto_scroll_panel {
+                window = window.scroll([false, false]);
+            } else {
+                window = window.scroll([true, true]);
+            }
             // The Colors content is short and fixed-height; forcing the stored
             // panel height leaves a large empty area below the palette. Let
             // egui size it to its actual content in floating mode.
@@ -2488,6 +2506,14 @@ impl super::app::EditorApp {
                         egui::ScrollArea::both()
                             .id_salt("vpaint_floating_settings_scroll")
                             .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                self.panel_content(panel, ui);
+                            });
+                    } else if auto_scroll_panel {
+                        egui::ScrollArea::vertical()
+                            .id_salt(format!("vpaint_floating_{panel:?}_scroll"))
+                            .auto_shrink([false, true])
+                            .max_height((ctx.screen_rect().height() * 0.7).max(180.0))
                             .show(ui, |ui| {
                                 self.panel_content(panel, ui);
                             });
@@ -2802,7 +2828,9 @@ impl super::app::EditorApp {
     fn layers_section(&mut self, ui: &mut egui::Ui) {
         let previous_styles = ui.style().text_styles.clone();
         crate::theme::enlarge_layers_text(ui);
-        crate::theme::jp_heading(ui, "LAYERS", "層");
+        if !self.window_design.uses_floating_panels() {
+            crate::theme::jp_heading(ui, "LAYERS", "層");
+        }
         ui.horizontal(|ui| {
             ui.label("Adjustment:");
             egui::ComboBox::from_id_salt("adjustment_kind")
@@ -3272,7 +3300,9 @@ impl super::app::EditorApp {
     }
 
     fn history_section(&mut self, ui: &mut egui::Ui) {
-        crate::theme::jp_heading(ui, "HISTORY", "履歴");
+        if !self.window_design.uses_floating_panels() {
+            crate::theme::jp_heading(ui, "HISTORY", "履歴");
+        }
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
@@ -3390,7 +3420,9 @@ impl super::app::EditorApp {
     }
 
     fn color_section(&mut self, ui: &mut egui::Ui) {
-        crate::theme::jp_heading(ui, "COLOR", "色");
+        if !self.window_design.uses_floating_panels() {
+            crate::theme::jp_heading(ui, "COLOR", "色");
+        }
         ui.horizontal(|ui| {
             ui.label("Picker for:");
             ui.radio_value(
