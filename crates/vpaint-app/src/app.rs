@@ -2008,6 +2008,32 @@ pub(crate) fn update_notice_from_check_output(stdout: &str) -> Option<String> {
     ))
 }
 
+/// Exit 0 is not enough. The updater prints `status:`; only `updated` means
+/// a new install landed. Missing or unexpected status must not tell the user
+/// to restart as if the binary changed.
+pub(crate) fn update_install_notice_from_stdout(stdout: &str) -> Result<String, String> {
+    let mut status = None;
+    for line in stdout.lines() {
+        if let Some(value) = line.trim().strip_prefix("status:") {
+            status = Some(value.trim());
+        }
+    }
+    match status {
+        Some("updated") => Ok(
+            "Update installed. Save your work and restart vpaint to use the new version."
+                .to_owned(),
+        ),
+        Some("up-to-date") => Ok("Already up to date. No restart is required.".to_owned()),
+        Some("rolled-back") => Ok("Previous binary restored.".to_owned()),
+        Some(other) => Err(format!(
+            "Updater finished with status {other}, not updated."
+        )),
+        None => Err(
+            "Updater exited 0 without a status line. The install was not confirmed.".to_owned(),
+        ),
+    }
+}
+
 /// Runs one startup check; Err means the check could not complete (for
 /// example offline fetch), so the caller may retry with --no-pull.
 fn run_update_check(
@@ -2325,7 +2351,7 @@ pub(crate) struct EditorApp {
     /// newer upstream commit.
     pub(crate) update_notice: Option<String>,
     update_check_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
-    update_install_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    update_install_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     pub(crate) update_can_install: bool,
 
     pub(crate) dialog: Option<FileDialog>,
@@ -3246,10 +3272,12 @@ impl EditorApp {
                 cmd.arg("--prefix").arg(prefix);
             }
             cmd.stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped());
             let result = match cmd.output() {
-                Ok(output) if output.status.success() => Ok(()),
+                Ok(output) if output.status.success() => {
+                    update_install_notice_from_stdout(&String::from_utf8_lossy(&output.stdout))
+                }
                 Ok(output) => Err(update_error_summary(&output)),
                 Err(error) => Err(format!("could not start updater: {error}")),
             };
@@ -3270,11 +3298,8 @@ impl EditorApp {
         if let Some(result) = received {
             self.update_install_rx = None;
             match result {
-                Some(Ok(())) => {
-                    self.update_notice = Some(
-                        "Update installed. Save your work and restart vpaint to use the new version."
-                            .to_owned(),
-                    );
+                Some(Ok(notice)) => {
+                    self.update_notice = Some(notice);
                     self.update_can_install = false;
                 }
                 Some(Err(error)) => {
@@ -5567,6 +5592,17 @@ mod tests {
         assert!(update_notice_from_check_output("status: up-to-date\n").is_none());
         assert!(update_notice_from_check_output("status: not-installed\n").is_none());
         assert!(update_notice_from_check_output("Error: fetch failed\n").is_none());
+    }
+
+    #[test]
+    fn update_install_notice_requires_a_status_line() {
+        let updated = update_install_notice_from_stdout("status: updated\n").expect("updated");
+        assert!(updated.contains("restart"));
+        let current = update_install_notice_from_stdout("status: up-to-date\n").expect("current");
+        assert!(current.contains("up to date"));
+        assert!(current.contains("No restart"));
+        assert!(update_install_notice_from_stdout("").is_err());
+        assert!(update_install_notice_from_stdout("status: diverged\n").is_err());
     }
 
     /// Test helper: tool key via the Paint.NET table.

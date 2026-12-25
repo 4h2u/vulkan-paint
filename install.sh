@@ -110,6 +110,9 @@ done
 if ! command -v realpath >/dev/null 2>&1; then
     fail "realpath (GNU coreutils) is required to validate PREFIX safely."
 fi
+if [ -L "$PREFIX" ]; then
+    fail "Refusing symlinked installation prefix: $PREFIX"
+fi
 PREFIX=$(realpath -m -- "$PREFIX") || fail "Invalid installation prefix."
 case "$PREFIX" in
     ""|"/") fail "Invalid installation prefix (root directory): '$PREFIX'." ;;
@@ -117,8 +120,39 @@ esac
 reject_unsafe_prefix
 
 if [ "$UNINSTALL" -eq 1 ]; then
-    exec "$REPO_ROOT/scripts/install-local.sh" --uninstall
+    exec env PREFIX="$PREFIX" "$REPO_ROOT/scripts/install-local.sh" --uninstall
 fi
+
+# Catch a symlinked share/lib/bin before Cargo runs. install-local.sh repeats
+# the check at each destination; this avoids a long build that then refuses.
+refuse_symlink_components() {
+    local path=$1 cursor part rest
+    [ -n "$path" ] || fail "Refusing an empty path."
+    case "$path" in
+        "$PREFIX"|"$PREFIX"/*) ;;
+        *) fail "Refusing path outside prefix: $path" ;;
+    esac
+    if [ "$path" = "$PREFIX" ]; then
+        return 0
+    fi
+    rest=${path#"$PREFIX"/}
+    cursor=$PREFIX
+    while [ -n "$rest" ]; do
+        part=${rest%%/*}
+        [ -n "$part" ] || fail "Refusing an empty path component in $path"
+        cursor="$cursor/$part"
+        if [ -L "$cursor" ]; then
+            fail "Refusing symlinked path component: $cursor"
+        fi
+        case "$rest" in
+            */*) rest=${rest#*/} ;;
+            *) rest="" ;;
+        esac
+    done
+}
+refuse_symlink_components "$PREFIX/bin"
+refuse_symlink_components "$PREFIX/lib"
+refuse_symlink_components "$PREFIX/share"
 
 # Check architecture/OS; the rustup downloads are split per platform.
 case "$(uname -s)" in

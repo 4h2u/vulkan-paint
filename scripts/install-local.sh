@@ -17,6 +17,12 @@ if ! command -v realpath >/dev/null 2>&1; then
     echo "Error: realpath (GNU coreutils) is required to validate PREFIX." >&2
     exit 1
 fi
+# Reject a symlinked prefix before realpath resolves it away. Otherwise
+# PREFIX=/tmp/link installs into the link target and reports that target.
+if [ -L "$PREFIX" ]; then
+    echo "Error: refusing symlinked installation prefix: $PREFIX" >&2
+    exit 1
+fi
 PREFIX=$(realpath -m -- "$PREFIX") || { echo "Error: invalid installation prefix." >&2; exit 2; }
 case "$PREFIX" in
     ""|"/")
@@ -65,6 +71,94 @@ reject_unsafe_prefix() {
     fi
 }
 
+# install(1) follows a symlinked parent. A prefix/share -> elsewhere link
+# would write desktop files outside PREFIX and still print success.
+refuse_symlink_components() {
+    local path=$1
+    local cursor part rest
+    [ -n "$path" ] || { echo "Error: refusing an empty path." >&2; exit 1; }
+    if [ -L "$PREFIX" ]; then
+        echo "Error: refusing symlinked installation prefix: $PREFIX" >&2
+        exit 1
+    fi
+    case "$path" in
+        "$PREFIX"|"$PREFIX"/*) ;;
+        *)
+            echo "Error: refusing path outside prefix: $path" >&2
+            exit 1
+            ;;
+    esac
+    if [ "$path" = "$PREFIX" ]; then
+        return 0
+    fi
+    rest=${path#"$PREFIX"/}
+    cursor=$PREFIX
+    while [ -n "$rest" ]; do
+        part=${rest%%/*}
+        [ -n "$part" ] || { echo "Error: refusing an empty path component in $path" >&2; exit 1; }
+        cursor="$cursor/$part"
+        if [ -L "$cursor" ]; then
+            echo "Error: refusing symlinked path component: $cursor" >&2
+            exit 1
+        fi
+        case "$rest" in
+            */*) rest=${rest#*/} ;;
+            *) rest="" ;;
+        esac
+    done
+}
+
+ensure_dir() {
+    local dir=$1
+    local resolved
+    refuse_symlink_components "$dir"
+    install -d -m 0755 -- "$dir"
+    if [ -L "$dir" ] || [ ! -d "$dir" ]; then
+        echo "Error: installation directory is missing or is a symlink: $dir" >&2
+        exit 1
+    fi
+    resolved=$(realpath -e -- "$dir") || { echo "Error: cannot resolve $dir" >&2; exit 1; }
+    if [ "$resolved" != "$dir" ]; then
+        echo "Error: directory escaped the prefix: $dir -> $resolved" >&2
+        exit 1
+    fi
+}
+
+install_regular() {
+    local mode=$1
+    local src=$2
+    local dest=$3
+    local resolved
+    refuse_symlink_components "$dest"
+    if [ -L "$dest" ]; then
+        echo "Error: refusing to replace a symlink: $dest" >&2
+        exit 1
+    fi
+    install -m "$mode" -- "$src" "$dest"
+    if [ -L "$dest" ] || [ ! -f "$dest" ]; then
+        echo "Error: installed path is not a regular file: $dest" >&2
+        exit 1
+    fi
+    resolved=$(realpath -e -- "$dest") || { echo "Error: cannot resolve $dest" >&2; exit 1; }
+    if [ "$resolved" != "$dest" ]; then
+        echo "Error: installed file escaped the prefix: $dest -> $resolved" >&2
+        exit 1
+    fi
+}
+
+prefix_is_user_data() {
+    local data share
+    if [ -n "${XDG_DATA_HOME:-}" ]; then
+        data=$(realpath -m -- "${XDG_DATA_HOME%/}")
+    elif [ -n "${HOME:-}" ]; then
+        data=$(realpath -m -- "$HOME/.local/share")
+    else
+        return 1
+    fi
+    share=$(realpath -m -- "$PREFIX/share")
+    [ "$share" = "$data" ]
+}
+
 # Record the installed commit and checkout path for update.sh --check and
 # vpaint's startup update notice. Best effort: tarball installs without git
 # still work, but have no update check.
@@ -73,6 +167,8 @@ write_install_metadata() {
     git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
     command -v sha256sum >/dev/null 2>&1 || return 0
     case "$REPO_ROOT" in *$'\n'*|*$'\r'*) return 0 ;; esac
+    source_recorded=$(realpath -e -- "$REPO_ROOT" 2>/dev/null || true)
+    case "$source_recorded" in ""|*$'\n'*|*$'\r'*) return 0 ;; esac
     commit=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)
     case "$commit" in ""|*[!0-9a-f]*) return 0 ;; esac
     [ "${#commit}" -eq 40 ] || return 0
@@ -86,6 +182,12 @@ write_install_metadata() {
     now=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf 'unknown')
     case "$now" in *[!0-9A-Za-z:._TZ-]*) now=unknown ;; esac
     dir="$PREFIX/lib/$APP_ID"
+    refuse_symlink_components "$dir/installed.marker"
+    refuse_symlink_components "$dir/source-checkout"
+    if [ -L "$dir/installed.marker" ] || [ -L "$dir/source-checkout" ]; then
+        echo "Error: refusing to write install metadata through a symlink." >&2
+        exit 1
+    fi
     marker_tmp=$(mktemp "$dir/.vpaint-marker.XXXXXX" 2>/dev/null) || return 0
     if cat > "$marker_tmp" <<EOF
 marker_version=1
@@ -106,7 +208,7 @@ EOF
         return 0
     fi
     source_tmp=$(mktemp "$dir/.vpaint-source.XXXXXX" 2>/dev/null) || return 0
-    if printf '%s\n' "$REPO_ROOT" > "$source_tmp" 2>/dev/null; then
+    if printf '%s\n' "$source_recorded" > "$source_tmp" 2>/dev/null; then
         chmod 0644 -- "$source_tmp" 2>/dev/null || true
         mv -T -- "$source_tmp" "$dir/source-checkout" 2>/dev/null || rm -f -- "$source_tmp"
     else
@@ -137,7 +239,7 @@ if [ "$#" -gt 0 ] && [ "${1:-}" != "--uninstall" ]; then
 fi
 reject_unsafe_prefix
 if [ "${1:-}" = "--uninstall" ]; then
-    exec "$SCRIPT_DIR/uninstall-local.sh"
+    exec env PREFIX="$PREFIX" "$SCRIPT_DIR/uninstall-local.sh"
 fi
 
 if ! command -v cargo >/dev/null 2>&1; then
@@ -157,6 +259,15 @@ else
         "$REPO_ROOT/Cargo.toml" "$REPO_ROOT/Cargo.lock" "$REPO_ROOT/rust-toolchain.toml" \
         -newer "$BIN_SRC" -print -quit 2>/dev/null || true)
     if [ -n "$NEWER" ]; then
+        NEEDS_BUILD=1
+    fi
+fi
+# The binary can be newer than plugin sources while the plugin artifact is
+# still the previous build. Compare the artifact itself, not only the app binary.
+if [ -f "$PLUGIN_SRC" ] && [ -d "$REPO_ROOT/plugins/vpaint-plugin-ascii-wake" ]; then
+    PLUGIN_NEWER=$(find "$REPO_ROOT/plugins/vpaint-plugin-ascii-wake" \
+        -newer "$PLUGIN_SRC" -print -quit 2>/dev/null || true)
+    if [ -n "$PLUGIN_NEWER" ]; then
         NEEDS_BUILD=1
     fi
 fi
@@ -188,48 +299,48 @@ do
     fi
 done
 
-install -d -m 0755 "$PREFIX/bin"
-install -d -m 0755 "$PREFIX/lib/$APP_ID"
-install -d -m 0755 "$PREFIX/share/applications"
-install -d -m 0755 "$PREFIX/share/icons/hicolor/scalable/apps"
-install -d -m 0755 "$PREFIX/share/icons/hicolor/512x512/apps"
-install -d -m 0755 "$PREFIX/share/mime/packages"
-install -d -m 0755 "$PREFIX/share/thumbnailers"
-install -d -m 0755 "$PREFIX/share/kio/servicemenus"
-install -d -m 0755 "$PREFIX/share/vpaint/plugins"
+ensure_dir "$PREFIX/bin"
+ensure_dir "$PREFIX/lib/$APP_ID"
+ensure_dir "$PREFIX/share/applications"
+ensure_dir "$PREFIX/share/icons/hicolor/scalable/apps"
+ensure_dir "$PREFIX/share/icons/hicolor/512x512/apps"
+ensure_dir "$PREFIX/share/mime/packages"
+ensure_dir "$PREFIX/share/thumbnailers"
+ensure_dir "$PREFIX/share/kio/servicemenus"
+ensure_dir "$PREFIX/share/vpaint/plugins"
 
 echo "[install] Binary -> $PREFIX/lib/$APP_ID/$BIN_NAME"
-install -m 0755 "$BIN_SRC" "$PREFIX/lib/$APP_ID/$BIN_NAME"
+install_regular 0755 "$BIN_SRC" "$PREFIX/lib/$APP_ID/$BIN_NAME"
 ln -sfn "../lib/$APP_ID/$BIN_NAME" "$PREFIX/bin/$BIN_NAME"
 echo "[install] ASCII Wake plugin -> $PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
-install -m 0755 "$PLUGIN_SRC" "$PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
+install_regular 0755 "$PLUGIN_SRC" "$PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
 if [ -f "$REPO_ROOT/update.sh" ] && [ ! -L "$REPO_ROOT/update.sh" ]; then
     echo "[install] Updater -> $PREFIX/lib/$APP_ID/update.sh"
-    install -m 0755 "$REPO_ROOT/update.sh" "$PREFIX/lib/$APP_ID/update.sh"
+    install_regular 0755 "$REPO_ROOT/update.sh" "$PREFIX/lib/$APP_ID/update.sh"
 fi
 
 echo "[install] Icon -> $PREFIX/share/icons/hicolor/scalable/apps/vpaint.svg"
-install -m 0644 "$REPO_ROOT/assets/vpaint.svg" \
+install_regular 0644 "$REPO_ROOT/assets/vpaint.svg" \
     "$PREFIX/share/icons/hicolor/scalable/apps/vpaint.svg"
-install -m 0644 "$REPO_ROOT/assets/vpaint.png" \
+install_regular 0644 "$REPO_ROOT/assets/vpaint.png" \
     "$PREFIX/share/icons/hicolor/512x512/apps/vpaint.png"
 
 echo "[install] Desktop file -> $PREFIX/share/applications/vpaint.desktop"
-install -m 0644 "$REPO_ROOT/packaging/vpaint.desktop" \
+install_regular 0644 "$REPO_ROOT/packaging/vpaint.desktop" \
     "$PREFIX/share/applications/vpaint.desktop"
 
 echo "[install] KDE context menu -> $PREFIX/share/kio/servicemenus/vpaint-context.desktop"
 # KDE refuses user-owned service-menu files without the executable flag
 # ("not owned by root and executable flag not set").
-install -m 0755 "$REPO_ROOT/packaging/vpaint-context.desktop" \
+install_regular 0755 "$REPO_ROOT/packaging/vpaint-context.desktop" \
     "$PREFIX/share/kio/servicemenus/vpaint-context.desktop"
 
 echo "[install] MIME database -> $PREFIX/share/mime/packages/vpaint.xml"
-install -m 0644 "$REPO_ROOT/packaging/vpaint-mime.xml" \
+install_regular 0644 "$REPO_ROOT/packaging/vpaint-mime.xml" \
     "$PREFIX/share/mime/packages/vpaint.xml"
 
 echo "[install] Thumbnailer -> $PREFIX/share/thumbnailers/vpaint.thumbnailer"
-install -m 0644 "$REPO_ROOT/packaging/vpaint.thumbnailer" \
+install_regular 0644 "$REPO_ROOT/packaging/vpaint.thumbnailer" \
     "$PREFIX/share/thumbnailers/vpaint.thumbnailer"
 
 # Caches/Registrierungen: best effort, nie fatal.
@@ -246,14 +357,18 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "$PREFIX/share/icons/hicolor" >/dev/null 2>&1 || true
 fi
-# KDE service menus become visible only after install and cache rebuild.
-if command -v kbuildsycoca6 >/dev/null 2>&1; then
-    kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
-elif command -v kbuildsycoca5 >/dev/null 2>&1; then
-    kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
-fi
-if command -v xdg-mime >/dev/null 2>&1; then
-    xdg-mime default vpaint.desktop application/x-vpaint >/dev/null 2>&1 || true
+# User-session tools write outside PREFIX (KSyCoCa cache, mimeapps.list).
+# Run them only when this prefix is the user data dir the desktop will see.
+# A PREFIX=/tmp install must not change the host session or the default handler.
+if prefix_is_user_data; then
+    if command -v kbuildsycoca6 >/dev/null 2>&1; then
+        kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+    elif command -v kbuildsycoca5 >/dev/null 2>&1; then
+        kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
+    fi
+    if command -v xdg-mime >/dev/null 2>&1; then
+        xdg-mime default vpaint.desktop application/x-vpaint >/dev/null 2>&1 || true
+    fi
 fi
 # Only record metadata after every owned file copy has succeeded. A failed
 # install must not leave an "installed" marker for a partial installation.

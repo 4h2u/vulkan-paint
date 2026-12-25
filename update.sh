@@ -210,7 +210,9 @@ copy_regular_atomic() {
     fi
     tmp=$(mktemp "$dir/.vpaint-tmp.XXXXXX")
     CLEANUP_FILES+=("$tmp")
-    cp -a -- "$src" "$tmp"
+    # Content copy, not cp -a. Preserving owner/xattrs fails on 9p and other
+    # filesystems that reject those attributes; the mode is set explicitly.
+    cp -- "$src" "$tmp" || fail "Could not copy $src"
     is_regular_file "$tmp" || fail "Temporary copy is not a regular file."
     cmp -s -- "$src" "$tmp" || fail "Temporary copy does not match the source."
     chmod "$mode" -- "$tmp"
@@ -312,6 +314,91 @@ EOF
     is_regular_file "$dest" || fail "Install marker is not a regular file."
 }
 
+# Walk every component of path. A symlink anywhere under PREFIX is an escape:
+# install(1) and rm follow a symlinked parent and would write or delete outside
+# the prefix while the success text still names PREFIX.
+refuse_symlink_components() {
+    local path=$1
+    local cursor part rest
+    [ -n "$path" ] || fail "Refusing an empty path."
+    if [ -L "$PREFIX" ]; then
+        fail "Refusing symlinked installation prefix: $PREFIX"
+    fi
+    case "$path" in
+        "$PREFIX"|"$PREFIX"/*) ;;
+        *) fail "Refusing path outside prefix: $path" ;;
+    esac
+    if [ "$path" = "$PREFIX" ]; then
+        return 0
+    fi
+    rest=${path#"$PREFIX"/}
+    cursor=$PREFIX
+    while [ -n "$rest" ]; do
+        part=${rest%%/*}
+        [ -n "$part" ] || fail "Refusing an empty path component in $path"
+        cursor="$cursor/$part"
+        if [ -L "$cursor" ]; then
+            fail "Refusing symlinked path component: $cursor"
+        fi
+        case "$rest" in
+            */*) rest=${rest#*/} ;;
+            *) rest="" ;;
+        esac
+    done
+}
+
+refuse_install_tree() {
+    local path
+    for path in \
+        "$PREFIX" \
+        "$PREFIX/bin" \
+        "$PREFIX/lib" \
+        "$PREFIX/lib/$APP_ID" \
+        "$PREFIX/lib/$APP_ID/$BIN_NAME" \
+        "$PREFIX/lib/$APP_ID/$MARKER_NAME" \
+        "$PREFIX/lib/$APP_ID/$BACKUP_NAME" \
+        "$PREFIX/lib/$APP_ID/$MARKER_BACKUP_NAME" \
+        "$PREFIX/lib/$APP_ID/update.sh" \
+        "$PREFIX/lib/$APP_ID/source-checkout" \
+        "$PREFIX/share" \
+        "$PREFIX/share/applications" \
+        "$PREFIX/share/applications/vpaint.desktop" \
+        "$PREFIX/share/icons" \
+        "$PREFIX/share/mime" \
+        "$PREFIX/share/thumbnailers" \
+        "$PREFIX/share/kio" \
+        "$PREFIX/share/kio/servicemenus" \
+        "$PREFIX/share/vpaint" \
+        "$PREFIX/share/vpaint/plugins" \
+        "$PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
+    do
+        refuse_symlink_components "$path"
+    done
+}
+
+# Binary hash alone is not "installed". A deleted plugin, desktop file, or a
+# stale updater helper must not be reported as up to date.
+payload_is_complete() {
+    local plugin="$PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
+    local desktop="$PREFIX/share/applications/vpaint.desktop"
+    local helper="$PREFIX/lib/$APP_ID/update.sh"
+    local source_file="$PREFIX/lib/$APP_ID/source-checkout"
+    local recorded recorded_real repo_real helper_sha checkout_sha
+    is_regular_file "$plugin" && [ -x "$plugin" ] || return 1
+    is_regular_file "$desktop" || return 1
+    is_regular_file "$helper" && [ -x "$helper" ] || return 1
+    is_regular_file "$REPO_ROOT/update.sh" || return 1
+    helper_sha=$(hash_regular_file "$helper") || return 1
+    checkout_sha=$(hash_regular_file "$REPO_ROOT/update.sh") || return 1
+    [ "$helper_sha" = "$checkout_sha" ] || return 1
+    is_regular_file "$source_file" || return 1
+    recorded=$(head -n 1 -- "$source_file" || true)
+    [ -n "$recorded" ] || return 1
+    recorded_real=$(realpath -e -- "$recorded" 2>/dev/null || true)
+    repo_real=$(realpath -e -- "$REPO_ROOT") || return 1
+    [ -n "$recorded_real" ] && [ "$recorded_real" = "$repo_real" ]
+}
+
 install_is_current() {
     local bin="$PREFIX/lib/$APP_ID/$BIN_NAME"
     local head sha
@@ -323,7 +410,49 @@ install_is_current() {
     is_regular_file "$bin" || return 1
     [ -x "$bin" ] || return 1
     sha=$(hash_regular_file "$bin") || return 1
-    [ "$sha" = "$MARKER_SHA" ]
+    [ "$sha" = "$MARKER_SHA" ] || return 1
+    payload_is_complete
+}
+
+# Hash the script that is already parsed, before fetch or fast-forward can
+# replace it on disk. A later mismatch means this process is a stale body.
+capture_running_updater() {
+    local running
+    running=$(realpath -e -- "$0") || fail "Cannot resolve the running updater."
+    is_regular_file "$running" || fail "The running updater is not a regular file."
+    RUNNING_UPDATE_PATH=$running
+    RUNNING_UPDATE_SHA=$(hash_regular_file "$running") \
+        || fail "Cannot hash the running updater."
+}
+
+# The shell does not re-read update.sh after git replaces it. Restart the
+# checkout copy so a pulled bugfix actually runs before the marker advances.
+# VPAINT_UPDATE_REEXEC_COUNT stops a pathological loop if the file keeps
+# changing; two restarts cover "installed copy was old" plus "pull replaced it".
+reexec_checkout_updater() {
+    local mode=$1
+    local count current now
+    local -a args
+    count=${VPAINT_UPDATE_REEXEC_COUNT:-0}
+    current="$REPO_ROOT/update.sh"
+    is_regular_file "$current" || fail "Checkout update.sh is missing or is not a regular file."
+    [ -x "$current" ] || fail "Checkout update.sh is not executable."
+    now=$(hash_regular_file "$current") || fail "Cannot hash checkout update.sh."
+    [ "$now" = "$RUNNING_UPDATE_SHA" ] && return 0
+    if [ "$count" -ge 2 ]; then
+        fail "update.sh still differs after restarting the updater. Refusing to continue with a stale updater body."
+    fi
+    echo "[update] Restarting with the checkout updater so the current update.sh runs."
+    export VPAINT_UPDATE_REEXEC_COUNT=$((count + 1))
+    args=()
+    if [ "$mode" = "no-pull" ] || [ "$NO_PULL" -eq 1 ]; then
+        args+=(--no-pull)
+    fi
+    [ "$CHECK" -eq 1 ] && args+=(--check)
+    [ "$FORCE" -eq 1 ] && args+=(--force)
+    [ "$RUN" -eq 1 ] && args+=(--run)
+    args+=(--prefix "$PREFIX")
+    exec "$current" "${args[@]}"
 }
 
 worktree_change_count() {
@@ -403,10 +532,22 @@ resolve_branch_and_upstream() {
 # explicitly uses existing local refs). A configured origin/master ref may
 # not exist locally until fetch recreates it.
 validate_upstream_commit() {
-    if [ -n "$UPSTREAM" ]; then
-        git -C "$REPO_ROOT" rev-parse --verify --quiet "${UPSTREAM}^{commit}" >/dev/null \
-            || fail "Upstream '$UPSTREAM' does not resolve to a commit after fetch. The remote branch may be missing or the fetch did not update the tracking ref."
+    if [ -z "$UPSTREAM" ]; then
+        return 0
     fi
+    if git -C "$REPO_ROOT" rev-parse --verify --quiet "${UPSTREAM}^{commit}" >/dev/null; then
+        return 0
+    fi
+    # --no-pull must install or report the current checkout even when the
+    # fallback origin/master ref was never fetched. Requiring that ref made
+    # the documented no-fetch path fail with a message that mentions fetch.
+    if [ "$NO_PULL" -eq 1 ]; then
+        echo "[update] Upstream '$UPSTREAM' is not available locally; --no-pull continues without it."
+        UPSTREAM=""
+        UPSTREAM_FALLBACK=0
+        return 0
+    fi
+    fail "Upstream '$UPSTREAM' does not resolve to a commit after fetch. The remote branch may be missing or the fetch did not update the tracking ref."
 }
 
 require_origin() {
@@ -682,6 +823,8 @@ report_check() {
         sha=$(hash_regular_file "$bin" || true)
         if [ -z "$sha" ] || [ "$sha" != "$MARKER_SHA" ]; then
             status=update-available
+        elif ! payload_is_complete; then
+            status=update-available
         elif [ -n "$UPSTREAM" ] && [ "$installed_commit" = "${UPSTREAM_COMMIT:-}" ] \
             && [ "$SOURCE_STATE" != "ahead" ]; then
             status=up-to-date
@@ -742,6 +885,7 @@ do_update() {
     local installer_needed=1
     acquire_lock
     preflight_install_paths
+    refuse_install_tree
     if [ "$FORCE" -eq 0 ] && install_is_current; then
         installer_needed=0
     fi
@@ -876,6 +1020,7 @@ echo "[update] Prefix: $PREFIX"
 require_tool cmp
 require_tool mktemp
 require_tool sha256sum
+capture_running_updater
 
 if [ "$ROLLBACK" -eq 1 ]; then
     do_rollback
@@ -885,8 +1030,13 @@ if [ "$ROLLBACK" -eq 1 ]; then
     exit 0
 fi
 
+# A clean checkout's update.sh is the one that should classify and install.
+# Skip this when the tree is dirty so an uncommitted updater cannot run.
+if [ "$CHECK" -eq 1 ] && [ "$(worktree_change_count)" = "0" ]; then
+    reexec_checkout_updater same
+fi
+
 read_source_version
-require_tool sha256sum
 
 if [ "$CHECK" -eq 1 ]; then
     if [ "$NO_PULL" -eq 0 ]; then
@@ -901,6 +1051,7 @@ fi
 resolve_branch_and_upstream
 if [ "$NO_PULL" -eq 0 ]; then
     require_clean_worktree
+    reexec_checkout_updater same
     fetch_origin
     resolve_branch_and_upstream
     validate_upstream_commit
@@ -911,6 +1062,7 @@ else
     require_clean_worktree
 fi
 
+reexec_checkout_updater no-pull
 do_update
 if [ "$RUN" -eq 1 ]; then
     launch_installed

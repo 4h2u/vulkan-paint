@@ -151,11 +151,20 @@ if [ -z "${PREFIX:-}" ] || [ "$PREFIX" = "/" ]; then
     exit 2
 fi
 repo=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(realpath -e -- "$repo")
 commit=$(git -C "$repo" rev-parse HEAD)
-mkdir -p -- "$PREFIX/lib/vpaint" "$PREFIX/bin"
+mkdir -p -- "$PREFIX/lib/vpaint" "$PREFIX/bin" \
+    "$PREFIX/share/vpaint/plugins" "$PREFIX/share/applications"
 printf '%s\n' "$commit" > "$PREFIX/lib/vpaint/vpaint"
 chmod 0755 -- "$PREFIX/lib/vpaint/vpaint"
 ln -sfn "../lib/vpaint/vpaint" "$PREFIX/bin/vpaint"
+printf 'plugin\n' > "$PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
+chmod 0755 -- "$PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
+printf '[Desktop Entry]\nType=Application\nExec=vpaint %%F\n' \
+    > "$PREFIX/share/applications/vpaint.desktop"
+cp -- "$repo/update.sh" "$PREFIX/lib/vpaint/update.sh"
+chmod 0755 -- "$PREFIX/lib/vpaint/update.sh"
+printf '%s\n' "$repo" > "$PREFIX/lib/vpaint/source-checkout"
 EOF
     chmod 755 -- "$path"
 }
@@ -182,7 +191,10 @@ write_launch_installer() {
 set -euo pipefail
 : "${VPAINT_TEST_LOG:?}"
 printf 'invoked\n' >> "$VPAINT_TEST_LOG"
-mkdir -p -- "$PREFIX/lib/vpaint" "$PREFIX/bin"
+repo=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(realpath -e -- "$repo")
+mkdir -p -- "$PREFIX/lib/vpaint" "$PREFIX/bin" \
+    "$PREFIX/share/vpaint/plugins" "$PREFIX/share/applications"
 cat > "$PREFIX/lib/vpaint/vpaint" <<'LAUNCH'
 #!/bin/sh
 printf 'launched\n' >> "${VPAINT_TEST_RUN_LOG:?}"
@@ -190,6 +202,13 @@ exit 0
 LAUNCH
 chmod 0755 -- "$PREFIX/lib/vpaint/vpaint"
 ln -sfn "../lib/vpaint/vpaint" "$PREFIX/bin/vpaint"
+printf 'plugin\n' > "$PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
+chmod 0755 -- "$PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
+printf '[Desktop Entry]\nType=Application\nExec=vpaint %%F\n' \
+    > "$PREFIX/share/applications/vpaint.desktop"
+cp -- "$repo/update.sh" "$PREFIX/lib/vpaint/update.sh"
+chmod 0755 -- "$PREFIX/lib/vpaint/update.sh"
+printf '%s\n' "$repo" > "$PREFIX/lib/vpaint/source-checkout"
 EOF
     chmod 755 -- "$path"
 }
@@ -703,6 +722,147 @@ test_run_after_update() {
     settings_unchanged
 }
 
+test_reexec_after_fast_forward_runs_new_updater() {
+    new_case
+    add_origin
+    invoke "$CASE_REPO/update.sh" --no-pull --prefix "$CASE_PREFIX" >/dev/null
+    local work="$CASE_DIR/advance-reexec"
+    rm -rf -- "$work"
+    git clone "$CASE_DIR/origin.git" "$work" >/dev/null
+    git -C "$work" config protocol.file.allow always
+    python3 - "$work/update.sh" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+needle = "#!/usr/bin/env bash\n"
+insert = needle + "printf 'RAN_NEW_UPDATE_LOGIC\\n' >> \"${VPAINT_REEXEC_LOG:?}\"\n"
+if not text.startswith(needle):
+    raise SystemExit("shebang missing")
+path.write_text(insert + text[len(needle):])
+PY
+    printf 'reexec\n' >> "$work/notes.txt"
+    git_commit "$work" "updater reexec" update.sh notes.txt
+    git -C "$work" push origin HEAD:master >/dev/null
+    local new
+    new=$(git -C "$work" rev-parse HEAD)
+    local reexec_log="$CASE_DIR/reexec.log"
+    : > "$reexec_log"
+    local calls
+    calls=$(log_count)
+    run_capture invoke env VPAINT_REEXEC_LOG="$reexec_log" \
+        "$CASE_REPO/update.sh" --prefix "$CASE_PREFIX"
+    assert_eq "$CAP_STATUS" "0" "reexec update exit"
+    assert_contains "$CAP_OUT" "status: updated" "reexec updated"
+    assert_contains "$CAP_OUT" "Restarting with the checkout updater" "reexec announced"
+    assert_eq "$(cat "$reexec_log")" "RAN_NEW_UPDATE_LOGIC" "new updater body ran once"
+    assert_eq "$(git -C "$CASE_REPO" rev-parse HEAD)" "$new" "fast-forwarded before reexec"
+    assert_eq "$(marker_field commit)" "$new" "marker written by the new updater"
+    assert_eq "$(log_count)" "$((calls + 1))" "installer ran from the restarted updater"
+    settings_unchanged
+}
+
+test_installed_copy_reexecs_checkout_updater() {
+    new_case
+    add_origin
+    invoke "$CASE_REPO/update.sh" --no-pull --prefix "$CASE_PREFIX" >/dev/null
+    local installed="$CASE_DIR/installed-update.sh"
+    cp -- "$CASE_REPO/update.sh" "$installed"
+    chmod 755 -- "$installed"
+    local work="$CASE_DIR/advance-installed"
+    rm -rf -- "$work"
+    git clone "$CASE_DIR/origin.git" "$work" >/dev/null
+    git -C "$work" config protocol.file.allow always
+    python3 - "$work/update.sh" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+needle = "#!/usr/bin/env bash\n"
+insert = needle + "printf 'RAN_INSTALLED_REEXEC\\n' >> \"${VPAINT_REEXEC_LOG:?}\"\n"
+if not text.startswith(needle):
+    raise SystemExit("shebang missing")
+path.write_text(insert + text[len(needle):])
+PY
+    printf 'installed-reexec\n' >> "$work/notes.txt"
+    git_commit "$work" "installed helper reexec" update.sh notes.txt
+    git -C "$work" push origin HEAD:master >/dev/null
+    local reexec_log="$CASE_DIR/installed-reexec.log"
+    : > "$reexec_log"
+    run_capture invoke env \
+        VPAINT_UPDATE_SOURCE="$CASE_REPO" \
+        VPAINT_REEXEC_LOG="$reexec_log" \
+        "$installed" --prefix "$CASE_PREFIX"
+    assert_eq "$CAP_STATUS" "0" "installed helper reexec exit"
+    assert_eq "$(cat "$reexec_log")" "RAN_INSTALLED_REEXEC" "stale installed helper restarted"
+    assert_contains "$CAP_OUT" "status: updated" "installed helper update status"
+    settings_unchanged
+}
+
+test_reexec_guard_stops_a_loop() {
+    new_case
+    local running="$CASE_DIR/running-update.sh"
+    cp -- "$CASE_REPO/update.sh" "$running"
+    chmod 755 -- "$running"
+    printf '\n# differ\n' >> "$CASE_REPO/update.sh"
+    git_commit "$CASE_REPO" "differ updater" update.sh
+    run_capture invoke env \
+        VPAINT_UPDATE_SOURCE="$CASE_REPO" \
+        VPAINT_UPDATE_REEXEC_COUNT=2 \
+        "$running" --no-pull --prefix "$CASE_PREFIX"
+    assert_eq "$CAP_STATUS" "1" "reexec guard exit"
+    assert_contains "$CAP_ERR" "stale updater" "reexec guard message"
+    assert_eq "$(log_count)" "0" "guard does not install"
+    settings_unchanged
+}
+
+test_no_pull_without_tracking_ref_installs() {
+    new_case
+    add_origin
+    git -C "$CASE_REPO" branch --unset-upstream
+    git -C "$CASE_REPO" update-ref -d refs/remotes/origin/master
+    run_capture invoke "$CASE_REPO/update.sh" --no-pull --prefix "$CASE_PREFIX"
+    assert_eq "$CAP_STATUS" "0" "no-pull without tracking ref exit"
+    assert_contains "$CAP_OUT" "status: updated" "no-pull without tracking ref installs"
+    assert_contains "$CAP_OUT" "not available locally" "missing upstream explained"
+    assert_eq "$(log_count)" "1" "installer called without a tracking ref"
+    settings_unchanged
+}
+
+test_missing_plugin_is_not_up_to_date() {
+    new_case
+    invoke "$CASE_REPO/update.sh" --no-pull --prefix "$CASE_PREFIX" >/dev/null
+    rm -f -- "$CASE_PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so"
+    local calls
+    calls=$(log_count)
+    run_capture invoke "$CASE_REPO/update.sh" --check --no-pull --prefix "$CASE_PREFIX"
+    assert_eq "$CAP_STATUS" "0" "missing plugin check exit"
+    assert_contains "$CAP_OUT" "status: update-available" "missing plugin is an update"
+    run_capture invoke "$CASE_REPO/update.sh" --no-pull --prefix "$CASE_PREFIX"
+    assert_eq "$CAP_STATUS" "0" "missing plugin reinstall exit"
+    assert_contains "$CAP_OUT" "status: updated" "missing plugin reinstalled"
+    assert_eq "$(log_count)" "$((calls + 1))" "missing plugin calls installer"
+    [ -x "$CASE_PREFIX/share/vpaint/plugins/libvpaint_plugin_ascii_wake.so" ]
+    settings_unchanged
+}
+
+test_share_symlink_refused_before_install() {
+    new_case
+    invoke "$CASE_REPO/update.sh" --no-pull --prefix "$CASE_PREFIX" >/dev/null
+    local outside="$CASE_DIR/outside"
+    mkdir -p -- "$outside"
+    printf 'canary\n' > "$outside/canary.txt"
+    rm -rf -- "$CASE_PREFIX/share"
+    ln -s -- "$outside" "$CASE_PREFIX/share"
+    local calls
+    calls=$(log_count)
+    run_capture invoke "$CASE_REPO/update.sh" --no-pull --force --prefix "$CASE_PREFIX"
+    assert_eq "$CAP_STATUS" "1" "share symlink exit"
+    assert_contains "$CAP_ERR" "symlink" "share symlink message"
+    assert_eq "$(log_count)" "$calls" "share symlink does not call installer"
+    assert_eq "$(cat "$outside/canary.txt")" "canary" "outside tree untouched"
+    [ ! -e "$outside/applications/vpaint.desktop" ]
+    settings_unchanged
+}
+
 test_real_user_files_untouched() {
     if [ -n "$REAL_SETTINGS_STAMP" ]; then
         local now
@@ -738,6 +898,12 @@ run_test symlink_prefix_refused_cli_and_env test_symlink_prefix_refused_cli_and_
 run_test settings_prefix_and_binary_mismatch test_settings_prefix_and_binary_mismatch
 run_test rollback_without_backup_and_lock test_rollback_without_backup_and_lock
 run_test run_after_update test_run_after_update
+run_test reexec_after_fast_forward_runs_new_updater test_reexec_after_fast_forward_runs_new_updater
+run_test installed_copy_reexecs_checkout_updater test_installed_copy_reexecs_checkout_updater
+run_test reexec_guard_stops_a_loop test_reexec_guard_stops_a_loop
+run_test no_pull_without_tracking_ref_installs test_no_pull_without_tracking_ref_installs
+run_test missing_plugin_is_not_up_to_date test_missing_plugin_is_not_up_to_date
+run_test share_symlink_refused_before_install test_share_symlink_refused_before_install
 run_test real_user_files_untouched test_real_user_files_untouched
 
 if [ "$FAILURES" -ne 0 ]; then
