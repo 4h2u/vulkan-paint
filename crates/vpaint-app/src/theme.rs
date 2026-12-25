@@ -458,33 +458,7 @@ fn bounded_heading_right(rect: egui::Rect, max_width: f32) -> f32 {
 
 /// Editorial heading: English title in bordeaux, kanji subtitle in rose,
 /// with a fine rose line and a short bordeaux start underneath (washi composition).
-const PANEL_HEADINGS_SUPPRESSED: &str = "vpaint_panel_headings_suppressed";
-
-fn panel_headings_suppressed(ui: &egui::Ui) -> bool {
-    ui.ctx().data(|data| {
-        data.get_temp::<bool>(egui::Id::new(PANEL_HEADINGS_SUPPRESSED))
-            .unwrap_or(false)
-    })
-}
-
-/// Floating panels already have a window title, so their duplicated inner
-/// headings (COLOR 色, LAYERS 層, PAINT 筆, ...) are hidden while their content
-/// is rendered. Docked panels keep the headings.
-pub(crate) fn set_panel_headings_suppressed(ctx: &egui::Context, suppressed: bool) {
-    let id = egui::Id::new(PANEL_HEADINGS_SUPPRESSED);
-    ctx.data_mut(|data| {
-        if suppressed {
-            data.insert_temp(id, true);
-        } else {
-            data.remove::<bool>(id);
-        }
-    });
-}
-
 pub(crate) fn jp_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
-    if panel_headings_suppressed(ui) {
-        return;
-    }
     let accent = ui_accent(ui);
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(en).heading().color(accent));
@@ -683,9 +657,6 @@ pub(crate) fn paint_canvas_backdrop(
 }
 
 pub(crate) fn heading(ui: &mut egui::Ui, text: impl Into<String>) {
-    if panel_headings_suppressed(ui) {
-        return;
-    }
     ui.label(
         egui::RichText::new(text.into())
             .heading()
@@ -826,9 +797,6 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, glyph: &str) -> egui::Response {
 
 /// Group subheading in the toolbar, readable in every theme.
 pub(crate) fn tool_group_heading(ui: &mut egui::Ui, en: &str, jp: &str) {
-    if panel_headings_suppressed(ui) {
-        return;
-    }
     let accent = ui_accent(ui);
     let size = scaled_font_size(12.0, configured_ui_font_size(ui.ctx()));
     ui.horizontal(|ui| {
