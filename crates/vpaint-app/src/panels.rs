@@ -2471,6 +2471,10 @@ impl super::app::EditorApp {
             let response = window
                 .open(&mut open)
                 .show(ctx, |ui| {
+                    // Floating windows carry their own title; suppress the
+                    // duplicated inner headings (COLOR/LAYERS/PAINT/...) only
+                    // for this panel pass.
+                    crate::theme::set_panel_headings_suppressed(ui.ctx(), true);
                     // Auto-sized egui windows may report a screen-wide
                     // available rect to decorative heading rules. Give the
                     // heading code the real stored content width without
@@ -2491,6 +2495,7 @@ impl super::app::EditorApp {
                     ui.data_mut(|data| {
                         data.remove::<f32>(heading_width_id);
                     });
+                    crate::theme::set_panel_headings_suppressed(ui.ctx(), false);
                 });
             if let Some(response) = response {
                 let rect = response.response.rect;
