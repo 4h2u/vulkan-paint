@@ -2553,7 +2553,9 @@ impl super::app::EditorApp {
                 // Compact toolbar and History/Layers auto-height; Settings and
                 // the other panels keep their resizable height.
                 .resizable(if compact_tools {
-                    [false, false]
+                    // Compact toolbar: width is user-resizable; height stays
+                    // auto-sized to the icon grid and zoom controls.
+                    [true, false]
                 } else if auto_scroll_panel {
                     [true, false]
                 } else {
@@ -2575,12 +2577,11 @@ impl super::app::EditorApp {
                 // window scrollbars only adds blank width and nested scrolling.
                 window = window
                     .scroll([false, false])
-                    .auto_sized()
-                    // Resize::with_stroke defaults to true and adds egui's
-                    // generic 10 px minimum even for a non-resizable window.
+                    // Keep the explicit minimum (2-column grid + frame) but do
+                    // not cap the width: the user can resize the floating
+                    // toolbar horizontally. Height remains auto.
                     .resize(|resize| resize.with_stroke(false))
                     .min_width(compact_width)
-                    .max_width(compact_width)
                     .default_width(compact_inner_width);
             } else {
                 window = window.scroll([true, true]);

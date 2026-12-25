@@ -81,16 +81,6 @@ pub(crate) fn tool_icon_button(ui: &mut egui::Ui, selected: bool, tool: Tool) ->
     } else {
         ui.visuals().text_color()
     };
-    if selected {
-        ui.painter()
-            .rect_filled(rect, 4.0 * scale, accent.gamma_multiply(0.16));
-        ui.painter().rect_stroke(
-            rect,
-            4.0 * scale,
-            egui::Stroke::new((1.0 * scale).max(1.0), accent),
-            egui::StrokeKind::Inside,
-        );
-    }
     let icon = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0 * scale, 16.0 * scale));
     paint(ui.painter(), icon, tool, color);
     response
