@@ -333,11 +333,11 @@ impl PanelWindowRect {
         }
     }
 
-    pub(crate) fn sanitized(self, fallback: Self) -> Self {
+    pub(crate) fn sanitized_with_min_width(self, fallback: Self, min_width: f32) -> Self {
         Self {
             x: clamp_or(self.x, -10_000.0, 10_000.0, fallback.x),
             y: clamp_or(self.y, -10_000.0, 10_000.0, fallback.y),
-            width: clamp_or(self.width, 80.0, 2_000.0, fallback.width),
+            width: clamp_or(self.width, min_width, 2_000.0, fallback.width),
             height: clamp_or(self.height, 60.0, 1_600.0, fallback.height),
         }
     }
@@ -596,7 +596,10 @@ impl PersistedSettings {
         self.visualizer = self.visualizer.sanitized();
         let geometry_defaults = default_panel_geometry();
         for (index, geometry) in self.panel_geometry.iter_mut().enumerate() {
-            *geometry = geometry.sanitized(geometry_defaults[index]);
+            // A two-column icon-only toolbar is 70 px wide with the default
+            // theme; one column needs just 38 px including window padding.
+            let min_width = if index == 0 { 26.0 } else { 80.0 };
+            *geometry = geometry.sanitized_with_min_width(geometry_defaults[index], min_width);
         }
         self.radial_outer_radius = clamp_or(
             self.radial_outer_radius,
@@ -1083,7 +1086,7 @@ mod tests {
         .sanitized();
         assert_eq!(settings.panel_geometry[0].x, defaults[0].x);
         assert_eq!(settings.panel_geometry[0].y, defaults[0].y);
-        assert_eq!(settings.panel_geometry[0].width, 80.0);
+        assert_eq!(settings.panel_geometry[0].width, 26.0);
         assert_eq!(settings.panel_geometry[0].height, 1_600.0);
 
         // Old settings without the new fields load as Docked + defaults.

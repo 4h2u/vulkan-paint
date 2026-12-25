@@ -1094,7 +1094,7 @@ impl super::app::EditorApp {
     fn tools_content(&mut self, ui: &mut egui::Ui) {
         let available_width = ui.available_width();
         let tool_scale = self.ui_font_size.clamp(12.0, 30.0) / 18.0;
-        if available_width < 170.0 * tool_scale {
+        if self.window_design.uses_floating_panels() || available_width < 170.0 * tool_scale {
             self.compact_tools_content(ui, available_width, tool_scale);
             return;
         }
@@ -1168,59 +1168,88 @@ impl super::app::EditorApp {
         // Straight top-down layout: icon grid first, then the vertical zoom
         // controls. The old bottom-up wrapper let the vertical zoom column
         // overlap the grid and collapsed the scroll area to a few rows.
-        ui.vertical(|ui| {
-            let max_grid_height = (ui.ctx().screen_rect().height() * 0.65).max(180.0);
-            egui::ScrollArea::vertical()
-                .id_salt("vpaint_compact_tools_scroll")
-                .auto_shrink([true, true])
-                .max_height(max_grid_height)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-                    for chunk in Tool::ALL.chunks(columns) {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = gap;
-                            for tool in chunk {
-                                let hint = match tool.shortcut() {
-                                    Some(key) if tool.shortcut_group().is_some() => format!(
-                                        "{} (group: press repeatedly, Shift backwards) — {}",
-                                        key.to_ascii_uppercase(),
-                                        tool.label()
-                                    ),
-                                    Some(key) => {
-                                        format!("{} — {}", key.to_ascii_uppercase(), tool.label())
+        ui.allocate_new_ui(
+            egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                let max_grid_height = (ui.ctx().screen_rect().height() * 0.65).max(180.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("vpaint_compact_tools_scroll")
+                    .auto_shrink([true, true])
+                    // The icon grid is narrower than egui's generic 64 px
+                    // scrolled-content minimum. Without this, that hidden minimum
+                    // keeps the compact window wider than its actual icons.
+                    .min_scrolled_width(cell)
+                    .max_height(max_grid_height)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                        for chunk in Tool::ALL.chunks(columns) {
+                            // `Ui::horizontal` initially claims all available
+                            // width, which would reintroduce blank space beside
+                            // the icons. Allocate only the actual row width.
+                            let row_width = chunk.len() as f32 * cell
+                                + chunk.len().saturating_sub(1) as f32 * gap;
+                            ui.allocate_new_ui(
+                                egui::UiBuilder::new()
+                                    .max_rect(egui::Rect::from_min_size(
+                                        ui.cursor().min,
+                                        egui::vec2(row_width, cell),
+                                    ))
+                                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = gap;
+                                    for tool in chunk {
+                                        let hint = match tool.shortcut() {
+                                            Some(key) if tool.shortcut_group().is_some() => format!(
+                                                "{} (group: press repeatedly, Shift backwards) — {}",
+                                                key.to_ascii_uppercase(),
+                                                tool.label()
+                                            ),
+                                            Some(key) => {
+                                                format!(
+                                                    "{} — {}",
+                                                    key.to_ascii_uppercase(),
+                                                    tool.label()
+                                                )
+                                            }
+                                            None => format!("{} (drag)", tool.label()),
+                                        };
+                                        let response = crate::tool_icon::tool_icon_button(
+                                            ui,
+                                            self.tool == *tool,
+                                            *tool,
+                                        );
+                                        #[cfg(test)]
+                                        ui.ctx().data_mut(|data| {
+                                            data.insert_temp(
+                                                egui::Id::new(("vpaint_test_tool_rect", *tool)),
+                                                response.rect,
+                                            );
+                                        });
+                                        if response.on_hover_text(hint).clicked() {
+                                            self.select_tool(*tool);
+                                        }
                                     }
-                                    None => format!("{} (drag)", tool.label()),
-                                };
-                                if crate::tool_icon::tool_icon_button(
-                                    ui,
-                                    self.tool == *tool,
-                                    *tool,
-                                )
-                                .on_hover_text(hint)
-                                .clicked()
-                                {
-                                    self.select_tool(*tool);
-                                }
-                            }
-                        });
+                                },
+                            );
+                        }
+                    });
+                ui.add(egui::Separator::default().shrink(ui.available_width() - width));
+                ui.vertical(|ui| {
+                    if crate::theme::icon_button(ui, "−").clicked() {
+                        self.zoom_by(0.8);
+                    }
+                    if crate::theme::icon_button(ui, "+").clicked() {
+                        self.zoom_by(1.25);
+                    }
+                    if crate::theme::small_button(ui, "1:1").clicked() {
+                        self.set_zoom(1.0);
+                    }
+                    if crate::theme::small_button(ui, "Fit").clicked() {
+                        self.fit_pending = true;
                     }
                 });
-            ui.separator();
-            ui.vertical(|ui| {
-                if crate::theme::icon_button(ui, "−").clicked() {
-                    self.zoom_by(0.8);
-                }
-                if crate::theme::icon_button(ui, "+").clicked() {
-                    self.zoom_by(1.25);
-                }
-                if crate::theme::small_button(ui, "1:1").clicked() {
-                    self.set_zoom(1.0);
-                }
-                if crate::theme::small_button(ui, "Fit").clicked() {
-                    self.fit_pending = true;
-                }
-            });
-        });
+            },
+        );
     }
 
     fn toolbar_fold_row(&mut self, ui: &mut egui::Ui, width: f32) {
@@ -2443,14 +2472,56 @@ impl super::app::EditorApp {
             // the outer width, making the outer rect grow by the frame margin
             // every frame.
             let frame_margin = ctx.style().spacing.window_margin.sum();
-            let default_inner = egui::vec2(
-                (stored.width - frame_margin.x).max(120.0),
-                (stored.height - frame_margin.y).max(80.0),
-            );
+            let window_frame = egui::Frame::window(&ctx.style());
+            let window_chrome = window_frame.total_margin().sum();
             let heading_width_id = egui::Id::new("vpaint_floating_heading_width");
             let tool_scale = self.ui_font_size.clamp(12.0, 30.0) / 18.0;
-            let compact_tools = panel == crate::app::PanelKind::Tools
-                && default_inner.x < 170.0 * tool_scale;
+            let default_inner = egui::vec2(
+                (stored.width - frame_margin.x).max(if panel == crate::app::PanelKind::Tools {
+                    26.0 * tool_scale
+                } else {
+                    120.0
+                }),
+                (stored.height - frame_margin.y).max(80.0),
+            );
+            let compact_tools = panel == crate::app::PanelKind::Tools;
+            let compact_columns =
+                if compact_tools && stored.width >= 2.0 * 26.0 * tool_scale + 6.0 * tool_scale {
+                    2
+                } else {
+                    1
+                };
+            // `Window::default_size` feeds egui's persistent Resize state. Its
+            // desired size wins over ScrollArea::auto_shrink, so changing only
+            // the grid cannot shrink an existing 160/220 px window. Constrain
+            // the compact window itself to its real grid plus frame/scrollbar.
+            let compact_width = compact_columns as f32 * 26.0 * tool_scale
+                + (compact_columns - 1) as f32 * 6.0 * tool_scale
+                + ctx.style().spacing.scroll.allocated_width()
+                + window_chrome.x;
+            let compact_inner_width = compact_width - window_chrome.x;
+            let title_inner_height = ctx.style().text_styles[&egui::TextStyle::Heading]
+                .size
+                .max(ctx.style().spacing.interact_size.y)
+                + window_frame.inner_margin.sum().y;
+            let title_button_size = ctx
+                .style()
+                .spacing
+                .icon_width
+                .min(title_inner_height - window_frame.inner_margin.sum().y);
+            let title_left_pad =
+                ((title_inner_height - window_frame.inner_margin.sum().y - title_button_size)
+                    / 2.0)
+                    .round();
+            let close_chrome_inner_width =
+                2.0 * (title_left_pad + title_button_size + ctx.style().spacing.item_spacing.x);
+            let compact_inner_width = compact_inner_width.max(close_chrome_inner_width);
+            let compact_width = compact_inner_width + window_chrome.x;
+            let default_inner = if compact_tools {
+                egui::vec2(compact_inner_width, default_inner.y)
+            } else {
+                default_inner
+            };
             let auto_scroll_panel = matches!(
                 panel,
                 crate::app::PanelKind::History | crate::app::PanelKind::Layers
@@ -2468,8 +2539,17 @@ impl super::app::EditorApp {
             let title = egui::RichText::new(title)
                 .heading()
                 .color(self.accent_color());
+            let window_id = if panel == crate::app::PanelKind::Tools {
+                egui::Id::new(if compact_tools {
+                    "vpaint_panel_Tools_compact"
+                } else {
+                    "vpaint_panel_Tools_wide"
+                })
+            } else {
+                egui::Id::new(format!("vpaint_panel_{panel:?}"))
+            };
             let mut window = egui::Window::new(title)
-                .id(egui::Id::new(format!("vpaint_panel_{panel:?}")))
+                .id(window_id)
                 .collapsible(false)
                 .movable(true)
                 // Compact toolbar and History/Layers auto-height; Settings and
@@ -2484,7 +2564,7 @@ impl super::app::EditorApp {
                 // Let the window shrink below its content's natural minimum and
                 // scroll instead (important for the tall Settings panel).
                 .min_size(if compact_tools {
-                    egui::vec2(70.0, 80.0)
+                    egui::vec2(compact_width, 80.0)
                 } else {
                     egui::vec2(160.0, 120.0)
                 })
@@ -2492,6 +2572,18 @@ impl super::app::EditorApp {
                 .default_size(default_inner);
             if panel == crate::app::PanelKind::Settings || auto_scroll_panel {
                 window = window.scroll([false, false]);
+            } else if compact_tools {
+                // The grid has its own vertical ScrollArea. A second pair of
+                // window scrollbars only adds blank width and nested scrolling.
+                window = window
+                    .scroll([false, false])
+                    .auto_sized()
+                    // Resize::with_stroke defaults to true and adds egui's
+                    // generic 10 px minimum even for a non-resizable window.
+                    .resize(|resize| resize.with_stroke(false))
+                    .min_width(compact_width)
+                    .max_width(compact_width)
+                    .default_width(compact_inner_width);
             } else {
                 window = window.scroll([true, true]);
             }
@@ -2527,6 +2619,9 @@ impl super::app::EditorApp {
                                 self.panel_content(panel, ui);
                             });
                     } else {
+                        if compact_tools {
+                            ui.set_max_width(compact_inner_width);
+                        }
                         self.panel_content(panel, ui);
                     }
                     ui.data_mut(|data| {
@@ -6775,6 +6870,201 @@ fn paint_visualizer(
 mod tests {
     use super::*;
     use crate::radial::RadialAction;
+
+    fn floating_tool_input() -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 900.0),
+            )),
+            ..Default::default()
+        }
+    }
+
+    fn floating_tool_passes(
+        ctx: &egui::Context,
+        app: &mut crate::app::EditorApp,
+        count: usize,
+    ) -> Vec<f32> {
+        let mut widths = Vec::new();
+        for _ in 0..count {
+            app.apply_theme(ctx);
+            let _ = ctx.run(floating_tool_input(), |ctx| {
+                app.floating_panels(ctx);
+                let area_id = if app.panel_rect(crate::app::PanelKind::Tools).width < 170.0 {
+                    egui::Id::new("vpaint_panel_Tools_compact")
+                } else {
+                    egui::Id::new("vpaint_panel_Tools_wide")
+                };
+                if let Some(rect) = ctx.memory(|memory| memory.area_rect(area_id)) {
+                    widths.push(rect.width());
+                }
+            });
+        }
+        widths
+    }
+
+    fn compact_tool_rects(ctx: &egui::Context) -> Vec<egui::Rect> {
+        Tool::ALL
+            .iter()
+            .filter_map(|tool| {
+                ctx.data(|data| data.get_temp(egui::Id::new(("vpaint_test_tool_rect", *tool))))
+            })
+            .collect()
+    }
+
+    fn expected_compact_width(ctx: &egui::Context, columns: usize, scale: f32) -> f32 {
+        let grid = columns as f32 * 26.0 * scale
+            + columns.saturating_sub(1) as f32 * 6.0 * scale
+            + ctx.style().spacing.scroll.allocated_width();
+        let frame = egui::Frame::window(&ctx.style());
+        let title_height = ctx
+            .style()
+            .spacing
+            .interact_size
+            .y
+            .max(ctx.style().text_styles[&egui::TextStyle::Heading].size)
+            + frame.inner_margin.sum().y;
+        let button_size = ctx
+            .style()
+            .spacing
+            .icon_width
+            .min(title_height - frame.inner_margin.sum().y);
+        let left_pad = ((title_height - frame.inner_margin.sum().y - button_size) / 2.0).round();
+        let close_chrome = 2.0 * (left_pad + button_size + ctx.style().spacing.item_spacing.x);
+        grid.max(close_chrome) + frame.total_margin().sum().x
+    }
+
+    #[test]
+    fn compact_floating_toolbar_shrinks_stored_width_to_its_icon_grid() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
+        app.window_design = crate::settings::WindowDesign::Floating;
+        app.set_all_panels_visible(false);
+        app.show_tools_panel = true;
+        app.apply_theme(&ctx);
+        let expected = expected_compact_width(&ctx, 2, 1.0);
+        for stored_width in [160.0, 220.0] {
+            app.set_panel_rect(
+                crate::app::PanelKind::Tools,
+                crate::settings::PanelWindowRect::new(16.0, 80.0, stored_width, 520.0),
+            );
+            let widths = floating_tool_passes(&ctx, &mut app, 4);
+            assert_eq!(widths.len(), 4, "floating Tools window must render");
+            let measured = app.panel_rect(crate::app::PanelKind::Tools).width;
+            assert!(
+                widths.iter().all(|width| (*width - expected).abs() <= 1.0),
+                "stored {stored_width}: rendered widths {widths:?}, expected {expected}"
+            );
+            assert!((measured - expected).abs() <= 1.0);
+            assert!(measured < 100.0, "compact outer width was {measured}");
+            let outer = ctx
+                .memory(|memory| memory.area_rect(egui::Id::new("vpaint_panel_Tools_compact")))
+                .expect("outer rect");
+            let icons = compact_tool_rects(&ctx);
+            assert_eq!(icons.len(), Tool::COUNT, "all tool icons must be visible");
+            assert!(icons.iter().all(|rect| outer.contains_rect(*rect)));
+            assert!(icons.iter().any(|rect| rect.left() > outer.left() + 30.0));
+
+            let target = icons[2].center();
+            let mut click = floating_tool_input();
+            click.events = vec![
+                egui::Event::PointerMoved(target),
+                egui::Event::PointerButton {
+                    pos: target,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: target,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
+            let _ = ctx.run(click, |ctx| app.floating_panels(ctx));
+            assert_eq!(app.tool, Tool::ALL[2], "compact icon must remain clickable");
+        }
+    }
+
+    #[test]
+    fn compact_toolbar_supports_font_scaling_and_wide_mode() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
+        app.window_design = crate::settings::WindowDesign::Floating;
+        app.set_all_panels_visible(false);
+        app.show_tools_panel = true;
+        app.apply_theme(&ctx);
+        app.set_panel_rect(
+            crate::app::PanelKind::Tools,
+            crate::settings::PanelWindowRect::new(16.0, 80.0, 160.0, 520.0),
+        );
+        let widths = floating_tool_passes(&ctx, &mut app, 4);
+        let expected = expected_compact_width(&ctx, 2, 1.0);
+        assert!(
+            widths.iter().all(|width| (*width - expected).abs() <= 1.0),
+            "{widths:?} != {expected}"
+        );
+
+        app.ui_font_size = 30.0;
+        app.set_panel_rect(
+            crate::app::PanelKind::Tools,
+            crate::settings::PanelWindowRect::new(16.0, 80.0, 160.0, 520.0),
+        );
+        let widths = floating_tool_passes(&ctx, &mut app, 4);
+        let scale = 30.0 / 18.0;
+        let expected = expected_compact_width(&ctx, 2, scale);
+        assert!(
+            widths.iter().all(|width| (*width - expected).abs() <= 1.0),
+            "{widths:?} != {expected}"
+        );
+
+        // Even a wide stored geometry keeps the floating toolbar compact: the
+        // icon grid is the floating-mode contract, while the docked toolbar
+        // keeps the text labels.
+        app.set_panel_rect(
+            crate::app::PanelKind::Tools,
+            crate::settings::PanelWindowRect::new(16.0, 80.0, 300.0, 520.0),
+        );
+        let widths = floating_tool_passes(&ctx, &mut app, 4);
+        let expected = expected_compact_width(&ctx, 2, scale);
+        assert!(
+            widths.iter().all(|width| (*width - expected).abs() <= 1.0),
+            "floating toolbar must stay compact: {widths:?} != {expected}"
+        );
+    }
+
+    #[test]
+    fn compact_content_falls_back_to_one_column_when_two_do_not_fit() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
+        app.apply_theme(&ctx);
+        let mut grid_width = 0.0;
+        let _ = ctx.run(floating_tool_input(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.allocate_new_ui(
+                    egui::UiBuilder::new()
+                        .max_rect(egui::Rect::from_min_size(
+                            ui.cursor().min,
+                            egui::vec2(26.0, 600.0),
+                        ))
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                    |ui| {
+                        app.compact_tools_content(ui, 26.0, 1.0);
+                        grid_width = ui.min_rect().width();
+                    },
+                );
+            });
+        });
+        // A single 26 px cell plus no inter-column gap; the outer vertical
+        // zoom controls are allowed to be wider than the icon grid.
+        assert!(grid_width >= 26.0);
+        assert!(
+            grid_width < 58.0,
+            "one-column content retained two-column blank space: {grid_width}"
+        );
+    }
 
     #[test]
     fn confirm_shortcuts_are_specific_and_prioritize_save_as() {

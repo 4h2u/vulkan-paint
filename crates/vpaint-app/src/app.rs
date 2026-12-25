@@ -2180,6 +2180,7 @@ pub(crate) struct EditorApp {
     pub(crate) show_side_panel: bool,
     pub(crate) window_design: crate::settings::WindowDesign,
     pub(crate) panel_geometry: [crate::settings::PanelWindowRect; 5],
+    /// Floating Tools uses the icon grid until the user explicitly expands it.
     /// Current page of each single-panel wheel; not persisted.
     pub(crate) radial_pages: [usize; 5],
     pub(crate) radial_outer_radius: f32,
@@ -3660,7 +3661,13 @@ impl EditorApp {
         rect: crate::settings::PanelWindowRect,
     ) {
         let index = panel as usize;
-        let rect = rect.sanitized(crate::settings::default_panel_geometry()[index]);
+        let min_width = if panel == PanelKind::Tools {
+            26.0
+        } else {
+            80.0
+        };
+        let rect = rect
+            .sanitized_with_min_width(crate::settings::default_panel_geometry()[index], min_width);
         if self.panel_geometry[index] != rect {
             self.panel_geometry[index] = rect;
             self.settings_dirty = true;
