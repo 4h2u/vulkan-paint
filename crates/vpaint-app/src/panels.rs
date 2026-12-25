@@ -2485,12 +2485,11 @@ impl super::app::EditorApp {
                 (stored.height - frame_margin.y).max(80.0),
             );
             let compact_tools = panel == crate::app::PanelKind::Tools;
-            let compact_columns =
-                if compact_tools && stored.width >= 2.0 * 26.0 * tool_scale + 6.0 * tool_scale {
-                    2
-                } else {
-                    1
-                };
+            // Once the compact width has shrunk, deriving the column count from
+            // the stored width can lock the toolbar into one column forever.
+            // The floating toolbar is always a 2-column icon grid; its width is
+            // computed from that grid below.
+            let compact_columns = 2;
             // `Window::default_size` feeds egui's persistent Resize state. Its
             // desired size wins over ScrollArea::auto_shrink, so changing only
             // the grid cannot shrink an existing 160/220 px window. Constrain
