@@ -2445,7 +2445,7 @@ impl super::app::EditorApp {
                 (stored.height - frame_margin.y).max(80.0),
             );
             let heading_width_id = egui::Id::new("vpaint_floating_heading_width");
-            let response = egui::Window::new(panel.label())
+            let mut window = egui::Window::new(panel.label())
                 .id(egui::Id::new(format!("vpaint_panel_{panel:?}")))
                 .collapsible(false)
                 .movable(true)
@@ -2461,7 +2461,14 @@ impl super::app::EditorApp {
                     [true, true]
                 })
                 .current_pos(egui::pos2(stored.x, stored.y))
-                .default_size(default_inner)
+                .default_size(default_inner);
+            // The Colors content is short and fixed-height; forcing the stored
+            // panel height leaves a large empty area below the palette. Let
+            // egui size it to its actual content in floating mode.
+            if panel == crate::app::PanelKind::Colors {
+                window = window.auto_sized();
+            }
+            let response = window
                 .open(&mut open)
                 .show(ctx, |ui| {
                     // Auto-sized egui windows may report a screen-wide
