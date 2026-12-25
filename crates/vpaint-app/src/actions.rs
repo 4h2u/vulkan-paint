@@ -1239,12 +1239,29 @@ impl EditorApp {
         }
         shape.key = key;
         let Some((content, selection, bounds)) = self.render_floating_shape(&shape) else {
-            let empty=Selection::empty(self.doc.width(),self.doc.height());
-            if let Some(state)=self.paste_transform.as_mut() {
-                let replacement=crate::app::PasteTransform::new(Surface::transparent(1,1),&empty,state.layer_base.clone(),state.layer_path.clone(),shape.start,state.previous_tool,state.previous_dirty,state.history_undo_len);
-                state.content=replacement.content;state.mask=replacement.mask;state.x=shape.start.x as f32;state.y=shape.start.y as f32;state.cache=None;state.applied_key=None;
+            let empty = Selection::empty(self.doc.width(), self.doc.height());
+            if let Some(state) = self.paste_transform.as_mut() {
+                let center = state.center();
+                let replacement = crate::app::PasteTransform::new(
+                    Surface::transparent(1, 1),
+                    &empty,
+                    state.layer_base.clone(),
+                    state.layer_path.clone(),
+                    shape.start,
+                    state.previous_tool,
+                    state.previous_dirty,
+                    state.history_undo_len,
+                );
+                state.content = replacement.content;
+                state.mask = replacement.mask;
+                state.x = center.0 - state.content.width() as f32 * state.scale_x / 2.0;
+                state.y = center.1 - state.content.height() as f32 * state.scale_y / 2.0;
+                state.cache = None;
+                state.applied_key = None;
             }
-            self.doc.set_selection(Some(empty));self.apply_paste_transform();self.gpu_dirty=true;
+            self.doc.set_selection(Some(empty));
+            self.apply_paste_transform();
+            self.gpu_dirty = true;
             self.status = "Shape: current outline/settings produce no visible pixels.".to_owned();
             self.floating_shape = Some(shape);
             return;
@@ -1263,8 +1280,8 @@ impl EditorApp {
             );
             state.content = replacement.content;
             state.mask = replacement.mask;
-            state.x = center.0 - state.content.width() as f32 / 2.0;
-            state.y = center.1 - state.content.height() as f32 / 2.0;
+            state.x = center.0 - state.content.width() as f32 * state.scale_x / 2.0;
+            state.y = center.1 - state.content.height() as f32 * state.scale_y / 2.0;
             state.cache = None;
             state.applied_key = None;
         }
@@ -6332,8 +6349,9 @@ mod tests {
         assert_eq!(app.history.undo_len(), 1);
         let filled = app.doc.active_layer().surface.clone();
         app.shape_style = ShapeStyle::Outline;
-        app.shape_stroke_width=20.0;app.refresh_floating_shape();
-        assert_eq!(app.doc.active_layer().surface,initial);
+        app.shape_stroke_width = 20.0;
+        app.refresh_floating_shape();
+        assert_eq!(app.doc.active_layer().surface, initial);
         app.shape_stroke_width = 2.0;
         app.refresh_floating_shape();
         assert_ne!(app.doc.active_layer().surface, filled);
@@ -6440,6 +6458,96 @@ mod tests {
                     .unwrap(),
                 center
             );
+            app.commit_paste_transform();
+            assert_eq!(app.history.undo_len(), 1);
+        }
+    }
+
+    #[test]
+    fn resize_then_live_outline_width_preserves_transform_and_center() {
+        for tool in [
+            Tool::RectangleShape,
+            Tool::EllipseShape,
+            Tool::LineShape,
+            Tool::FreeformShape,
+        ] {
+            let mut app = crate::app::EditorApp::test_new(Document::new(28, 28));
+            app.tool = tool;
+            app.shape_style = ShapeStyle::Outline;
+            app.shape_stroke_width = 2.0;
+            app.color = Rgba8::RED;
+            if tool == Tool::FreeformShape {
+                for p in [Point::new(4, 4), Point::new(20, 5), Point::new(12, 20)] {
+                    app.add_freeform_point(p);
+                }
+                app.close_freeform_shape();
+            } else {
+                let end = if tool == Tool::LineShape {
+                    Point::new(20, 12)
+                } else {
+                    Point::new(18, 18)
+                };
+                app.drag = Some(crate::app::DragState::Shape {
+                    start: Point::new(4, 6),
+                    current: end,
+                });
+                app.commit_shape();
+            }
+            app.set_paste_scale_xy(1.8, 0.65);
+            app.rotate_paste_by(23.0);
+            let center = app.paste_transform.as_ref().unwrap().center();
+            let scale = (
+                app.paste_transform.as_ref().unwrap().scale_x,
+                app.paste_transform.as_ref().unwrap().scale_y,
+            );
+            let angle = app.paste_transform.as_ref().unwrap().angle;
+            for width in [3.0, 4.0, 2.0, 3.0] {
+                app.shape_stroke_width = width;
+                app.refresh_floating_shape();
+                let state = app.paste_transform.as_ref().unwrap();
+                let after = state.center();
+                assert!(
+                    (after.0 - center.0).abs() < 0.001 && (after.1 - center.1).abs() < 0.001,
+                    "{tool:?} center {center:?} -> {after:?}"
+                );
+                assert_eq!((state.scale_x, state.scale_y), scale);
+                assert_eq!(state.angle, angle);
+                assert_eq!(app.history.undo_len(), 1);
+                assert!(
+                    after.0 >= 0.0 && after.0 < 28.0 && after.1 >= 0.0 && after.1 < 28.0,
+                    "{tool:?} stayed in image"
+                );
+                assert!(
+                    app.doc
+                        .active_layer()
+                        .surface
+                        .pixels()
+                        .iter()
+                        .any(|p| *p != Rgba8::WHITE),
+                    "{tool:?} pixels remain"
+                );
+            }
+            if tool == Tool::EllipseShape {
+                app.shape_stroke_width = 40.0;
+                app.refresh_floating_shape();
+                let state = app.paste_transform.as_ref().unwrap();
+                let after = state.center();
+                assert!((after.0 - center.0).abs() < 0.001 && (after.1 - center.1).abs() < 0.001);
+                assert!(
+                    app.doc
+                        .active_layer()
+                        .surface
+                        .pixels()
+                        .iter()
+                        .all(|p| *p == Rgba8::WHITE)
+                );
+                app.shape_stroke_width = 3.0;
+                app.refresh_floating_shape();
+                let restored = app.paste_transform.as_ref().unwrap().center();
+                assert!(
+                    (restored.0 - center.0).abs() < 0.001 && (restored.1 - center.1).abs() < 0.001
+                );
+            }
             app.commit_paste_transform();
             assert_eq!(app.history.undo_len(), 1);
         }
