@@ -447,6 +447,8 @@ preview and selection mask, and create one undo step on Apply. `EffectSpec::COUN
 - **Palette Map** (79): six editable colors, Earth/Jewel/Default presets, soft
   assignment, strength and optional source-luminance preservation. Neutral pixels
   use luminance distance while colored pixels also use chroma distance.
+  Runs on the GPU pointwise path (mode 79) with palette OkLab values uploaded
+  via the aux buffer; CPU fallback is used when no GPU is available.
 - **Color Transfer** (80): load a reference image path; its OkLab means/stddevs
   are snapshotted into the effect. Reinhard-style transfer with a 0.02 source
   chroma floor, optional luminance preservation and strength. Missing/invalid

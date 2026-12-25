@@ -9258,7 +9258,8 @@ mod tests {
         .into_spec();
         assert_eq!(selective.mode_id(), 83);
         assert!(!cube.runs_on_cpu_only());
-        for spec in [palette, transfer, histogram, selective] {
+        assert!(!palette.runs_on_cpu_only());
+        for spec in [transfer, histogram, selective] {
             assert!(spec.runs_on_cpu_only());
             let preview = crate::preview::build_preview(&original, None, &spec).expect("preview");
             assert_eq!(preview, cpu_apply_effect(&original, &spec));

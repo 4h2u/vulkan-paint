@@ -429,6 +429,67 @@ fn dither3_gpu_parity_and_sequential_fallbacks() {
 }
 
 #[test]
+fn palette_map_gpu_parity() {
+    let Some(mut engine) = headless_engine("palette-map") else {
+        return;
+    };
+    let surface = gradient_surface(65, 65);
+    for preserve_luminance in [false, true] {
+        for softness in [0.0, 0.25, 0.8, 1.0] {
+            let spec = EffectSpec::PaletteMap {
+                colors: vpaint_core::recolor_effects::PALETTE_MAP_DEFAULT_COLORS,
+                softness,
+                strength: 1.0,
+                preserve_luminance,
+            };
+            assert!(!spec.runs_on_cpu_only());
+            let gpu = engine
+                .apply_effect(&surface, &spec)
+                .unwrap_or_else(|e| panic!("PaletteMap GPU failed: {e}"));
+            let cpu = apply_effect(&surface, &spec);
+            assert_effect_parity(&gpu, &cpu, 2, &format!("PaletteMap soft={softness} lum={preserve_luminance}"));
+        }
+    }
+    // Zero strength is identity.
+    let spec = EffectSpec::PaletteMap {
+        colors: vpaint_core::recolor_effects::PALETTE_MAP_DEFAULT_COLORS,
+        softness: 0.5,
+        strength: 0.0,
+        preserve_luminance: false,
+    };
+    let gpu = engine.apply_effect(&surface, &spec).unwrap();
+    assert_eq!(gpu, surface);
+}
+
+#[test]
+fn palette_map_gpu_parity_small_grid() {
+    let Some(mut engine) = headless_engine("palette-map-small") else {
+        return;
+    };
+    // Exact small-grid semantics: 2x2 with known colors.
+    let pixels = vec![
+        Rgba8::opaque(0, 0, 0),
+        Rgba8::opaque(255, 255, 255),
+        Rgba8::opaque(128, 128, 128),
+        Rgba8::opaque(55, 45, 100),
+    ];
+    let surface = Surface::from_pixels(2, 2, pixels).unwrap();
+    let spec = EffectSpec::PaletteMap {
+        colors: vpaint_core::recolor_effects::PALETTE_MAP_DEFAULT_COLORS,
+        softness: 0.0,
+        strength: 1.0,
+        preserve_luminance: false,
+    };
+    let gpu = engine.apply_effect(&surface, &spec).unwrap();
+    let cpu = apply_effect(&surface, &spec);
+    assert_effect_parity(&gpu, &cpu, 2, "PaletteMap 2x2");
+    // Alpha must be preserved.
+    for (g, c) in gpu.pixels().iter().zip(cpu.pixels().iter()) {
+        assert_eq!(g.a, c.a);
+    }
+}
+
+#[test]
 fn gpu_effect_handles_odd_tiny_and_padded_widths() {
     let Some(mut engine) = headless_engine("effects") else {
         return;

@@ -312,45 +312,69 @@ pub fn palette_map(
         return out;
     }
     let palette = colors.map(color_oklab);
+    // Precompute reciprocal constants to avoid per-pixel division.
+    let inv_neutral = 1.0 / 0.18;
+    let inv_chroma_l = 1.0 / 0.30;
+    let inv_chroma_ab = 1.0 / 0.02;
+    let inv_softness = 1.0 / (0.002 + softness * 0.20);
+    // Direct-mapped cache: many images have large flat regions, so caching the
+    // mapped output for repeated RGB keys avoids the expensive OkLab roundtrip.
+    const CACHE_SIZE: usize = 8192;
+    let mut cache_keys = vec![u32::MAX; CACHE_SIZE];
+    let mut cache_values = vec![Rgba8::BLACK; CACHE_SIZE];
     for pixel in out.pixels_mut() {
         let original = *pixel;
-        let lab = color_oklab(original);
-        let neutral = lab[1].hypot(lab[2]) <= 0.02;
-        let mut distances = [0.0_f32; 6];
-        for (index, candidate) in palette.iter().enumerate() {
-            let dl = lab[0] - candidate[0];
-            distances[index] = if neutral {
-                (dl / 0.18).powi(2)
-            } else {
-                (dl / 0.30).powi(2)
-                    + ((lab[1] - candidate[1]).powi(2) + (lab[2] - candidate[2]).powi(2)) / 0.02
-            };
-        }
-        let minimum = distances.iter().copied().fold(f32::INFINITY, f32::min);
-        let mut weights = [0.0_f32; 6];
-        let mut total = 0.0;
-        for index in 0..6 {
-            let weight = (-(distances[index] - minimum) / (0.002 + softness * 0.20)).exp();
-            weights[index] = weight;
-            total += weight;
-        }
-        if total <= f32::EPSILON {
-            let nearest = (0..6)
-                .min_by(|a, b| distances[*a].total_cmp(&distances[*b]))
-                .unwrap_or(0);
-            weights[nearest] = 1.0;
-            total = 1.0;
-        }
-        let mut mapped = [0.0_f32; 3];
-        for (index, candidate) in palette.iter().enumerate() {
-            for channel in 0..3 {
-                mapped[channel] += candidate[channel] * weights[index] / total;
+        let key = (original.r as u32) << 16 | (original.g as u32) << 8 | original.b as u32;
+        let slot = (key.wrapping_mul(0x9E37_79B1) as usize >> 16) & (CACHE_SIZE - 1);
+        let mapped = if cache_keys[slot] == key {
+            cache_values[slot]
+        } else {
+            let lab = color_oklab(original);
+            let neutral = lab[1] * lab[1] + lab[2] * lab[2] <= 0.02 * 0.02;
+            let mut distances = [0.0_f32; 6];
+            for (index, candidate) in palette.iter().enumerate() {
+                let dl = lab[0] - candidate[0];
+                distances[index] = if neutral {
+                    let t = dl * inv_neutral;
+                    t * t
+                } else {
+                    let tl = dl * inv_chroma_l;
+                    let da = lab[1] - candidate[1];
+                    let db = lab[2] - candidate[2];
+                    tl * tl + (da * da + db * db) * inv_chroma_ab
+                };
             }
-        }
-        if preserve_luminance {
-            mapped[0] = lab[0];
-        }
-        let mapped = oklab_to_rgba_gamut(mapped);
+            let minimum = distances.iter().copied().fold(f32::INFINITY, f32::min);
+            let mut weights = [0.0_f32; 6];
+            let mut total = 0.0_f32;
+            for index in 0..6 {
+                let weight = (-(distances[index] - minimum) * inv_softness).exp();
+                weights[index] = weight;
+                total += weight;
+            }
+            if total <= f32::EPSILON {
+                let nearest = (0..6)
+                    .min_by(|a, b| distances[*a].total_cmp(&distances[*b]))
+                    .unwrap_or(0);
+                weights[nearest] = 1.0;
+                total = 1.0;
+            }
+            let inv_total = 1.0 / total;
+            let mut mapped = [0.0_f32; 3];
+            for (index, candidate) in palette.iter().enumerate() {
+                let w = weights[index] * inv_total;
+                mapped[0] += candidate[0] * w;
+                mapped[1] += candidate[1] * w;
+                mapped[2] += candidate[2] * w;
+            }
+            if preserve_luminance {
+                mapped[0] = lab[0];
+            }
+            let mapped = oklab_to_rgba_gamut(mapped);
+            cache_keys[slot] = key;
+            cache_values[slot] = mapped;
+            mapped
+        };
         *pixel = blend_rgb_strength(original, mapped, strength);
     }
     out

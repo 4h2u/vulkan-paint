@@ -60,6 +60,7 @@ const MAX_CANVAS_DIMENSION: u32 = 16_384;
 
 const SHADER_SRC: &str = include_str!("../shaders/blend.wgsl");
 const EFFECT_SHADER_SRC: &str = include_str!("../shaders/effect.wgsl");
+const PALETTE_MAP_SHADER_SRC: &str = include_str!("../shaders/palette_map.wgsl");
 const BLUR_SHADER_SRC: &str = include_str!("../shaders/blur.wgsl");
 const BLUR32_SHADER_SRC: &str = include_str!("../shaders/blur32.wgsl");
 const NEIGHBORHOOD_SHADER_SRC: &str = include_str!("../shaders/neighborhood.wgsl");
@@ -700,6 +701,7 @@ pub struct GpuEngine {
     pipeline: wgpu::ComputePipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     effect_pipeline: wgpu::ComputePipeline,
+    palette_map_pipeline: wgpu::ComputePipeline,
     effect_bind_group_layout: wgpu::BindGroupLayout,
     effect_uniform_buffer: wgpu::Buffer,
     /// 256-entry per-channel LUT for the quantizing effects (Levels/Posterize).
@@ -911,6 +913,27 @@ impl GpuEngine {
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
+        pop_error_scope(&device, GpuError::Pipeline)?;
+
+        // PaletteMap lives in its own shader module: the pointwise shader is
+        // already large, and adding OkLab helpers there overflows Naga's compile
+        // stack on 2 MiB debug-test threads.
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let palette_map_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vpaint palette map"),
+            source: wgpu::ShaderSource::Wgsl(PALETTE_MAP_SHADER_SRC.into()),
+        });
+        pop_error_scope(&device, GpuError::Shader)?;
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let palette_map_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("vpaint palette map pipeline"),
+                layout: Some(&effect_pipeline_layout),
+                module: &palette_map_shader,
+                entry_point: Some("main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            });
         pop_error_scope(&device, GpuError::Pipeline)?;
 
         let effect_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1364,6 +1387,7 @@ impl GpuEngine {
             pipeline,
             bind_group_layout,
             effect_pipeline,
+            palette_map_pipeline,
             effect_bind_group_layout,
             effect_uniform_buffer,
             effect_lut_buffer,
@@ -1556,6 +1580,7 @@ impl GpuEngine {
         // Neighborhood effects need neighbour sampling, so they run through
         // their own compute pass; Threshold stays in the pointwise pass.
         let mode = sanitized.mode_id();
+        let is_palette_map = matches!(&sanitized, EffectSpec::PaletteMap { .. });
         let target = EffectTarget {
             width,
             height,
@@ -2036,6 +2061,26 @@ impl GpuEngine {
                 .map(|v| *v as f32)
                 .collect();
         }
+        if let EffectSpec::PaletteMap {
+            colors,
+            softness,
+            strength,
+            preserve_luminance,
+        } = &sanitized
+        {
+            // Upload the six palette colors as OkLab (L,a,b) triples, followed
+            // by softness, strength and the preserve_luminance flag.
+            aux_data = Vec::with_capacity(21);
+            for color in colors {
+                let lab = vpaint_core::recolor_effects::rgba_to_oklab(*color);
+                aux_data.push(lab[0]);
+                aux_data.push(lab[1]);
+                aux_data.push(lab[2]);
+            }
+            aux_data.push(*softness);
+            aux_data.push(*strength);
+            aux_data.push(if *preserve_luminance { 1.0 } else { 0.0 });
+        }
         if aux_data.is_empty() {
             aux_data = vec![0.0; 32];
         }
@@ -2116,7 +2161,11 @@ impl GpuEngine {
                 label: Some("vpaint effect pass"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.effect_pipeline);
+            pass.set_pipeline(if is_palette_map {
+                &self.palette_map_pipeline
+            } else {
+                &self.effect_pipeline
+            });
             pass.set_bind_group(0, &bind_group, &[]);
             pass.dispatch_workgroups(
                 width.div_ceil(WORKGROUP_SIZE),

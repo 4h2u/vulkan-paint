@@ -4488,7 +4488,6 @@ impl EffectSpec {
                 | Self::Contour { .. }
                 | Self::GradientMap { .. }
                 | Self::OklchTint { .. }
-                | Self::PaletteMap { .. }
                 | Self::ColorTransfer { .. }
                 | Self::HistogramMatch { .. }
                 | Self::SelectiveChroma { .. }
@@ -7224,13 +7223,25 @@ pub fn palette_dither_with_palette(
         .iter()
         .map(|p| crate::recolor_effects::rgba_to_oklab(*p))
         .collect();
-    let mut work: Vec<[f32; 3]> = input
-        .pixels()
-        .iter()
-        .map(|p| crate::recolor_effects::rgba_to_oklab(*p))
-        .collect();
     let w = input.width() as usize;
     let h = input.height() as usize;
+    let n = w * h;
+    // SoA layout for cache-friendly streaming: three contiguous f32 planes
+    // instead of an AoS Vec<[f32;3]>. Error diffusion touches each plane
+    // sequentially, so this halves cache misses on the error-propagation writes.
+    let mut work_l = vec![0.0f32; n];
+    let mut work_a = vec![0.0f32; n];
+    let mut work_b = vec![0.0f32; n];
+    for (i, p) in input.pixels().iter().enumerate() {
+        let lab = crate::recolor_effects::rgba_to_oklab(*p);
+        work_l[i] = lab[0];
+        work_a[i] = lab[1];
+        work_b[i] = lab[2];
+    }
+    // Precompute reciprocal constants.
+    let inv_neutral = 1.0 / 0.18;
+    let inv_chroma_l = 1.0 / 0.30;
+    let inv_chroma_ab = 1.0 / 0.02;
     const FS: [(isize, isize, f32); 4] = [
         (1, 0, 7.0 / 16.0),
         (-1, 1, 3.0 / 16.0),
@@ -7246,20 +7257,26 @@ pub fn palette_dither_with_palette(
         (0, 2, 1.0 / 8.0),
     ];
     let neighbors: &[(isize, isize, f32)] = if kernel == 0 { &FS } else { &AT };
+    let src = input.pixels();
+    let dst = out.pixels_mut();
     for y in 0..h {
+        let row = y * w;
         for x in 0..w {
-            let i = y * w + x;
-            let lab = work[i];
-            let neutral = lab[1].hypot(lab[2]) <= 0.02;
+            let i = row + x;
+            let lab = [work_l[i], work_a[i], work_b[i]];
+            let neutral = lab[1] * lab[1] + lab[2] * lab[2] <= 0.02 * 0.02;
             let mut best = 0;
             let mut best_dist = f32::INFINITY;
             for (index, candidate) in palette.iter().enumerate() {
                 let dl = lab[0] - candidate[0];
                 let distance = if neutral {
-                    (dl / 0.18).powi(2)
+                    let t = dl * inv_neutral;
+                    t * t
                 } else {
-                    (dl / 0.30).powi(2)
-                        + ((lab[1] - candidate[1]).powi(2) + (lab[2] - candidate[2]).powi(2)) / 0.02
+                    let tl = dl * inv_chroma_l;
+                    let da = lab[1] - candidate[1];
+                    let db = lab[2] - candidate[2];
+                    tl * tl + (da * da + db * db) * inv_chroma_ab
                 };
                 if distance < best_dist {
                     best_dist = distance;
@@ -7272,14 +7289,15 @@ pub fn palette_dither_with_palette(
                 let nx = x as isize + dx;
                 let ny = y as isize + dy;
                 if nx >= 0 && nx < w as isize && ny < h as isize {
-                    for c in 0..3 {
-                        work[ny as usize * w + nx as usize][c] += error[c] * weight;
-                    }
+                    let ni = ny as usize * w + nx as usize;
+                    work_l[ni] += error[0] * weight;
+                    work_a[ni] += error[1] * weight;
+                    work_b[ni] += error[2] * weight;
                 }
             }
-            let p = input.pixels()[i];
+            let p = src[i];
             let mapped = colors[best];
-            out.pixels_mut()[i] = Rgba8::new(
+            dst[i] = Rgba8::new(
                 blend_byte(p.r, mapped.r, amount_byte),
                 blend_byte(p.g, mapped.g, amount_byte),
                 blend_byte(p.b, mapped.b, amount_byte),
