@@ -6276,7 +6276,7 @@ impl super::app::EditorApp {
                 ui.weak(format!("Copy name: {copy_name}"))
                     .on_hover_text(copy_path.display().to_string());
                 ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
                     if crate::theme::hotkey_button(ui, "Save and continue", "Ctrl+S").clicked() {
                         save = true;
                     }
