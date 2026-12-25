@@ -15,40 +15,37 @@
     <sub-class-of type="image/png"/>
   </mime-type>
   <!-- Image formats supported by Vulkan Paint; adds globs for formats
-       that are not registered everywhere in the system MIME database. -->
+       that are not registered everywhere in the system MIME database.
+       Do not use sub-class-of type="image": shared-mime-info requires a
+       type/subtype and rejects the bare media type. -->
   <mime-type type="image/x-tga">
     <comment>Truevision Targa image</comment>
     <comment xml:lang="de">Targa-Bild</comment>
     <comment xml:lang="en">Truevision Targa image</comment>
     <glob pattern="*.tga" case-sensitive="false"/>
-    <sub-class-of type="image"/>
   </mime-type>
   <mime-type type="image/x-qoi">
     <comment>Quite OK Image</comment>
     <comment xml:lang="de">QOI-Bild</comment>
     <comment xml:lang="en">Quite OK Image</comment>
     <glob pattern="*.qoi" case-sensitive="false"/>
-    <sub-class-of type="image"/>
   </mime-type>
   <mime-type type="image/vnd-ms.dds">
     <comment>DirectDraw Surface</comment>
     <comment xml:lang="de">DirectDraw-Surface</comment>
     <comment xml:lang="en">DirectDraw Surface</comment>
     <glob pattern="*.dds" case-sensitive="false"/>
-    <sub-class-of type="image"/>
   </mime-type>
   <mime-type type="image/avif">
     <comment>AV1 Image File Format</comment>
     <comment xml:lang="de">AVIF-Bild</comment>
     <comment xml:lang="en">AV1 Image File Format</comment>
     <glob pattern="*.avif" case-sensitive="false"/>
-    <sub-class-of type="image"/>
   </mime-type>
   <mime-type type="image/jxl">
     <comment>JPEG XL image</comment>
     <comment xml:lang="de">JPEG-XL-Bild</comment>
     <comment xml:lang="en">JPEG XL image</comment>
     <glob pattern="*.jxl" case-sensitive="false"/>
-    <sub-class-of type="image"/>
   </mime-type>
 </mime-info>
