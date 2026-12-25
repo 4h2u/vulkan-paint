@@ -1247,16 +1247,23 @@ impl super::app::EditorApp {
                     }
                 };
                 if scrollable {
-                egui::ScrollArea::vertical()
-                    .id_salt("vpaint_compact_tools_scroll")
-                    .auto_shrink([true, true])
-                    // Match the viewport minimum to the fixed two-column grid;
-                    // auto_shrink can then contract to the actual row width.
-                    .min_scrolled_width(grid_width)
-                    .min_scrolled_height(max_grid_height)
-                    .max_height(max_grid_height)
-                    .max_width(grid_width)
-                    .show(ui, |ui| grid(ui));
+                    let scroll = egui::ScrollArea::vertical()
+                        .id_salt("vpaint_compact_tools_scroll")
+                        .auto_shrink([true, true])
+                        // Match the viewport minimum to the current grid;
+                        // auto_shrink can then contract to the actual row width.
+                        .min_scrolled_width(grid_width)
+                        .min_scrolled_height(max_grid_height)
+                        .max_height(max_grid_height)
+                        .max_width(grid_width)
+                        .show(ui, |ui| grid(ui));
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(
+                            egui::Id::new("vpaint_test_compact_scroll_id"),
+                            scroll.id,
+                        );
+                    });
                 } else {
                     grid(ui);
                 }
@@ -2699,14 +2706,16 @@ impl super::app::EditorApp {
                         }
                         if compact_tools {
                             let compact_content_width = if manual_tools_size[0] {
-                                (stored.width - window_chrome.x).max(compact_inner_width)
+                                ui.available_width().min(
+                                    (stored.width - window_chrome.x).max(compact_inner_width),
+                                )
                             } else {
                                 compact_inner_width
                             };
                             self.compact_tools_content_with_scroll(
                                 ui,
                                 tool_scale,
-                                manual_tools_size[1],
+                                true,
                                 Some(compact_content_width),
                             );
                         } else {
@@ -7351,7 +7360,9 @@ mod tests {
         let _ = floating_tool_passes(&ctx, &mut app, 4);
         let narrowed = app.panel_rect(crate::app::PanelKind::Tools);
         assert!(narrowed.width < shortened.width, "{shortened:?} -> {narrowed:?}");
-        assert!((narrowed.height - shortened.height).abs() <= 1.0);
+        // Narrowing can reduce the column count and therefore require more
+        // rows; the content height follows the new grid instead of clipping it.
+        assert!(narrowed.height >= shortened.height);
 
         let title_start = egui::pos2(narrowed.x + narrowed.width * 0.5, narrowed.y + 12.0);
         floating_tool_drag(&ctx, &mut app, title_start, title_start + egui::vec2(30.0, 20.0));
@@ -7363,6 +7374,79 @@ mod tests {
         eprintln!(
             "compact resize: initial={initial:?}, widened={widened:?}, shortened={shortened:?}, narrowed={narrowed:?}, moved={moved:?}"
         );
+    }
+
+    #[test]
+    fn compact_toolbar_wide_geometry_uses_available_columns_and_updates_height() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(8, 8));
+        app.window_design = crate::settings::WindowDesign::Floating;
+        app.set_all_panels_visible(false);
+        app.show_tools_panel = true;
+        app.apply_theme(&ctx);
+        app.set_panel_rect(
+            crate::app::PanelKind::Tools,
+            crate::settings::PanelWindowRect::new(16.0, 80.0, 160.0, 520.0),
+        );
+        let _ = floating_tool_passes(&ctx, &mut app, 4);
+        let initial = app.panel_rect(crate::app::PanelKind::Tools);
+        let initial_icons = compact_tool_rects(&ctx);
+        let initial_last = initial_icons
+            .iter()
+            .map(|rect| rect.bottom())
+            .fold(f32::NEG_INFINITY, f32::max);
+
+        let right = egui::pos2(initial.x + initial.width, initial.y + initial.height * 0.5);
+        floating_tool_drag(
+            &ctx,
+            &mut app,
+            right,
+            egui::pos2(400.0, right.y),
+        );
+        let _ = floating_tool_passes(&ctx, &mut app, 4);
+        let wide = app.panel_rect(crate::app::PanelKind::Tools);
+        let icons = compact_tool_rects(&ctx);
+        let mut columns: Vec<f32> = icons.iter().map(|rect| rect.left()).collect();
+        columns.sort_by(f32::total_cmp);
+        columns.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+        let expected_columns = (((wide.width - 12.0 + 6.0) / 32.0).floor() as usize).max(2);
+        assert!(wide.width >= 380.0, "wide resize did not persist: {wide:?}");
+        assert_eq!(columns.len(), expected_columns, "wide={wide:?}, x={columns:?}");
+        assert!(columns.len() >= 10, "400px toolbar still has only a few columns: {columns:?}");
+        let scroll_id = ctx
+            .data(|data| data.get_temp(egui::Id::new("vpaint_test_compact_scroll_id")))
+            .expect("inner scroll id");
+        assert!(
+            egui::scroll_area::State::load(&ctx, scroll_id).is_some(),
+            "inner grid scroll area must exist"
+        );
+        let outer_scroll_id = egui::Id::new("vpaint_panel_Tools_compact").with("scroll");
+        assert!(
+            egui::scroll_area::State::load(&ctx, outer_scroll_id).is_none(),
+            "compact window must not create an outer scrollbar"
+        );
+        let last = icons
+            .iter()
+            .map(|rect| rect.bottom())
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(last < initial_last - 200.0, "grid height did not collapse: {initial_last} -> {last}");
+
+        let narrow_target = initial.x + initial.width;
+        floating_tool_drag(
+            &ctx,
+            &mut app,
+            egui::pos2(wide.x + wide.width, wide.y + wide.height * 0.5),
+            egui::pos2(narrow_target, wide.y + wide.height * 0.5),
+        );
+        let _ = floating_tool_passes(&ctx, &mut app, 4);
+        let narrowed = app.panel_rect(crate::app::PanelKind::Tools);
+        let icons = compact_tool_rects(&ctx);
+        let mut columns: Vec<f32> = icons.iter().map(|rect| rect.left()).collect();
+        columns.sort_by(f32::total_cmp);
+        columns.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+        assert!(narrowed.width < wide.width - 200.0, "narrow resize failed: {wide:?} -> {narrowed:?}");
+        assert!(columns.len() < expected_columns, "columns did not shrink: {columns:?}");
+        eprintln!("dynamic widths initial={initial:?} wide={wide:?} narrowed={narrowed:?}; wide_columns={expected_columns}, narrow_columns={}", columns.len());
     }
 
     #[test]
