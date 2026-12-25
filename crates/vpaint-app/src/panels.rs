@@ -2445,7 +2445,10 @@ impl super::app::EditorApp {
                 (stored.height - frame_margin.y).max(80.0),
             );
             let heading_width_id = egui::Id::new("vpaint_floating_heading_width");
-            let mut window = egui::Window::new(panel.label())
+            // Floating panels are identified by their theme-colored inner
+            // headings (COLOR/LAYERS/PAINT/...); an empty window title keeps
+            // the drag/close title bar without duplicating the white title.
+            let mut window = egui::Window::new("")
                 .id(egui::Id::new(format!("vpaint_panel_{panel:?}")))
                 .collapsible(false)
                 .movable(true)
