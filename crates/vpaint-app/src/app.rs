@@ -268,6 +268,24 @@ pub(crate) struct PasteTransform {
     pub(crate) geometry_rebuilds: u64,
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) struct FloatingShapeKey {
+    pub(crate) style: ShapeStyle,
+    pub(crate) stroke_width: u32,
+    pub(crate) color: [u8; 4],
+    pub(crate) corner_radius: u32,
+    pub(crate) curve_bend: u32,
+}
+#[derive(Clone)]
+pub(crate) struct FloatingShape {
+    pub(crate) tool: Tool,
+    pub(crate) start: Point,
+    pub(crate) current: Point,
+    pub(crate) points: Vec<Point>,
+    pub(crate) selection: Option<Selection>,
+    pub(crate) key: FloatingShapeKey,
+}
+
 #[derive(Clone)]
 pub(crate) struct AnimationFrame {
     pub(crate) document: Document,
@@ -2265,6 +2283,7 @@ pub(crate) struct EditorApp {
     pub(crate) pending_paste: Option<PendingPaste>,
     /// Visible paste/move mode with transform handles.
     pub(crate) paste_transform: Option<PasteTransform>,
+    pub(crate) floating_shape: Option<FloatingShape>,
     pub(crate) paste_drag: Option<PasteTransformDrag>,
     /// Move/deselect right after paste stays in the same history step.
     pub(crate) paste_move_pending: bool,
@@ -2845,6 +2864,7 @@ impl EditorApp {
             copied_selection: None,
             pending_paste: None,
             paste_transform: None,
+            floating_shape: None,
             paste_drag: None,
             paste_move_pending: false,
             cursor_doc: None,
@@ -4351,6 +4371,32 @@ impl EditorApp {
                 return;
             }
         }
+        let shape_editing = matches!(self.drag, Some(DragState::Shape { .. }))
+            || self.floating_shape.is_some()
+            || (self.tool == Tool::FreeformShape && !self.freeform_points.is_empty());
+        if shape_editing {
+            let toggle = ctx.input(|input| {
+                if !input.modifiers.ctrl && !input.modifiers.command && !input.modifiers.alt {
+                    if input.key_pressed(egui::Key::F) {
+                        Some(ShapeStyle::Filled)
+                    } else if input.key_pressed(egui::Key::O) {
+                        Some(ShapeStyle::Outline)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            });
+            if let Some(style) = toggle {
+                self.shape_style = style;
+                self.status = format!(
+                    "Shape style: {} (live)",
+                    crate::app::shape_style_label(style)
+                );
+                return;
+            }
+        }
         let shortcut = ctx.input(|i| {
             let cmd = i.modifiers.command;
             let ctrl = i.modifiers.ctrl || cmd;
@@ -5413,6 +5459,7 @@ impl eframe::App for EditorApp {
         self.apply_theme(ctx);
         self.drain_instance_messages();
         self.handle_shortcuts(ctx);
+        self.refresh_floating_shape();
         self.handle_close_request(ctx);
         self.handle_dropped_files(ctx);
 
@@ -5558,6 +5605,39 @@ mod tests {
         assert!(app.add_path_point(Point::new(1, 1)));
         app.switch_session(0);
         assert!(app.path_points.is_empty());
+    }
+
+    #[test]
+    fn shape_f_o_keys_toggle_live_without_ending_geometry() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::EditorApp::test_new(Document::new(12, 12));
+        app.tool = Tool::RectangleShape;
+        app.drag = Some(DragState::Shape {
+            start: Point::new(1, 1),
+            current: Point::new(8, 8),
+        });
+        let press = |key| egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(press(egui::Key::O), |ctx| app.handle_shortcuts(ctx));
+        assert_eq!(app.shape_style, ShapeStyle::Outline);
+        assert!(matches!(app.drag, Some(DragState::Shape { .. })));
+        let _ = ctx.run(press(egui::Key::F), |ctx| app.handle_shortcuts(ctx));
+        assert_eq!(app.shape_style, ShapeStyle::Filled);
+        assert!(matches!(app.drag, Some(DragState::Shape { .. })));
+        app.drag = None;
+        app.tool = Tool::FreeformShape;
+        app.freeform_points = vec![Point::new(1, 1), Point::new(5, 1), Point::new(3, 6)];
+        let _ = ctx.run(press(egui::Key::O), |ctx| app.handle_shortcuts(ctx));
+        assert_eq!(app.shape_style, ShapeStyle::Outline);
+        assert_eq!(app.freeform_points.len(), 3);
     }
 
     #[test]

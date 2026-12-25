@@ -143,8 +143,8 @@ pub use selection::{
 pub use shapes::{
     CURVE_BEND_MAX, CURVE_MAX_SEGMENTS, CURVE_MIN_SEGMENTS, MAX_STROKE_WIDTH, ShapeOptions,
     ShapeStyle, paint_curve_shape, paint_ellipse, paint_line_shape, paint_line_shape_dirty,
-    paint_polygon_shape, paint_rect, paint_rounded_rect, sanitize_corner_radius,
-    sanitize_curve_bend, sanitize_stroke_width,
+    paint_line_shape_styled, paint_polygon_shape, paint_rect, paint_rounded_rect,
+    sanitize_corner_radius, sanitize_curve_bend, sanitize_stroke_width,
 };
 pub use surface::{ResampleFilter, Surface, SurfaceRevision};
 pub use tool::Tool;

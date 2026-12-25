@@ -9,15 +9,16 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use vpaint_core::{
     CanvasAnchor, Document, EffectSpec, GradientOptions, History, Point, Rgba8,
-    SelectionCombineMode, ShapeOptions, Surface, Tool,
+    SelectionCombineMode, ShapeOptions, ShapeStyle, Surface, Tool,
     blend::BlendMode,
     brush::{
         BrushKind, FilterBrush, SmudgeCarry, paint_filter_line, paint_line_dirty, paint_smudge_line,
     },
     clone_line, clone_stamp,
     geom::Rect,
-    paint_curve_shape, paint_ellipse, paint_gradient, paint_line_shape, paint_pencil_line,
-    paint_polygon_shape, paint_rect, paint_rounded_rect, recolor_line, recolor_stamp,
+    paint_curve_shape, paint_ellipse, paint_gradient, paint_line_shape, paint_line_shape_styled,
+    paint_pencil_line, paint_polygon_shape, paint_rect, paint_rounded_rect, recolor_line,
+    recolor_stamp,
     selection::Selection,
     surface::ResampleFilter,
 };
@@ -1079,86 +1080,198 @@ impl EditorApp {
         let Some(DragState::Shape { start, current }) = self.drag.take() else {
             return;
         };
-        let tool = self.tool;
-        let color = self.color;
-        let selection = self.doc.selection().cloned();
+        self.begin_floating_shape(self.tool, start, current, Vec::new());
+    }
+
+    fn floating_shape_key(&self) -> crate::app::FloatingShapeKey {
+        crate::app::FloatingShapeKey {
+            style: self.shape_style,
+            stroke_width: self.shape_stroke_width.to_bits(),
+            color: self.color.to_array(),
+            corner_radius: self.shape_corner_radius.to_bits(),
+            curve_bend: self.curve_bend.to_bits(),
+        }
+    }
+
+    fn render_floating_shape(
+        &self,
+        shape: &crate::app::FloatingShape,
+    ) -> Option<(Surface, Selection, Rect)> {
+        let mut full = Surface::transparent(self.doc.width(), self.doc.height());
         let options = ShapeOptions {
             style: self.shape_style,
             stroke_width: clamp_stroke_width(self.shape_stroke_width),
         };
-        let style_label = crate::app::shape_style_label(options.style);
-        match tool {
-            Tool::RectangleShape => {
-                let Some(rect) = shape_rect(start, current) else {
-                    self.status = "Rectangle: empty area — nothing drawn.".to_owned();
-                    return;
-                };
-                self.record_before_labeled("Shape: rectangle");
-                let surface = &mut self.doc.active_layer_mut().surface;
-                paint_rect(surface, selection.as_ref(), rect, color, options);
-                self.status = format!(
-                    "Rectangle drawn ({}×{}, {}, outline {:.1})",
-                    rect.width, rect.height, style_label, options.stroke_width
-                );
-            }
-            Tool::EllipseShape => {
-                let Some(rect) = shape_rect(start, current) else {
-                    self.status = "Ellipse: empty area — nothing drawn.".to_owned();
-                    return;
-                };
-                self.record_before_labeled("Shape: ellipse");
-                let surface = &mut self.doc.active_layer_mut().surface;
-                paint_ellipse(surface, selection.as_ref(), rect, color, options);
-                self.status = format!(
-                    "Ellipse drawn ({}×{}, {}, outline {:.1})",
-                    rect.width, rect.height, style_label, options.stroke_width
-                );
-            }
+        let selection = shape.selection.as_ref();
+        match shape.tool {
+            Tool::RectangleShape => paint_rect(
+                &mut full,
+                selection,
+                shape_rect(shape.start, shape.current)?,
+                self.color,
+                options,
+            ),
+            Tool::EllipseShape => paint_ellipse(
+                &mut full,
+                selection,
+                shape_rect(shape.start, shape.current)?,
+                self.color,
+                options,
+            ),
             Tool::LineShape => {
-                let Some((from, to)) = shape_line(start, current) else {
-                    self.status = "Line: start and end are the same.".to_owned();
-                    return;
-                };
-                let width = clamp_stroke_width(self.shape_stroke_width);
-                self.record_before_labeled("Shape: line");
-                let surface = &mut self.doc.active_layer_mut().surface;
-                paint_line_shape(surface, selection.as_ref(), from, to, color, width);
-                self.status = format!("Line drawn (width {width:.1})");
+                let (from, to) = shape_line(shape.start, shape.current)?;
+                paint_line_shape_styled(&mut full, selection, from, to, self.color, options);
             }
-            Tool::RoundedRect => {
-                let Some(rect) = shape_rect(start, current) else {
-                    self.status = "Rounded rectangle: empty area — nothing drawn.".to_owned();
-                    return;
-                };
-                let radius = vpaint_core::sanitize_corner_radius(self.shape_corner_radius);
-                self.record_before_labeled("Shape: rounded rectangle");
-                let surface = &mut self.doc.active_layer_mut().surface;
-                paint_rounded_rect(surface, selection.as_ref(), rect, color, options, radius);
-                self.status = format!(
-                    "Rounded rectangle drawn ({}×{}, radius {:.0})",
-                    rect.width, rect.height, radius
-                );
-            }
+            Tool::RoundedRect => paint_rounded_rect(
+                &mut full,
+                selection,
+                shape_rect(shape.start, shape.current)?,
+                self.color,
+                options,
+                vpaint_core::sanitize_corner_radius(self.shape_corner_radius),
+            ),
             Tool::CurveShape => {
-                let width = clamp_stroke_width(self.shape_stroke_width);
                 let bend = crate::app::sanitize_curve_bend(self.curve_bend);
-                self.record_before_labeled("Shape: curve");
-                let surface = &mut self.doc.active_layer_mut().surface;
-                paint_curve_shape(
-                    surface,
-                    selection.as_ref(),
-                    start,
-                    current,
-                    bend,
-                    color,
-                    width,
-                );
-                self.status = format!("Curve drawn (curvature {bend:.2}, width {width:.1})");
+                if options.style == ShapeStyle::Filled {
+                    paint_curve_shape(
+                        &mut full,
+                        selection,
+                        shape.start,
+                        shape.current,
+                        bend,
+                        self.color,
+                        options.stroke_width,
+                    );
+                } else {
+                    let points = crate::app::curve_preview_points(shape.start, shape.current, bend);
+                    for pair in points.windows(2) {
+                        paint_line_shape_styled(
+                            &mut full, selection, pair[0], pair[1], self.color, options,
+                        );
+                    }
+                }
             }
-            _ => {
-                self.status = "Shape: no matching tool active.".to_owned();
+            Tool::FreeformShape => {
+                paint_polygon_shape(
+                    &mut full,
+                    selection,
+                    &shape.points,
+                    self.color,
+                    crate::app::freeform_fill_enabled(options.style),
+                    crate::app::freeform_stroke_width(self.shape_stroke_width),
+                );
+            }
+            _ => return None,
+        }
+        let bounds = ops::alpha_bounds(&full)?;
+        let mut content = Surface::transparent(bounds.width, bounds.height);
+        for y in 0..bounds.height {
+            for x in 0..bounds.width {
+                if let Some(pixel) = full.get(Point::new(bounds.x + x as i32, bounds.y + y as i32))
+                {
+                    content.set(Point::new(x as i32, y as i32), pixel);
+                }
             }
         }
+        let mut final_selection = Selection::empty(self.doc.width(), self.doc.height());
+        final_selection.add_rect(bounds);
+        if let Some(original) = &shape.selection {
+            final_selection.combine(original, SelectionCombineMode::Intersect);
+        }
+        Some((content, final_selection, bounds))
+    }
+
+    fn begin_floating_shape(
+        &mut self,
+        tool: Tool,
+        start: Point,
+        current: Point,
+        points: Vec<Point>,
+    ) {
+        let shape = crate::app::FloatingShape {
+            tool,
+            start,
+            current,
+            points,
+            selection: self.doc.selection().cloned(),
+            key: self.floating_shape_key(),
+        };
+        let Some((content, selection, bounds)) = self.render_floating_shape(&shape) else {
+            self.status = "Shape: no visible pixels.".to_owned();
+            return;
+        };
+        let snapshot = self.doc.snapshot();
+        let previous_dirty = self.dirty;
+        let history_undo_len = self.history.undo_len();
+        let layer_path = self.active_path();
+        let layer_base = self.doc.active_layer().surface.clone();
+        self.history.begin_transition_labeled(snapshot, "Shape");
+        self.dirty = true;
+        self.gpu_dirty = true;
+        self.clear_partial_upload();
+        self.doc.set_selection(Some(selection.clone()));
+        self.paste_transform = Some(crate::app::PasteTransform::new(
+            content,
+            &selection,
+            layer_base,
+            layer_path,
+            Point::new(bounds.x, bounds.y),
+            tool,
+            previous_dirty,
+            history_undo_len,
+        ));
+        self.paste_drag = None;
+        self.paste_move_pending = true;
+        self.floating_shape = Some(shape);
+        self.apply_paste_transform();
+        self.status = format!(
+            "{tool:?} shape floating — F/O = Filled/Outline, settings update live; Enter = commit, Esc = cancel, handles = move/scale/rotate."
+        );
+    }
+
+    pub(crate) fn refresh_floating_shape(&mut self) {
+        let Some(mut shape) = self.floating_shape.clone() else {
+            return;
+        };
+        let key = self.floating_shape_key();
+        if shape.key == key {
+            return;
+        }
+        shape.key = key;
+        let Some((content, selection, bounds)) = self.render_floating_shape(&shape) else {
+            let empty=Selection::empty(self.doc.width(),self.doc.height());
+            if let Some(state)=self.paste_transform.as_mut() {
+                let replacement=crate::app::PasteTransform::new(Surface::transparent(1,1),&empty,state.layer_base.clone(),state.layer_path.clone(),shape.start,state.previous_tool,state.previous_dirty,state.history_undo_len);
+                state.content=replacement.content;state.mask=replacement.mask;state.x=shape.start.x as f32;state.y=shape.start.y as f32;state.cache=None;state.applied_key=None;
+            }
+            self.doc.set_selection(Some(empty));self.apply_paste_transform();self.gpu_dirty=true;
+            self.status = "Shape: current outline/settings produce no visible pixels.".to_owned();
+            self.floating_shape = Some(shape);
+            return;
+        };
+        if let Some(state) = self.paste_transform.as_mut() {
+            let center = state.center();
+            let replacement = crate::app::PasteTransform::new(
+                content,
+                &selection,
+                state.layer_base.clone(),
+                state.layer_path.clone(),
+                Point::new(bounds.x, bounds.y),
+                state.previous_tool,
+                state.previous_dirty,
+                state.history_undo_len,
+            );
+            state.content = replacement.content;
+            state.mask = replacement.mask;
+            state.x = center.0 - state.content.width() as f32 / 2.0;
+            state.y = center.1 - state.content.height() as f32 / 2.0;
+            state.cache = None;
+            state.applied_key = None;
+        }
+        self.doc.set_selection(Some(selection));
+        self.floating_shape = Some(shape);
+        self.apply_paste_transform();
+        self.gpu_dirty = true;
     }
 
     // --------------------------------------- Transform selection
@@ -1430,46 +1543,16 @@ impl EditorApp {
         }
         let points: Vec<Point> = std::mem::take(&mut self.freeform_points)
             .into_iter()
-            .filter(|point| {
-                ops::document_contains_point(*point, self.doc.width(), self.doc.height())
-            })
+            .filter(|p| ops::document_contains_point(*p, self.doc.width(), self.doc.height()))
             .collect();
+        self.freeform_cursor = None;
         if points.len() < 3 {
             self.status = "Freeform: at least 3 points inside the image needed.".to_owned();
             return;
         }
-        let color = self.color;
-        let selection = self.doc.selection().cloned();
-        let fill = crate::app::freeform_fill_enabled(self.shape_style);
-        let stroke_width = crate::app::freeform_stroke_width(self.shape_stroke_width);
-        let before = self.doc.snapshot();
-        let rect = {
-            let surface = &mut self.doc.active_layer_mut().surface;
-            paint_polygon_shape(
-                surface,
-                selection.as_ref(),
-                &points,
-                color,
-                fill,
-                stroke_width,
-            )
-        };
-        match rect {
-            Some(_) => {
-                self.history
-                    .begin_transition_labeled(before, "Shape: freeform");
-                self.dirty = true;
-                self.gpu_dirty = true;
-                self.status = format!(
-                    "Freeform drawn ({} points, {})",
-                    points.len(),
-                    crate::app::shape_style_label(self.shape_style)
-                );
-            }
-            None => {
-                self.status = "Freeform: no change.".to_owned();
-            }
-        }
+        let start = points[0];
+        let current = *points.last().unwrap();
+        self.begin_floating_shape(Tool::FreeformShape, start, current, points);
     }
 
     /// Discards the open freeform polygon (Esc).
@@ -4201,6 +4284,7 @@ impl EditorApp {
     /// A tool change or a click outside commits the current transform, without
     /// an extra history step and without losing the selection.
     pub(crate) fn commit_paste_transform(&mut self) {
+        let was_shape = self.floating_shape.take().is_some();
         let needs_full = self
             .paste_transform
             .as_ref()
@@ -4215,13 +4299,18 @@ impl EditorApp {
         if self.paste_transform.take().is_some() {
             self.paste_drag = None;
             self.paste_move_pending = false;
-            self.status = "Paste/Move committed; pixels remain selected.".to_owned();
+            self.status = if was_shape {
+                "Shape committed; pixels remain selected.".to_owned()
+            } else {
+                "Paste/Move committed; pixels remain selected.".to_owned()
+            };
         }
     }
 
     /// Esc undoes every memento belonging to this paste and
     /// also restores the previous tool.
     pub(crate) fn cancel_paste_transform(&mut self) {
+        self.floating_shape = None;
         let Some(state) = self.paste_transform.take() else {
             return;
         };
@@ -6223,6 +6312,183 @@ mod tests {
         );
     }
     #[test]
+    fn floating_shape_live_settings_transform_commit_and_cancel() {
+        let initial = crate::app::EditorApp::test_new(Document::new(20, 20))
+            .doc
+            .active_layer()
+            .surface
+            .clone();
+        let mut app = crate::app::EditorApp::test_new(Document::new(20, 20));
+        app.tool = Tool::EllipseShape;
+        app.color = Rgba8::RED;
+        app.shape_style = ShapeStyle::Filled;
+        app.drag = Some(crate::app::DragState::Shape {
+            start: Point::new(2, 2),
+            current: Point::new(14, 14),
+        });
+        app.commit_shape();
+        assert!(app.floating_shape.is_some());
+        assert!(app.paste_transform.is_some());
+        assert_eq!(app.history.undo_len(), 1);
+        let filled = app.doc.active_layer().surface.clone();
+        app.shape_style = ShapeStyle::Outline;
+        app.shape_stroke_width=20.0;app.refresh_floating_shape();
+        assert_eq!(app.doc.active_layer().surface,initial);
+        app.shape_stroke_width = 2.0;
+        app.refresh_floating_shape();
+        assert_ne!(app.doc.active_layer().surface, filled);
+        assert_eq!(
+            app.doc
+                .active_layer()
+                .surface
+                .get(Point::new(8, 8))
+                .unwrap(),
+            Rgba8::WHITE
+        );
+        app.color = Rgba8::BLUE;
+        app.refresh_floating_shape();
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .any(|p| p.b > 0 && p.a > 0)
+        );
+        if let Some(state) = app.paste_transform.as_mut() {
+            state.x += 2.0;
+            state.scale_x = 1.25;
+        }
+        app.apply_paste_transform();
+        app.commit_paste_transform();
+        assert!(app.floating_shape.is_none());
+        assert!(app.paste_transform.is_none());
+        assert_eq!(app.history.undo_len(), 1);
+        app.undo();
+        assert_eq!(app.doc.active_layer().surface, initial);
+
+        let mut cancel = crate::app::EditorApp::test_new(Document::new(20, 20));
+        cancel.tool = Tool::RectangleShape;
+        cancel.shape_style = ShapeStyle::Filled;
+        cancel.drag = Some(crate::app::DragState::Shape {
+            start: Point::new(1, 1),
+            current: Point::new(8, 8),
+        });
+        cancel.commit_shape();
+        cancel.cancel_paste_transform();
+        assert_eq!(cancel.history.undo_len(), 0);
+        assert_eq!(cancel.doc.active_layer().surface, initial);
+        assert!(cancel.floating_shape.is_none());
+    }
+
+    #[test]
+    fn all_shape_kinds_float_and_freeform_fill_matches_outline() {
+        for tool in [
+            Tool::RectangleShape,
+            Tool::EllipseShape,
+            Tool::LineShape,
+            Tool::CurveShape,
+            Tool::RoundedRect,
+        ] {
+            let mut app = crate::app::EditorApp::test_new(Document::new(24, 24));
+            app.tool = tool;
+            app.shape_style = ShapeStyle::Filled;
+            app.shape_stroke_width = 3.0;
+            let before = app.doc.active_layer().surface.clone();
+            app.drag = Some(crate::app::DragState::Shape {
+                start: Point::new(3, 4),
+                current: Point::new(18, 15),
+            });
+            app.commit_shape();
+            assert!(app.floating_shape.is_some(), "{tool:?}");
+            assert_ne!(app.doc.active_layer().surface, before, "{tool:?}");
+            app.commit_paste_transform();
+            assert_eq!(app.history.undo_len(), 1);
+        }
+        for style in [ShapeStyle::Filled, ShapeStyle::Outline] {
+            let mut app = crate::app::EditorApp::test_new(Document::new(24, 24));
+            app.tool = Tool::FreeformShape;
+            app.shape_style = style;
+            app.color = Rgba8::RED;
+            for point in [Point::new(3, 3), Point::new(18, 3), Point::new(10, 18)] {
+                app.add_freeform_point(point);
+            }
+            app.close_freeform_shape();
+            assert!(app.floating_shape.is_some());
+            let center = app
+                .doc
+                .active_layer()
+                .surface
+                .get(Point::new(10, 7))
+                .unwrap();
+            if style == ShapeStyle::Filled {
+                assert!(center.r > center.g);
+            } else {
+                assert_eq!(center, Rgba8::WHITE);
+            }
+            app.shape_style = if style == ShapeStyle::Filled {
+                ShapeStyle::Outline
+            } else {
+                ShapeStyle::Filled
+            };
+            app.refresh_floating_shape();
+            assert_ne!(
+                app.doc
+                    .active_layer()
+                    .surface
+                    .get(Point::new(10, 7))
+                    .unwrap(),
+                center
+            );
+            app.commit_paste_transform();
+            assert_eq!(app.history.undo_len(), 1);
+        }
+    }
+
+    #[test]
+    fn floating_shape_selection_mask_survives_live_updates() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(20, 20));
+        app.tool = Tool::RectangleShape;
+        app.shape_style = ShapeStyle::Filled;
+        app.color = Rgba8::RED;
+        app.doc
+            .set_selection(Some(Selection::rectangle(20, 20, Rect::new(0, 0, 8, 20))));
+        app.drag = Some(crate::app::DragState::Shape {
+            start: Point::new(2, 2),
+            current: Point::new(16, 12),
+        });
+        app.commit_shape();
+        assert_ne!(
+            app.doc
+                .active_layer()
+                .surface
+                .get(Point::new(4, 4))
+                .unwrap(),
+            Rgba8::WHITE
+        );
+        assert_eq!(
+            app.doc
+                .active_layer()
+                .surface
+                .get(Point::new(12, 4))
+                .unwrap(),
+            Rgba8::WHITE
+        );
+        app.shape_style = ShapeStyle::Outline;
+        app.refresh_floating_shape();
+        assert_eq!(
+            app.doc
+                .active_layer()
+                .surface
+                .get(Point::new(12, 4))
+                .unwrap(),
+            Rgba8::WHITE
+        );
+        app.commit_paste_transform();
+        assert_eq!(app.history.undo_len(), 1);
+    }
+
+    #[test]
     fn selection_transform_identity_noop_scaling_history_and_undo() {
         // Identity: no history step, status.
         let mut app = crate::app::EditorApp::test_new(Document::new(8, 8));
@@ -7947,7 +8213,12 @@ mod tests {
 
         // The text should still be visible (black pixels on white background).
         let surface = &app.doc.active_layer().surface;
-        assert!(surface.pixels().iter().any(|p| p.r == 0 && p.g == 0 && p.b == 0));
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .any(|p| p.r == 0 && p.g == 0 && p.b == 0)
+        );
 
         // One undo step should remove the text (restore white background).
         app.undo();
@@ -8008,11 +8279,12 @@ mod tests {
     fn text_transform_with_selection() {
         let mut app = crate::app::EditorApp::test_new(Document::new(200, 100));
         // Set a selection that covers part of the canvas.
-        app.doc.set_selection(Some(vpaint_core::Selection::rectangle(
-            200,
-            100,
-            Rect::new(0, 0, 50, 50),
-        )));
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                200,
+                100,
+                Rect::new(0, 0, 50, 50),
+            )));
         app.text_position = Point::new(10, 10);
         app.text_params = crate::app::TextParams {
             text: "Hi".to_owned(),
@@ -8032,7 +8304,13 @@ mod tests {
                 let p = Point::new(x, y);
                 let pixel = surface.get(p).unwrap();
                 if x >= 50 || y >= 50 {
-                    assert_eq!(pixel, Rgba8::WHITE, "pixel at ({}, {}) should be white", x, y);
+                    assert_eq!(
+                        pixel,
+                        Rgba8::WHITE,
+                        "pixel at ({}, {}) should be white",
+                        x,
+                        y
+                    );
                 }
             }
         }

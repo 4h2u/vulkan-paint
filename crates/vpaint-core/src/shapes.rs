@@ -338,8 +338,9 @@ pub fn paint_rounded_rect(
 /// Paint a filled or outlined ellipse inscribed in `rect`.
 ///
 /// Anti-aliasing uses 4x4 supersampling per pixel. For outlines the inner
-/// ellipse is the outer one shrunk by `stroke_width` on both axes; if the
-/// stroke exceeds the radii the result is a filled ellipse.
+/// ellipse is the outer one shrunk by `stroke_width` on both axes. If the
+/// stroke exceeds either radius the outline is empty; it never falls back to
+/// a silently filled ellipse.
 pub fn paint_ellipse(
     surface: &mut Surface,
     selection: Option<&Selection>,
@@ -358,6 +359,7 @@ pub fn paint_ellipse(
     let center_y = rect.y as f32 + rect.height as f32 / 2.0;
     let radius_x = (rect.width as f32 / 2.0).max(1e-6);
     let radius_y = (rect.height as f32 / 2.0).max(1e-6);
+    let filled = options.style == ShapeStyle::Filled;
     let inner = match options.style {
         ShapeStyle::Filled => None,
         ShapeStyle::Outline => {
@@ -382,12 +384,16 @@ pub fn paint_ellipse(
                     if dx * dx + dy * dy > 1.0 {
                         continue;
                     }
-                    let covered = match inner {
-                        None => true,
-                        Some((inner_x, inner_y)) => {
-                            let idx = (fx - center_x) / inner_x;
-                            let idy = (fy - center_y) / inner_y;
-                            idx * idx + idy * idy > 1.0
+                    let covered = if filled {
+                        true
+                    } else {
+                        match inner {
+                            None => false,
+                            Some((inner_x, inner_y)) => {
+                                let idx = (fx - center_x) / inner_x;
+                                let idy = (fy - center_y) / inner_y;
+                                idx * idx + idy * idy > 1.0
+                            }
                         }
                     };
                     if covered {
@@ -438,6 +444,26 @@ pub fn paint_line_shape(
     let _ = paint_line_shape_dirty(surface, selection, from, to, color, width);
 }
 
+pub fn paint_line_shape_styled(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    from: Point,
+    to: Point,
+    color: Rgba8,
+    options: ShapeOptions,
+) {
+    let options = options.sanitized();
+    let _ = paint_line_shape_dirty_style(
+        surface,
+        selection,
+        from,
+        to,
+        color,
+        options.stroke_width,
+        options.style,
+    );
+}
+
 /// Like [`paint_line_shape`], but returns the union of the touched pixels as a
 /// dirty rectangle (`None` when nothing was painted).
 pub fn paint_line_shape_dirty(
@@ -447,6 +473,25 @@ pub fn paint_line_shape_dirty(
     to: Point,
     color: Rgba8,
     width: f32,
+) -> Option<Rect> {
+    paint_line_shape_dirty_style(
+        surface,
+        selection,
+        from,
+        to,
+        color,
+        width,
+        ShapeStyle::Filled,
+    )
+}
+fn paint_line_shape_dirty_style(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    from: Point,
+    to: Point,
+    color: Rgba8,
+    width: f32,
+    style: ShapeStyle,
 ) -> Option<Rect> {
     if surface.is_empty() || color.a == 0 {
         return None;
@@ -480,7 +525,17 @@ pub fn paint_line_shape_dirty(
             let center_x = px as f32 + 0.5;
             let center_y = py as f32 + 0.5;
             let distance = distance_to_segment(center_x, center_y, start_x, start_y, end_x, end_y);
-            let coverage = (half + 0.5 - distance).clamp(0.0, 1.0);
+            let outer = (half + 0.5 - distance).clamp(0.0, 1.0);
+            let inner = if style == ShapeStyle::Outline && width > 2.0 {
+                (half - 1.0 + 0.5 - distance).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let coverage = if style == ShapeStyle::Outline {
+                (outer - inner).clamp(0.0, 1.0)
+            } else {
+                outer
+            };
             if paint_pixel_slice(
                 pixels,
                 surface_width,
@@ -835,6 +890,55 @@ mod tests {
         assert_eq!(alpha_at(&surface, 7, 0), 255, "top edge of the ring");
         assert_eq!(alpha_at(&surface, 0, 0), 0, "corner outside");
         assert!(surface.pixels().iter().any(|p| p.a > 0));
+    }
+
+    #[test]
+    fn thick_ellipse_and_line_outlines_never_silently_become_filled() {
+        let mut ellipse = Surface::transparent(8, 8);
+        paint_ellipse(
+            &mut ellipse,
+            None,
+            Rect::new(1, 1, 6, 6),
+            Rgba8::WHITE,
+            ShapeOptions::outline(20.0),
+        );
+        assert!(ellipse.pixels().iter().all(|p| p.a == 0));
+        let mut filled = Surface::transparent(8, 8);
+        paint_ellipse(
+            &mut filled,
+            None,
+            Rect::new(1, 1, 6, 6),
+            Rgba8::WHITE,
+            ShapeOptions::filled(),
+        );
+        assert!(filled.pixels().iter().any(|p| p.a > 0));
+
+        let from = Point::new(1, 4);
+        let to = Point::new(10, 4);
+        let mut line = Surface::transparent(12, 9);
+        paint_line_shape_styled(
+            &mut line,
+            None,
+            from,
+            to,
+            Rgba8::WHITE,
+            ShapeOptions::outline(5.0),
+        );
+        assert_eq!(line.get(Point::new(5, 4)).unwrap().a, 0);
+        assert!(line.pixels().iter().any(|p| p.a > 0));
+        let mut solid = Surface::transparent(12, 9);
+        paint_line_shape_styled(
+            &mut solid,
+            None,
+            from,
+            to,
+            Rgba8::WHITE,
+            ShapeOptions {
+                style: ShapeStyle::Filled,
+                stroke_width: 5.0,
+            },
+        );
+        assert!(solid.get(Point::new(5, 4)).unwrap().a > 0);
     }
 
     #[test]

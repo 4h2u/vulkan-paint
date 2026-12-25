@@ -1,7 +1,7 @@
 //! Central canvas: GPU texture, zoom/pan, pointer mapping and tool input.
 
 use eframe::egui;
-use vpaint_core::{SelectionCombineMode, Tool, brush::BrushKind, geom::Rect};
+use vpaint_core::{SelectionCombineMode, ShapeStyle, Tool, brush::BrushKind, geom::Rect};
 
 use crate::app::{DragState, EditorApp};
 
@@ -319,6 +319,7 @@ impl EditorApp {
         // once there are enough points).
         if self.tool == Tool::FreeformShape && !self.freeform_points.is_empty() {
             let color = self.color;
+            let tint = egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, 90);
             let stroke = egui::Stroke::new(
                 self.shape_stroke_width.max(1.0),
                 egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, 220),
@@ -332,7 +333,16 @@ impl EditorApp {
                 screen.push(self.doc_to_screen(cursor));
             }
             if screen.len() >= 3 {
-                painter.add(egui::Shape::closed_line(screen.clone(), stroke));
+                if crate::app::freeform_fill_enabled(self.shape_style) {
+                    painter.add(egui::Shape::Path(egui::epaint::PathShape {
+                        points: screen.clone(),
+                        closed: true,
+                        fill: tint,
+                        stroke: stroke.into(),
+                    }));
+                } else {
+                    painter.add(egui::Shape::closed_line(screen.clone(), stroke));
+                }
             } else if screen.len() == 2 {
                 painter.line_segment([screen[0], screen[1]], stroke);
             }
@@ -381,7 +391,19 @@ impl EditorApp {
                     }
                 }
                 Tool::LineShape => {
-                    painter.line_segment([from, to], stroke);
+                    if self.shape_style == ShapeStyle::Filled {
+                        painter.line_segment([from, to], stroke);
+                    } else {
+                        let delta = to - from;
+                        let length = delta.length();
+                        if length > 0.0 {
+                            let normal = egui::vec2(-delta.y, delta.x) / length
+                                * (self.shape_stroke_width * self.zoom / 2.0).max(1.0);
+                            let thin = egui::Stroke::new(1.0_f32, stroke.color);
+                            painter.line_segment([from + normal, to + normal], thin);
+                            painter.line_segment([from - normal, to - normal], thin);
+                        }
+                    }
                 }
                 Tool::RoundedRect => {
                     let radius = self.shape_corner_radius.max(0.0) * self.zoom;
@@ -398,7 +420,14 @@ impl EditorApp {
                             .map(|point| self.doc_to_screen(point))
                             .collect();
                     if preview.len() >= 2 {
-                        painter.add(egui::Shape::line(preview, stroke));
+                        painter.add(egui::Shape::line(
+                            preview,
+                            if self.shape_style == ShapeStyle::Outline {
+                                egui::Stroke::new(1.0_f32, stroke.color)
+                            } else {
+                                stroke
+                            },
+                        ));
                     }
                 }
                 _ => {}

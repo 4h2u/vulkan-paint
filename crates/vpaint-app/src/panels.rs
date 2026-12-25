@@ -3732,6 +3732,8 @@ impl super::app::EditorApp {
                 .fixed_decimals(1),
         );
         ui.label("Outline width applies to rectangle, ellipse, freeform, and curve. Lines use it as width.");
+        ui.label("While drawing or floating: F = Filled, O = Outline. Enter commits; Esc cancels. Handles move/scale/rotate.");
+        ui.label("Line Outline is a hollow 1 px capsule border inside the selected line width; very thick ellipse/line outlines stay empty instead of becoming filled.");
         if self.tool == Tool::RoundedRect {
             crate::theme::note_slider(ui.ctx());
             ui.add(

@@ -517,7 +517,7 @@ fn paint_ellipse_outline_is_a_ring() {
 }
 
 #[test]
-fn paint_ellipse_stroke_thicker_than_radius_is_filled() {
+fn paint_ellipse_stroke_thicker_than_radius_never_becomes_filled() {
     let mut surface = Surface::transparent(12, 12);
     paint_ellipse(
         &mut surface,
@@ -526,7 +526,10 @@ fn paint_ellipse_stroke_thicker_than_radius_is_filled() {
         Rgba8::WHITE,
         ShapeOptions::outline(20.0),
     );
-    assert_eq!(alpha_at(&surface, 6, 6), 255, "centre is filled");
+    assert!(
+        surface.pixels().iter().all(|pixel| pixel.a == 0),
+        "over-thick outline stays empty instead of silently filling"
+    );
 }
 
 #[test]
