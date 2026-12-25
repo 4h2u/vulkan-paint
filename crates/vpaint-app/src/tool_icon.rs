@@ -81,6 +81,12 @@ pub(crate) fn tool_icon_button(ui: &mut egui::Ui, selected: bool, tool: Tool) ->
     } else {
         ui.visuals().text_color()
     };
+    if selected {
+        // Selected tool: keep the soft accent fill highlight, but no outline
+        // around the icon cell.
+        ui.painter()
+            .rect_filled(rect, 4.0 * scale, accent.gamma_multiply(0.16));
+    }
     let icon = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0 * scale, 16.0 * scale));
     paint(ui.painter(), icon, tool, color);
     response
