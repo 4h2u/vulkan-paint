@@ -176,6 +176,40 @@ pub fn gradient_map_lut(positions: [u8; 4], colors: [Rgba8; 4]) -> [Rgba8; 256] 
     lut
 }
 
+/// Cached LUT key: positions + colors packed into a u128 for fast comparison.
+fn gradient_lut_key(positions: [u8; 4], colors: [Rgba8; 4]) -> u128 {
+    let mut key = 0u128;
+    for (i, p) in positions.iter().enumerate() {
+        key |= (*p as u128) << (i * 8);
+    }
+    for (i, c) in colors.iter().enumerate() {
+        key |= (c.r as u128) << (32 + i * 24);
+        key |= (c.g as u128) << (32 + i * 24 + 8);
+        key |= (c.b as u128) << (32 + i * 24 + 16);
+    }
+    key
+}
+
+/// Thread-local cache for the last gradient LUT. GradientMap is often applied
+/// repeatedly with the same parameters (e.g. live preview), so caching the
+/// 256-entry LUT avoids 256 OkLab conversions per invocation.
+fn cached_gradient_lut(positions: [u8; 4], colors: [Rgba8; 4]) -> [Rgba8; 256] {
+    use std::cell::RefCell;
+    thread_local! {
+        static CACHE: RefCell<(u128, [Rgba8; 256])> = RefCell::new((u128::MAX, [Rgba8::BLACK; 256]));
+    }
+    let key = gradient_lut_key(positions, colors);
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.0 == key {
+            return cache.1;
+        }
+        let lut = gradient_map_lut(positions, colors);
+        *cache = (key, lut);
+        lut
+    })
+}
+
 pub fn gradient_map(
     input: &Surface,
     positions: [u8; 4],
@@ -183,11 +217,11 @@ pub fn gradient_map(
     amount: f32,
 ) -> Surface {
     let amount = super::effects::blend_amount_byte(amount);
-    let mut out = input.clone();
     if amount == 0 || input.is_empty() {
-        return out;
+        return input.clone();
     }
-    let lut = gradient_map_lut(positions, colors);
+    let lut = cached_gradient_lut(positions, colors);
+    let mut out = input.clone();
     if amount == 255 {
         for pixel in out.pixels_mut() {
             let mapped = lut[super::effects::luma_byte(pixel.r, pixel.g, pixel.b) as usize];

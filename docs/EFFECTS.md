@@ -441,6 +441,8 @@ preview and selection mask, and create one undo step on Apply. `EffectSpec::COUN
 
 - **Gradient Map** (77): four editable colors, two middle luma positions with
   fixed 0/255 endpoints, presets and strength; a 256-entry OkLab-interpolated LUT.
+  Runs on the GPU pointwise path (mode 77) with the precomputed LUT uploaded
+  as a storage buffer; CPU fallback is used when no GPU is available.
 - **OkLCh Tint** (78): target hue/chroma, neutral threshold, strength and optional
   neutrals-only mode; preserves OkLab L, keeps black/white neutral and reduces
   chroma for out-of-gamut colors.

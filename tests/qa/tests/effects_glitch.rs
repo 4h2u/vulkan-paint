@@ -15,7 +15,7 @@ fn glitch_mode_ids_are_85_through_94_and_pixel_sort_is_their_cpu_only_effect() {
             .iter()
             .filter(|spec| spec.runs_on_cpu_only())
             .count(),
-        14
+        13
     );
     let neonfy = EffectSpec::from_mode_id(84).expect("Neonfy");
     assert_eq!(neonfy.label(), "Neonfy");

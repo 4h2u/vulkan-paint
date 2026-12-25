@@ -490,6 +490,105 @@ fn palette_map_gpu_parity_small_grid() {
 }
 
 #[test]
+fn gradient_map_gpu_parity() {
+    let Some(mut engine) = headless_engine("gradient-map") else {
+        return;
+    };
+    let surface = gradient_surface(65, 65);
+    // Default gradient, full strength.
+    let spec = EffectSpec::GradientMap {
+        positions: vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_POSITIONS,
+        colors: vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_COLORS,
+        amount: 1.0,
+    };
+    assert!(!spec.runs_on_cpu_only());
+    let gpu = engine.apply_effect(&surface, &spec).unwrap();
+    let cpu = apply_effect(&surface, &spec);
+    assert_effect_parity(&gpu, &cpu, 0, "GradientMap default amount=1");
+
+    // Half strength blend.
+    let spec = EffectSpec::GradientMap {
+        positions: vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_POSITIONS,
+        colors: vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_COLORS,
+        amount: 0.5,
+    };
+    let gpu = engine.apply_effect(&surface, &spec).unwrap();
+    let cpu = apply_effect(&surface, &spec);
+    assert_effect_parity(&gpu, &cpu, 0, "GradientMap default amount=0.5");
+
+    // Custom stops and colors.
+    let spec = EffectSpec::GradientMap {
+        positions: [0, 60, 180, 255],
+        colors: [
+            Rgba8::BLACK,
+            Rgba8::opaque(20, 80, 200),
+            Rgba8::opaque(255, 200, 40),
+            Rgba8::WHITE,
+        ],
+        amount: 1.0,
+    };
+    let gpu = engine.apply_effect(&surface, &spec).unwrap();
+    let cpu = apply_effect(&surface, &spec);
+    assert_effect_parity(&gpu, &cpu, 0, "GradientMap custom stops");
+
+    // Zero amount is identity.
+    let spec = EffectSpec::GradientMap {
+        positions: vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_POSITIONS,
+        colors: vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_COLORS,
+        amount: 0.0,
+    };
+    let gpu = engine.apply_effect(&surface, &spec).unwrap();
+    assert_eq!(gpu, surface);
+}
+
+#[test]
+fn gradient_map_gpu_parity_small_grid() {
+    let Some(mut engine) = headless_engine("gradient-map-small") else {
+        return;
+    };
+    // Exact small-grid semantics: 2x2 with known colors.
+    let pixels = vec![
+        Rgba8::opaque(0, 0, 0),
+        Rgba8::opaque(255, 255, 255),
+        Rgba8::opaque(128, 128, 128),
+        Rgba8::opaque(55, 45, 100),
+    ];
+    let surface = Surface::from_pixels(2, 2, pixels).unwrap();
+    let spec = EffectSpec::GradientMap {
+        positions: vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_POSITIONS,
+        colors: vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_COLORS,
+        amount: 1.0,
+    };
+    let gpu = engine.apply_effect(&surface, &spec).unwrap();
+    let cpu = apply_effect(&surface, &spec);
+    assert_effect_parity(&gpu, &cpu, 0, "GradientMap 2x2");
+    // Alpha must be preserved.
+    for (g, c) in gpu.pixels().iter().zip(cpu.pixels().iter()) {
+        assert_eq!(g.a, c.a);
+    }
+}
+
+#[test]
+fn gradient_map_gpu_parity_odd_sizes() {
+    let Some(mut engine) = headless_engine("gradient-map-odd") else {
+        return;
+    };
+    for (width, height) in [(1u32, 1u32), (1, 9), (9, 1), (13, 7), (63, 3), (65, 2)] {
+        let surface = gradient_surface(width, height);
+        let spec = EffectSpec::GradientMap {
+            positions: vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_POSITIONS,
+            colors: vpaint_core::recolor_effects::GRADIENT_MAP_DEFAULT_COLORS,
+            amount: 1.0,
+        };
+        let gpu = engine
+            .apply_effect(&surface, &spec)
+            .unwrap_or_else(|e| panic!("{width}x{height} GradientMap: {e}"));
+        let cpu = apply_effect(&surface, &spec);
+        assert_effect_parity(&gpu, &cpu, 0, &format!("{width}x{height} GradientMap"));
+    }
+}
+
+#[test]
 fn gpu_effect_handles_odd_tiny_and_padded_widths() {
     let Some(mut engine) = headless_engine("effects") else {
         return;

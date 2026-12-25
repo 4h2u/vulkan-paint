@@ -9118,7 +9118,7 @@ mod tests {
         let spec = GradientMapParams::default().into_spec();
         assert_eq!(spec.mode_id(), 77);
         assert_eq!(spec.label(), "Gradient Map");
-        assert!(spec.runs_on_cpu_only());
+        assert!(!spec.runs_on_cpu_only());
         let preview =
             crate::preview::build_preview(&original, app.doc.selection(), &spec).expect("preview");
         let expected = vpaint_core::apply_masked(

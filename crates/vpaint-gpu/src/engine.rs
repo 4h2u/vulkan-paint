@@ -61,6 +61,7 @@ const MAX_CANVAS_DIMENSION: u32 = 16_384;
 const SHADER_SRC: &str = include_str!("../shaders/blend.wgsl");
 const EFFECT_SHADER_SRC: &str = include_str!("../shaders/effect.wgsl");
 const PALETTE_MAP_SHADER_SRC: &str = include_str!("../shaders/palette_map.wgsl");
+const GRADIENT_MAP_SHADER_SRC: &str = include_str!("../shaders/gradient_map.wgsl");
 const BLUR_SHADER_SRC: &str = include_str!("../shaders/blur.wgsl");
 const BLUR32_SHADER_SRC: &str = include_str!("../shaders/blur32.wgsl");
 const NEIGHBORHOOD_SHADER_SRC: &str = include_str!("../shaders/neighborhood.wgsl");
@@ -702,6 +703,7 @@ pub struct GpuEngine {
     bind_group_layout: wgpu::BindGroupLayout,
     effect_pipeline: wgpu::ComputePipeline,
     palette_map_pipeline: wgpu::ComputePipeline,
+    gradient_map_pipeline: wgpu::ComputePipeline,
     effect_bind_group_layout: wgpu::BindGroupLayout,
     effect_uniform_buffer: wgpu::Buffer,
     /// 256-entry per-channel LUT for the quantizing effects (Levels/Posterize).
@@ -930,6 +932,26 @@ impl GpuEngine {
                 label: Some("vpaint palette map pipeline"),
                 layout: Some(&effect_pipeline_layout),
                 module: &palette_map_shader,
+                entry_point: Some("main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            });
+        pop_error_scope(&device, GpuError::Pipeline)?;
+
+        // GradientMap lives in its own shader module for the same reason as
+        // PaletteMap: the pointwise shader is already large enough.
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let gradient_map_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vpaint gradient map"),
+            source: wgpu::ShaderSource::Wgsl(GRADIENT_MAP_SHADER_SRC.into()),
+        });
+        pop_error_scope(&device, GpuError::Shader)?;
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let gradient_map_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("vpaint gradient map pipeline"),
+                layout: Some(&effect_pipeline_layout),
+                module: &gradient_map_shader,
                 entry_point: Some("main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 cache: None,
@@ -1388,6 +1410,7 @@ impl GpuEngine {
             bind_group_layout,
             effect_pipeline,
             palette_map_pipeline,
+            gradient_map_pipeline,
             effect_bind_group_layout,
             effect_uniform_buffer,
             effect_lut_buffer,
@@ -1581,6 +1604,7 @@ impl GpuEngine {
         // their own compute pass; Threshold stays in the pointwise pass.
         let mode = sanitized.mode_id();
         let is_palette_map = matches!(&sanitized, EffectSpec::PaletteMap { .. });
+        let is_gradient_map = matches!(&sanitized, EffectSpec::GradientMap { .. });
         let target = EffectTarget {
             width,
             height,
@@ -2081,6 +2105,26 @@ impl GpuEngine {
             aux_data.push(*strength);
             aux_data.push(if *preserve_luminance { 1.0 } else { 0.0 });
         }
+        if let EffectSpec::GradientMap {
+            positions,
+            colors,
+            amount,
+        } = &sanitized
+        {
+            // Upload the precomputed 256-entry gradient LUT as packed RGBA8.
+            let lut = vpaint_core::recolor_effects::gradient_map_lut(*positions, *colors);
+            let mut words = [0u32; EFFECT_LUT_ENTRIES];
+            for (i, color) in lut.iter().enumerate() {
+                words[i] = u32::from(color.r)
+                    | (u32::from(color.g) << 8)
+                    | (u32::from(color.b) << 16)
+                    | (u32::from(color.a) << 24);
+            }
+            self.queue
+                .write_buffer(&self.effect_lut_buffer, 0, bytemuck::bytes_of(&words));
+            // The amount is passed via params.p0 (as a float of the byte value).
+            params.p0 = vpaint_core::effects::blend_amount_byte(*amount) as f32;
+        }
         if aux_data.is_empty() {
             aux_data = vec![0.0; 32];
         }
@@ -2163,6 +2207,8 @@ impl GpuEngine {
             });
             pass.set_pipeline(if is_palette_map {
                 &self.palette_map_pipeline
+            } else if is_gradient_map {
+                &self.gradient_map_pipeline
             } else {
                 &self.effect_pipeline
             });

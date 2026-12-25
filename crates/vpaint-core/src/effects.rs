@@ -4486,7 +4486,6 @@ impl EffectSpec {
                 | Self::SobelLines { .. }
                 | Self::Hatching { .. }
                 | Self::Contour { .. }
-                | Self::GradientMap { .. }
                 | Self::OklchTint { .. }
                 | Self::ColorTransfer { .. }
                 | Self::HistogramMatch { .. }
