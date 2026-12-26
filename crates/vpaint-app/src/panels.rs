@@ -6577,7 +6577,7 @@ impl super::app::EditorApp {
                         params_changed = true;
                     }
                     ui.separator();
-                    ui.label("Ausrichtung:");
+                    ui.label("Alignment:");
                     for align in [
                         crate::text::TextAlign::Left,
                         crate::text::TextAlign::Center,
@@ -6596,7 +6596,7 @@ impl super::app::EditorApp {
                     italic: self.text_params.italic,
                 };
                 ui.label(format!(
-                    "Style: {} · Ausrichtung: {}",
+                    "Style: {} · Alignment: {}",
                     text_style.label(),
                     self.text_params.align.label()
                 ));
@@ -6620,7 +6620,11 @@ impl super::app::EditorApp {
                 }
                 ui.horizontal(|ui| {
                     if crate::theme::button(ui, "Reset").clicked() {
+                        // Keep the typed string; Reset restores style only, then
+                        // the live update below repaints the floating text.
+                        let text = std::mem::take(&mut self.text_params.text);
                         self.text_params = crate::app::TextParams {
+                            text,
                             color: self.color,
                             ..crate::app::TextParams::default()
                         };

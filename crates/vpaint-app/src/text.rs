@@ -339,7 +339,7 @@ impl TextStyle {
     }
 }
 
-/// Horizontale Ausrichtung mehrzeiligen Texts.
+/// Horizontal alignment of multi-line text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum TextAlign {
     #[default]

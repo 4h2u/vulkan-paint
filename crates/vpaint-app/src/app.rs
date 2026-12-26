@@ -268,6 +268,12 @@ pub(crate) struct PasteTransform {
     pub(crate) geometry_rebuilds: u64,
     /// Original selection before the text transform was applied (for text editing).
     pub(crate) original_selection: Option<vpaint_core::Selection>,
+    /// Document position of the content bitmap's top-left at identity.
+    /// Text live-edits use this so glyph bearings stay anchored to the click.
+    pub(crate) content_origin: Point,
+    /// `true` for a floating text stamp. Shape and paste transforms must not
+    /// be rewritten by the text dialog.
+    pub(crate) is_text: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -375,7 +381,49 @@ impl PasteTransform {
             base_uniform,
             geometry_rebuilds: 0,
             original_selection,
+            content_origin: at,
+            is_text: false,
         }
+    }
+
+    fn map_local_offset(&self, u: f32, v: f32) -> (f32, f32) {
+        let (cx, cy) = self.center();
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        let half_w = (self.content.width() as f32 / 2.0).max(1.0);
+        let w = (1.0 + self.perspective * u / half_w).max(0.1);
+        (
+            cx + (cos * u + (self.shear_x - sin) * v) * self.scale_x / w,
+            cy + ((sin + self.shear_y * cos) * u + cos * v) * self.scale_y / w,
+        )
+    }
+
+    /// Document position of a point in unscaled content pixels (top-left origin).
+    pub(crate) fn document_point_for_local(&self, local_x: f32, local_y: f32) -> (f32, f32) {
+        let u = local_x - self.content.width() as f32 / 2.0;
+        let v = local_y - self.content.height() as f32 / 2.0;
+        self.map_local_offset(u, v)
+    }
+
+    /// Moves `x`/`y` so `local` lands on `doc` under the current transform.
+    /// Content size must already be the size that will be transformed.
+    pub(crate) fn place_local_point_at(
+        &mut self,
+        local_x: f32,
+        local_y: f32,
+        doc_x: f32,
+        doc_y: f32,
+    ) {
+        let u = local_x - self.content.width() as f32 / 2.0;
+        let v = local_y - self.content.height() as f32 / 2.0;
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        let half_w = (self.content.width() as f32 / 2.0).max(1.0);
+        let w = (1.0 + self.perspective * u / half_w).max(0.1);
+        let offset_x = (cos * u + (self.shear_x - sin) * v) * self.scale_x / w;
+        let offset_y = ((sin + self.shear_y * cos) * u + cos * v) * self.scale_y / w;
+        let cx = doc_x - offset_x;
+        let cy = doc_y - offset_y;
+        self.x = cx - self.content.width() as f32 * self.scale_x / 2.0;
+        self.y = cy - self.content.height() as f32 * self.scale_y / 2.0;
     }
 
     fn geometry_key(&self) -> PasteGeometryKey {
@@ -507,19 +555,14 @@ impl PasteTransform {
     }
 
     pub(crate) fn corners(&self) -> [(f32, f32); 4] {
-        let (cx, cy) = self.center();
-        let (sin, cos) = self.angle.to_radians().sin_cos();
-        let map = |u: f32, v: f32| {
-            let w = (1.0 + self.perspective * u / (self.content.width() as f32 / 2.0).max(1.0))
-                .max(0.1);
-            (
-                cx + (cos * u + (self.shear_x - sin) * v) * self.scale_x / w,
-                cy + ((sin + self.shear_y * cos) * u + cos * v) * self.scale_y / w,
-            )
-        };
         let hw = self.content.width() as f32 / 2.0;
         let hh = self.content.height() as f32 / 2.0;
-        [map(-hw, -hh), map(hw, -hh), map(hw, hh), map(-hw, hh)]
+        [
+            self.map_local_offset(-hw, -hh),
+            self.map_local_offset(hw, -hh),
+            self.map_local_offset(hw, hh),
+            self.map_local_offset(-hw, hh),
+        ]
     }
 
     pub(crate) fn rotate_handle(&self, reach: f32) -> (f32, f32) {
@@ -4585,8 +4628,14 @@ impl EditorApp {
             self.copy_merged_to_clipboard();
         }
         if shortcut.escape {
+            // Shortcuts run before the text dialog, so Escape would otherwise
+            // only hide the dialog and leave the floating text in place.
+            // Cancel matches the dialog Cancel button: one step, original restored.
+            let cancel_floating_text = self.show_text_dialog && self.paste_transform.is_some();
             let closed_dialog = self.close_transient_dialogs();
-            if !closed_dialog {
+            if cancel_floating_text {
+                self.cancel_paste_transform();
+            } else if !closed_dialog {
                 match () {
                     _ if self.dialog.is_some() => self.dialog = None,
                     _ if self.pending.is_some() => self.pending = None,
@@ -5673,6 +5722,40 @@ mod tests {
         assert!(app.path_points.is_empty());
         assert_eq!(app.history.undo_len(), 0);
         assert!(!app.dirty);
+
+        let mut app = crate::app::EditorApp::test_new(Document::new(80, 40));
+        app.text_position = Point::new(4, 4);
+        app.text_params = crate::app::TextParams {
+            text: "Hi".to_owned(),
+            size: 18.0,
+            color: Rgba8::BLACK,
+            ..crate::app::TextParams::default()
+        };
+        app.show_text_dialog = true;
+        app.stamp_text();
+        assert!(app.paste_transform.is_some());
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.handle_shortcuts(ctx));
+        assert!(!app.show_text_dialog);
+        assert!(app.paste_transform.is_none());
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .all(|p| *p == Rgba8::WHITE)
+        );
+        assert_eq!(app.history.undo_len(), 0);
 
         assert!(app.add_path_point(Point::new(1, 1)));
         app.dirty = true; // ensure opening creates a second tab instead of replacing this one

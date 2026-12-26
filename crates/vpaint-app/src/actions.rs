@@ -1557,15 +1557,53 @@ impl EditorApp {
         self.status = "Freiform verworfen.".to_owned();
     }
 
+    /// Selection that covers the rendered text, clipped to the canvas and to
+    /// any selection that was active when the text was stamped.
+    fn text_final_selection(
+        canvas_width: u32,
+        canvas_height: u32,
+        origin: Point,
+        content_width: u32,
+        content_height: u32,
+        original: Option<&vpaint_core::Selection>,
+    ) -> Option<vpaint_core::Selection> {
+        let text_bounds = Rect::new(origin.x, origin.y, content_width, content_height);
+        let clipped = text_bounds.intersect(Rect::new(0, 0, canvas_width, canvas_height))?;
+        let mut text_selection = vpaint_core::Selection::empty(canvas_width, canvas_height);
+        text_selection.add_rect(clipped);
+        if let Some(original) = original {
+            let mut combined = original.clone();
+            combined.combine(&text_selection, SelectionCombineMode::Intersect);
+            Some(combined)
+        } else {
+            Some(text_selection)
+        }
+    }
+
+    /// Content-sized mask. Coverage is sampled at document coordinates so a
+    /// partial selection stays aligned with the glyph bitmap (including after
+    /// the bitmap's origin differs from the selection bounds).
+    fn text_coverage_mask(
+        width: u32,
+        height: u32,
+        origin: Point,
+        selection: &vpaint_core::Selection,
+    ) -> Surface {
+        let mut mask = Surface::transparent(width, height);
+        for y in 0..height as i32 {
+            for x in 0..width as i32 {
+                let coverage = selection.coverage(Point::new(origin.x + x, origin.y + y));
+                mask.set(Point::new(x, y), Rgba8::new(0, 0, 0, coverage));
+            }
+        }
+        mask
+    }
+
     /// Restricts rendered text content to the document selection. The text is
     /// rendered into a standalone surface, so its alpha must be multiplied by
     /// the selection coverage at the same document coordinates before it can
     /// be blitted as a floating transform.
-    fn mask_text_content(
-        content: &mut Surface,
-        origin: Point,
-        selection: &vpaint_core::Selection,
-    ) {
+    fn mask_text_content(content: &mut Surface, origin: Point, selection: &vpaint_core::Selection) {
         let width = content.width() as i32;
         let height = content.height() as i32;
         for y in 0..height {
@@ -1593,6 +1631,22 @@ impl EditorApp {
     /// with the existing transform handles before committing. Cancel restores
     /// the pre-text state; commit produces a single undo step.
     pub(crate) fn stamp_text(&mut self) {
+        if self
+            .paste_transform
+            .as_ref()
+            .is_some_and(|state| state.is_text)
+        {
+            let _ = self.update_text_transform();
+            return;
+        }
+        if self.paste_transform.is_some() {
+            // Commit a floating shape or paste first so text does not share
+            // or discard that transform.
+            self.commit_paste_transform();
+        }
+        self.floating_shape = None;
+        self.path_points.clear();
+        self.freeform_points.clear();
         if self.active_bitmap_layer_mut("Text").is_none() {
             return;
         }
@@ -1635,27 +1689,24 @@ impl EditorApp {
             return;
         };
 
-        // Build a selection that covers the text bounds, clipped to the canvas.
-        let text_bounds = Rect::new(origin.x, origin.y, content.width(), content.height());
-        let clipped = text_bounds.intersect(Rect::new(0, 0, canvas_width, canvas_height));
-        let Some(clipped) = clipped else {
+        let content_width = content.width();
+        let content_height = content.height();
+        let Some(final_selection) = Self::text_final_selection(
+            canvas_width,
+            canvas_height,
+            origin,
+            content_width,
+            content_height,
+            selection.as_ref(),
+        ) else {
             self.status = "Text: no visible pixels (position outside the canvas?).".to_owned();
             return;
-        };
-        let mut text_selection = vpaint_core::Selection::empty(canvas_width, canvas_height);
-        text_selection.add_rect(clipped);
-
-        // If there was a previous selection, intersect with it.
-        let final_selection = if let Some(ref sel) = selection {
-            let mut combined = sel.clone();
-            combined.combine(&text_selection, SelectionCombineMode::Intersect);
-            combined
-        } else {
-            text_selection
         };
 
         let mut content = content;
         Self::mask_text_content(&mut content, origin, &final_selection);
+        let aligned_mask =
+            Self::text_coverage_mask(content_width, content_height, origin, &final_selection);
 
         // Record the snapshot before creating the transform. This ensures
         // that undo restores the pre-text state in a single step.
@@ -1680,6 +1731,14 @@ impl EditorApp {
         self.paste_drag = None;
         self.paste_move_pending = true;
         self.tool = Tool::Move;
+        if let Some(state) = self.paste_transform.as_mut() {
+            state.is_text = true;
+            state.content_origin = origin;
+            // Constructor mask follows selection bounds and can be smaller than
+            // the glyph bitmap. Replace it before the first apply.
+            state.mask = aligned_mask;
+            state.cache = None;
+        }
         self.apply_paste_transform();
         self.error = None;
         self.status = format!(
@@ -1687,7 +1746,7 @@ impl EditorApp {
             params.text.chars().count(),
             params.size,
             if selection.is_some() {
-                "maskiert"
+                "masked"
             } else {
                 "without mask"
             }
@@ -1696,16 +1755,21 @@ impl EditorApp {
 
     /// Updates the content of an active text transform with new text parameters.
     ///
-    /// This preserves the current transform geometry (position, scale, rotation,
-    /// shear, perspective) while replacing the text content. The previous applied
-    /// bounds are restored before rendering the new content to avoid ghosting.
+    /// Scale, rotation, shear and perspective are kept. The click point stays
+    /// at the same document position, so a size, font or alignment change does
+    /// not jump when glyph bearings move. The layer is not touched until the
+    /// new bitmap is ready — a failed render (or alpha 0 that cannot be placed)
+    /// leaves the previous glyphs in place.
     ///
     /// Returns `true` if the transform was updated, `false` if there is no active
     /// text transform or if the new text is empty.
     pub(crate) fn update_text_transform(&mut self) -> bool {
-        let Some(state) = self.paste_transform.as_mut() else {
+        let Some(state) = self.paste_transform.as_ref() else {
             return false;
         };
+        if !state.is_text {
+            return false;
+        }
         let params = self.text_params.sanitized();
         if params.text.trim().is_empty() {
             return false;
@@ -1714,9 +1778,6 @@ impl EditorApp {
             return false;
         }
 
-        // Save the current geometry.
-        let saved_x = state.x;
-        let saved_y = state.y;
         let saved_angle = state.angle;
         let saved_scale_x = state.scale_x;
         let saved_scale_y = state.scale_y;
@@ -1726,72 +1787,63 @@ impl EditorApp {
         let saved_nearest = state.nearest;
         let saved_snap = state.snap_transform;
         let saved_coarse = state.coarse_preview;
+        let old_origin = state.content_origin;
+        let old_width = state.content.width().max(1);
+        let old_height = state.content.height().max(1);
+        let anchor_local_x = self.text_position.x as f32 - old_origin.x as f32;
+        let anchor_local_y = self.text_position.y as f32 - old_origin.y as f32;
+        let anchor_doc = state.document_point_for_local(anchor_local_x, anchor_local_y);
+        let original_selection = state.original_selection.clone();
 
-        // Restore the layer base to remove the old text before rendering new content.
-        if let Some(layer) = crate::app::layer_at_path_mut(&mut self.doc, &state.layer_path) {
-            layer.surface = state.layer_base.clone();
-        }
-
-        // Render the new text content.
         let position = self.text_position;
         let canvas_width = self.doc.width();
         let canvas_height = self.doc.height();
-        let Some((content, origin)) = crate::text::render_text_to_surface(
-            &params.text,
-            position,
-            params.size,
-            params.color,
-            crate::text::TextStyle {
-                bold: params.bold,
-                italic: params.italic,
-            },
-            params.align,
-            &params.family,
+        let clear_only = params.color.a == 0;
+        let rendered = if clear_only {
+            Some((Surface::transparent(old_width, old_height), old_origin))
+        } else {
+            crate::text::render_text_to_surface(
+                &params.text,
+                position,
+                params.size,
+                params.color,
+                crate::text::TextStyle {
+                    bold: params.bold,
+                    italic: params.italic,
+                },
+                params.align,
+                &params.family,
+                canvas_width,
+                canvas_height,
+            )
+        };
+        let Some((mut content, origin)) = rendered else {
+            return false;
+        };
+        let final_selection = match Self::text_final_selection(
             canvas_width,
             canvas_height,
-        ) else {
-            return false;
+            origin,
+            content.width(),
+            content.height(),
+            original_selection.as_ref(),
+        ) {
+            Some(selection) => selection,
+            None if clear_only => vpaint_core::Selection::empty(canvas_width, canvas_height),
+            None => return false,
         };
-
-        // Build a selection that covers the text bounds, clipped to the canvas.
-        let text_bounds = Rect::new(origin.x, origin.y, content.width(), content.height());
-        let clipped = text_bounds.intersect(Rect::new(0, 0, canvas_width, canvas_height));
-        let Some(clipped) = clipped else {
-            return false;
-        };
-        let mut text_selection = vpaint_core::Selection::empty(canvas_width, canvas_height);
-        text_selection.add_rect(clipped);
-
-        // If there was an original selection, intersect with it.
-        let final_selection = if let Some(ref sel) = state.original_selection {
-            let mut combined = sel.clone();
-            combined.combine(&text_selection, SelectionCombineMode::Intersect);
-            combined
-        } else {
-            text_selection
-        };
-
-        // Update the transform content while preserving geometry.
-        // Restrict the rendered glyphs to the selection before replacing the
-        // cached content; otherwise live edits can draw outside the mask.
-        let mut content = content;
         Self::mask_text_content(&mut content, origin, &final_selection);
         let content_width = content.width();
         let content_height = content.height();
+        let mask =
+            Self::text_coverage_mask(content_width, content_height, origin, &final_selection);
+
+        let Some(state) = self.paste_transform.as_mut() else {
+            return false;
+        };
         state.content = content;
-        state.mask = Surface::transparent(content_width, content_height);
-        for y in 0..content_height as i32 {
-            for x in 0..content_width as i32 {
-                let doc_point = Point::new(origin.x + x, origin.y + y);
-                let coverage = final_selection.coverage(doc_point);
-                state.mask.set(
-                    Point::new(x, y),
-                    Rgba8::new(0, 0, 0, coverage),
-                );
-            }
-        }
-        state.x = saved_x;
-        state.y = saved_y;
+        state.mask = mask;
+        state.content_origin = origin;
         state.angle = saved_angle;
         state.scale_x = saved_scale_x;
         state.scale_y = saved_scale_y;
@@ -1801,22 +1853,16 @@ impl EditorApp {
         state.nearest = saved_nearest;
         state.snap_transform = saved_snap;
         state.coarse_preview = saved_coarse;
-        state.cache = None;
-        state.applied_bounds = None;
-        state.applied_key = None;
-
-        // Update the document selection to match the new content bounds.
-        let mut doc_selection = vpaint_core::Selection::empty(canvas_width, canvas_height);
-        for y in 0..content_height as i32 {
-            for x in 0..content_width as i32 {
-                let doc_point = Point::new(origin.x + x, origin.y + y);
-                let coverage = final_selection.coverage(doc_point);
-                if coverage > 0 {
-                    doc_selection.set_coverage(doc_point, coverage);
-                }
-            }
+        if !clear_only {
+            let new_local_x = self.text_position.x as f32 - origin.x as f32;
+            let new_local_y = self.text_position.y as f32 - origin.y as f32;
+            state.place_local_point_at(new_local_x, new_local_y, anchor_doc.0, anchor_doc.1);
         }
-        self.doc.set_selection(Some(doc_selection));
+        // Keep applied_bounds so apply restores the previous glyphs from the
+        // layer base. Clearing the key forces a full replace; a matching key
+        // would translate the old pixels instead of painting the new text.
+        state.cache = None;
+        state.applied_key = None;
         self.apply_paste_transform();
         self.dirty = true;
         self.gpu_dirty = true;
@@ -3071,8 +3117,9 @@ impl EditorApp {
         if tool != Tool::MagicWand {
             self.magic_wand_live = None;
         }
-        // Tool changes commit an open paste/text transform (the handles go
-        // away, the pixels stay) so Path does not drop an in-progress Text edit.
+        // Tool changes commit a floating paste/text/shape instead of dropping
+        // the state. Dropping left the pixels in place but kept the text dialog
+        // open, so the next Apply stamped a second copy and could fight Path.
         if tool != Tool::Move {
             if self.paste_transform.is_some() {
                 self.commit_paste_transform();
@@ -3081,9 +3128,7 @@ impl EditorApp {
                 self.paste_move_pending = false;
             }
         }
-        if tool != Tool::Text {
-            self.show_text_dialog = false;
-        }
+        self.show_text_dialog = false;
         if self.pencil_last.is_some() {
             self.end_pencil();
         }
@@ -8744,7 +8789,12 @@ mod tests {
         // Commit and verify the new text is visible.
         app.commit_paste_transform();
         let surface = &app.doc.active_layer().surface;
-        assert!(surface.pixels().iter().any(|p| p.r == 0 && p.g == 0 && p.b == 0));
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .any(|p| p.r == 0 && p.g == 0 && p.b == 0)
+        );
     }
 
     #[test]
@@ -8764,19 +8814,36 @@ mod tests {
         app.move_paste_by(20.0, 15.0);
         app.set_paste_scale(1.5);
         let state = app.paste_transform.as_ref().unwrap();
-        let saved_x = state.x;
-        let saved_y = state.y;
         let saved_scale = state.scale_x;
+        let saved_angle = state.angle;
+        let anchor = {
+            let local_x = app.text_position.x as f32 - state.content_origin.x as f32;
+            let local_y = app.text_position.y as f32 - state.content_origin.y as f32;
+            state.document_point_for_local(local_x, local_y)
+        };
 
         // Update the text content.
         app.text_params.text = "New".to_owned();
         assert!(app.update_text_transform());
 
-        // Geometry should be preserved.
+        // Scale/rotation stay, and the click point does not jump when the
+        // glyph bitmap changes size.
         let state = app.paste_transform.as_ref().unwrap();
-        assert_eq!(state.x, saved_x);
-        assert_eq!(state.y, saved_y);
+        let anchor_after = {
+            let local_x = app.text_position.x as f32 - state.content_origin.x as f32;
+            let local_y = app.text_position.y as f32 - state.content_origin.y as f32;
+            state.document_point_for_local(local_x, local_y)
+        };
+        assert!(
+            (anchor.0 - anchor_after.0).abs() < 0.05,
+            "{anchor:?} vs {anchor_after:?}"
+        );
+        assert!(
+            (anchor.1 - anchor_after.1).abs() < 0.05,
+            "{anchor:?} vs {anchor_after:?}"
+        );
         assert_eq!(state.scale_x, saved_scale);
+        assert_eq!(state.angle, saved_angle);
     }
 
     #[test]
@@ -8800,7 +8867,11 @@ mod tests {
         app.commit_paste_transform();
         let surface = &app.doc.active_layer().surface;
         // Count black pixels - should be less than the original "AAA".
-        let black_count = surface.pixels().iter().filter(|p| p.r == 0 && p.g == 0 && p.b == 0).count();
+        let black_count = surface
+            .pixels()
+            .iter()
+            .filter(|p| p.r == 0 && p.g == 0 && p.b == 0)
+            .count();
         assert!(black_count > 0, "new text should be visible");
         // The old "AAA" should not leave ghost pixels.
     }
@@ -8882,11 +8953,12 @@ mod tests {
     #[test]
     fn text_live_edit_with_selection() {
         let mut app = crate::app::EditorApp::test_new(Document::new(200, 100));
-        app.doc.set_selection(Some(vpaint_core::Selection::rectangle(
-            200,
-            100,
-            Rect::new(0, 0, 50, 50),
-        )));
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                200,
+                100,
+                Rect::new(0, 0, 50, 50),
+            )));
         app.text_position = Point::new(10, 10);
         app.text_params = crate::app::TextParams {
             text: "Hi".to_owned(),
@@ -8909,7 +8981,13 @@ mod tests {
                 let p = Point::new(x, y);
                 let pixel = surface.get(p).unwrap();
                 if x >= 50 || y >= 50 {
-                    assert_eq!(pixel, Rgba8::WHITE, "pixel at ({}, {}) should be white", x, y);
+                    assert_eq!(
+                        pixel,
+                        Rgba8::WHITE,
+                        "pixel at ({}, {}) should be white",
+                        x,
+                        y
+                    );
                 }
             }
         }
@@ -8936,7 +9014,12 @@ mod tests {
         // Commit and verify the text is now red.
         app.commit_paste_transform();
         let surface = &app.doc.active_layer().surface;
-        assert!(surface.pixels().iter().any(|p| p.r > 200 && p.g == 0 && p.b == 0));
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .any(|p| p.r > 200 && p.g == 0 && p.b == 0)
+        );
     }
 
     #[test]
@@ -8962,10 +9045,11 @@ mod tests {
         app.commit_paste_transform();
         let surface = &app.doc.active_layer().surface;
         assert!(
-            surface
-                .pixels()
-                .iter()
-                .any(|p| p.a == 255 && p.r > 20 && p.r < 235 && p.r == p.g && p.g == p.b),
+            surface.pixels().iter().any(|p| p.a == 255
+                && p.r > 20
+                && p.r < 235
+                && p.r == p.g
+                && p.g == p.b),
             "alpha 128 black text over white should blend to gray"
         );
     }
@@ -8991,7 +9075,12 @@ mod tests {
         // Commit and verify the text is larger.
         app.commit_paste_transform();
         let surface = &app.doc.active_layer().surface;
-        assert!(surface.pixels().iter().any(|p| p.r == 0 && p.g == 0 && p.b == 0));
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .any(|p| p.r == 0 && p.g == 0 && p.b == 0)
+        );
     }
 
     #[test]
@@ -9018,7 +9107,12 @@ mod tests {
         // Commit and verify the text is visible.
         app.commit_paste_transform();
         let surface = &app.doc.active_layer().surface;
-        assert!(surface.pixels().iter().any(|p| p.r == 0 && p.g == 0 && p.b == 0));
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .any(|p| p.r == 0 && p.g == 0 && p.b == 0)
+        );
     }
 
     #[test]
@@ -9043,7 +9137,12 @@ mod tests {
         // Commit and verify the text is visible.
         app.commit_paste_transform();
         let surface = &app.doc.active_layer().surface;
-        assert!(surface.pixels().iter().any(|p| p.r == 0 && p.g == 0 && p.b == 0));
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .any(|p| p.r == 0 && p.g == 0 && p.b == 0)
+        );
     }
 
     #[test]
@@ -9073,7 +9172,12 @@ mod tests {
         // Commit and verify the text is visible with default style.
         app.commit_paste_transform();
         let surface = &app.doc.active_layer().surface;
-        assert!(surface.pixels().iter().any(|p| p.r == 0 && p.g == 0 && p.b == 0));
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .any(|p| p.r == 0 && p.g == 0 && p.b == 0)
+        );
     }
 
     #[test]
@@ -9108,5 +9212,451 @@ mod tests {
         app.undo();
         let surface = &app.doc.active_layer().surface;
         assert!(surface.pixels().iter().all(|p| *p == Rgba8::WHITE));
+    }
+
+    fn ink_min_x(surface: &Surface) -> i32 {
+        surface
+            .pixels()
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel.r < 250 || pixel.g < 250 || pixel.b < 250)
+            .map(|(index, _)| (index % surface.width() as usize) as i32)
+            .min()
+            .unwrap_or(i32::MAX)
+    }
+
+    #[test]
+    fn text_live_edit_alignment_moves_glyphs() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(220, 80));
+        app.text_position = Point::new(8, 8);
+        app.text_params = crate::app::TextParams {
+            text: "Hi".to_owned(),
+            size: 28.0,
+            color: Rgba8::BLACK,
+            align: crate::text::TextAlign::Left,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        let left = ink_min_x(&app.doc.active_layer().surface);
+        app.text_params.align = crate::text::TextAlign::Center;
+        assert!(app.update_text_transform());
+        let center = ink_min_x(&app.doc.active_layer().surface);
+        assert!(
+            center > left + 20,
+            "center alignment should move glyphs right ({left} -> {center})"
+        );
+        app.commit_paste_transform();
+        assert_eq!(app.history.undo_len(), 1);
+    }
+
+    #[test]
+    fn text_live_alpha_zero_clears_without_dropping_transform() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(160, 80));
+        app.doc
+            .active_layer_mut()
+            .surface
+            .set(Point::new(4, 4), Rgba8::new(10, 20, 30, 255));
+        app.text_position = Point::new(12, 8);
+        app.text_params = crate::app::TextParams {
+            text: "Hi".to_owned(),
+            size: 28.0,
+            color: Rgba8::BLACK,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .any(|p| p.r == 0)
+        );
+        app.text_params.color = app.text_params.color.with_alpha(0);
+        assert!(app.update_text_transform());
+        assert!(app.paste_transform.is_some());
+        let surface = &app.doc.active_layer().surface;
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .all(|p| p.r != 0 || *p == Rgba8::WHITE),
+            "alpha 0 must clear glyphs, not leave the previous stamp"
+        );
+        assert_eq!(
+            surface.get(Point::new(4, 4)),
+            Some(Rgba8::new(10, 20, 30, 255)),
+            "unrelated pixels must survive an alpha clear"
+        );
+        app.text_params.color = Rgba8::BLACK;
+        assert!(app.update_text_transform());
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .any(|p| p.r == 0)
+        );
+        app.commit_paste_transform();
+        assert_eq!(app.history.undo_len(), 1);
+    }
+
+    #[test]
+    fn text_failed_live_edit_does_not_erase_glyphs() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(160, 80));
+        app.text_position = Point::new(12, 8);
+        app.text_params = crate::app::TextParams {
+            text: "Hi".to_owned(),
+            size: 28.0,
+            color: Rgba8::BLACK,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        let before = app.doc.active_layer().surface.clone();
+        app.text_params.text = "   ".to_owned();
+        assert!(!app.update_text_transform());
+        assert_eq!(app.doc.active_layer().surface, before);
+        assert!(
+            app.paste_transform
+                .as_ref()
+                .is_some_and(|state| state.is_text)
+        );
+    }
+
+    #[test]
+    fn text_partial_selection_mask_matches_glyph_bitmap() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(180, 80));
+        app.doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                180,
+                80,
+                Rect::new(0, 0, 28, 40),
+            )));
+        app.text_position = Point::new(10, 8);
+        app.text_params = crate::app::TextParams {
+            text: "Hello".to_owned(),
+            size: 28.0,
+            color: Rgba8::BLACK,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        let state = app.paste_transform.as_ref().expect("text transform");
+        assert!(state.is_text);
+        assert_eq!(state.mask.width(), state.content.width());
+        assert_eq!(state.mask.height(), state.content.height());
+        let surface = &app.doc.active_layer().surface;
+        for y in 0..80 {
+            for x in 0..180 {
+                if x >= 28 || y >= 40 {
+                    assert_eq!(
+                        surface.get(Point::new(x, y)),
+                        Some(Rgba8::WHITE),
+                        "glyph outside selection at ({x}, {y})"
+                    );
+                }
+            }
+        }
+        app.set_paste_scale(1.4);
+        let state = app.paste_transform.as_ref().unwrap();
+        assert_eq!(
+            state.mask.width(),
+            state.content.width(),
+            "scale must not desync the selection mask from the glyph bitmap"
+        );
+        app.text_params.color = Rgba8::new(0, 0, 180, 255);
+        assert!(app.update_text_transform());
+        let surface = &app.doc.active_layer().surface;
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .any(|p| p.b > 150 && p.r < 40 && p.g < 40),
+            "live color must replace masked glyphs"
+        );
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .all(|p| p.r != 0 || p.g != 0 || p.b != 0),
+            "recolor after scale must not leave the previous black glyphs"
+        );
+    }
+
+    #[test]
+    fn text_move_then_shorter_text_restores_covered_pixels() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(200, 80));
+        let marker = Rgba8::new(10, 20, 30, 255);
+        app.doc
+            .active_layer_mut()
+            .surface
+            .set(Point::new(90, 20), marker);
+        app.text_position = Point::new(10, 8);
+        app.text_params = crate::app::TextParams {
+            text: "WWWW".to_owned(),
+            size: 32.0,
+            color: Rgba8::BLACK,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        app.move_paste_by(50.0, 0.0);
+        let surface = &app.doc.active_layer().surface;
+        let rightmost = surface
+            .pixels()
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel.r == 0 && pixel.g == 0 && pixel.b == 0)
+            .map(|(index, _)| (index % surface.width() as usize) as i32)
+            .max()
+            .expect("moved text");
+        app.text_params.text = "i".to_owned();
+        assert!(app.update_text_transform());
+        let surface = &app.doc.active_layer().surface;
+        let new_right = surface
+            .pixels()
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel.r == 0 && pixel.g == 0 && pixel.b == 0)
+            .map(|(index, _)| (index % surface.width() as usize) as i32)
+            .max()
+            .expect("shorter text");
+        assert!(new_right + 8 < rightmost, "{new_right} vs {rightmost}");
+        for x in (new_right + 2)..=rightmost {
+            for y in 0..surface.height() as i32 {
+                let pixel = surface.get(Point::new(x, y)).unwrap();
+                assert!(
+                    pixel.r != 0 || pixel.g != 0 || pixel.b != 0,
+                    "ghost of the longer text at ({x}, {y})"
+                );
+            }
+        }
+        assert_eq!(surface.get(Point::new(90, 20)), Some(marker));
+        app.commit_paste_transform();
+        assert_eq!(app.history.undo_len(), 1);
+        app.undo();
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(90, 20)),
+            Some(marker)
+        );
+    }
+
+    #[test]
+    fn text_rotate_then_recolor_leaves_no_black_ghost() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(180, 120));
+        app.text_position = Point::new(40, 30);
+        app.text_params = crate::app::TextParams {
+            text: "Ag".to_owned(),
+            size: 36.0,
+            color: Rgba8::BLACK,
+            italic: true,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        app.rotate_paste_by(35.0);
+        app.text_params.color = Rgba8::RED;
+        app.text_params.size = 42.0;
+        assert!(app.update_text_transform());
+        let state = app.paste_transform.as_ref().unwrap();
+        assert!((state.angle - 35.0).abs() < 0.01);
+        let surface = &app.doc.active_layer().surface;
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .all(|p| p.r != 0 || p.g != 0 || p.b != 0),
+            "rotated black glyphs must not survive a recolor"
+        );
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .any(|p| p.r > 180 && p.g < 40 && p.b < 40)
+        );
+        app.commit_paste_transform();
+        assert_eq!(app.history.undo_len(), 1);
+    }
+
+    #[test]
+    fn text_multiline_and_font_change_are_visible() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(180, 120));
+        app.text_position = Point::new(8, 8);
+        app.text_params = crate::app::TextParams {
+            text: "A\nB".to_owned(),
+            size: 28.0,
+            color: Rgba8::BLACK,
+            family: "DejaVu Sans".to_owned(),
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        let surface = &app.doc.active_layer().surface;
+        let ink_y: Vec<i32> = surface
+            .pixels()
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel.r == 0)
+            .map(|(index, _)| (index / surface.width() as usize) as i32)
+            .collect();
+        let min_y = *ink_y.iter().min().expect("ink");
+        let max_y = *ink_y.iter().max().expect("ink");
+        assert!(
+            max_y - min_y > 16,
+            "multi-line text should span two rows ({min_y}..{max_y})"
+        );
+        let before = surface.clone();
+        app.text_params.family = "Lato".to_owned();
+        assert!(app.update_text_transform());
+        assert_ne!(app.doc.active_layer().surface, before);
+        app.commit_paste_transform();
+        assert_eq!(app.history.undo_len(), 1);
+    }
+
+    #[test]
+    fn text_tool_switch_commits_and_does_not_fight_path() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(160, 80));
+        app.text_position = Point::new(8, 8);
+        app.text_params = crate::app::TextParams {
+            text: "Hi".to_owned(),
+            size: 24.0,
+            color: Rgba8::BLACK,
+            ..crate::app::TextParams::default()
+        };
+        app.show_text_dialog = true;
+        app.stamp_text();
+        assert!(app.paste_transform.is_some());
+        app.path_points = vec![Point::new(1, 1), Point::new(20, 20)];
+        app.select_tool(Tool::Path);
+        assert!(app.paste_transform.is_none());
+        assert!(!app.show_text_dialog);
+        assert!(app.floating_shape.is_none());
+        assert!(
+            app.path_points.is_empty(),
+            "tool switch cancels an open path"
+        );
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.add_path_point(Point::new(4, 40)));
+        assert!(app.add_path_point(Point::new(80, 40)));
+        app.path_text = "Z".to_owned();
+        app.commit_path();
+        assert_eq!(app.history.undo_len(), 2);
+        app.undo();
+        app.undo();
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .all(|p| *p == Rgba8::WHITE)
+        );
+    }
+
+    #[test]
+    fn text_stamp_commits_floating_shape_instead_of_replacing_it() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(48, 48));
+        app.tool = Tool::RectangleShape;
+        app.color = Rgba8::RED;
+        app.shape_style = ShapeStyle::Filled;
+        app.drag = Some(crate::app::DragState::Shape {
+            start: Point::new(2, 2),
+            current: Point::new(16, 16),
+        });
+        app.commit_shape();
+        assert!(app.floating_shape.is_some());
+        assert!(!app.update_text_transform(), "shape transform is not text");
+        assert!(app.floating_shape.is_some());
+        // The committed shape leaves its pixels selected. Drop that mask so
+        // this test checks transform ownership, not selection clipping.
+        app.doc.set_selection(None);
+        app.text_position = Point::new(20, 20);
+        app.text_params = crate::app::TextParams {
+            text: "T".to_owned(),
+            size: 18.0,
+            color: Rgba8::BLACK,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        assert!(app.floating_shape.is_none());
+        assert!(
+            app.paste_transform
+                .as_ref()
+                .is_some_and(|state| state.is_text)
+        );
+        assert_eq!(app.history.undo_len(), 2);
+        let surface = &app.doc.active_layer().surface;
+        assert!(surface.pixels().iter().any(|p| p.r > 200 && p.g < 40));
+        assert!(
+            surface
+                .pixels()
+                .iter()
+                .any(|p| p.r == 0 && p.g == 0 && p.b == 0)
+        );
+        app.cancel_paste_transform();
+        assert!(app.floating_shape.is_none());
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .any(|p| p.r > 200 && p.g < 40),
+            "cancelling text must keep the already committed shape"
+        );
+        app.undo();
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .all(|p| *p == Rgba8::WHITE)
+        );
+    }
+
+    #[test]
+    fn text_at_document_edges_does_not_panic_or_spill() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(64, 40));
+        app.text_position = Point::new(0, 0);
+        app.text_params = crate::app::TextParams {
+            text: "Ag".to_owned(),
+            size: 22.0,
+            color: Rgba8::BLACK,
+            italic: true,
+            ..crate::app::TextParams::default()
+        };
+        app.stamp_text();
+        let state = app.paste_transform.as_ref().expect("edge text");
+        assert_eq!(state.mask.width(), state.content.width());
+        assert_eq!(state.mask.height(), state.content.height());
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .any(|p| p.a > 0)
+        );
+        app.commit_paste_transform();
+
+        let mut app = crate::app::EditorApp::test_new(Document::new(64, 40));
+        app.text_position = Point::new(63, 39);
+        app.text_params = crate::app::TextParams {
+            text: "Ag".to_owned(),
+            size: 48.0,
+            color: Rgba8::BLACK,
+            ..crate::app::TextParams::default()
+        };
+        let undo = app.history.undo_len();
+        app.stamp_text();
+        if app.paste_transform.is_some() {
+            app.commit_paste_transform();
+            assert_eq!(app.history.undo_len(), undo + 1);
+        } else {
+            assert_eq!(app.history.undo_len(), undo);
+        }
+        assert_eq!(
+            (app.doc.width(), app.doc.height()),
+            (64, 40),
+            "edge text must not resize the document"
+        );
     }
 }
