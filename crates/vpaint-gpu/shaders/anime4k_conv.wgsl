@@ -35,6 +35,27 @@ struct Tap {
 @group(0) @binding(3) var<storage, read_write> dst: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read> add_image: array<vec4<f32>>;
 
+const FLAT_RESIDUAL_RANGE: f32 = 12.0 / 255.0;
+
+fn add_luma(px: vec4<f32>) -> f32 {
+    return dot(px.rgb, vec3<f32>(0.299, 0.587, 0.114));
+}
+
+fn source_range(x: i32, y: i32) -> f32 {
+    var lo = 1.0;
+    var hi = 0.0;
+    for (var dy = -1; dy <= 1; dy = dy + 1) {
+        for (var dx = -1; dx <= 1; dx = dx + 1) {
+            let sx = clamp(x + dx, 0, i32(params.width) - 1);
+            let sy = clamp(y + dy, 0, i32(params.height) - 1);
+            let value = add_luma(add_image[u32(sy) * params.width + u32(sx)]);
+            lo = min(lo, value);
+            hi = max(hi, value);
+        }
+    }
+    return hi - lo;
+}
+
 fn sample_at(x: i32, y: i32) -> vec4<f32> {
     let xx = clamp(x, 0, i32(params.width) - 1);
     let yy = clamp(y, 0, i32(params.height) - 1);
@@ -66,8 +87,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let index = gid.y * params.width + gid.x;
     if (add_source) {
+        // `acc` is the pre-add residual. On a flat neighborhood keep the
+        // source. Otherwise project the residual to luma so a neutral edge
+        // cannot grow a one-channel overshoot. Matches `restore()` in
+        // vpaint-core.
         let base = add_image[index];
-        acc = acc + base;
+        if (source_range(i32(gid.x), i32(gid.y)) < FLAT_RESIDUAL_RANGE) {
+            acc = base;
+        } else {
+            let y = dot(acc.rgb, vec3<f32>(0.299, 0.587, 0.114));
+            acc = vec4<f32>(base.rgb + vec3<f32>(y), base.a);
+        }
     }
     dst[index] = acc;
 }

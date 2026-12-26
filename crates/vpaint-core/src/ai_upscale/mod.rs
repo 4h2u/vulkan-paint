@@ -10,6 +10,17 @@
 //! the end). 4× repeats the x2 upscale. This is Anime4K Mode A at the fast S
 //! variant (`Restore → Upscale` and `Restore → Upscale → Upscale`).
 //!
+//! Two paint-app corrections sit on top of that faithful kernel, because the
+//! S weights themselves draw a grid and color fringes:
+//! * On a 3×3 neighborhood whose luma range is below [`FLAT_RESIDUAL_RANGE`],
+//!   restore is identity and the depth-to-space residual is 0. Otherwise a
+//!   flat white field becomes a 2 px / 4 px grid (measured 241–255 at 2× and
+//!   227–255 at 4×).
+//! * The restore conv's RGB residual is projected to luma, and the upscale
+//!   residual is scaled so no channel clips on its own. A neutral edge
+//!   otherwise grows a one-channel overshoot (measured B ≈ +0.32) that the
+//!   upscale clips into cyan/magenta fringes.
+//!
 //! Alpha adaptation: the CNN sees real straight alpha, because the first
 //! convolution's weights use it. The stored alpha is **not** residual-adjusted.
 //! It is the bilinear resample of the source alpha (clamp-to-edge, pixel-center
@@ -31,6 +42,13 @@ pub use weights::ANIME4K_ATTRIBUTION;
 
 /// Highlight-clamp kernel, matching `Anime4K_Clamp_Highlights.glsl`.
 pub const CLAMP_HIGHLIGHTS_KERNEL: i32 = 5;
+/// If the pre-upscale 3×3 luma range is below this, the depth-to-space residual
+/// is dropped. Anime4K CNN-S writes unequal subpixel residuals on flat fields
+/// (about 14/255 at 2× and 28/255 at 4× on white). That is a real kernel
+/// output, not a stride bug, and it shows up as a fine grid. Edges above this
+/// range still get the residual. Must match `FLAT_RESIDUAL_RANGE` in
+/// `anime4k_dts.wgsl`.
+pub const FLAT_RESIDUAL_RANGE: f32 = 12.0 / 255.0;
 const CLAMP_HALF: i32 = 2;
 const LUMA_R: f32 = 0.299;
 const LUMA_G: f32 = 0.587;
@@ -326,6 +344,30 @@ fn restore(source: &[[f32; 4]], width: u32, height: u32) -> Vec<[f32; 4]> {
         let add = if pass.add_source { Some(source) } else { None };
         current = conv(&current, width, height, pass, add);
     }
+    // The official last restore conv adds an independent RGB residual. On a
+    // neutral edge that residual overshoots one channel (measured B ≈ +0.32
+    // on gray next to black). The following luma upscale then clips the
+    // channels apart, which reads as cyan/magenta fringes. Keep only the luma
+    // part of that residual so lines still darken, without a hue shift.
+    for y in 0..height {
+        for x in 0..width {
+            let index = (y * width + x) as usize;
+            let src = source[index];
+            if local_luma_range(source, x, y, width, height) < FLAT_RESIDUAL_RANGE {
+                current[index] = src;
+                continue;
+            }
+            let px = current[index];
+            let luma_delta =
+                LUMA_R * (px[0] - src[0]) + LUMA_G * (px[1] - src[1]) + LUMA_B * (px[2] - src[2]);
+            current[index] = [
+                src[0] + luma_delta,
+                src[1] + luma_delta,
+                src[2] + luma_delta,
+                src[3],
+            ];
+        }
+    }
     current
 }
 
@@ -468,8 +510,14 @@ pub fn depth_to_space(
             let sx = x / 2;
             let sy = y / 2;
             let channel = ((y % 2) * 2 + (x % 2)) as usize;
-            let residual = features[(sy * width + sx) as usize][channel];
+            let mut residual =
+                if local_luma_range(image, sx, sy, width, height) < FLAT_RESIDUAL_RANGE {
+                    0.0
+                } else {
+                    features[(sy * width + sx) as usize][channel]
+                };
             let base = bilinear(image, width, height, x, y, out_w, out_h);
+            residual = fit_residual(base, residual);
             out[(y * out_w + x) as usize] = [
                 base[0] + residual,
                 base[1] + residual,
@@ -521,6 +569,41 @@ fn bilinear_axis(coord: f32, size: u32) -> (u32, u32, f32) {
 
 fn luma(px: [f32; 4]) -> f32 {
     LUMA_R * px[0] + LUMA_G * px[1] + LUMA_B * px[2]
+}
+
+/// 3×3 luma max−min. A constant field is 0 even when R, G and B differ.
+/// Scale a luma residual so `base + residual` stays inside 0..=1 on RGB.
+/// Unequal clipping (B hits 255 while R stays at 180) is the cyan/magenta
+/// fringe on dark edges.
+fn fit_residual(base: [f32; 4], residual: f32) -> f32 {
+    if residual == 0.0 {
+        return 0.0;
+    }
+    let mut scale = 1.0f32;
+    for channel in 0..3 {
+        let next = base[channel] + residual;
+        if next > 1.0 && residual > 0.0 {
+            scale = scale.min((1.0 - base[channel]) / residual);
+        } else if next < 0.0 && residual < 0.0 {
+            scale = scale.min((0.0 - base[channel]) / residual);
+        }
+    }
+    residual * scale.max(0.0)
+}
+
+fn local_luma_range(image: &[[f32; 4]], x: u32, y: u32, width: u32, height: u32) -> f32 {
+    let mut min_l = f32::MAX;
+    let mut max_l = f32::MIN;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let sx = (x as i32 + dx).clamp(0, width as i32 - 1) as u32;
+            let sy = (y as i32 + dy).clamp(0, height as i32 - 1) as u32;
+            let value = luma(image[(sy * width + sx) as usize]);
+            min_l = min_l.min(value);
+            max_l = max_l.max(value);
+        }
+    }
+    max_l - min_l
 }
 
 fn highlight_stats(src: &[[f32; 4]], width: u32, height: u32) -> Vec<f32> {
@@ -808,6 +891,70 @@ mod tests {
         assert!(pixel.pixels().iter().all(|px| px.a == 128));
         let clear = upscale_surface(&Surface::transparent(2, 2), 2).unwrap();
         assert!(clear.pixels().iter().all(|px| px.a == 0));
+    }
+
+    fn chroma(px: Rgba8) -> u8 {
+        px.r.max(px.g).max(px.b) - px.r.min(px.g).min(px.b)
+    }
+
+    fn channel_span(surface: &Surface, margin: u32) -> u8 {
+        let mut min_px = [255u8; 3];
+        let mut max_px = [0u8; 3];
+        for y in margin..surface.height() - margin {
+            for x in margin..surface.width() - margin {
+                let px = surface.get(Point::new(x as i32, y as i32)).unwrap();
+                for (i, channel) in [px.r, px.g, px.b].into_iter().enumerate() {
+                    min_px[i] = min_px[i].min(channel);
+                    max_px[i] = max_px[i].max(channel);
+                }
+            }
+        }
+        (0..3).map(|i| max_px[i] - min_px[i]).max().unwrap()
+    }
+
+    #[test]
+    fn flat_white_and_gray_have_no_periodic_grid() {
+        for factor in [2u32, 4] {
+            for color in [
+                Rgba8::WHITE,
+                Rgba8::new(236, 236, 236, 255),
+                Rgba8::new(180, 40, 40, 255),
+            ] {
+                let out = upscale_surface(&solid(24, 18, color), factor).unwrap();
+                let span = channel_span(&out, 2);
+                assert!(
+                    span <= 1,
+                    "{factor}× {color:?} interior channel span {span}"
+                );
+                assert!(out.pixels().iter().all(|px| px.a == 255));
+                assert!(
+                    out.pixels().iter().any(|px| px.r.abs_diff(color.r) <= 1),
+                    "flat color drifted"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn neutral_black_line_does_not_grow_rgb_fringes() {
+        let mut src = solid(16, 12, Rgba8::new(240, 240, 240, 255));
+        for y in 0..12 {
+            src.pixels_mut()[y * 16 + 8] = Rgba8::BLACK;
+        }
+        for factor in [2u32, 4] {
+            let out = upscale_surface(&src, factor).unwrap();
+            let max_chroma = out.pixels().iter().copied().map(chroma).max().unwrap();
+            assert!(
+                max_chroma <= 2,
+                "{factor}× neutral edge chroma {max_chroma}"
+            );
+            let darkest = out.pixels().iter().map(|px| px.r).min().unwrap();
+            assert!(
+                darkest < 40,
+                "{factor}× line was not preserved, darkest {darkest}"
+            );
+            assert!(out.pixels().iter().any(|px| px.r > 220));
+        }
     }
 
     #[test]

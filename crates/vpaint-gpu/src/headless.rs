@@ -6939,3 +6939,35 @@ fn ai_upscale_gpu_matches_cpu_on_odd_sizes_and_preserves_alpha() {
     let err = engine.apply_ai_upscale(&surface, 3).unwrap_err();
     assert!(err.to_string().contains("2 or 4"), "{err}");
 }
+
+#[test]
+fn ai_upscale_gpu_flat_field_has_no_grid_and_neutral_lines_stay_gray() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let white = Surface::new(20, 16, Rgba8::WHITE);
+    for factor in [2u32, 4] {
+        let gpu = engine
+            .apply_ai_upscale(&white, factor)
+            .unwrap_or_else(|err| panic!("{factor}× white: {err}"));
+        assert!(
+            gpu.pixels()
+                .iter()
+                .all(|px| px.r == 255 && px.g == 255 && px.b == 255 && px.a == 255),
+            "{factor}× white developed a grid"
+        );
+    }
+    let mut line = Surface::new(16, 12, Rgba8::new(240, 240, 240, 255));
+    for y in 0..12 {
+        line.set(Point::new(8, y), Rgba8::BLACK);
+    }
+    let gpu = engine.apply_ai_upscale(&line, 2).expect("line");
+    let max_chroma = gpu
+        .pixels()
+        .iter()
+        .map(|px| px.r.max(px.g).max(px.b) - px.r.min(px.g).min(px.b))
+        .max()
+        .unwrap();
+    assert!(max_chroma <= 2, "neutral line chroma {max_chroma}");
+    assert!(gpu.pixels().iter().any(|px| px.r < 40));
+}

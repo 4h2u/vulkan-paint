@@ -7,6 +7,11 @@
 // and adds that luma residual to the bilinear sample of the pre-upscale image.
 // The bilinear mapping is the pixel-center formula used by the CPU reference:
 // texel = (out + 0.5) / out_size * src_size - 0.5, clamp-to-edge.
+//
+// CNN-S depth-to-space residuals are unequal on flat fields and draw a 2 px
+// grid (about 14/255 at 2×, 28/255 at 4× on white). If the source 3×3 luma
+// range is below FLAT_RESIDUAL_RANGE, the residual is dropped. Must match
+// `vpaint_core::ai_upscale::FLAT_RESIDUAL_RANGE`.
 
 struct DtsParams {
     src_w: u32,
@@ -19,6 +24,43 @@ struct DtsParams {
 @group(0) @binding(1) var<storage, read> features: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> image: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> dst: array<vec4<f32>>;
+
+const FLAT_RESIDUAL_RANGE: f32 = 12.0 / 255.0;
+
+fn luma_of(px: vec4<f32>) -> f32 {
+    return dot(px.rgb, vec3<f32>(0.299, 0.587, 0.114));
+}
+
+fn local_range(sx: i32, sy: i32) -> f32 {
+    var lo = 1.0;
+    var hi = 0.0;
+    for (var dy = -1; dy <= 1; dy = dy + 1) {
+        for (var dx = -1; dx <= 1; dx = dx + 1) {
+            let x = clamp(sx + dx, 0, i32(params.src_w) - 1);
+            let y = clamp(sy + dy, 0, i32(params.src_h) - 1);
+            let value = luma_of(image[u32(y) * params.src_w + u32(x)]);
+            lo = min(lo, value);
+            hi = max(hi, value);
+        }
+    }
+    return hi - lo;
+}
+
+fn fit_residual(base: vec4<f32>, residual: f32) -> f32 {
+    if (residual == 0.0) {
+        return 0.0;
+    }
+    var scale = 1.0;
+    for (var c = 0u; c < 3u; c = c + 1u) {
+        let next = base[c] + residual;
+        if (next > 1.0 && residual > 0.0) {
+            scale = min(scale, (1.0 - base[c]) / residual);
+        } else if (next < 0.0 && residual < 0.0) {
+            scale = min(scale, (0.0 - base[c]) / residual);
+        }
+    }
+    return residual * max(scale, 0.0);
+}
 
 fn axis(coord: f32, size: u32) -> vec3<f32> {
     let base = floor(coord);
@@ -54,7 +96,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sx = gid.x / 2u;
     let sy = gid.y / 2u;
     let channel = (gid.y % 2u) * 2u + (gid.x % 2u);
-    let residual = features[sy * params.src_w + sx][channel];
+    var residual = features[sy * params.src_w + sx][channel];
+    if (local_range(i32(sx), i32(sy)) < FLAT_RESIDUAL_RANGE) {
+        residual = 0.0;
+    }
     let base = bilinear(gid.x, gid.y, out_w, out_h);
+    residual = fit_residual(base, residual);
     dst[gid.y * out_w + gid.x] = base + vec4<f32>(residual);
 }

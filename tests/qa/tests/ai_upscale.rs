@@ -24,6 +24,25 @@ fn line_surface() -> Surface {
 }
 
 #[test]
+fn flat_fields_have_no_grid_and_neutral_edges_stay_gray() {
+    let white = upscale_surface(&Surface::new(20, 14, Rgba8::WHITE), 4).unwrap();
+    assert!(white.pixels().iter().all(|px| *px == Rgba8::WHITE));
+    let mut line = Surface::new(16, 10, Rgba8::new(240, 240, 240, 255));
+    for y in 0..10 {
+        line.set(Point::new(7, y), Rgba8::BLACK);
+    }
+    let out = upscale_surface(&line, 2).unwrap();
+    let max_chroma = out
+        .pixels()
+        .iter()
+        .map(|px| px.r.max(px.g).max(px.b) - px.r.min(px.g).min(px.b))
+        .max()
+        .unwrap();
+    assert!(max_chroma <= 2, "chroma {max_chroma}");
+    assert!(out.pixels().iter().any(|px| px.r < 40));
+}
+
+#[test]
 fn shader_spec_attribution_and_factor_contract() {
     assert!(ANIME4K_ATTRIBUTION.contains("bloc97"));
     assert!(ANIME4K_ATTRIBUTION.contains("MIT"));
