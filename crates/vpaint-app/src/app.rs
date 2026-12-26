@@ -4470,11 +4470,43 @@ impl EditorApp {
         if self.pending.is_some() {
             return;
         }
-        if let Some(focused) = ctx.memory(|memory| memory.focused()) {
+        let text_focused = ctx.memory(|memory| memory.focused()).is_some_and(|focused| {
+            egui::widgets::text_edit::TextEditState::load(ctx, focused).is_some()
+        });
+        // An open path owns Backspace and Ctrl+Z so a bad point can be removed
+        // without a document undo. Enter still commits, including while the
+        // path text box is focused (that focus would otherwise swallow Enter).
+        let path_open =
+            self.tool == Tool::Path && !self.show_text_dialog && !self.path_points.is_empty();
+        let (path_enter, path_backspace, path_undo_key) = ctx.input(|input| {
+            let plain = !input.modifiers.ctrl
+                && !input.modifiers.command
+                && !input.modifiers.alt
+                && !input.modifiers.shift;
+            (
+                input.key_pressed(egui::Key::Enter),
+                plain && input.key_pressed(egui::Key::Backspace),
+                input.modifiers.command && !input.modifiers.shift && input.key_pressed(egui::Key::Z),
+            )
+        });
+        if path_open && path_enter {
+            self.commit_path();
+        }
+        if path_open && path_undo_key {
+            self.undo_last_path_point();
+        } else if path_open && path_backspace && !text_focused {
+            self.undo_last_path_point();
+        }
+        if self.tool == Tool::Path
+            && !self.show_text_dialog
+            && !self.path_points.is_empty()
+            && ctx.input(|input| input.key_pressed(egui::Key::Escape))
+        {
+            self.cancel_canvas_transients();
+        }
+        if text_focused {
             // Native TextEdit/DragValue keeps its own copy/cut/paste.
-            if egui::widgets::text_edit::TextEditState::load(ctx, focused).is_some() {
-                return;
-            }
+            return;
         }
         let shape_editing = matches!(self.drag, Some(DragState::Shape { .. }))
             || self.floating_shape.is_some()
@@ -4514,7 +4546,7 @@ impl EditorApp {
             // arrives). Detect those real events so image clipboard shortcuts
             // work even when a toolbar button has keyboard focus.
             let clipboard = clipboard_shortcut_flags(&i.events, i.modifiers);
-            let tool_key = if ctrl || alt {
+            let tool_key = if ctrl || alt || i.modifiers.command {
                 None
             } else {
                 TOOL_SHORTCUT_KEYS
@@ -4653,15 +4685,6 @@ impl EditorApp {
         {
             self.close_freeform_shape();
         }
-        // Enter commits a path, but not while the Text dialog is open — that
-        // Enter inserts a newline in the text tool.
-        if self.tool == Tool::Path
-            && !self.show_text_dialog
-            && !self.path_points.is_empty()
-            && ctx.input(|i| i.key_pressed(egui::Key::Enter))
-        {
-            self.commit_path();
-        }
         if shortcut.close_tab {
             self.close_session(self.active_session);
         }
@@ -4686,7 +4709,9 @@ impl EditorApp {
         if shortcut.open {
             self.open_dialog(FileDialog::Open);
         }
-        if shortcut.undo {
+        // Ctrl+Z while a path is open removes the last point (handled above)
+        // and must not also undo the document.
+        if shortcut.undo && !path_open {
             self.undo();
         }
         if shortcut.redo {
@@ -4701,7 +4726,7 @@ impl EditorApp {
         if shortcut.delete {
             self.delete_selection();
         }
-        if shortcut.fill_selection_primary {
+        if shortcut.fill_selection_primary && !(path_open && path_backspace) {
             self.fill_selection_with_primary();
         }
         if shortcut.delete_layer {
@@ -5699,6 +5724,65 @@ mod tests {
         assert!(!plain.copy && !plain.copy_merged);
         let plain = clipboard_shortcut_flags(&[egui::Event::Cut], egui::Modifiers::default());
         assert!(!plain.cut && !plain.crop);
+    }
+
+    fn key_input(key: egui::Key, modifiers: egui::Modifiers) -> egui::RawInput {
+        egui::RawInput {
+            modifiers,
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn path_ctrl_z_and_backspace_remove_a_point_instead_of_document_undo() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::EditorApp::test_new(Document::new(32, 16));
+        app.tool = Tool::Path;
+        app.record_before_labeled("marker");
+        let history = app.history.undo_len();
+        app.add_path_point(Point::new(2, 2));
+        app.add_path_point(Point::new(10, 8));
+        app.add_path_point(Point::new(20, 4));
+        app.path_text = "AB".to_owned();
+        let pixels = app.doc.active_layer().surface.clone();
+        let command = egui::Modifiers {
+            command: true,
+            ctrl: true,
+            ..Default::default()
+        };
+        let _ = ctx.run(key_input(egui::Key::Z, command), |ctx| {
+            app.handle_shortcuts(ctx)
+        });
+        assert_eq!(app.path_points.len(), 2, "Ctrl+Z removes only the last point");
+        assert_eq!(app.tool, Tool::Path, "Ctrl+Z must not switch tools");
+        assert_eq!(app.path_text, "AB");
+        assert_eq!(app.history.undo_len(), history, "document undo must not run");
+        assert_eq!(app.doc.active_layer().surface, pixels);
+
+        let _ = ctx.run(
+            key_input(egui::Key::Backspace, egui::Modifiers::default()),
+            |ctx| app.handle_shortcuts(ctx),
+        );
+        assert_eq!(app.path_points.len(), 1);
+        assert_eq!(app.history.undo_len(), history);
+
+        // With no open path, Ctrl+Z is the document undo again.
+        app.clear_path_points();
+        let _ = ctx.run(key_input(egui::Key::Z, command), |ctx| {
+            app.handle_shortcuts(ctx)
+        });
+        assert!(app.history.undo_len() < history);
     }
 
     #[test]

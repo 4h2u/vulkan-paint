@@ -1368,6 +1368,8 @@ impl EditorApp {
             Tool::Path => {
                 if point_inside && response.double_clicked_by(primary) {
                     self.commit_path();
+                } else if response.clicked_by(egui::PointerButton::Secondary) {
+                    self.undo_last_path_point();
                 } else if point_inside && response.clicked_by(primary) {
                     self.add_path_point(doc_point);
                 }

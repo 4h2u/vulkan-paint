@@ -1441,7 +1441,34 @@ impl EditorApp {
         if self.path_points.last().is_none_or(|last| *last != point) {
             self.path_points.push(point);
         }
+        self.status = format!(
+            "Path: {} point(s). Backspace or Ctrl+Z removes the last point.",
+            self.path_points.len()
+        );
         true
+    }
+
+    /// Drops only the last construction point. No history step and no pixels.
+    pub(crate) fn undo_last_path_point(&mut self) -> bool {
+        let Some(removed) = self.path_points.pop() else {
+            return false;
+        };
+        self.status = format!(
+            "Path: removed ({}, {}). {} point(s) left.",
+            removed.x,
+            removed.y,
+            self.path_points.len()
+        );
+        true
+    }
+
+    /// Drops every construction point. The optional path text stays.
+    pub(crate) fn clear_path_points(&mut self) {
+        if self.path_points.is_empty() {
+            return;
+        }
+        self.path_points.clear();
+        self.status = "Path: points cleared. Text is kept; nothing was painted.".to_owned();
     }
 
     pub(crate) fn commit_path(&mut self) {
@@ -1457,7 +1484,8 @@ impl EditorApp {
             })
             .collect();
         if points.len() < 2 {
-            self.path_points.clear();
+            // Keep the points the user already placed. A refused commit must
+            // not wipe a single mistaken-then-corrected construction.
             self.status = if points.is_empty() {
                 "Path: no points inside the image.".to_owned()
             } else {
@@ -6270,6 +6298,49 @@ mod tests {
         app.select_tool(Tool::Text);
         assert!(app.path_points.is_empty(), "Text must cancel an in-progress path");
         assert_eq!(app.history.undo_len(), 1, "cancelling a path must not record it");
+    }
+
+    #[test]
+    fn path_undo_last_point_and_clear_do_not_touch_history_or_text() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(40, 24));
+        app.tool = Tool::Path;
+        app.record_before_labeled("marker");
+        let history = app.history.undo_len();
+        assert!(history >= 1);
+        app.path_text = "Keep".to_owned();
+        app.path_offset = 6.0;
+        assert!(app.add_path_point(Point::new(2, 8)));
+        assert!(app.add_path_point(Point::new(12, 8)));
+        assert!(app.add_path_point(Point::new(30, 16)));
+        let pixels = app.doc.active_layer().surface.clone();
+        assert!(app.undo_last_path_point());
+        assert_eq!(
+            app.path_points,
+            vec![Point::new(2, 8), Point::new(12, 8)]
+        );
+        assert_eq!(app.path_text, "Keep");
+        assert_eq!(app.path_offset, 6.0);
+        assert_eq!(app.history.undo_len(), history);
+        assert_eq!(app.doc.active_layer().surface, pixels);
+        // Preview follows the remaining points: two anchors, not three.
+        assert_eq!(
+            crate::text::polyline_char_anchors(&app.path_points, &app.path_text, app.path_offset)
+                .len(),
+            app.path_text.chars().count()
+        );
+        app.clear_path_points();
+        assert!(app.path_points.is_empty());
+        assert_eq!(app.path_text, "Keep");
+        assert_eq!(app.history.undo_len(), history);
+        assert_eq!(app.doc.active_layer().surface, pixels);
+        assert!(!app.undo_last_path_point());
+
+        // A refused commit must not delete the only point or record history.
+        assert!(app.add_path_point(Point::new(4, 4)));
+        app.commit_path();
+        assert_eq!(app.path_points, vec![Point::new(4, 4)]);
+        assert_eq!(app.history.undo_len(), history);
+        assert!(app.status.contains("at least 2"));
     }
 
     #[test]

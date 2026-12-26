@@ -3017,13 +3017,51 @@ impl super::app::EditorApp {
                 ui.label("Drag warps the active layer. The complete stroke is undoable.");
             }
             Tool::Path => {
-                ui.label("Path + optional text on path");
-                ui.label("1. Click the canvas to add at least 2 points.");
-                ui.label("2. Type optional text below (empty = stroke only).");
-                ui.label("3. Double-click, Enter, or Commit. Esc discards the path.");
-                ui.label(format!("Path points: {}", self.path_points.len()));
+                // The text box is the first control, above the sliders, so a
+                // short sidebar/floating panel shows it without scrolling.
+                ui.label("Text on path (optional) — type in this box:");
+                let accent = ui.visuals().selection.stroke.color;
+                let text_response = egui::Frame::NONE
+                    .stroke(egui::Stroke::new(1.5_f32, accent))
+                    .inner_margin(egui::Margin::same(4))
+                    .corner_radius(egui::CornerRadius::same(4))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.path_text)
+                                .id(egui::Id::new("vpaint_path_text"))
+                                .hint_text("Type here — preview updates live")
+                                .desired_width(f32::INFINITY),
+                        )
+                    })
+                    .inner;
+                let can_undo_point = !self.path_points.is_empty();
+                let can_commit = self.path_points.len() >= 2;
+                ui.label(format!(
+                    "Points: {} · Backspace or Ctrl+Z removes only the last point. Right-click does too.",
+                    self.path_points.len()
+                ));
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            can_undo_point,
+                            crate::theme::CornerButton::new("Undo last point"),
+                        )
+                        .clicked()
+                    {
+                        self.undo_last_path_point();
+                    }
+                    if ui
+                        .add_enabled(can_undo_point, crate::theme::CornerButton::new("Clear points"))
+                        .clicked()
+                    {
+                        self.clear_path_points();
+                    }
+                });
+                ui.label(
+                    "Click the canvas for points. Enter or Commit paints (needs 2). Empty text = stroke only. Esc discards.",
+                );
                 crate::theme::note_slider(ui.ctx());
-                ui.add(
+                let stroke_slider = ui.add(
                     egui::Slider::new(&mut self.path_stroke_width, 1.0..=64.0).text("Stroke width"),
                 );
                 crate::theme::note_slider(ui.ctx());
@@ -3032,21 +3070,33 @@ impl super::app::EditorApp {
                 ui.add(
                     egui::Slider::new(&mut self.path_offset, -256.0..=256.0).text("Text offset"),
                 );
-                ui.label("Text on path (optional):");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.path_text)
-                        .hint_text("Type text to place along the path"),
-                );
                 if !self.path_text.is_empty() {
-                    ui.label(
-                        "Preview sits on the path (bottom at the offset). Commit uses DejaVu Sans at those positions.",
-                    );
-                } else {
-                    ui.label("Leave empty for a stroke-only path.");
+                    ui.label("Preview follows the path. Commit uses DejaVu Sans.");
                 }
-                if crate::theme::button(ui, "Commit path (Enter / double-click)").clicked() {
+                if ui
+                    .add_enabled(
+                        can_commit,
+                        crate::theme::CornerButton::new("Commit path (Enter / double-click)"),
+                    )
+                    .clicked()
+                {
                     self.commit_path();
                 }
+                if !can_commit {
+                    ui.label("Commit needs at least 2 points.");
+                }
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        egui::Id::new("vpaint_path_text_top"),
+                        text_response.rect.min.y,
+                    );
+                    data.insert_temp(
+                        egui::Id::new("vpaint_path_slider_top"),
+                        stroke_slider.rect.min.y,
+                    );
+                    data.insert_temp(egui::Id::new("vpaint_path_text_rect"), text_response.rect);
+                    data.insert_temp(egui::Id::new("vpaint_path_commit_enabled"), can_commit);
+                });
             }
             Tool::Crop => {
                 ui.label("Drag out a rectangle. Releasing crops the document.");
@@ -7083,6 +7133,98 @@ fn paint_visualizer(
 mod tests {
     use super::*;
     use crate::radial::RadialAction;
+
+    #[test]
+    fn path_text_box_is_above_the_sliders_and_accepts_typing() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::EditorApp::test_new(vpaint_core::Document::new(40, 24));
+        app.tool = vpaint_core::Tool::Path;
+        app.add_path_point(vpaint_core::geom::Point::new(2, 4));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(280.0, 160.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input.clone(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.tool_settings_section(ui);
+            });
+        });
+        let text_top = ctx
+            .data(|data| data.get_temp::<f32>(egui::Id::new("vpaint_path_text_top")))
+            .expect("text field laid out");
+        let slider_top = ctx
+            .data(|data| data.get_temp::<f32>(egui::Id::new("vpaint_path_slider_top")))
+            .expect("stroke slider laid out");
+        let text_rect = ctx
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::new("vpaint_path_text_rect")))
+            .expect("text rect");
+        let commit_enabled = ctx
+            .data(|data| data.get_temp::<bool>(egui::Id::new("vpaint_path_commit_enabled")))
+            .expect("commit flag");
+        assert!(
+            text_top < slider_top,
+            "text box must sit above the sliders ({text_top} vs {slider_top})"
+        );
+        assert!(
+            text_rect.height() >= 12.0 && text_rect.width() > 80.0,
+            "text box must be an obvious field, got {text_rect:?}"
+        );
+        assert!(
+            text_rect.max.y < 140.0,
+            "text box must be visible in a short panel without scrolling, bottom={}",
+            text_rect.max.y
+        );
+        assert!(!commit_enabled, "one point must not enable commit");
+
+        let click = egui::RawInput {
+            events: vec![
+                egui::Event::PointerMoved(text_rect.center()),
+                egui::Event::PointerButton {
+                    pos: text_rect.center(),
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::default(),
+                },
+                egui::Event::PointerButton {
+                    pos: text_rect.center(),
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::default(),
+                },
+            ],
+            ..input.clone()
+        };
+        let _ = ctx.run(click, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.tool_settings_section(ui);
+            });
+        });
+        let typed = egui::RawInput {
+            events: vec![egui::Event::Text("Hi".to_owned())],
+            screen_rect: input.screen_rect,
+            ..Default::default()
+        };
+        let _ = ctx.run(typed, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.tool_settings_section(ui);
+            });
+        });
+        assert_eq!(app.path_text, "Hi", "typing in the box must update the live path text");
+        app.add_path_point(vpaint_core::geom::Point::new(30, 12));
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.tool_settings_section(ui);
+            });
+        });
+        assert!(
+            ctx.data(|data| data.get_temp::<bool>(egui::Id::new("vpaint_path_commit_enabled")))
+                .unwrap_or(false),
+            "two points enable commit"
+        );
+    }
 
     fn floating_tool_input() -> egui::RawInput {
         egui::RawInput {
