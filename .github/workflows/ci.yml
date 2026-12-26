@@ -29,7 +29,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libfontconfig1-dev libvulkan1 mesa-vulkan-drivers
+            pkg-config libfontconfig1-dev libdav1d-dev libvulkan1 mesa-vulkan-drivers
 
       - name: Format
         run: cargo fmt --all -- --check
