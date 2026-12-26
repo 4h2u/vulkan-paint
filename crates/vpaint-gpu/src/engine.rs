@@ -33,6 +33,7 @@ use vpaint_core::{
 use crate::error::GpuError;
 
 mod adjustments;
+mod ai_upscale;
 
 /// Size of the `LayerParams` uniform struct (`u32`, `u32`, `u32`, `f32`).
 const PARAMS_SIZE: u64 = 16;
@@ -750,6 +751,9 @@ pub struct GpuEngine {
     size: (u32, u32),
     max_dimension: u32,
     backend_info: OnceLock<String>,
+    /// Anime4K pipelines, created on the first upscale so a shader failure
+    /// cannot take down compositing.
+    ai_kernels: Option<ai_upscale::GpuKernels>,
 }
 
 impl GpuEngine {
@@ -1449,6 +1453,7 @@ impl GpuEngine {
             size: (1, 1),
             max_dimension,
             backend_info: OnceLock::new(),
+            ai_kernels: None,
         })
     }
 

@@ -2468,6 +2468,9 @@ pub(crate) struct EditorApp {
     /// “Resize image…” dialog open (Image menu).
     pub(crate) show_resize_dialog: bool,
     pub(crate) resize_state: ResizeDialogState,
+    /// Anime4K 2×/4× dialog (Image menu and Effects menu).
+    pub(crate) show_ai_upscale_dialog: bool,
+    pub(crate) ai_upscale_state: crate::ai_upscale_ui::AiUpscaleDialogState,
     /// Levels dialog open (Effects menu).
     pub(crate) show_levels_dialog: bool,
     pub(crate) levels_params: LevelsParams,
@@ -3035,6 +3038,8 @@ impl EditorApp {
             blur_params: BlurParams::default(),
             show_resize_dialog: false,
             resize_state: ResizeDialogState::new(1280, 800),
+            show_ai_upscale_dialog: false,
+            ai_upscale_state: crate::ai_upscale_ui::AiUpscaleDialogState::default(),
             show_levels_dialog: false,
             levels_params: LevelsParams::default(),
             show_posterize_dialog: false,
@@ -4263,6 +4268,7 @@ impl EditorApp {
             || self.show_brightness_contrast
             || self.show_blur_dialog
             || self.show_resize_dialog
+            || self.show_ai_upscale_dialog
             || self.show_levels_dialog
             || self.show_posterize_dialog
             || self.show_pixelate_dialog
@@ -4319,6 +4325,7 @@ impl EditorApp {
             self.show_brightness_contrast = false;
             self.show_blur_dialog = false;
             self.show_resize_dialog = false;
+            self.show_ai_upscale_dialog = false;
             self.show_levels_dialog = false;
             self.show_posterize_dialog = false;
             self.show_pixelate_dialog = false;

@@ -677,6 +677,62 @@ fn assign_fresh_ids(layer: &mut Layer, next_id: &mut LayerId) {
     }
 }
 
+fn ai_upscale_layers<F>(
+    layers: &mut [Layer],
+    doc_width: u32,
+    doc_height: u32,
+    factor: u32,
+    scope: crate::ai_upscale::AiUpscaleScope,
+    active_id: crate::layer::LayerId,
+    selection: Option<&crate::selection::Selection>,
+    upscale: &mut F,
+) -> Result<(), crate::ai_upscale::AiUpscaleError>
+where
+    F: FnMut(&Surface, u32) -> Result<Surface, crate::ai_upscale::AiUpscaleError>,
+{
+    use crate::ai_upscale::AiUpscaleScope;
+    use crate::surface::ResampleFilter;
+
+    let (out_w, out_h) = crate::ai_upscale::output_size(doc_width, doc_height, factor)?;
+    for layer in layers.iter_mut() {
+        if layer.surface.width() != doc_width || layer.surface.height() != doc_height {
+            layer.surface =
+                layer
+                    .surface
+                    .resampled(doc_width, doc_height, ResampleFilter::Bilinear);
+        }
+        let cnn = !layer.is_group() && (scope == AiUpscaleScope::Document || layer.id == active_id);
+        if cnn {
+            layer.surface = crate::ai_upscale::upscale_layer_surface(
+                &layer.surface,
+                factor,
+                selection,
+                &mut *upscale,
+            )?;
+        } else {
+            layer.surface = layer
+                .surface
+                .resampled(out_w, out_h, ResampleFilter::Bilinear);
+        }
+        if let Some(mask) = layer.mask.as_mut() {
+            mask.surface = mask
+                .surface
+                .resampled(out_w, out_h, ResampleFilter::Bilinear);
+        }
+        ai_upscale_layers(
+            &mut layer.children,
+            doc_width,
+            doc_height,
+            factor,
+            scope,
+            active_id,
+            selection,
+            upscale,
+        )?;
+    }
+    Ok(())
+}
+
 /// Apply `transform` to every layer/mask surface in the tree (groups included).
 fn for_each_surface_mut(layers: &mut [Layer], transform: &mut impl FnMut(&mut Surface)) {
     for layer in layers {
@@ -2173,6 +2229,82 @@ impl Document {
         self.height = height;
         self.selection = None;
         true
+    }
+
+    /// Anime4K Mode A (CNN-S) 2×/4× upscale. See [`crate::ai_upscale`].
+    ///
+    /// The document grows by the integer factor. A selection restricts the CNN
+    /// to its bounds on the layers that are upscaled; unselected pixels are
+    /// bilinear. The selection mask is nearest-scaled so the same pixels stay
+    /// selected. Masks are always bilinear. Fails without mutating the document.
+    pub fn ai_upscale(
+        &mut self,
+        spec: crate::ai_upscale::AiUpscaleSpec,
+    ) -> Result<crate::ai_upscale::AiUpscaleReport, crate::ai_upscale::AiUpscaleError> {
+        self.ai_upscale_with(spec, crate::ai_upscale::upscale_surface)
+    }
+
+    /// Like [`Self::ai_upscale`], but `upscale` produces the CNN result for one
+    /// surface. The GPU bridge passes a device callback; tests and the CPU
+    /// fallback pass [`crate::ai_upscale::upscale_surface`].
+    pub fn ai_upscale_with<F>(
+        &mut self,
+        spec: crate::ai_upscale::AiUpscaleSpec,
+        mut upscale: F,
+    ) -> Result<crate::ai_upscale::AiUpscaleReport, crate::ai_upscale::AiUpscaleError>
+    where
+        F: FnMut(&Surface, u32) -> Result<Surface, crate::ai_upscale::AiUpscaleError>,
+    {
+        use crate::ai_upscale::{AiUpscaleError, AiUpscaleReport, AiUpscaleScope};
+
+        let factor = spec.factor;
+        let (out_w, out_h) = crate::ai_upscale::output_size(self.width, self.height, factor)?;
+        if let Some(selection) = &self.selection {
+            if selection.width() != self.width || selection.height() != self.height {
+                return Err(AiUpscaleError::SelectionMismatch {
+                    sel_width: selection.width(),
+                    sel_height: selection.height(),
+                    width: self.width,
+                    height: self.height,
+                });
+            }
+            if selection.bounds().is_none() {
+                return Err(AiUpscaleError::EmptySelection);
+            }
+        }
+        if spec.scope == AiUpscaleScope::ActiveLayer && self.active_layer().is_group() {
+            return Err(AiUpscaleError::ActiveIsGroup);
+        }
+        let active_id = self.active_layer().id;
+        let selection = self.selection.clone();
+        let bounds = selection
+            .as_ref()
+            .and_then(crate::selection::Selection::bounds);
+        let mut layers = self.layers.clone();
+        ai_upscale_layers(
+            &mut layers,
+            self.width,
+            self.height,
+            factor,
+            spec.scope,
+            active_id,
+            selection.as_ref(),
+            &mut upscale,
+        )?;
+        self.layers = layers;
+        self.width = out_w;
+        self.height = out_h;
+        self.selection =
+            selection.map(|selection| crate::ai_upscale::scale_selection(&selection, factor));
+        Ok(AiUpscaleReport {
+            input_width: out_w / factor,
+            input_height: out_h / factor,
+            output_width: out_w,
+            output_height: out_h,
+            factor,
+            scope: spec.scope,
+            selection_bounds: bounds,
+        })
     }
 
     /// Change the canvas size, keeping existing pixels aligned to `anchor`.

@@ -234,6 +234,23 @@ impl GpuBridge {
                 .map_err(|err| format!("GPU effect \"{}\" failed: {err}", spec.label())),
         )
     }
+
+    /// Anime4K 2×/4× on the eframe wgpu device.
+    ///
+    /// `None` means no GPU engine is running. `Some(Err)` is a real GPU error;
+    /// the caller falls back to `vpaint_core::upscale_surface` and shows it.
+    pub(crate) fn apply_ai_upscale(
+        &mut self,
+        input: &Surface,
+        factor: u32,
+    ) -> Option<Result<Surface, String>> {
+        let engine = self.engine.as_mut()?;
+        Some(
+            engine
+                .apply_ai_upscale(input, factor)
+                .map_err(|err| format!("GPU AI Upscale failed: {err}")),
+        )
+    }
 }
 
 #[cfg(test)]

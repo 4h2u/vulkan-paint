@@ -9,6 +9,7 @@
 mod acquire;
 mod actions;
 mod ai_colorize;
+mod ai_upscale_ui;
 mod app;
 mod canvas;
 mod clipboard;

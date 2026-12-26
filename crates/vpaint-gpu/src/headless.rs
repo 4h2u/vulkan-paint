@@ -6893,3 +6893,49 @@ fn bit_crush_edges_and_vertical_dropout_are_bit_exact_on_odd_sizes() {
         assert_effect_matches_cpu(&mut engine, &surface, &spec, 0);
     }
 }
+
+#[test]
+fn ai_upscale_gpu_matches_cpu_on_odd_sizes_and_preserves_alpha() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surface = Surface::transparent(3, 5);
+    for y in 0..5 {
+        for x in 0..3 {
+            let alpha = if x == 0 { 0 } else { 200 };
+            surface.set(
+                Point::new(x, y),
+                Rgba8::new((x * 80) as u8, (y * 40) as u8, 30, alpha),
+            );
+        }
+    }
+    surface.set(Point::new(1, 2), Rgba8::new(0, 0, 0, 255));
+    surface.set(Point::new(2, 2), Rgba8::new(255, 255, 255, 255));
+    for factor in [2u32, 4] {
+        let cpu = vpaint_core::upscale_surface(&surface, factor).expect("cpu upscale");
+        let gpu = engine
+            .apply_ai_upscale(&surface, factor)
+            .unwrap_or_else(|err| panic!("GPU AI upscale {factor}× failed: {err}"));
+        assert_eq!(
+            (gpu.width(), gpu.height()),
+            (cpu.width(), cpu.height()),
+            "{factor}× size"
+        );
+        let mut worst = 0u8;
+        for (got, expected) in gpu.pixels().iter().zip(cpu.pixels()) {
+            assert_eq!(got.a, expected.a, "{factor}× alpha");
+            worst = worst
+                .max(got.r.abs_diff(expected.r))
+                .max(got.g.abs_diff(expected.g))
+                .max(got.b.abs_diff(expected.b));
+        }
+        assert!(
+            worst <= 1,
+            "GPU/CPU AI upscale {factor}× differed by {worst}/255"
+        );
+        let alpha = vpaint_core::ai_upscale::resampled_alpha(&surface, factor).expect("alpha");
+        assert!(gpu.pixels().iter().zip(alpha).all(|(px, a)| px.a == a));
+    }
+    let err = engine.apply_ai_upscale(&surface, 3).unwrap_err();
+    assert!(err.to_string().contains("2 or 4"), "{err}");
+}

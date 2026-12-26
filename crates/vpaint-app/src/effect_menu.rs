@@ -868,6 +868,15 @@ impl EditorApp {
         }
         ui.separator();
         if ui
+            .add_enabled(true, crate::theme::CornerButton::new("AI Upscale…"))
+            .on_hover_text("Anime4K 2×/4× on the GPU. Changes the canvas size.")
+            .clicked()
+        {
+            self.open_ai_upscale_dialog();
+            ui.close_menu();
+        }
+        ui.separator();
+        if ui
             .add_enabled(
                 has_active && self.last_effect.is_some(),
                 crate::theme::CornerButton::new("Repeat Last Effect    Ctrl+F"),

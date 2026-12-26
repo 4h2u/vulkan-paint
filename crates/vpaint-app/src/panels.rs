@@ -521,6 +521,10 @@ impl super::app::EditorApp {
                             self.open_resize_dialog();
                             ui.close_menu();
                         }
+                        if crate::theme::button(ui, "AI Upscale…").clicked() {
+                            self.open_ai_upscale_dialog();
+                            ui.close_menu();
+                        }
                         if crate::theme::button(ui, "Canvas Size…    Ctrl+Shift+R").clicked() {
                             self.open_canvas_size_dialog();
                             ui.close_menu();
@@ -4944,6 +4948,9 @@ impl super::app::EditorApp {
         }
         if self.show_resize_dialog {
             self.resize_dialog(ctx);
+        }
+        if self.show_ai_upscale_dialog {
+            self.ai_upscale_dialog(ctx);
         }
         if self.show_feather_dialog {
             self.feather_dialog(ctx);

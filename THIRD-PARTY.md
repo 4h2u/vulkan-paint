@@ -27,6 +27,41 @@ Native/system components used when available:
 - Little CMS 2 (`liblcms2`): MIT; dynamically loaded for ICC color management.
 - dav1d: BSD-2-Clause; AVIF decoding through `dav1d`/`image` when enabled.
 
+Adapted shader kernels:
+
+- Anime4K CNN-S restore/upscale kernels (`crates/vpaint-core/src/ai_upscale/weights.rs`,
+  WGSL runners in `crates/vpaint-gpu/shaders/anime4k_conv.wgsl` and
+  `anime4k_dts.wgsl`): MIT License, Copyright (c) 2019-2021 bloc97.
+  Adapted from `glsl/Restore/Anime4K_Restore_CNN_S.glsl` and
+  `glsl/Upscale/Anime4K_Upscale_CNN_x2_S.glsl` in
+  <https://github.com/bloc97/Anime4K>. The convolution weights are compiled
+  into the binary; they are not downloaded. Stored alpha is bilinear-resampled
+  rather than residual-adjusted. The MIT notice is reproduced below.
+
+```
+MIT License
+
+Copyright (c) 2019-2021 bloc97
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 Bundled assets:
 
 - DejaVu Sans and DejaVu Sans Mono (ASCII Wake plugin): Bitstream Vera + Arev
