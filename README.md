@@ -53,6 +53,17 @@ cargo build --release -p vpaint-app
 ./target/release/vpaint
 ```
 
+## Linux-Installation
+
+`./install.sh` (or the lower-level `scripts/install-local.sh`) installs into `$PREFIX` (default `~/.local`):
+
+- Binary: `$PREFIX/lib/vpaint/vpaint`, symlink `$PREFIX/bin/vpaint`
+- Desktop entry: `$PREFIX/share/applications/vpaint.desktop` (`Exec=vpaint %F`)
+- MIME package: `$PREFIX/share/mime/packages/vpaint.xml` (`application/x-vpaint`)
+- Icon and updater helper under `$PREFIX/share` and `$PREFIX/lib/vpaint`
+
+Remove the installation with `./install.sh --uninstall`.
+
 ### Requirements
 
 - Linux x86_64, X11 or Wayland
