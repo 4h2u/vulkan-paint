@@ -140,48 +140,55 @@ impl EditorApp {
     }
 
     pub(crate) fn ai_upscale_dialog(&mut self, ctx: &egui::Context) {
-        let mut open = true;
-        let mut apply = false;
-        let mut cancel = false;
         let width = self.doc.width();
         let height = self.doc.height();
-        let factor = self.ai_upscale_state.factor;
-        let target = target_label(width, height, factor);
-        let group_blocked = self.ai_upscale_state.scope == AiUpscaleScope::ActiveLayer
-            && self.doc.active_layer().is_group();
-        let empty_selection = self
-            .doc
-            .selection()
-            .is_some_and(|selection| selection.bounds().is_none());
-        egui::Window::new("AI Upscale")
-            .id(egui::Id::new("vpaint_ai_upscale_dialog"))
-            .collapsible(false)
-            .resizable(false)
-            .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .show(ctx, |ui| {
-                ui.set_min_width(360.0);
+        let mut reset = false;
+        let (apply, close) = crate::effects::effect_dialog_frame(
+            ctx,
+            "AI Upscale",
+            "vpaint_ai_upscale_dialog",
+            |ui| {
+                if self.ai_upscale_state.scope == AiUpscaleScope::ActiveLayer {
+                    self.effect_layer_caption(ui);
+                } else {
+                    ui.label("Target: whole document (all bitmap layers).");
+                    if self.doc.selection().is_some() {
+                        ui.label("Selection active: only the selection is upscaled.");
+                    } else {
+                        ui.label("Without a selection the whole document is upscaled.");
+                    }
+                }
+                ui.separator();
                 ui.label("Anime4K Mode A (CNN-S), line-art upscale. No model download.");
                 ui.label("MIT, Copyright (c) 2019-2021 bloc97.");
-                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label("Scale:");
-                    ui.radio_value(&mut self.ai_upscale_state.factor, 2, "2×");
-                    ui.radio_value(&mut self.ai_upscale_state.factor, 4, "4×");
+                    crate::theme::selectable_value(ui, &mut self.ai_upscale_state.factor, 2, "2×");
+                    crate::theme::selectable_value(ui, &mut self.ai_upscale_state.factor, 4, "4×");
                 });
                 ui.horizontal(|ui| {
                     ui.label("Apply to:");
-                    ui.radio_value(
+                    crate::theme::selectable_value(
+                        ui,
                         &mut self.ai_upscale_state.scope,
                         AiUpscaleScope::Document,
                         "Document",
                     );
-                    ui.radio_value(
+                    crate::theme::selectable_value(
+                        ui,
                         &mut self.ai_upscale_state.scope,
                         AiUpscaleScope::ActiveLayer,
                         "Active layer",
                     );
                 });
+                let factor = self.ai_upscale_state.factor;
+                let target = target_label(width, height, factor);
+                let group_blocked = self.ai_upscale_state.scope == AiUpscaleScope::ActiveLayer
+                    && self.doc.active_layer().is_group();
+                let empty_selection = self
+                    .doc
+                    .selection()
+                    .is_some_and(|selection| selection.bounds().is_none());
                 match &target {
                     Ok(text) => ui.label(text),
                     Err(err) => ui.colored_label(egui::Color32::from_rgb(200, 80, 60), err),
@@ -196,8 +203,6 @@ impl EditorApp {
                         egui::Color32::from_rgb(200, 80, 60),
                         "The selection is empty.",
                     );
-                } else {
-                    ui.label("No selection: the whole target is upscaled.");
                 }
                 if group_blocked {
                     ui.colored_label(
@@ -207,22 +212,28 @@ impl EditorApp {
                 }
                 ui.label("Alpha is bilinear-resampled and not recolored. Undo restores the size.");
                 self.show_ai_preview(ui, ctx);
-                if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                    cancel = true;
+                let can_apply = target.is_ok() && !group_blocked && !empty_selection;
+                match crate::effects::effect_dialog_buttons_with_apply(ui, can_apply) {
+                    crate::effects::EffectDialogClick::Reset => {
+                        reset = true;
+                        (false, false)
+                    }
+                    crate::effects::EffectDialogClick::Apply => (true, false),
+                    crate::effects::EffectDialogClick::Cancel => (false, true),
+                    crate::effects::EffectDialogClick::None => (false, false),
                 }
-                ui.horizontal(|ui| {
-                    let can_apply = target.is_ok() && !group_blocked && !empty_selection;
-                    if ui
-                        .add_enabled(can_apply, crate::theme::CornerButton::new("Apply"))
-                        .clicked()
-                    {
-                        apply = true;
-                    }
-                    if crate::theme::button(ui, "Cancel").clicked() {
-                        cancel = true;
-                    }
-                });
-            });
+            },
+        );
+        if reset {
+            self.ai_upscale_state.factor = 2;
+            self.ai_upscale_state.scope = AiUpscaleScope::Document;
+            self.ai_upscale_state.preview = None;
+            self.ai_upscale_state.preview_key = 0;
+            self.ai_upscale_state.preview_cache_key = None;
+            if let Some(id) = self.ai_upscale_state.preview_job.take() {
+                self.ai_jobs.cancel(id);
+            }
+        }
         if apply {
             let spec = self.ai_upscale_state.spec();
             self.show_ai_upscale_dialog = false;
@@ -231,7 +242,7 @@ impl EditorApp {
                 self.ai_jobs.cancel(id);
             }
             self.apply_ai_upscale(spec);
-        } else if cancel || !open {
+        } else if close {
             self.show_ai_upscale_dialog = false;
             self.ai_upscale_state.preview = None;
             if let Some(id) = self.ai_upscale_state.preview_job.take() {
@@ -263,16 +274,18 @@ impl EditorApp {
                 self.ai_jobs.cancel(id);
             }
             let job_source = source.clone();
-            let id = self.ai_jobs.submit("ai-upscale", JobPhase::Preview, move |cancel, progress| {
-                progress.store(10, std::sync::atomic::Ordering::Relaxed);
-                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                    return Err("cancelled".into());
-                }
-                let preview = vpaint_core::upscale_surface(&job_source, factor)
-                    .map_err(|err| err.to_string())?;
-                progress.store(100, std::sync::atomic::Ordering::Relaxed);
-                Ok(AiPayload::Surface(preview))
-            });
+            let id =
+                self.ai_jobs
+                    .submit("ai-upscale", JobPhase::Preview, move |cancel, progress| {
+                        progress.store(10, std::sync::atomic::Ordering::Relaxed);
+                        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                            return Err("cancelled".into());
+                        }
+                        let preview = vpaint_core::upscale_surface(&job_source, factor)
+                            .map_err(|err| err.to_string())?;
+                        progress.store(100, std::sync::atomic::Ordering::Relaxed);
+                        Ok(AiPayload::Surface(preview))
+                    });
             self.ai_upscale_state.preview_job = Some(id);
             self.ai_upscale_state.preview_cache_key = Some(key);
             ctx.request_repaint();
@@ -328,11 +341,7 @@ impl EditorApp {
     }
 }
 
-fn upscale_cache_key(
-    source: &Surface,
-    factor: u32,
-    focus: Option<vpaint_core::Rect>,
-) -> CacheKey {
+fn upscale_cache_key(source: &Surface, factor: u32, focus: Option<vpaint_core::Rect>) -> CacheKey {
     let mut layer_rev = u64::from(source.width()).wrapping_mul(0x9E37)
         ^ u64::from(source.height()).wrapping_mul(0x85EB);
     for (i, px) in source.pixels().iter().take(8).enumerate() {

@@ -286,16 +286,13 @@ impl crate::app::EditorApp {
         if !self.show_ai_colorize_dialog {
             return;
         }
-        let mut open = true;
-        let mut close = false;
-        let mut run = false;
         let mut cancel_job = false;
-        egui::Window::new("External AI colorize")
-            .id(egui::Id::new("vpaint_ai_colorize_dialog"))
-            .collapsible(false)
-            .resizable(true)
-            .open(&mut open)
-            .show(ctx, |ui| {
+        let mut reset = false;
+        let (apply, close) = crate::effects::effect_dialog_frame(
+            ctx,
+            "External AI Colorize",
+            "vpaint_ai_colorize_dialog",
+            |ui| {
                 ui.set_min_width(460.0);
                 ui.label("Optional external program. No weights are bundled or downloaded.");
                 ui.horizontal(|ui| {
@@ -354,26 +351,29 @@ impl crate::app::EditorApp {
                     }
                 });
                 ui.label(&self.ai_colorize_status);
-                ui.horizontal(|ui| {
-                    let busy = self.ai_job.is_some();
-                    if ui
-                        .add_enabled(!busy, crate::theme::CornerButton::new("Run"))
-                        .clicked()
-                    {
-                        run = true;
+                let busy = self.ai_job.is_some();
+                if busy && crate::theme::button(ui, "Cancel job").clicked() {
+                    cancel_job = true;
+                }
+                match crate::effects::effect_dialog_buttons_with_apply(ui, !busy) {
+                    crate::effects::EffectDialogClick::Reset => {
+                        reset = true;
+                        (false, false)
                     }
-                    if ui
-                        .add_enabled(busy, crate::theme::CornerButton::new("Cancel"))
-                        .clicked()
-                    {
-                        cancel_job = true;
-                    }
-                    if crate::theme::button(ui, "Close").clicked() {
-                        close = true;
-                    }
-                });
-            });
-        if run {
+                    crate::effects::EffectDialogClick::Apply => (true, false),
+                    crate::effects::EffectDialogClick::Cancel => (false, true),
+                    crate::effects::EffectDialogClick::None => (false, false),
+                }
+            },
+        );
+        if reset {
+            self.ai_colorize_preset = AiPreset::Custom;
+            self.ai_colorize_program.clear();
+            self.ai_colorize_args = AiPreset::Custom.default_args().to_owned();
+            self.ai_colorize_model.clear();
+            self.settings_dirty = true;
+        }
+        if apply {
             self.start_ai_colorize();
         }
         if cancel_job {
@@ -382,7 +382,7 @@ impl crate::app::EditorApp {
             }
             self.ai_colorize_status = "Cancelling…".to_owned();
         }
-        if close || !open {
+        if close {
             self.show_ai_colorize_dialog = false;
         }
     }

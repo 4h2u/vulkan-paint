@@ -8991,12 +8991,23 @@ pub(crate) enum EffectDialogClick {
 }
 
 pub(crate) fn effect_dialog_buttons(ui: &mut egui::Ui) -> EffectDialogClick {
+    effect_dialog_buttons_with_apply(ui, true)
+}
+
+/// Standard effect dialog action row with an optional disabled Apply button.
+pub(crate) fn effect_dialog_buttons_with_apply(
+    ui: &mut egui::Ui,
+    can_apply: bool,
+) -> EffectDialogClick {
     let mut click = EffectDialogClick::None;
     ui.horizontal(|ui| {
         if crate::theme::button(ui, "Reset").clicked() {
             click = EffectDialogClick::Reset;
         }
-        if crate::theme::button(ui, "Apply").clicked() {
+        if ui
+            .add_enabled(can_apply, crate::theme::CornerButton::new("Apply"))
+            .clicked()
+        {
             click = EffectDialogClick::Apply;
         }
         if crate::theme::button(ui, "Cancel").clicked() {

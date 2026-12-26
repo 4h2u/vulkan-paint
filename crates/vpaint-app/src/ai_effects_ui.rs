@@ -53,21 +53,18 @@ impl EditorApp {
             scope,
             active,
             selection.as_ref(),
-            &mut |surface| {
-                match gpu.apply_ai_restore(surface, kind, strength) {
-                    Some(Ok(out)) => Ok(out),
-                    Some(Err(message)) => {
-                        gpu_note = Some(message);
-                        Ok(vpaint_core::ai_restore(surface, kind, strength))
-                    }
-                    None => Ok(vpaint_core::ai_restore(surface, kind, strength)),
+            &mut |surface| match gpu.apply_ai_restore(surface, kind, strength) {
+                Some(Ok(out)) => Ok(out),
+                Some(Err(message)) => {
+                    gpu_note = Some(message);
+                    Ok(vpaint_core::ai_restore(surface, kind, strength))
                 }
+                None => Ok(vpaint_core::ai_restore(surface, kind, strength)),
             },
         );
         match result {
             Ok(()) => {
-                self.history
-                    .begin_transition_labeled(before, kind.label());
+                self.history.begin_transition_labeled(before, kind.label());
                 self.doc = working;
                 self.dirty = true;
                 self.gpu_dirty = true;
@@ -126,8 +123,7 @@ impl EditorApp {
                 };
                 let layer = self.doc.active_layer_mut();
                 layer.surface = masked;
-                self.history
-                    .begin_transition_labeled(before, effect);
+                self.history.begin_transition_labeled(before, effect);
                 self.dirty = true;
                 self.gpu_dirty = true;
                 self.status = format!("{effect} applied via local sidecar. No download.");
@@ -149,35 +145,62 @@ impl EditorApp {
     }
 
     fn restore_dialog(&mut self, ctx: &egui::Context, kind: AiRestoreKind, title: &str) {
-        let mut open = true;
-        let mut apply = false;
-        egui::Window::new(title)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.label(vpaint_core::AI_RESTORE_ATTRIBUTION);
-                ui.add(egui::Slider::new(&mut self.ai_tool_state.strength, 0.0..=match kind {
-                    AiRestoreKind::Denoise => 1.0,
-                    AiRestoreKind::Sharpen => 1.5,
-                }).text("Strength"));
-                ui.horizontal(|ui| {
-                    if ui.button("Active layer").clicked() {
-                        self.ai_tool_state.scope = AiUpscaleScope::ActiveLayer;
-                    }
-                    if ui.button("Document").clicked() {
-                        self.ai_tool_state.scope = AiUpscaleScope::Document;
-                    }
-                    ui.label(self.ai_tool_state.scope.label());
-                });
-                ui.label("Shader on the existing GPU. Not a neural model. Alpha is kept.");
-                if ui.button("Apply").clicked() {
-                    apply = true;
-                }
+        let id = match kind {
+            AiRestoreKind::Denoise => "vpaint_ai_denoise_dialog",
+            AiRestoreKind::Sharpen => "vpaint_ai_sharpen_dialog",
+        };
+        let mut reset = false;
+        let (apply, close) = crate::effects::effect_dialog_frame(ctx, title, id, |ui| {
+            self.effect_layer_caption(ui);
+            ui.separator();
+            ui.label(vpaint_core::AI_RESTORE_ATTRIBUTION);
+            crate::theme::note_slider(ui.ctx());
+            ui.add(
+                egui::Slider::new(
+                    &mut self.ai_tool_state.strength,
+                    0.0..=match kind {
+                        AiRestoreKind::Denoise => 1.0,
+                        AiRestoreKind::Sharpen => 1.5,
+                    },
+                )
+                .text("Strength"),
+            );
+            ui.horizontal(|ui| {
+                ui.label("Apply to:");
+                crate::theme::selectable_value(
+                    ui,
+                    &mut self.ai_tool_state.scope,
+                    AiUpscaleScope::ActiveLayer,
+                    "Active layer",
+                );
+                crate::theme::selectable_value(
+                    ui,
+                    &mut self.ai_tool_state.scope,
+                    AiUpscaleScope::Document,
+                    "Document",
+                );
             });
+            ui.label("Shader on the existing GPU. Not a neural model. Alpha is kept.");
+            match crate::effects::effect_dialog_buttons(ui) {
+                crate::effects::EffectDialogClick::Reset => {
+                    reset = true;
+                    (false, false)
+                }
+                crate::effects::EffectDialogClick::Apply => (true, false),
+                crate::effects::EffectDialogClick::Cancel => (false, true),
+                crate::effects::EffectDialogClick::None => (false, false),
+            }
+        });
+        if reset {
+            let defaults = AiToolState::default();
+            self.ai_tool_state.strength = defaults.strength;
+            self.ai_tool_state.scope = defaults.scope;
+        }
         if apply {
             self.show_ai_denoise_dialog = false;
             self.show_ai_sharpen_dialog = false;
             self.apply_ai_restore(kind);
-        } else if !open {
+        } else if close {
             self.show_ai_denoise_dialog = false;
             self.show_ai_sharpen_dialog = false;
         }
@@ -211,9 +234,15 @@ impl EditorApp {
         note: &str,
         eraser: bool,
     ) {
-        let mut open = true;
-        let mut apply = false;
-        egui::Window::new(title).open(&mut open).show(ctx, |ui| {
+        let id = if eraser {
+            "vpaint_ai_eraser_dialog"
+        } else {
+            "vpaint_ai_matte_dialog"
+        };
+        let mut reset = false;
+        let (apply, close) = crate::effects::effect_dialog_frame(ctx, title, id, |ui| {
+            self.effect_layer_caption(ui);
+            ui.separator();
             ui.label(note);
             ui.label("Sidecar program");
             ui.text_edit_singleline(&mut self.ai_tool_state.program);
@@ -223,11 +252,28 @@ impl EditorApp {
             } else {
                 ui.text_edit_singleline(&mut self.ai_tool_state.matte_model);
             }
-            ui.label("Not linked to ONNX Runtime. A missing program is an error, not a fake AI result.");
-            if ui.button("Run").clicked() {
-                apply = true;
+            ui.label("Apply runs this local command once. Nothing is downloaded.");
+            ui.label(
+                "Not linked to ONNX Runtime. A missing program is an error, not a fake AI result.",
+            );
+            match crate::effects::effect_dialog_buttons(ui) {
+                crate::effects::EffectDialogClick::Reset => {
+                    reset = true;
+                    (false, false)
+                }
+                crate::effects::EffectDialogClick::Apply => (true, false),
+                crate::effects::EffectDialogClick::Cancel => (false, true),
+                crate::effects::EffectDialogClick::None => (false, false),
             }
         });
+        if reset {
+            self.ai_tool_state.program.clear();
+            if eraser {
+                self.ai_tool_state.eraser_model.clear();
+            } else {
+                self.ai_tool_state.matte_model.clear();
+            }
+        }
         if apply {
             let model = if eraser {
                 self.ai_tool_state.eraser_model.clone()
@@ -237,7 +283,7 @@ impl EditorApp {
             self.show_ai_eraser_dialog = false;
             self.show_ai_matte_dialog = false;
             self.apply_ai_sidecar(effect, &model);
-        } else if !open {
+        } else if close {
             self.show_ai_eraser_dialog = false;
             self.show_ai_matte_dialog = false;
         }
@@ -282,7 +328,9 @@ pub(crate) fn validate_sidecar(program: &str, model: &str) -> Result<(), String>
         .and_then(|name| name.to_str())
         .unwrap_or(program);
     if matches!(name, "curl" | "wget" | "cargo" | "pip" | "pip3") {
-        return Err(format!("{name} is not a sidecar. Weights are never downloaded."));
+        return Err(format!(
+            "{name} is not a sidecar. Weights are never downloaded."
+        ));
     }
     if model.trim().is_empty() {
         return Err("Set a local model path. Nothing is downloaded.".into());
@@ -325,7 +373,9 @@ fn run_sidecar(
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break,
             Ok(Some(status)) => {
-                return Err(format!("Sidecar failed ({status}). No AI result was invented."));
+                return Err(format!(
+                    "Sidecar failed ({status}). No AI result was invented."
+                ));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(err) => return Err(err.to_string()),
@@ -364,7 +414,11 @@ mod tests {
 
     #[test]
     fn sidecar_validation_refuses_downloads() {
-        assert!(validate_sidecar("", "model.bin").unwrap_err().contains("Nothing is downloaded"));
+        assert!(
+            validate_sidecar("", "model.bin")
+                .unwrap_err()
+                .contains("Nothing is downloaded")
+        );
         assert!(validate_sidecar("curl", "model.bin").is_err());
         assert!(validate_sidecar("/usr/bin/sidecar", "https://example.invalid/w").is_err());
         assert!(validate_sidecar("/usr/bin/sidecar", "/tmp/migan.onnx").is_ok());
@@ -407,10 +461,16 @@ mod tests {
         let mut app = EditorApp::test_new(Document::new(2, 2));
         app.doc.active_layer_mut().surface = Surface::new(2, 2, Rgba8::new(9, 8, 7, 255));
         app.ai_tool_state.program = script.display().to_string();
-        app.apply_ai_sidecar("inpaint", &dir.join("local-migan.onnx").display().to_string());
+        app.apply_ai_sidecar(
+            "inpaint",
+            &dir.join("local-migan.onnx").display().to_string(),
+        );
         assert!(app.error.is_none(), "{:?}", app.error);
         assert_eq!(
-            app.doc.active_layer().surface.get(vpaint_core::Point::new(0, 0)),
+            app.doc
+                .active_layer()
+                .surface
+                .get(vpaint_core::Point::new(0, 0)),
             Some(Rgba8::new(9, 8, 7, 255))
         );
         assert!(app.history.can_undo());
