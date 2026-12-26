@@ -6971,3 +6971,81 @@ fn ai_upscale_gpu_flat_field_has_no_grid_and_neutral_lines_stay_gray() {
     assert!(max_chroma <= 2, "neutral line chroma {max_chroma}");
     assert!(gpu.pixels().iter().any(|px| px.r < 40));
 }
+
+#[test]
+fn ai_upscale_tiles_under_a_forced_binding_limit_and_matches_cpu() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut surface = Surface::transparent(65, 41);
+    for y in 0..41 {
+        for x in 0..65 {
+            let alpha = if x % 17 == 0 { 0 } else { 220 };
+            surface.set(
+                Point::new(x, y),
+                Rgba8::new(
+                    if x == 32 { 0 } else { (x * 4) as u8 },
+                    if y == 20 { 0 } else { (y * 6) as u8 },
+                    30,
+                    alpha,
+                ),
+            );
+        }
+    }
+    for factor in [2u32, 4] {
+        // Under the full-frame map, above a halo-expanded 1 px tile.
+        let limit = if factor == 4 { 600_000 } else { 160_000 };
+        engine.set_ai_binding_limit_override(Some(limit));
+        let cpu = vpaint_core::upscale_surface(&surface, factor).expect("cpu");
+        let gpu = engine
+            .apply_ai_upscale(&surface, factor)
+            .unwrap_or_else(|err| panic!("{factor}× tiled GPU failed: {err}"));
+        assert!(
+            engine.last_ai_tile_count() > 1,
+            "{factor}× used {} tiles",
+            engine.last_ai_tile_count()
+        );
+        assert!(
+            engine.last_ai_peak_binding_bytes() <= limit,
+            "peak {} exceeds forced limit {limit}",
+            engine.last_ai_peak_binding_bytes()
+        );
+        assert_eq!((gpu.width(), gpu.height()), (cpu.width(), cpu.height()));
+        let mut worst = 0u8;
+        for (got, expected) in gpu.pixels().iter().zip(cpu.pixels()) {
+            worst = worst
+                .max(got.r.abs_diff(expected.r))
+                .max(got.g.abs_diff(expected.g))
+                .max(got.b.abs_diff(expected.b))
+                .max(got.a.abs_diff(expected.a));
+        }
+        assert!(worst <= 1, "{factor}× tiled GPU differed by {worst}/255");
+    }
+    let stats = engine.ai_resource_stats();
+    assert!(
+        stats.checkout_hits > 0 || stats.recycled > 0,
+        "tile buffers were not reused: {stats:?}"
+    );
+}
+
+#[test]
+fn ai_upscale_2900x4096_uses_the_gpu_under_the_device_binding_limit() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let surface = Surface::new(2900, 4096, Rgba8::new(240, 240, 240, 255));
+    let started = std::time::Instant::now();
+    let gpu = engine
+        .apply_ai_upscale(&surface, 2)
+        .unwrap_or_else(|err| panic!("2900×4096 GPU upscale failed: {err}"));
+    let elapsed = started.elapsed();
+    assert_eq!((gpu.width(), gpu.height()), (5800, 8192));
+    assert!(engine.last_ai_tile_count() > 1);
+    assert!(engine.last_ai_peak_binding_bytes() <= 134_217_728);
+    assert!(gpu.pixels().iter().all(|px| px.a == 255));
+    eprintln!(
+        "2900×4096 2× tiles={} peak={} bytes elapsed={elapsed:?}",
+        engine.last_ai_tile_count(),
+        engine.last_ai_peak_binding_bytes()
+    );
+}

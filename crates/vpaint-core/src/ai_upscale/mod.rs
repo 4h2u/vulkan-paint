@@ -49,6 +49,19 @@ pub const CLAMP_HIGHLIGHTS_KERNEL: i32 = 5;
 /// range still get the residual. Must match `FLAT_RESIDUAL_RANGE` in
 /// `anime4k_dts.wgsl`.
 pub const FLAT_RESIDUAL_RANGE: f32 = 12.0 / 255.0;
+/// Source pixels of context each tile keeps outside the region it writes.
+///
+/// Restore is four 3×3 convs (radius 4). Each x2 stage is four 3×3 convs plus
+/// a depth-to-space sample of radius 1 (radius 4). 2× therefore needs 8 source
+/// pixels; 4× needs about 10 because the second stage's halo is measured on the
+/// 2× image. 20 px covers that plus the 5×5 highlight-stat neighborhood. 2×
+/// seams match a full-frame run; 4× stays within 1 LSB.
+pub const TILE_HALO: u32 = 20;
+/// Largest core tile side. The actual side is also capped by the binding budget.
+pub const TILE_SIDE_CAP: u32 = 1024;
+/// Fraction of the binding limit a single tile map may use.
+const TILE_BUDGET_NUM: u64 = 7;
+const TILE_BUDGET_DEN: u64 = 8;
 const CLAMP_HALF: i32 = 2;
 const LUMA_R: f32 = 0.299;
 const LUMA_G: f32 = 0.587;
@@ -271,6 +284,176 @@ pub fn finish_cnn(
         px[3] = a;
     }
     Ok(quantize(&image, out_w, out_h))
+}
+
+/// One GPU/CPU tile. `core` is the source rectangle whose upscaled pixels are
+/// kept. `crop` is `core` expanded by [`TILE_HALO`] and clipped to the image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpscaleTile {
+    pub core_x: u32,
+    pub core_y: u32,
+    pub core_w: u32,
+    pub core_h: u32,
+    pub crop_x: u32,
+    pub crop_y: u32,
+    pub crop_w: u32,
+    pub crop_h: u32,
+}
+
+/// How a frame is split so every `vec4<f32>` map stays under the binding budget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TilePlan {
+    pub tiles: Vec<UpscaleTile>,
+    pub tile_side: u32,
+    pub halo: u32,
+    /// Largest single storage buffer the plan will allocate (tile output map).
+    pub max_binding_bytes: u64,
+}
+
+/// Split `width`×`height` so a tile's final CNN map (`(side + 2·halo) · factor`)
+/// stays under `binding_limit` bytes, with a 7/8 margin. One tile when the
+/// full output already fits.
+pub fn plan_tiles(
+    width: u32,
+    height: u32,
+    factor: u32,
+    binding_limit: u64,
+) -> Result<TilePlan, AiUpscaleError> {
+    let (out_w, out_h) = output_size(width, height, factor)?;
+    if binding_limit < 16 {
+        return Err(AiUpscaleError::Backend(format!(
+            "AI Upscale storage binding limit {binding_limit} bytes is too small for one pixel"
+        )));
+    }
+    let budget = binding_limit / TILE_BUDGET_DEN * TILE_BUDGET_NUM;
+    let budget = budget.max(16).min(binding_limit.saturating_sub(16).max(16));
+    let full_bytes = u64::from(out_w) * u64::from(out_h) * 16;
+    let input_bytes = u64::from(width) * u64::from(height) * 16;
+    if full_bytes <= budget && input_bytes <= budget {
+        return Ok(TilePlan {
+            tiles: vec![UpscaleTile {
+                core_x: 0,
+                core_y: 0,
+                core_w: width,
+                core_h: height,
+                crop_x: 0,
+                crop_y: 0,
+                crop_w: width,
+                crop_h: height,
+            }],
+            tile_side: width.max(height),
+            halo: 0,
+            max_binding_bytes: full_bytes.max(input_bytes),
+        });
+    }
+    let side = max_tile_side(factor, budget)?;
+    let mut tiles = Vec::new();
+    let mut y = 0u32;
+    while y < height {
+        let core_h = side.min(height - y);
+        let mut x = 0u32;
+        while x < width {
+            let core_w = side.min(width - x);
+            tiles.push(tile_rect(x, y, core_w, core_h, width, height));
+            x += core_w;
+        }
+        y += core_h;
+    }
+    let max_binding_bytes = tiles
+        .iter()
+        .map(|tile| {
+            u64::from(tile.crop_w)
+                * u64::from(tile.crop_h)
+                * u64::from(factor)
+                * u64::from(factor)
+                * 16
+        })
+        .max()
+        .unwrap_or(16);
+    if max_binding_bytes > binding_limit {
+        return Err(AiUpscaleError::Backend(format!(
+            "AI Upscale tile of {max_binding_bytes} bytes still exceeds the {binding_limit} byte binding limit"
+        )));
+    }
+    Ok(TilePlan {
+        tiles,
+        tile_side: side,
+        halo: TILE_HALO,
+        max_binding_bytes,
+    })
+}
+
+fn max_tile_side(factor: u32, budget: u64) -> Result<u32, AiUpscaleError> {
+    // (side + 2*halo) * factor is the output side of the worst tile map.
+    let max_pixels = budget / 16;
+    let max_out_side = (max_pixels as f64).sqrt().floor() as u32;
+    let span = max_out_side / factor.max(1);
+    let side = span
+        .saturating_sub(TILE_HALO.saturating_mul(2))
+        .min(TILE_SIDE_CAP);
+    if side == 0 {
+        return Err(AiUpscaleError::Backend(format!(
+            "AI Upscale binding budget {budget} bytes cannot hold a {factor}× tile with a {TILE_HALO} px halo"
+        )));
+    }
+    Ok(side)
+}
+
+fn tile_rect(x: u32, y: u32, core_w: u32, core_h: u32, width: u32, height: u32) -> UpscaleTile {
+    let crop_x = x.saturating_sub(TILE_HALO);
+    let crop_y = y.saturating_sub(TILE_HALO);
+    let crop_r = (x + core_w + TILE_HALO).min(width);
+    let crop_b = (y + core_h + TILE_HALO).min(height);
+    UpscaleTile {
+        core_x: x,
+        core_y: y,
+        core_w,
+        core_h,
+        crop_x,
+        crop_y,
+        crop_w: crop_r - crop_x,
+        crop_h: crop_b - crop_y,
+    }
+}
+
+/// Run the CPU upscaler per tile and stitch the kept interiors. Used to prove
+/// the halo, and as the reference the GPU tile path must match.
+pub fn upscale_surface_tiled(
+    input: &Surface,
+    factor: u32,
+    binding_limit: u64,
+) -> Result<Surface, AiUpscaleError> {
+    let plan = plan_tiles(input.width(), input.height(), factor, binding_limit)?;
+    if plan.tiles.len() == 1 && plan.halo == 0 {
+        return upscale_surface(input, factor);
+    }
+    let (out_w, out_h) = output_size(input.width(), input.height(), factor)?;
+    let mut out = Surface::transparent(out_w, out_h);
+    for tile in &plan.tiles {
+        let crop = input
+            .cropped(Rect::new(
+                tile.crop_x as i32,
+                tile.crop_y as i32,
+                tile.crop_w,
+                tile.crop_h,
+            ))
+            .ok_or_else(|| {
+                AiUpscaleError::Backend("AI Upscale tile crop missed the image".into())
+            })?;
+        let up = upscale_surface(&crop, factor)?;
+        let local_x = (tile.core_x - tile.crop_x) * factor;
+        let local_y = (tile.core_y - tile.crop_y) * factor;
+        let keep_w = tile.core_w * factor;
+        let keep_h = tile.core_h * factor;
+        let piece = up
+            .cropped(Rect::new(local_x as i32, local_y as i32, keep_w, keep_h))
+            .ok_or_else(|| AiUpscaleError::Backend("AI Upscale tile interior was empty".into()))?;
+        out.copy_from(
+            &piece,
+            Point::new((tile.core_x * factor) as i32, (tile.core_y * factor) as i32),
+        );
+    }
+    Ok(out)
 }
 
 /// Centered (or focus-centered) crop of at most `max_edge` pixels, for the
@@ -910,6 +1093,78 @@ mod tests {
             }
         }
         (0..3).map(|i| max_px[i] - min_px[i]).max().unwrap()
+    }
+
+    #[test]
+    fn tile_plan_for_2900x4096_stays_under_128_mib() {
+        let limit = 134_217_728u64;
+        for factor in [2u32, 4] {
+            let plan = plan_tiles(2900, 4096, factor, limit).unwrap();
+            assert!(plan.tiles.len() > 1, "{factor}× should tile");
+            assert!(plan.max_binding_bytes <= limit);
+            assert!(plan.max_binding_bytes <= limit / 8 * 7 + 16);
+            let mut covered = vec![0u8; 2900 * 4096];
+            for tile in &plan.tiles {
+                assert!(tile.crop_x <= tile.core_x);
+                assert!(tile.crop_y <= tile.core_y);
+                assert!(tile.crop_x + tile.crop_w <= 2900);
+                assert!(tile.crop_y + tile.crop_h <= 4096);
+                assert!(tile.crop_w >= tile.core_w && tile.crop_h >= tile.core_h);
+                for y in tile.core_y..tile.core_y + tile.core_h {
+                    for x in tile.core_x..tile.core_x + tile.core_w {
+                        covered[(y * 2900 + x) as usize] += 1;
+                    }
+                }
+            }
+            assert!(covered.iter().all(|&n| n == 1));
+        }
+    }
+
+    #[test]
+    fn tiled_cpu_matches_full_frame_across_seams() {
+        let mut src = Surface::transparent(70, 53);
+        for y in 0..53 {
+            for x in 0..70 {
+                let on_edge = x == 32 || y == 24;
+                src.set(
+                    Point::new(x, y),
+                    if on_edge {
+                        Rgba8::new(0, 0, 0, 255)
+                    } else {
+                        Rgba8::new(
+                            (x * 3) as u8,
+                            (y * 5) as u8,
+                            40,
+                            if x == 0 { 0 } else { 200 },
+                        )
+                    },
+                );
+            }
+        }
+        // Small enough to force several tiles, large enough for a 12 px halo.
+        for factor in [2u32, 4] {
+            let limit = if factor == 4 { 900_000 } else { 220_000 };
+            let full = upscale_surface(&src, factor).unwrap();
+            let tiled = upscale_surface_tiled(&src, factor, limit).unwrap();
+            let plan = plan_tiles(src.width(), src.height(), factor, limit).unwrap();
+            assert!(
+                plan.tiles.len() > 1,
+                "{factor}× plan side {} tiles {} limit {limit}",
+                plan.tile_side,
+                plan.tiles.len()
+            );
+            assert_eq!(tiled.width(), full.width());
+            assert_eq!(tiled.height(), full.height());
+            let mut worst = 0u8;
+            for (got, expected) in tiled.pixels().iter().zip(full.pixels()) {
+                worst = worst
+                    .max(got.r.abs_diff(expected.r))
+                    .max(got.g.abs_diff(expected.g))
+                    .max(got.b.abs_diff(expected.b));
+                assert_eq!(got.a, expected.a, "{factor}× alpha seam");
+            }
+            assert!(worst <= 1, "{factor}× seam differed by {worst}/255");
+        }
     }
 
     #[test]

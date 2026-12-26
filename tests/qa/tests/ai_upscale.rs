@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use vpaint_core::{
     ANIME4K_ATTRIBUTION, AiUpscaleScope, AiUpscaleSpec, Document, History, Point, Rect, Rgba8,
-    Selection, Surface, ai_upscale_output_size, upscale_surface,
+    Selection, Surface, ai_upscale::plan_tiles, ai_upscale_output_size, upscale_surface,
 };
 
 fn line_surface() -> Surface {
@@ -40,6 +40,25 @@ fn flat_fields_have_no_grid_and_neutral_edges_stay_gray() {
         .unwrap();
     assert!(max_chroma <= 2, "chroma {max_chroma}");
     assert!(out.pixels().iter().any(|px| px.r < 40));
+}
+
+#[test]
+fn a_2900x4096_frame_is_tiled_under_the_128_mib_binding_limit() {
+    let limit = 134_217_728u64;
+    let full = 2900u64 * 4096 * 16;
+    assert!(
+        full > limit,
+        "the reported failure was a {full} byte input map"
+    );
+    for factor in [2u32, 4] {
+        let plan = plan_tiles(2900, 4096, factor, limit).expect("plan");
+        assert!(plan.tiles.len() > 1, "{factor}× tiles {}", plan.tiles.len());
+        assert!(
+            plan.max_binding_bytes < limit,
+            "{factor}× planned map {} bytes",
+            plan.max_binding_bytes
+        );
+    }
 }
 
 #[test]

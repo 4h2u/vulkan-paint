@@ -6,7 +6,10 @@
 //! Pipelines are created on first use: a shader failure does not take down the
 //! compositor.
 
-use vpaint_core::{Surface, ai_upscale::ConvPass};
+use vpaint_core::{
+    Point, Rect, Surface,
+    ai_upscale::{ConvPass, plan_tiles},
+};
 
 use super::ai_resources::{AiBufferPool, AiResourceStats};
 use super::{GpuEngine, GpuError, WORKGROUP_SIZE};
@@ -15,6 +18,9 @@ const CONV_SHADER: &str = include_str!("../../shaders/anime4k_conv.wgsl");
 const DTS_SHADER: &str = include_str!("../../shaders/anime4k_dts.wgsl");
 const FLAG_RELU: u32 = 1;
 const FLAG_ADD: u32 = 2;
+const STORAGE_USAGE: wgpu::BufferUsages = wgpu::BufferUsages::STORAGE
+    .union(wgpu::BufferUsages::COPY_SRC)
+    .union(wgpu::BufferUsages::COPY_DST);
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -54,12 +60,26 @@ pub(super) struct GpuKernels {
     upscale: Vec<wgpu::Buffer>,
     /// Readback/staging buffers reused only after `poll(Wait)`.
     pool: AiBufferPool,
+    last_tiles: u32,
+    last_peak_binding: u64,
 }
 
 impl GpuEngine {
-    /// Anime4K 2×/4× on this device. `Err` is a real GPU failure (shader, size,
-    /// readback); the caller falls back to the CPU reference.
+    /// Anime4K 2×/4× on this device. Large frames are split into overlapping
+    /// tiles so no storage binding exceeds the device limit. `Err` is a real
+    /// GPU failure; the caller falls back to the CPU reference.
     pub fn apply_ai_upscale(&mut self, input: &Surface, factor: u32) -> Result<Surface, GpuError> {
+        self.apply_ai_upscale_limited(input, factor, self.binding_limit())
+    }
+
+    /// Like [`Self::apply_ai_upscale`], but tile against `binding_limit` bytes.
+    /// Tests use a small limit to force seams without a 128 MiB image.
+    pub fn apply_ai_upscale_limited(
+        &mut self,
+        input: &Surface,
+        factor: u32,
+        binding_limit: u64,
+    ) -> Result<Surface, GpuError> {
         let (width, height) = (input.width(), input.height());
         let (out_w, out_h) =
             vpaint_core::ai_upscale::output_size(width, height, factor).map_err(|err| {
@@ -69,15 +89,85 @@ impl GpuEngine {
                     reason: err.to_string(),
                 }
             })?;
-        self.ensure_ai_kernels()?;
-        let features = self.run_ai_cnn(input, factor, out_w, out_h)?;
-        vpaint_core::ai_upscale::finish_cnn(&features, input, factor).map_err(|err| {
-            GpuError::InvalidSize {
-                width: out_w,
-                height: out_h,
+        let device_limit = self.device.limits().max_storage_buffer_binding_size as u64;
+        let device_buffer = self.device.limits().max_buffer_size;
+        let limit = binding_limit.min(device_limit).min(device_buffer);
+        let plan =
+            plan_tiles(width, height, factor, limit).map_err(|err| GpuError::InvalidSize {
+                width,
+                height,
                 reason: err.to_string(),
-            }
-        })
+            })?;
+        self.ensure_ai_kernels()?;
+        if let Some(kernels) = self.ai_kernels.as_mut() {
+            kernels.last_tiles = plan.tiles.len() as u32;
+            kernels.last_peak_binding = plan.max_binding_bytes;
+        }
+        let mut output = Surface::transparent(out_w, out_h);
+        for tile in &plan.tiles {
+            let crop = input
+                .cropped(Rect::new(
+                    tile.crop_x as i32,
+                    tile.crop_y as i32,
+                    tile.crop_w,
+                    tile.crop_h,
+                ))
+                .ok_or_else(|| {
+                    GpuError::Resource("AI upscale tile crop missed the image".into())
+                })?;
+            let crop_out_w = crop.width() * factor;
+            let crop_out_h = crop.height() * factor;
+            let features = self.run_ai_cnn(&crop, factor, crop_out_w, crop_out_h, limit)?;
+            let finished =
+                vpaint_core::ai_upscale::finish_cnn(&features, &crop, factor).map_err(|err| {
+                    GpuError::InvalidSize {
+                        width: crop_out_w,
+                        height: crop_out_h,
+                        reason: err.to_string(),
+                    }
+                })?;
+            let local_x = (tile.core_x - tile.crop_x) * factor;
+            let local_y = (tile.core_y - tile.crop_y) * factor;
+            let piece = finished
+                .cropped(Rect::new(
+                    local_x as i32,
+                    local_y as i32,
+                    tile.core_w * factor,
+                    tile.core_h * factor,
+                ))
+                .ok_or_else(|| GpuError::Resource("AI upscale tile interior was empty".into()))?;
+            output.copy_from(
+                &piece,
+                Point::new((tile.core_x * factor) as i32, (tile.core_y * factor) as i32),
+            );
+        }
+        Ok(output)
+    }
+
+    fn binding_limit(&self) -> u64 {
+        let limits = self.device.limits();
+        self.ai_binding_override
+            .unwrap_or(limits.max_storage_buffer_binding_size as u64)
+            .min(limits.max_buffer_size)
+    }
+
+    /// Force a smaller storage-binding budget. `None` uses the device limit.
+    pub fn set_ai_binding_limit_override(&mut self, limit: Option<u64>) {
+        self.ai_binding_override = limit;
+    }
+
+    pub fn last_ai_tile_count(&self) -> u32 {
+        self.ai_kernels
+            .as_ref()
+            .map(|kernels| kernels.last_tiles)
+            .unwrap_or(0)
+    }
+
+    pub fn last_ai_peak_binding_bytes(&self) -> u64 {
+        self.ai_kernels
+            .as_ref()
+            .map(|kernels| kernels.last_peak_binding)
+            .unwrap_or(0)
     }
 
     fn ensure_ai_kernels(&mut self) -> Result<(), GpuError> {
@@ -103,6 +193,7 @@ impl GpuEngine {
         factor: u32,
         out_w: u32,
         out_h: u32,
+        binding_limit: u64,
     ) -> Result<Vec<[f32; 4]>, GpuError> {
         let device = std::sync::Arc::clone(&self.device);
         let queue = std::sync::Arc::clone(&self.queue);
@@ -110,11 +201,29 @@ impl GpuEngine {
             .ai_kernels
             .as_mut()
             .ok_or_else(|| GpuError::Resource("AI upscale kernels were not created".into()))?;
+        let mut pool = std::mem::replace(&mut kernels.pool, AiBufferPool::new(0));
         let pixels = f32_image(input);
-        let original = upload_f32(&device, &queue, "vpaint ai original", &pixels, input.width(), input.height())?;
+        let mut retired = Vec::new();
+        let mut peak = kernels.last_peak_binding;
+        let original = upload_f32(
+            &device,
+            &queue,
+            &mut pool,
+            &mut peak,
+            binding_limit,
+            "vpaint ai original",
+            &pixels,
+            input.width(),
+            input.height(),
+        )?;
+        let input_bytes = super::ai_resources::buffer_bytes(input.width(), input.height())?;
         let restored = kernels.run_convs(
             &device,
             &queue,
+            &mut pool,
+            &mut peak,
+            binding_limit,
+            &mut retired,
             &original,
             &original,
             input.width(),
@@ -122,15 +231,20 @@ impl GpuEngine {
             vpaint_core::ai_upscale::RESTORE_PASSES,
             &kernels.restore,
         )?;
-        drop(original);
+        retired.push((input_bytes, original));
         let mut current = restored;
         let mut width = input.width();
         let mut height = input.height();
         let steps = if factor == 4 { 2 } else { 1 };
         for _ in 0..steps {
+            let stage_bytes = super::ai_resources::buffer_bytes(width, height)?;
             let features = kernels.run_convs(
                 &device,
                 &queue,
+                &mut pool,
+                &mut peak,
+                binding_limit,
+                &mut retired,
                 &current,
                 &current,
                 width,
@@ -141,32 +255,37 @@ impl GpuEngine {
             let next = kernels.depth_to_space(
                 &device,
                 &queue,
+                &mut pool,
+                &mut peak,
+                binding_limit,
                 &features,
                 &current,
                 width,
                 height,
             )?;
-            drop(features);
-            drop(current);
+            retired.push((stage_bytes, features));
+            retired.push((stage_bytes, current));
             current = next;
             width *= 2;
             height *= 2;
         }
         if width != out_w || height != out_h {
+            kernels.pool = pool;
             return Err(GpuError::InvalidSize {
                 width,
                 height,
                 reason: format!("AI upscale produced {width}×{height}, expected {out_w}×{out_h}"),
             });
         }
-        read_f32(
-            &device,
-            &queue,
-            &mut kernels.pool,
-            &current,
-            out_w,
-            out_h,
-        )
+        let pixels = read_f32(&device, &queue, &mut pool, &current, out_w, out_h)?;
+        let out_bytes = super::ai_resources::buffer_bytes(out_w, out_h)?;
+        retired.push((out_bytes, current));
+        for (bytes, buffer) in retired {
+            pool.recycle(bytes, STORAGE_USAGE, buffer);
+        }
+        kernels.last_peak_binding = kernels.last_peak_binding.max(peak);
+        kernels.pool = pool;
+        Ok(pixels)
     }
 }
 
@@ -241,7 +360,9 @@ impl GpuKernels {
             restore: upload_passes(device, vpaint_core::ai_upscale::RESTORE_PASSES)?,
             upscale: upload_passes(device, vpaint_core::ai_upscale::UPSCALE_PASSES)?,
             // A few full-HD RGBA frames of staging, not a second device.
-            pool: AiBufferPool::new(32 * 1024 * 1024),
+            pool: AiBufferPool::new(256 * 1024 * 1024),
+            last_tiles: 0,
+            last_peak_binding: 0,
         })
     }
 
@@ -249,6 +370,10 @@ impl GpuKernels {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        pool: &mut AiBufferPool,
+        peak: &mut u64,
+        binding_limit: u64,
+        retired: &mut Vec<(u64, wgpu::Buffer)>,
         src: &wgpu::Buffer,
         add_image: &wgpu::Buffer,
         width: u32,
@@ -256,10 +381,19 @@ impl GpuKernels {
         passes: &[ConvPass],
         weights: &[wgpu::Buffer],
     ) -> Result<wgpu::Buffer, GpuError> {
+        let pass_bytes = super::ai_resources::buffer_bytes(width, height)?;
         let mut previous: Option<wgpu::Buffer> = None;
         for (pass, weight) in passes.iter().zip(weights.iter()) {
             let source = previous.as_ref().unwrap_or(src);
-            let output = alloc_f32(device, "vpaint ai conv", width, height)?;
+            let output = alloc_f32(
+                device,
+                pool,
+                peak,
+                binding_limit,
+                "vpaint ai conv",
+                width,
+                height,
+            )?;
             let flags = (if pass.relu_split { FLAG_RELU } else { 0 })
                 | (if pass.add_source { FLAG_ADD } else { 0 });
             let params = ConvParams {
@@ -319,6 +453,9 @@ impl GpuKernels {
                 );
             }
             queue.submit(Some(encoder.finish()));
+            if let Some(old) = previous.take() {
+                retired.push((pass_bytes, old));
+            }
             previous = Some(output);
         }
         previous.ok_or_else(|| GpuError::Resource("AI upscale conv chain was empty".into()))
@@ -328,6 +465,9 @@ impl GpuKernels {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        pool: &mut AiBufferPool,
+        peak: &mut u64,
+        binding_limit: u64,
         features: &wgpu::Buffer,
         image: &wgpu::Buffer,
         src_w: u32,
@@ -335,7 +475,15 @@ impl GpuKernels {
     ) -> Result<wgpu::Buffer, GpuError> {
         let out_w = src_w * 2;
         let out_h = src_h * 2;
-        let output = alloc_f32(device, "vpaint ai dts", out_w, out_h)?;
+        let output = alloc_f32(
+            device,
+            pool,
+            peak,
+            binding_limit,
+            "vpaint ai dts",
+            out_w,
+            out_h,
+        )?;
         let params = DtsParams {
             src_w,
             src_h,
@@ -439,42 +587,42 @@ fn f32_image(input: &Surface) -> Vec<[f32; 4]> {
 fn upload_f32(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    pool: &mut AiBufferPool,
+    peak: &mut u64,
+    binding_limit: u64,
     label: &str,
     pixels: &[[f32; 4]],
     width: u32,
     height: u32,
 ) -> Result<wgpu::Buffer, GpuError> {
-    let buffer = alloc_f32(device, label, width, height)?;
+    let buffer = alloc_f32(device, pool, peak, binding_limit, label, width, height)?;
     queue.write_buffer(&buffer, 0, bytemuck::cast_slice(pixels));
     Ok(buffer)
 }
 
 fn alloc_f32(
     device: &wgpu::Device,
+    pool: &mut AiBufferPool,
+    peak: &mut u64,
+    binding_limit: u64,
     label: &str,
     width: u32,
     height: u32,
 ) -> Result<wgpu::Buffer, GpuError> {
     let bytes = super::ai_resources::buffer_bytes(width, height)?;
     let limits = device.limits();
-    if bytes > limits.max_storage_buffer_binding_size.into() || bytes > limits.max_buffer_size {
+    let hard = (limits.max_storage_buffer_binding_size as u64).min(limits.max_buffer_size);
+    if bytes > hard || bytes > binding_limit {
         return Err(GpuError::InvalidSize {
             width,
             height,
             reason: format!(
-                "AI upscale needs a {bytes} byte storage buffer; device allows {} binding / {} buffer",
-                limits.max_storage_buffer_binding_size, limits.max_buffer_size
+                "AI upscale tile needs a {bytes} byte storage buffer; budget is {binding_limit}, device allows {hard}"
             ),
         });
     }
-    Ok(device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size: bytes.max(16),
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_SRC
-            | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    }))
+    *peak = (*peak).max(bytes);
+    Ok(pool.checkout(device, label, bytes, STORAGE_USAGE))
 }
 
 fn read_f32(

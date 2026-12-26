@@ -755,6 +755,8 @@ pub struct GpuEngine {
     /// Anime4K pipelines, created on the first upscale so a shader failure
     /// cannot take down compositing.
     ai_kernels: Option<ai_upscale::GpuKernels>,
+    /// Test override for `max_storage_buffer_binding_size`. Production stays `None`.
+    ai_binding_override: Option<u64>,
 }
 
 impl GpuEngine {
@@ -1455,6 +1457,7 @@ impl GpuEngine {
             max_dimension,
             backend_info: OnceLock::new(),
             ai_kernels: None,
+            ai_binding_override: None,
         })
     }
 
