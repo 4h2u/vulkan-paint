@@ -20,6 +20,7 @@ pub(crate) struct AiToolState {
     pub(crate) program: String,
     pub(crate) eraser_model: String,
     pub(crate) matte_model: String,
+    pub(crate) import_path: String,
 }
 
 impl Default for AiToolState {
@@ -30,6 +31,7 @@ impl Default for AiToolState {
             program: String::new(),
             eraser_model: String::new(),
             matte_model: String::new(),
+            import_path: String::new(),
         }
     }
 }
@@ -207,6 +209,7 @@ impl EditorApp {
     }
 
     pub(crate) fn ai_eraser_dialog(&mut self, ctx: &egui::Context) {
+        self.fill_installed_sidecar(vpaint_core::ai_models::AiTask::Inpaint);
         self.sidecar_dialog(
             ctx,
             "Object Eraser",
@@ -217,6 +220,7 @@ impl EditorApp {
     }
 
     pub(crate) fn ai_matte_dialog(&mut self, ctx: &egui::Context) {
+        self.fill_installed_sidecar(vpaint_core::ai_models::AiTask::Matte);
         self.sidecar_dialog(
             ctx,
             "Remove Background",
@@ -286,6 +290,115 @@ impl EditorApp {
         } else if close {
             self.show_ai_eraser_dialog = false;
             self.show_ai_matte_dialog = false;
+        }
+    }
+
+    pub(crate) fn ai_models_dialog(&mut self, ctx: &egui::Context) {
+        let mut open = true;
+        let root = self.ai_store_root.clone();
+        let mut message = String::new();
+        egui::Window::new("AI Models")
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label(
+                    "Installs a runtime pack and a model pack into the user data directory. Nothing is downloaded automatically. The editor does not link a neural runtime.",
+                );
+                ui.label("Local import path");
+                ui.text_edit_singleline(&mut self.ai_tool_state.import_path);
+                ui.checkbox(
+                    &mut self.ai_license_accepted,
+                    "I accept the MIT / Apache-2.0 license of the selected pack.",
+                );
+                let installed = vpaint_core::ai_models::list_installed(&root).unwrap_or_default();
+                for pack in vpaint_core::ai_models::builtin_registry() {
+                    let present = installed.iter().any(|item| item.id == pack.id);
+                    ui.separator();
+                    ui.label(format!(
+                        "{} {} ({}) — {}",
+                        pack.id,
+                        pack.version,
+                        pack.license.label(),
+                        pack.note
+                    ));
+                    if present {
+                        if ui.button(format!("Verify {}", pack.id)).clicked() {
+                            message = match vpaint_core::ai_models::verify(&root, pack.id) {
+                                Ok(_) => format!("{} checksum matches.", pack.id),
+                                Err(err) => err.to_string(),
+                            };
+                        }
+                        if ui.button(format!("Uninstall {}", pack.id)).clicked() {
+                            message = match vpaint_core::ai_models::uninstall(&root, pack.id) {
+                                Ok(()) => format!("{} removed.", pack.id),
+                                Err(err) => err.to_string(),
+                            };
+                        }
+                    } else if pack.test_only
+                        && ui.button(format!("Install test pack {}", pack.id)).clicked()
+                    {
+                        let bytes: &[u8] = if pack.id == "test-runtime" {
+                            vpaint_core::ai_models::test_runtime_bytes()
+                        } else if pack.task == Some(vpaint_core::ai_models::AiTask::Matte) {
+                            vpaint_core::ai_models::test_model_bytes(
+                                vpaint_core::ai_models::AiTask::Matte,
+                            )
+                        } else {
+                            vpaint_core::ai_models::test_model_bytes(
+                                vpaint_core::ai_models::AiTask::Inpaint,
+                            )
+                        };
+                        message = match vpaint_core::ai_models::install_bytes(
+                            &root,
+                            &pack,
+                            bytes,
+                            self.ai_license_accepted,
+                            &std::sync::atomic::AtomicBool::new(false),
+                        ) {
+                            Ok(item) => format!("Installed {} at {}", pack.id, item.path.display()),
+                            Err(err) => err.to_string(),
+                        };
+                    } else if !pack.test_only {
+                        ui.label("No verified HTTPS URL. Import a local file; this build does not download.");
+                        if ui.button(format!("Import local {}", pack.id)).clicked() {
+                            message = match vpaint_core::ai_models::import_file(
+                                &root,
+                                &pack,
+                                std::path::Path::new(&self.ai_tool_state.import_path),
+                                self.ai_license_accepted,
+                                &std::sync::atomic::AtomicBool::new(false),
+                            ) {
+                                Ok(item) => format!("Imported {} to {}", pack.id, item.path.display()),
+                                Err(err) => err.to_string(),
+                            };
+                        }
+                    }
+                }
+                if !message.is_empty() {
+                    ui.label(&message);
+                }
+            });
+        if !open {
+            self.show_ai_models_dialog = false;
+        }
+    }
+
+    fn fill_installed_sidecar(&mut self, task: vpaint_core::ai_models::AiTask) {
+        if !self.ai_tool_state.program.trim().is_empty() {
+            return;
+        }
+        let Ok(Some((runtime, model))) =
+            vpaint_core::ai_models::resolve_pair(&self.ai_store_root, task)
+        else {
+            return;
+        };
+        self.ai_tool_state.program = runtime.display().to_string();
+        match task {
+            vpaint_core::ai_models::AiTask::Inpaint => {
+                self.ai_tool_state.eraser_model = model.display().to_string();
+            }
+            vpaint_core::ai_models::AiTask::Matte => {
+                self.ai_tool_state.matte_model = model.display().to_string();
+            }
         }
     }
 }
@@ -422,6 +535,41 @@ mod tests {
         assert!(validate_sidecar("curl", "model.bin").is_err());
         assert!(validate_sidecar("/usr/bin/sidecar", "https://example.invalid/w").is_err());
         assert!(validate_sidecar("/usr/bin/sidecar", "/tmp/migan.onnx").is_ok());
+    }
+
+    #[test]
+    fn installed_runtime_and_model_fill_the_eraser_paths() {
+        let root = std::env::temp_dir().join(format!("vpaint-wire-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let registry = vpaint_core::ai_models::builtin_registry();
+        let runtime = registry.iter().find(|pack| pack.id == "test-runtime").unwrap();
+        let model = registry.iter().find(|pack| pack.id == "test-migan").unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        vpaint_core::ai_models::install_bytes(
+            &root,
+            runtime,
+            vpaint_core::ai_models::test_runtime_bytes(),
+            true,
+            &cancel,
+        )
+        .unwrap();
+        vpaint_core::ai_models::install_bytes(
+            &root,
+            model,
+            vpaint_core::ai_models::test_model_bytes(vpaint_core::ai_models::AiTask::Inpaint),
+            true,
+            &cancel,
+        )
+        .unwrap();
+        let mut app = EditorApp::test_new(Document::new(2, 2));
+        app.ai_store_root = root.clone();
+        app.fill_installed_sidecar(vpaint_core::ai_models::AiTask::Inpaint);
+        assert!(app.ai_tool_state.program.contains("runtime.bin"));
+        assert!(app.ai_tool_state.eraser_model.contains("model.bin"));
+        app.ai_tool_state.program = "/keep/manual".into();
+        app.fill_installed_sidecar(vpaint_core::ai_models::AiTask::Inpaint);
+        assert_eq!(app.ai_tool_state.program, "/keep/manual");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

@@ -164,10 +164,11 @@ pub(crate) enum EffectMenuId {
     AiColorize,
     ObjectEraser,
     RemoveBackground,
+    AiModels,
 }
 
 impl EffectMenuId {
-    pub(crate) const ALL: [Self; 103] = [
+    pub(crate) const ALL: [Self; 104] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast,
@@ -271,6 +272,7 @@ impl EffectMenuId {
         Self::AiColorize,
         Self::ObjectEraser,
         Self::RemoveBackground,
+        Self::AiModels,
     ];
 
     pub(crate) const fn category(self) -> EffectCategory {
@@ -374,7 +376,8 @@ impl EffectMenuId {
             | Self::AiSharpen
             | Self::AiColorize
             | Self::ObjectEraser
-            | Self::RemoveBackground => EffectCategory::Ai,
+            | Self::RemoveBackground
+            | Self::AiModels => EffectCategory::Ai,
         }
     }
 
@@ -478,6 +481,7 @@ impl EffectMenuId {
             Self::AiColorize => "External AI Colorize…",
             Self::ObjectEraser => "Object Eraser…",
             Self::RemoveBackground => "Remove Background…",
+            Self::AiModels => "AI Models…",
             Self::XdogInk => "XDoG Ink…",
             Self::SobelLines => "Sobel Lines…",
             Self::Hatching => "Hatching…",
@@ -591,6 +595,7 @@ impl EffectMenuId {
             Self::AiColorize => "ai_colorize",
             Self::ObjectEraser => "object_eraser",
             Self::RemoveBackground => "remove_background",
+            Self::AiModels => "ai_models",
         }
     }
 
@@ -860,6 +865,7 @@ impl EditorApp {
             EffectMenuId::AiColorize => self.open_ai_colorize_dialog(),
             EffectMenuId::ObjectEraser => self.show_ai_eraser_dialog = true,
             EffectMenuId::RemoveBackground => self.show_ai_matte_dialog = true,
+            EffectMenuId::AiModels => self.show_ai_models_dialog = true,
         }
     }
 
@@ -1039,6 +1045,7 @@ mod tests {
             EffectMenuId::AiColorize,
             EffectMenuId::ObjectEraser,
             EffectMenuId::RemoveBackground,
+            EffectMenuId::AiModels,
         ] {
             assert_eq!(id.category(), EffectCategory::Ai);
         }

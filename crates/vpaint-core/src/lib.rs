@@ -11,6 +11,7 @@
 
 pub mod ai_bench;
 pub mod ai_framework;
+pub mod ai_models;
 pub mod ai_restore;
 pub mod ai_upscale;
 pub mod blend;

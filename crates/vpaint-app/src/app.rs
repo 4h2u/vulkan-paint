@@ -2486,6 +2486,9 @@ pub(crate) struct EditorApp {
     pub(crate) show_ai_sharpen_dialog: bool,
     pub(crate) show_ai_eraser_dialog: bool,
     pub(crate) show_ai_matte_dialog: bool,
+    pub(crate) show_ai_models_dialog: bool,
+    pub(crate) ai_store_root: std::path::PathBuf,
+    pub(crate) ai_license_accepted: bool,
     pub(crate) ai_tool_state: crate::ai_effects_ui::AiToolState,
     /// Levels dialog open (Effects menu).
     pub(crate) show_levels_dialog: bool,
@@ -3070,6 +3073,9 @@ impl EditorApp {
             show_ai_sharpen_dialog: false,
             show_ai_eraser_dialog: false,
             show_ai_matte_dialog: false,
+            show_ai_models_dialog: false,
+            ai_store_root: vpaint_core::ai_models::default_ai_dir(),
+            ai_license_accepted: false,
             ai_tool_state: crate::ai_effects_ui::AiToolState::default(),
             show_levels_dialog: false,
             levels_params: LevelsParams::default(),
@@ -4305,6 +4311,7 @@ impl EditorApp {
             || self.show_ai_sharpen_dialog
             || self.show_ai_eraser_dialog
             || self.show_ai_matte_dialog
+            || self.show_ai_models_dialog
             || self.show_levels_dialog
             || self.show_posterize_dialog
             || self.show_pixelate_dialog
@@ -4366,6 +4373,7 @@ impl EditorApp {
             self.show_ai_sharpen_dialog = false;
             self.show_ai_eraser_dialog = false;
             self.show_ai_matte_dialog = false;
+            self.show_ai_models_dialog = false;
             self.show_levels_dialog = false;
             self.show_posterize_dialog = false;
             self.show_pixelate_dialog = false;

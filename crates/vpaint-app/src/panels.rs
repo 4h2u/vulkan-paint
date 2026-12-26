@@ -4959,6 +4959,9 @@ impl super::app::EditorApp {
         if self.show_ai_matte_dialog {
             self.ai_matte_dialog(ctx);
         }
+        if self.show_ai_models_dialog {
+            self.ai_models_dialog(ctx);
+        }
         if self.show_feather_dialog {
             self.feather_dialog(ctx);
         }
