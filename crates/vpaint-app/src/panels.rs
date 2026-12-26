@@ -3018,9 +3018,9 @@ impl super::app::EditorApp {
             }
             Tool::Path => {
                 ui.label("Path + optional text on path");
-                ui.label(
-                    "1. Click the canvas to add path points.  2. Type text below.  3. Double-click, press Enter, or click Commit path.",
-                );
+                ui.label("1. Click the canvas to add at least 2 points.");
+                ui.label("2. Type optional text below (empty = stroke only).");
+                ui.label("3. Double-click, Enter, or Commit. Esc discards the path.");
                 ui.label(format!("Path points: {}", self.path_points.len()));
                 crate::theme::note_slider(ui.ctx());
                 ui.add(
@@ -3038,7 +3038,9 @@ impl super::app::EditorApp {
                         .hint_text("Type text to place along the path"),
                 );
                 if !self.path_text.is_empty() {
-                    ui.label("Preview: text is shown along the path on the canvas.");
+                    ui.label(
+                        "Preview sits on the path (bottom at the offset). Commit uses DejaVu Sans at those positions.",
+                    );
                 } else {
                     ui.label("Leave empty for a stroke-only path.");
                 }
@@ -6589,15 +6591,20 @@ impl super::app::EditorApp {
                 if !crate::text::fonts_loaded() {
                     ui.label("Note: not all embedded font variants loaded — fallback is Regular.");
                 }
+                let text_style = crate::text::TextStyle {
+                    bold: self.text_params.bold,
+                    italic: self.text_params.italic,
+                };
                 ui.label(format!(
                     "Style: {} · Ausrichtung: {}",
-                    crate::text::TextStyle {
-                        bold: self.text_params.bold,
-                        italic: self.text_params.italic,
-                    }
-                    .label(),
+                    text_style.label(),
                     self.text_params.align.label()
                 ));
+                if let Some(note) =
+                    crate::text::family_style_status(&self.text_params.family, text_style)
+                {
+                    ui.colored_label(egui::Color32::from_rgb(200, 140, 40), note);
+                }
 
                 if self.doc.selection().is_some() {
                     ui.label("Selection active: the text is stamped masked.");

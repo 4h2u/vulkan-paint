@@ -1456,13 +1456,21 @@ impl EditorApp {
                 ops::document_contains_point(*point, self.doc.width(), self.doc.height())
             })
             .collect();
-        if points.is_empty() {
+        if points.len() < 2 {
             self.path_points.clear();
-            self.status = "Path: no points inside the image.".to_owned();
+            self.status = if points.is_empty() {
+                "Path: no points inside the image.".to_owned()
+            } else {
+                "Path: at least 2 points needed.".to_owned()
+            };
             return;
         }
         let selection = self.doc.selection().cloned();
         let color = self.color;
+        let had_text = !self.path_text.is_empty();
+        let anchors =
+            crate::text::polyline_char_anchors(&points, &self.path_text, self.path_offset);
+        let style = crate::text::TextStyle::default();
         self.record_before_labeled("Path");
         for segment in points.windows(2) {
             paint_line_shape(
@@ -1474,57 +1482,25 @@ impl EditorApp {
                 self.path_stroke_width,
             );
         }
-        if !self.path_text.is_empty() {
-            let mut lengths = Vec::with_capacity(points.len());
-            let mut total = 0.0;
-            lengths.push(0.0);
-            for segment in points.windows(2) {
-                total += ((segment[1].x - segment[0].x) as f32)
-                    .hypot((segment[1].y - segment[0].y) as f32);
-                lengths.push(total);
-            }
-            let count = self.path_text.chars().count().max(1);
-            for (index, ch) in self.path_text.chars().enumerate() {
-                let distance = if count == 1 {
-                    0.0
-                } else {
-                    total * index as f32 / (count - 1) as f32
-                };
-                let mut position = points[0];
-                for segment in points.windows(2) {
-                    let a = lengths[points
-                        .iter()
-                        .position(|point| *point == segment[0])
-                        .unwrap_or(0)];
-                    let b = a
-                        + ((segment[1].x - segment[0].x) as f32)
-                            .hypot((segment[1].y - segment[0].y) as f32);
-                    if distance <= b || segment[1] == points[points.len() - 1] {
-                        let t = ((distance - a) / (b - a).max(1e-6)).clamp(0.0, 1.0);
-                        position = Point::new(
-                            (segment[0].x as f32 + (segment[1].x - segment[0].x) as f32 * t).round()
-                                as i32,
-                            (segment[0].y as f32 + (segment[1].y - segment[0].y) as f32 * t
-                                - self.path_offset)
-                                .round() as i32,
-                        );
-                        break;
-                    }
-                }
-                crate::text::render_text(
-                    &mut self.doc.active_layer_mut().surface,
-                    selection.as_ref(),
-                    &ch.to_string(),
-                    position,
-                    self.path_text_size,
-                    color,
-                    crate::text::TextStyle::default(),
-                    crate::text::TextAlign::Left,
-                );
-            }
+        for (ch, anchor) in anchors {
+            let top = crate::text::em_box_top(anchor.y, self.path_text_size, style);
+            crate::text::render_text(
+                &mut self.doc.active_layer_mut().surface,
+                selection.as_ref(),
+                &ch.to_string(),
+                Point::new(anchor.x, top),
+                self.path_text_size,
+                color,
+                style,
+                crate::text::TextAlign::Left,
+            );
         }
         self.path_points.clear();
-        self.status = "Path committed".to_owned();
+        self.status = if had_text {
+            "Path committed with text on path.".to_owned()
+        } else {
+            "Path committed (stroke only).".to_owned()
+        };
     }
 
     pub(crate) fn add_freeform_point(&mut self, point: Point) {
@@ -3095,10 +3071,18 @@ impl EditorApp {
         if tool != Tool::MagicWand {
             self.magic_wand_live = None;
         }
+        // Tool changes commit an open paste/text transform (the handles go
+        // away, the pixels stay) so Path does not drop an in-progress Text edit.
         if tool != Tool::Move {
-            self.paste_transform = None;
-            self.paste_drag = None;
-            self.paste_move_pending = false;
+            if self.paste_transform.is_some() {
+                self.commit_paste_transform();
+            } else {
+                self.paste_drag = None;
+                self.paste_move_pending = false;
+            }
+        }
+        if tool != Tool::Text {
+            self.show_text_dialog = false;
         }
         if self.pencil_last.is_some() {
             self.end_pencil();
@@ -6134,32 +6118,113 @@ mod tests {
         assert_eq!(app.freeform_points.len(), 2);
     }
 
+    fn dark_count(surface: &vpaint_core::Surface, predicate: impl Fn(u32, u32) -> bool) -> usize {
+        surface
+            .pixels()
+            .iter()
+            .enumerate()
+            .filter(|(index, pixel)| {
+                let x = *index as u32 % surface.width();
+                let y = *index as u32 / surface.width();
+                pixel.r < 200 && predicate(x, y)
+            })
+            .count()
+    }
+
     #[test]
     fn path_renders_optional_text_along_the_polyline() {
-        let mut app = crate::app::EditorApp::test_new(Document::new(120, 64));
+        let mut app = crate::app::EditorApp::test_new(Document::new(160, 80));
         app.tool = Tool::Path;
         app.color = Rgba8::BLACK;
+        app.path_stroke_width = 1.0;
         app.path_text_size = 24.0;
-        app.add_path_point(Point::new(8, 24));
-        app.add_path_point(Point::new(110, 24));
+        app.path_offset = 0.0;
+        app.add_path_point(Point::new(8, 56));
+        app.add_path_point(Point::new(150, 56));
         app.path_text = "AB".to_owned();
         let before = app.doc.active_layer().surface.clone();
         app.commit_path();
         let after = &app.doc.active_layer().surface;
         assert_ne!(after, &before);
-        // The stroke alone is thin; the two glyphs add substantially more dark
-        // pixels above the line.
-        let dark_above = after
-            .pixels()
-            .iter()
-            .enumerate()
-            .filter(|(index, pixel)| {
-                let y = *index as u32 / after.width();
-                y < 24 && pixel.r < 200
-            })
-            .count();
-        assert!(dark_above > 8, "text with glyphs must render above path line");
+        // Stroke is a 1px line at y=56. Glyphs sit above that line.
+        let text_ink = dark_count(after, |_x, y| y < 50);
+        assert!(text_ink > 20, "text must render above the path, ink={text_ink}");
+        assert!(app.path_points.is_empty());
         assert_eq!(app.history.undo_len(), 1);
+        app.undo();
+        assert_eq!(app.doc.active_layer().surface, before);
+
+        // Empty text is stroke-only: no ink well above the line.
+        let mut stroke_only = crate::app::EditorApp::test_new(Document::new(160, 80));
+        stroke_only.color = Rgba8::BLACK;
+        stroke_only.path_stroke_width = 1.0;
+        stroke_only.path_text.clear();
+        stroke_only.add_path_point(Point::new(8, 56));
+        stroke_only.add_path_point(Point::new(150, 56));
+        stroke_only.commit_path();
+        let stroke_ink = dark_count(&stroke_only.doc.active_layer().surface, |_x, y| y < 50);
+        assert_eq!(stroke_ink, 0, "empty text must not paint above the stroke");
+        assert!(stroke_only.status.contains("stroke only"));
+
+        // Positive offset lifts the glyphs further above the path.
+        let mut raised = crate::app::EditorApp::test_new(Document::new(160, 80));
+        raised.color = Rgba8::BLACK;
+        raised.path_stroke_width = 1.0;
+        raised.path_text_size = 24.0;
+        raised.path_offset = 16.0;
+        raised.path_text = "AB".to_owned();
+        raised.add_path_point(Point::new(8, 56));
+        raised.add_path_point(Point::new(150, 56));
+        raised.commit_path();
+        let raised_ink = dark_count(&raised.doc.active_layer().surface, |_x, y| y < 34);
+        assert!(raised_ink > 10, "offset must move text up, ink={raised_ink}");
+
+        // A selection masks both the stroke and the glyphs outside it.
+        let mut masked = crate::app::EditorApp::test_new(Document::new(160, 80));
+        masked.color = Rgba8::BLACK;
+        masked.path_stroke_width = 1.0;
+        masked.path_text_size = 24.0;
+        masked.path_text = "AB".to_owned();
+        masked.doc.set_selection(Some(vpaint_core::Selection::rectangle(
+            160,
+            80,
+            vpaint_core::geom::Rect::new(0, 0, 40, 80),
+        )));
+        masked.add_path_point(Point::new(8, 56));
+        masked.add_path_point(Point::new(150, 56));
+        masked.commit_path();
+        let outside = dark_count(&masked.doc.active_layer().surface, |x, _y| x > 50);
+        assert_eq!(outside, 0, "selection must mask path text and stroke");
+        let inside = dark_count(&masked.doc.active_layer().surface, |x, _y| x < 40);
+        assert!(inside > 0, "selected side must still receive the path");
+    }
+
+    #[test]
+    fn path_and_text_tools_do_not_keep_each_others_editors() {
+        let mut app = crate::app::EditorApp::test_new(Document::new(80, 40));
+        app.tool = Tool::Text;
+        app.open_text_dialog(Point::new(4, 4));
+        app.text_params.text = "Hi".to_owned();
+        app.text_params.size = 18.0;
+        app.text_params.color = Rgba8::BLACK;
+        let before = app.doc.active_layer().surface.clone();
+        app.stamp_text();
+        assert!(app.show_text_dialog);
+        assert!(app.paste_transform.is_some());
+        assert_eq!(app.tool, Tool::Move);
+        app.select_tool(Tool::Path);
+        assert_eq!(app.tool, Tool::Path);
+        assert!(!app.show_text_dialog, "Path must close the Text dialog");
+        assert!(app.paste_transform.is_none(), "switching tools commits text");
+        assert_ne!(
+            app.doc.active_layer().surface, before,
+            "committed text pixels must remain"
+        );
+        app.add_path_point(Point::new(2, 20));
+        app.add_path_point(Point::new(70, 20));
+        app.select_tool(Tool::Text);
+        assert!(app.path_points.is_empty(), "Text must cancel an in-progress path");
+        assert_eq!(app.history.undo_len(), 1, "cancelling a path must not record it");
     }
 
     #[test]

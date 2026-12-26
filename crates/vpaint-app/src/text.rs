@@ -68,38 +68,86 @@ fn bundled_font(family: &str) -> Option<&'static fontdue::Font> {
     }
 }
 
+/// Why a resolved face is not the exact family+style the caller asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FamilyFallback {
+    /// The loaded face is the requested family and style.
+    None,
+    /// Bold/italic has no distinct loadable face. Regular of the same family
+    /// is used — never a different family.
+    StyleUnavailable,
+    /// The family is missing or fontdue cannot rasterize it. Embedded DejaVu
+    /// is used, and the text dialog says so.
+    EmbeddedDejaVu,
+}
+
 /// All available font families (deduplicated, sorted, including DejaVu Sans
-/// and the bundled Lato/Shippori families). Noto system collections are
-/// deliberately skipped: their variable/collection faces do not load through
-/// fontdue reliably and silently fell back to DejaVu while appearing selected.
+/// and the bundled Lato/Shippori families).
+///
+/// Noto collections are skipped: their variable/collection faces do not load
+/// through fontdue reliably. Every other name is included only when fontdue
+/// can rasterize a basic Latin glyph, so a selected family cannot silently
+/// paint nothing or fall back to DejaVu while still appearing chosen.
 pub(crate) fn system_families() -> Vec<String> {
-    let mut families = BTreeSet::new();
-    families.insert(default_family().to_owned());
-    for family in BUNDLED_FAMILIES {
-        families.insert(family.to_owned());
-    }
-    if let Ok(database) = system_database().lock() {
-        for face in database.faces() {
-            for (name, _language) in &face.families {
-                let name = name.trim();
-                if name.is_empty() {
-                    continue;
-                }
-                // A comma-separated family entry can be an alias list; keep
-                // each real family separately, but skip broken Noto faces.
-                if name.to_ascii_lowercase().starts_with("noto") {
-                    continue;
-                }
-                families.insert(name.to_owned());
+    validated_families().clone()
+}
+
+fn validated_families() -> &'static Vec<String> {
+    static FAMILIES: OnceLock<Vec<String>> = OnceLock::new();
+    FAMILIES.get_or_init(|| {
+        let mut families = BTreeSet::new();
+        families.insert(default_family().to_owned());
+        for family in BUNDLED_FAMILIES {
+            if bundled_font(family).is_some_and(font_renders_latin) {
+                families.insert((*family).to_owned());
             }
         }
-    }
-    families.into_iter().collect()
+        let names = {
+            let Ok(database) = system_database().lock() else {
+                return families.into_iter().collect();
+            };
+            let mut names = BTreeSet::new();
+            for face in database.faces() {
+                for (name, _language) in &face.families {
+                    let name = name.trim();
+                    if rejected_family_name(name) {
+                        continue;
+                    }
+                    names.insert(name.to_owned());
+                }
+            }
+            names
+        };
+        for name in names {
+            if families.contains(&name) {
+                continue;
+            }
+            if load_system_face(&name, TextStyle::default()).is_some_and(font_renders_latin) {
+                families.insert(name);
+            }
+        }
+        families.into_iter().collect()
+    })
+}
+
+fn rejected_family_name(name: &str) -> bool {
+    let name = name.trim();
+    name.is_empty() || name.to_ascii_lowercase().starts_with("noto")
+}
+
+/// True when the face can paint a basic Latin glyph. Variable fonts that
+/// parse but rasterize empty bitmaps (Cantarell VF on this machine) are not
+/// usable in the text tool.
+fn font_renders_latin(font: &fontdue::Font) -> bool {
+    ['A', 'a', 'H', '0'].into_iter().any(|character| {
+        let (metrics, bitmap) = font.rasterize(character, 24.0);
+        metrics.width > 0 && metrics.height > 0 && bitmap.iter().any(|coverage| *coverage > 8)
+    })
 }
 
 type FamilyKey = (String, bool, bool);
-type FamilyFont = &'static fontdue::Font;
-type FamilyCache = Mutex<HashMap<FamilyKey, FamilyFont>>;
+type CachedFace = (&'static fontdue::Font, FamilyFallback);
+type FamilyCache = Mutex<HashMap<FamilyKey, CachedFace>>;
 
 /// Cache of loaded system fonts (per family/bold/italic).
 fn family_cache() -> &'static FamilyCache {
@@ -122,17 +170,23 @@ fn fontdb_weight(style: TextStyle) -> fontdb::Weight {
     }
 }
 
-fn query_system_font(family: &str, style: TextStyle) -> Option<fontdue::Font> {
-    let database = system_database().lock().ok()?;
+fn query_face_id(
+    database: &fontdb::Database,
+    family: &str,
+    style: TextStyle,
+) -> Option<fontdb::ID> {
     let families = [fontdb::Family::Name(family)];
-    let query = fontdb::Query {
+    database.query(&fontdb::Query {
         families: &families,
         weight: fontdb_weight(style),
         stretch: fontdb::Stretch::Normal,
         style: fontdb_style(style),
-    };
-    let id = database.query(&query)?;
-    database
+    })
+}
+
+fn load_face_id(id: fontdb::ID) -> Option<&'static fontdue::Font> {
+    let database = system_database().lock().ok()?;
+    let font = database
         .with_face_data(id, |data, index| {
             fontdue::Font::from_bytes(
                 data,
@@ -143,34 +197,128 @@ fn query_system_font(family: &str, style: TextStyle) -> Option<fontdue::Font> {
             )
             .ok()
         })
-        .flatten()
+        .flatten()?;
+    Some(Box::leak(Box::new(font)))
 }
 
-/// Font for a family/style; an unknown family falls back to DejaVu Sans
-/// (embedded). Loaded system fonts are cached.
-pub(crate) fn font_for_family(family: &str, style: TextStyle) -> Option<&'static fontdue::Font> {
+fn load_system_face(family: &str, style: TextStyle) -> Option<&'static fontdue::Font> {
+    let database = system_database().lock().ok()?;
+    let id = query_face_id(&database, family, style)?;
+    drop(database);
+    load_face_id(id)
+}
+
+fn dejavu_resolved(style: TextStyle) -> Option<(&'static fontdue::Font, FamilyFallback)> {
+    font_for_style(style).map(|font| (font, FamilyFallback::EmbeddedDejaVu))
+}
+
+fn resolve_uncached(
+    family: &str,
+    style: TextStyle,
+) -> Option<(&'static fontdue::Font, FamilyFallback)> {
+    let bundled = bundled_font(family).filter(|font| font_renders_latin(font));
+    let wants_style = style.bold || style.italic;
+    if !wants_style {
+        if let Some(font) = bundled {
+            return Some((font, FamilyFallback::None));
+        }
+        if let Some(font) = load_system_face(family, style).filter(|font| font_renders_latin(font))
+        {
+            return Some((font, FamilyFallback::None));
+        }
+        return dejavu_resolved(style);
+    }
+
+    // A bold/italic checkbox must use a distinct face of the same family.
+    // fontdb's best-match returns the regular face when no styled face exists;
+    // that is a visible style miss, not a license to swap in DejaVu.
+    let (regular_id, style_id) = {
+        let Ok(database) = system_database().lock() else {
+            return bundled
+                .map(|font| (font, FamilyFallback::StyleUnavailable))
+                .or_else(|| dejavu_resolved(style));
+        };
+        (
+            query_face_id(&database, family, TextStyle::default()),
+            query_face_id(&database, family, style),
+        )
+    };
+    if let Some(id) = style_id.filter(|id| Some(*id) != regular_id)
+        && let Some(font) = load_face_id(id).filter(|font| font_renders_latin(font))
+    {
+        return Some((font, FamilyFallback::None));
+    }
+    if let Some(font) = bundled {
+        return Some((font, FamilyFallback::StyleUnavailable));
+    }
+    if let Some(id) = regular_id
+        && let Some(font) = load_face_id(id).filter(|font| font_renders_latin(font))
+    {
+        return Some((font, FamilyFallback::StyleUnavailable));
+    }
+    if let Some(id) = style_id
+        && let Some(font) = load_face_id(id).filter(|font| font_renders_latin(font))
+    {
+        return Some((font, FamilyFallback::None));
+    }
+    dejavu_resolved(style)
+}
+
+fn resolve_family(
+    family: &str,
+    style: TextStyle,
+) -> Option<(&'static fontdue::Font, FamilyFallback)> {
     let family = family.trim();
     if family.is_empty() || family.eq_ignore_ascii_case(default_family()) {
-        return font_for_style(style);
+        return font_for_style(style).map(|font| (font, FamilyFallback::None));
     }
     let key = (family.to_owned(), style.bold, style.italic);
     if let Ok(cache) = family_cache().lock()
-        && let Some(font) = cache.get(&key)
+        && let Some(hit) = cache.get(&key)
     {
-        return Some(*font);
+        return Some(*hit);
     }
-    let loaded = bundled_font(family)
-        .map(|font| font as &'static fontdue::Font)
-        .or_else(|| {
-            query_system_font(family, style)
-                .or_else(|| query_system_font(family, TextStyle::default()))
-                .map(|font| &*Box::leak(Box::new(font)))
-        });
-    let font = loaded.or_else(|| font_for_style(style))?;
+    let resolved = resolve_uncached(family, style)?;
     if let Ok(mut cache) = family_cache().lock() {
-        cache.insert(key, font);
+        cache.insert(key, resolved);
     }
-    Some(font)
+    Some(resolved)
+}
+
+/// Font for a family/style. An unknown or unloadable family falls back to
+/// embedded DejaVu Sans. A known family never falls back to a different
+/// family: missing bold/italic keeps that family's regular face.
+/// Loaded faces are cached.
+pub(crate) fn font_for_family(family: &str, style: TextStyle) -> Option<&'static fontdue::Font> {
+    resolve_family(family, style).map(|(font, _fallback)| font)
+}
+
+/// User-visible note when the requested family/style cannot be rendered exactly.
+pub(crate) fn family_style_status(family: &str, style: TextStyle) -> Option<&'static str> {
+    let (_font, fallback) = resolve_family(family, style)?;
+    match fallback {
+        FamilyFallback::None => None,
+        FamilyFallback::StyleUnavailable => Some(match (style.bold, style.italic) {
+            (true, true) => {
+                "Bold+Italic is not a separate face for this family; using Regular (not DejaVu)."
+            }
+            (true, false) => {
+                "Bold is not a separate face for this family; using Regular (not DejaVu)."
+            }
+            (false, true) => {
+                "Italic is not a separate face for this family; using Regular (not DejaVu)."
+            }
+            (false, false) => "Using this family's Regular face.",
+        }),
+        FamilyFallback::EmbeddedDejaVu => {
+            let family = family.trim();
+            if family.is_empty() || family.eq_ignore_ascii_case(default_family()) {
+                None
+            } else {
+                Some("This font could not be loaded; using DejaVu Sans.")
+            }
+        }
+    }
 }
 
 /// Font style of the text tool (Regular/Bold/Oblique/BoldOblique).
@@ -443,6 +591,68 @@ fn line_height(font: &fontdue::Font, size: f32) -> (f32, f32) {
         Some(metrics) => (metrics.new_line_size.max(1.0), metrics.ascent),
         None => (size * 1.2, size * 0.8),
     }
+}
+
+fn segment_length(from: Point, to: Point) -> f32 {
+    ((to.x - from.x) as f32).hypot((to.y - from.y) as f32)
+}
+
+/// Anchor for each character along a polyline.
+///
+/// Characters are spaced evenly from the first point to the last. `offset`
+/// shifts the anchor upward (positive = above the path). The anchor is the
+/// bottom of the em box: the canvas preview draws `LEFT_BOTTOM` there, and
+/// commit passes [`em_box_top`] to `render_text`.
+pub(crate) fn polyline_char_anchors(
+    points: &[Point],
+    text: &str,
+    offset: f32,
+) -> Vec<(char, Point)> {
+    if points.len() < 2 || text.is_empty() {
+        return Vec::new();
+    }
+    let mut lengths = Vec::with_capacity(points.len());
+    let mut total = 0.0f32;
+    lengths.push(0.0);
+    for segment in points.windows(2) {
+        total += segment_length(segment[0], segment[1]);
+        lengths.push(total);
+    }
+    let count = text.chars().count().max(1);
+    let mut anchors = Vec::with_capacity(count);
+    for (index, character) in text.chars().enumerate() {
+        let distance = if count == 1 {
+            0.0
+        } else {
+            total * index as f32 / (count - 1) as f32
+        };
+        let mut anchor = points[0];
+        for (segment_index, segment) in points.windows(2).enumerate() {
+            let start = lengths[segment_index];
+            let length = segment_length(segment[0], segment[1]);
+            let end = start + length;
+            if distance <= end || segment_index + 2 == points.len() {
+                let t = ((distance - start) / length.max(1e-6)).clamp(0.0, 1.0);
+                anchor = Point::new(
+                    (segment[0].x as f32 + (segment[1].x - segment[0].x) as f32 * t).round() as i32,
+                    (segment[0].y as f32 + (segment[1].y - segment[0].y) as f32 * t - offset)
+                        .round() as i32,
+                );
+                break;
+            }
+        }
+        anchors.push((character, anchor));
+    }
+    anchors
+}
+
+/// Top-left Y that puts the em-box bottom on `anchor_y` for [`render_text`].
+pub(crate) fn em_box_top(anchor_y: i32, size: f32, style: TextStyle) -> i32 {
+    let size = clamp_size(size);
+    let line = font_for_style(style)
+        .map(|font| line_height(font, size).0)
+        .unwrap_or(size * 1.2);
+    anchor_y - line.round() as i32
 }
 
 /// Rasterizes `text` at `position` (top-left corner) into the surface.
@@ -901,10 +1111,7 @@ mod tests {
                 italic: false,
             },
         );
-        assert!(
-            bold[0].width > regular[0].width,
-            "bold font must be wider"
-        );
+        assert!(bold[0].width > regular[0].width, "bold font must be wider");
 
         for style in [
             TextStyle::default(),
@@ -1006,11 +1213,19 @@ mod tests {
     #[test]
     fn bundled_fonts_are_listed_and_render_distinctly() {
         let families = system_families();
-        for expected in ["DejaVu Sans", "Lato", "Lato Light", "Lato Thin", "Shippori Mincho"] {
+        for expected in [
+            "DejaVu Sans",
+            "Lato",
+            "Lato Light",
+            "Lato Thin",
+            "Shippori Mincho",
+        ] {
             assert!(families.iter().any(|f| f == expected), "missing {expected}");
         }
         assert!(
-            families.iter().all(|f| !f.to_ascii_lowercase().starts_with("noto")),
+            families
+                .iter()
+                .all(|f| !f.to_ascii_lowercase().starts_with("noto")),
             "broken Noto families must not appear"
         );
         let mut surface = Surface::new(160, 48, Rgba8::WHITE);
@@ -1080,13 +1295,8 @@ mod tests {
         assert_eq!(default_lines, family_lines);
 
         // Unknown family uses the DejaVu fallback: identical layout.
-        let unknown_lines = layout_text_with_family(
-            text,
-            24.0,
-            120.0,
-            TextStyle::default(),
-            "Unknown family",
-        );
+        let unknown_lines =
+            layout_text_with_family(text, 24.0, 120.0, TextStyle::default(), "Unknown family");
         assert_eq!(unknown_lines, default_lines);
 
         let mut surface = Surface::transparent(160, 64);
@@ -1105,6 +1315,165 @@ mod tests {
         assert!(
             !surface.bounds().is_empty(),
             "text must have written pixels"
+        );
+    }
+
+    fn ink_surface(family: &str, style: TextStyle) -> Surface {
+        let mut surface = Surface::new(180, 48, Rgba8::WHITE);
+        assert!(
+            render_text_with_family(
+                &mut surface,
+                None,
+                "Hamburgefonstiv",
+                Point::new(2, 2),
+                28.0,
+                Rgba8::BLACK,
+                style,
+                TextAlign::Left,
+                family,
+            ),
+            "{family} {:?} must paint",
+            style
+        );
+        surface
+    }
+
+    #[test]
+    fn listed_families_render_and_broken_faces_are_excluded() {
+        let families = system_families();
+        assert!(families.iter().any(|family| family == default_family()));
+        for expected in ["Lato", "Lato Light", "Lato Thin", "Shippori Mincho"] {
+            assert!(
+                families.iter().any(|family| family == expected),
+                "missing {expected}"
+            );
+        }
+        assert!(
+            families
+                .iter()
+                .all(|family| !family.to_ascii_lowercase().starts_with("noto")),
+            "Noto families must not appear"
+        );
+        // Faces that parse but rasterize empty (Cantarell VF under release
+        // fontdue) are omitted by `validated_families`. Listed names must paint
+        // and must not be a silent DejaVu swap.
+        for family in &families {
+            let mut surface = Surface::new(64, 32, Rgba8::WHITE);
+            assert!(
+                render_text_with_family(
+                    &mut surface,
+                    None,
+                    "A",
+                    Point::new(1, 1),
+                    24.0,
+                    Rgba8::BLACK,
+                    TextStyle::default(),
+                    TextAlign::Left,
+                    family,
+                ),
+                "{family} is listed but paints nothing"
+            );
+            if !family.eq_ignore_ascii_case(default_family()) {
+                let loaded = font_for_family(family, TextStyle::default()).expect(family);
+                let dejavu =
+                    font_for_family(default_family(), TextStyle::default()).expect("dejavu");
+                assert!(
+                    !std::ptr::eq(loaded, dejavu),
+                    "{family} silently fell back to DejaVu"
+                );
+                assert_eq!(
+                    family_style_status(family, TextStyle::default()),
+                    None,
+                    "{family} regular should not warn"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bold_and_italic_use_the_selected_family_face() {
+        let bold = TextStyle {
+            bold: true,
+            italic: false,
+        };
+        let italic = TextStyle {
+            bold: false,
+            italic: true,
+        };
+        // Bundled Lato has no bold/italic file. Keep Lato Regular and say so
+        // instead of swapping in DejaVu Bold.
+        let lato = font_for_family("Lato", TextStyle::default()).expect("lato");
+        let lato_bold = font_for_family("Lato", bold).expect("lato bold");
+        let dejavu_bold = font_for_family(default_family(), bold).expect("dejavu bold");
+        assert!(std::ptr::eq(lato, lato_bold));
+        assert!(!std::ptr::eq(lato_bold, dejavu_bold));
+        assert!(
+            family_style_status("Lato", bold)
+                .is_some_and(|note| note.contains("Bold") && note.contains("not DejaVu"))
+        );
+        assert!(
+            family_style_status("Missing Family", bold)
+                .is_some_and(|note| note.contains("DejaVu Sans"))
+        );
+
+        for family in ["Liberation Sans", "Liberation Serif", "Hack", "Open Sans"] {
+            if !system_families().iter().any(|listed| listed == family) {
+                continue;
+            }
+            let regular = ink_surface(family, TextStyle::default());
+            let bold_surface = ink_surface(family, bold);
+            let italic_surface = ink_surface(family, italic);
+            let dejavu_bold_surface = ink_surface(default_family(), bold);
+            assert_ne!(
+                regular, bold_surface,
+                "{family} bold must differ from regular"
+            );
+            assert_ne!(
+                bold_surface, dejavu_bold_surface,
+                "{family} bold must not be DejaVu Bold"
+            );
+            assert_ne!(
+                regular, italic_surface,
+                "{family} italic must differ from regular"
+            );
+            assert_eq!(family_style_status(family, bold), None, "{family} bold");
+            assert_eq!(family_style_status(family, italic), None, "{family} italic");
+            let bold_font = font_for_family(family, bold).expect(family);
+            assert!(!std::ptr::eq(bold_font, dejavu_bold), "{family}");
+        }
+    }
+
+    #[test]
+    fn polyline_anchors_follow_offset_and_revisited_points() {
+        let straight = [Point::new(0, 40), Point::new(90, 40)];
+        let anchors = polyline_char_anchors(&straight, "AB", 0.0);
+        assert_eq!(
+            anchors,
+            vec![('A', Point::new(0, 40)), ('B', Point::new(90, 40))]
+        );
+        let raised = polyline_char_anchors(&straight, "A", 12.0);
+        assert_eq!(raised, vec![('A', Point::new(0, 28))]);
+        assert!(polyline_char_anchors(&[Point::new(1, 1)], "A", 0.0).is_empty());
+        assert!(polyline_char_anchors(&straight, "", 0.0).is_empty());
+
+        // The last segment starts at a point that also occurred earlier.
+        // Indexing by the first match would jump the midpoint to the end.
+        let revisited = [
+            Point::new(8, 40),
+            Point::new(80, 40),
+            Point::new(8, 40),
+            Point::new(8, 70),
+        ];
+        let anchors = polyline_char_anchors(&revisited, "ABCDEFGHIJKL", 0.0);
+        let (_character, midpoint) = anchors[10];
+        assert!(
+            (40..70).contains(&midpoint.y),
+            "character on the return segment must stay on it, got {midpoint:?}"
+        );
+        assert_ne!(midpoint, Point::new(8, 70));
+        assert_eq!(
+            anchors.last().map(|(_, point)| *point),
+            Some(Point::new(8, 70))
         );
     }
 }

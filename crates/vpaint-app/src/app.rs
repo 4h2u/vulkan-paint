@@ -2028,9 +2028,9 @@ pub(crate) fn update_install_notice_from_stdout(stdout: &str) -> Result<String, 
         Some(other) => Err(format!(
             "Updater finished with status {other}, not updated."
         )),
-        None => Err(
-            "Updater exited 0 without a status line. The install was not confirmed.".to_owned(),
-        ),
+        None => {
+            Err("Updater exited 0 without a status line. The install was not confirmed.".to_owned())
+        }
     }
 }
 
@@ -4604,7 +4604,10 @@ impl EditorApp {
         {
             self.close_freeform_shape();
         }
+        // Enter commits a path, but not while the Text dialog is open — that
+        // Enter inserts a newline in the text tool.
         if self.tool == Tool::Path
+            && !self.show_text_dialog
             && !self.path_points.is_empty()
             && ctx.input(|i| i.key_pressed(egui::Key::Enter))
         {

@@ -1,8 +1,8 @@
 //! QA for text font families (`task-316/317`).
 //!
 //! The font database/cache/layout live bin-only in `vpaint-app::text`. This
-//! suite mirrors the documented family contract (dedupe/sort/trim, DejaVu
-//! default, unknown-family fallback, style queries, cache reuse) and runs the
+//! suite mirrors the documented family contract (dedupe/sort/trim, skip Noto,
+//! DejaVu default, unknown-family fallback, style queries, cache reuse) and runs the
 //! app's text/family unit tests, which cover layout/render with DejaVu and a
 //! system family when one is installed.
 
@@ -18,15 +18,17 @@ const DEFAULT_FAMILY: &str = "DejaVu Sans";
 // Mirrors
 // ---------------------------------------------------------------------------
 
-/// Mirror of `system_families`: trim, drop empty, dedupe, sort, include default.
+/// Mirror of `system_families`: trim, drop empty, drop Noto, dedupe, sort,
+/// include default. Unloadable faces are excluded by the app tests.
 fn family_list(faces: &[&str]) -> Vec<String> {
     let mut families = BTreeSet::new();
     families.insert(DEFAULT_FAMILY.to_owned());
     for face in faces {
         let name = face.trim();
-        if !name.is_empty() {
-            families.insert(name.to_owned());
+        if name.is_empty() || name.to_ascii_lowercase().starts_with("noto") {
+            continue;
         }
+        families.insert(name.to_owned());
     }
     families.into_iter().collect()
 }
@@ -118,6 +120,12 @@ fn family_list_is_trimmed_deduplicated_sorted_and_contains_default() {
     );
     assert!(families.iter().all(|family| family == family.trim()));
     assert!(!families.iter().any(|family| family.is_empty()));
+    assert!(
+        families
+            .iter()
+            .all(|family| !family.to_ascii_lowercase().starts_with("noto")),
+        "Noto families are excluded from the text-tool list"
+    );
     // Deterministic and idempotent.
     assert_eq!(
         families,
