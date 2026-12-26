@@ -8,6 +8,7 @@
 
 use vpaint_core::{Surface, ai_upscale::ConvPass};
 
+use super::ai_resources::{AiBufferPool, AiResourceStats};
 use super::{GpuEngine, GpuError, WORKGROUP_SIZE};
 
 const CONV_SHADER: &str = include_str!("../../shaders/anime4k_conv.wgsl");
@@ -51,6 +52,8 @@ pub(super) struct GpuKernels {
     dts_layout: wgpu::BindGroupLayout,
     restore: Vec<wgpu::Buffer>,
     upscale: Vec<wgpu::Buffer>,
+    /// Readback/staging buffers reused only after `poll(Wait)`.
+    pool: AiBufferPool,
 }
 
 impl GpuEngine {
@@ -78,30 +81,40 @@ impl GpuEngine {
     }
 
     fn ensure_ai_kernels(&mut self) -> Result<(), GpuError> {
-        if self.ai_kernels.is_some() {
+        if let Some(kernels) = self.ai_kernels.as_mut() {
+            kernels.pool.note_pipeline_reuse();
             return Ok(());
         }
         self.ai_kernels = Some(GpuKernels::new(&self.device)?);
         Ok(())
     }
 
+    /// Pipeline reuse and staging-buffer pool counters. Not a VRAM claim.
+    pub fn ai_resource_stats(&self) -> AiResourceStats {
+        self.ai_kernels
+            .as_ref()
+            .map(|kernels| kernels.pool.stats())
+            .unwrap_or_default()
+    }
+
     fn run_ai_cnn(
-        &self,
+        &mut self,
         input: &Surface,
         factor: u32,
         out_w: u32,
         out_h: u32,
     ) -> Result<Vec<[f32; 4]>, GpuError> {
+        let device = std::sync::Arc::clone(&self.device);
+        let queue = std::sync::Arc::clone(&self.queue);
         let kernels = self
             .ai_kernels
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| GpuError::Resource("AI upscale kernels were not created".into()))?;
         let pixels = f32_image(input);
-        let original =
-            self.upload_f32("vpaint ai original", &pixels, input.width(), input.height())?;
+        let original = upload_f32(&device, &queue, "vpaint ai original", &pixels, input.width(), input.height())?;
         let restored = kernels.run_convs(
-            &self.device,
-            &self.queue,
+            &device,
+            &queue,
             &original,
             &original,
             input.width(),
@@ -116,8 +129,8 @@ impl GpuEngine {
         let steps = if factor == 4 { 2 } else { 1 };
         for _ in 0..steps {
             let features = kernels.run_convs(
-                &self.device,
-                &self.queue,
+                &device,
+                &queue,
                 &current,
                 &current,
                 width,
@@ -126,8 +139,8 @@ impl GpuEngine {
                 &kernels.upscale,
             )?;
             let next = kernels.depth_to_space(
-                &self.device,
-                &self.queue,
+                &device,
+                &queue,
                 &features,
                 &current,
                 width,
@@ -146,7 +159,14 @@ impl GpuEngine {
                 reason: format!("AI upscale produced {width}×{height}, expected {out_w}×{out_h}"),
             });
         }
-        read_f32(&self.device, &self.queue, &current, out_w, out_h)
+        read_f32(
+            &device,
+            &queue,
+            &mut kernels.pool,
+            &current,
+            out_w,
+            out_h,
+        )
     }
 }
 
@@ -220,6 +240,8 @@ impl GpuKernels {
             dts_layout,
             restore: upload_passes(device, vpaint_core::ai_upscale::RESTORE_PASSES)?,
             upscale: upload_passes(device, vpaint_core::ai_upscale::UPSCALE_PASSES)?,
+            // A few full-HD RGBA frames of staging, not a second device.
+            pool: AiBufferPool::new(32 * 1024 * 1024),
         })
     }
 
@@ -414,19 +436,17 @@ fn f32_image(input: &Surface) -> Vec<[f32; 4]> {
         .collect()
 }
 
-impl GpuEngine {
-    fn upload_f32(
-        &self,
-        label: &str,
-        pixels: &[[f32; 4]],
-        width: u32,
-        height: u32,
-    ) -> Result<wgpu::Buffer, GpuError> {
-        let buffer = alloc_f32(&self.device, label, width, height)?;
-        self.queue
-            .write_buffer(&buffer, 0, bytemuck::cast_slice(pixels));
-        Ok(buffer)
-    }
+fn upload_f32(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    pixels: &[[f32; 4]],
+    width: u32,
+    height: u32,
+) -> Result<wgpu::Buffer, GpuError> {
+    let buffer = alloc_f32(device, label, width, height)?;
+    queue.write_buffer(&buffer, 0, bytemuck::cast_slice(pixels));
+    Ok(buffer)
 }
 
 fn alloc_f32(
@@ -435,14 +455,7 @@ fn alloc_f32(
     width: u32,
     height: u32,
 ) -> Result<wgpu::Buffer, GpuError> {
-    let bytes = (width as u64)
-        .checked_mul(height as u64)
-        .and_then(|n| n.checked_mul(16))
-        .ok_or_else(|| GpuError::InvalidSize {
-            width,
-            height,
-            reason: "AI upscale buffer size overflowed".into(),
-        })?;
+    let bytes = super::ai_resources::buffer_bytes(width, height)?;
     let limits = device.limits();
     if bytes > limits.max_storage_buffer_binding_size.into() || bytes > limits.max_buffer_size {
         return Err(GpuError::InvalidSize {
@@ -467,17 +480,14 @@ fn alloc_f32(
 fn read_f32(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    pool: &mut AiBufferPool,
     source: &wgpu::Buffer,
     width: u32,
     height: u32,
 ) -> Result<Vec<[f32; 4]>, GpuError> {
     let bytes = (width as usize) * (height as usize) * 16;
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("vpaint ai readback"),
-        size: bytes as u64,
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+    let usage = wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST;
+    let readback = pool.checkout(device, "vpaint ai readback", bytes as u64, usage);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("vpaint ai readback"),
     });
@@ -497,6 +507,8 @@ fn read_f32(
     let pixels: Vec<[f32; 4]> = bytemuck::cast_slice(&data).to_vec();
     drop(data);
     readback.unmap();
+    // The copy and map have completed; the buffer is idle and may be reused.
+    pool.recycle(bytes as u64, usage, readback);
     Ok(pixels)
 }
 

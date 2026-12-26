@@ -33,6 +33,7 @@ use vpaint_core::{
 use crate::error::GpuError;
 
 mod adjustments;
+mod ai_resources;
 mod ai_upscale;
 
 /// Size of the `LayerParams` uniform struct (`u32`, `u32`, `u32`, `f32`).

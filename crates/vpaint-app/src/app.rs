@@ -2471,6 +2471,10 @@ pub(crate) struct EditorApp {
     /// Anime4K 2×/4× dialog (Image menu and Effects menu).
     pub(crate) show_ai_upscale_dialog: bool,
     pub(crate) ai_upscale_state: crate::ai_upscale_ui::AiUpscaleDialogState,
+    /// Background preview jobs and inline final timings for AI effects.
+    /// The wgpu device is not sent to this worker.
+    pub(crate) ai_jobs: vpaint_core::JobService,
+    pub(crate) ai_preview_cache: vpaint_core::EffectCache,
     /// Levels dialog open (Effects menu).
     pub(crate) show_levels_dialog: bool,
     pub(crate) levels_params: LevelsParams,
@@ -3040,6 +3044,8 @@ impl EditorApp {
             resize_state: ResizeDialogState::new(1280, 800),
             show_ai_upscale_dialog: false,
             ai_upscale_state: crate::ai_upscale_ui::AiUpscaleDialogState::default(),
+            ai_jobs: vpaint_core::JobService::new(),
+            ai_preview_cache: vpaint_core::EffectCache::new(8 * 1024 * 1024),
             show_levels_dialog: false,
             levels_params: LevelsParams::default(),
             show_posterize_dialog: false,

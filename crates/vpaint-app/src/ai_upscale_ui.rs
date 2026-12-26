@@ -2,7 +2,10 @@
 //! the GPU path runs on the existing wgpu device and falls back to that CPU
 //! reference. The dialog does not download weights.
 
-use vpaint_core::{AiUpscaleScope, AiUpscaleSpec, Surface, ai_upscale_output_size};
+use vpaint_core::{
+    AiPayload, AiUpscaleScope, AiUpscaleSpec, CacheKey, JobId, JobPhase, JobState, StageClock,
+    Surface, ai_upscale_output_size,
+};
 
 use crate::app::EditorApp;
 
@@ -12,6 +15,8 @@ pub(crate) struct AiUpscaleDialogState {
     pub(crate) scope: AiUpscaleScope,
     preview: Option<egui::TextureHandle>,
     preview_key: u64,
+    preview_job: Option<JobId>,
+    preview_cache_key: Option<CacheKey>,
 }
 
 impl Default for AiUpscaleDialogState {
@@ -21,6 +26,8 @@ impl Default for AiUpscaleDialogState {
             scope: AiUpscaleScope::Document,
             preview: None,
             preview_key: 0,
+            preview_job: None,
+            preview_cache_key: None,
         }
     }
 }
@@ -48,6 +55,8 @@ impl EditorApp {
     pub(crate) fn open_ai_upscale_dialog(&mut self) {
         self.ai_upscale_state.preview = None;
         self.ai_upscale_state.preview_key = 0;
+        self.ai_upscale_state.preview_job = None;
+        self.ai_upscale_state.preview_cache_key = None;
         self.show_ai_upscale_dialog = true;
     }
 
@@ -61,6 +70,8 @@ impl EditorApp {
             return;
         }
         let before = self.doc.snapshot();
+        let mut clock = StageClock::start();
+        clock.mark("snapshot");
         let mut working = self.doc.clone();
         let mut gpu_note = None;
         let result = {
@@ -76,6 +87,19 @@ impl EditorApp {
                 }
             })
         };
+        clock.mark(if gpu_note.is_some() || !self.gpu.is_gpu() {
+            "cpu-fallback"
+        } else {
+            "shader"
+        });
+        let stages = clock.finish();
+        let inline = match &result {
+            Ok(_) => Ok(()),
+            Err(err) => Err(err.to_string()),
+        };
+        let _job = self
+            .ai_jobs
+            .record_inline("ai-upscale", JobPhase::Final, stages, inline);
         match result {
             Ok(report) => {
                 self.history.begin_transition_labeled(before, spec.label());
@@ -203,10 +227,16 @@ impl EditorApp {
             let spec = self.ai_upscale_state.spec();
             self.show_ai_upscale_dialog = false;
             self.ai_upscale_state.preview = None;
+            if let Some(id) = self.ai_upscale_state.preview_job.take() {
+                self.ai_jobs.cancel(id);
+            }
             self.apply_ai_upscale(spec);
         } else if cancel || !open {
             self.show_ai_upscale_dialog = false;
             self.ai_upscale_state.preview = None;
+            if let Some(id) = self.ai_upscale_state.preview_job.take() {
+                self.ai_jobs.cancel(id);
+            }
         }
     }
 
@@ -219,24 +249,55 @@ impl EditorApp {
         let focus = self.doc.selection().and_then(|sel| sel.bounds());
         let source =
             vpaint_core::ai_upscale::preview_source(&self.doc.active_layer().surface, focus, 48);
-        let key = preview_key(&source, factor, focus);
-        if self.ai_upscale_state.preview_key != key || self.ai_upscale_state.preview.is_none() {
-            match vpaint_core::upscale_surface(&source, factor) {
-                Ok(preview) => {
-                    let image = egui::ColorImage::from_rgba_unmultiplied(
-                        [preview.width() as usize, preview.height() as usize],
-                        preview.as_bytes(),
-                    );
-                    self.ai_upscale_state.preview = Some(ctx.load_texture(
-                        "vpaint-ai-upscale-preview",
-                        image,
-                        egui::TextureOptions::NEAREST,
-                    ));
-                    self.ai_upscale_state.preview_key = key;
+        let key = upscale_cache_key(&source, factor, focus);
+        self.ai_jobs.poll();
+        let token = cache_token(&key);
+        if self.ai_upscale_state.preview_key == token && self.ai_upscale_state.preview.is_some() {
+            // Cached preview is already on the GPU texture. Do not rebuild it.
+        } else if self.ai_preview_cache.get(&key).is_some() {
+            if let Some(AiPayload::Surface(preview)) = self.ai_preview_cache.get(&key).cloned() {
+                self.install_preview_texture(ctx, &preview, token);
+            }
+        } else if self.ai_upscale_state.preview_cache_key != Some(key) {
+            if let Some(id) = self.ai_upscale_state.preview_job.take() {
+                self.ai_jobs.cancel(id);
+            }
+            let job_source = source.clone();
+            let id = self.ai_jobs.submit("ai-upscale", JobPhase::Preview, move |cancel, progress| {
+                progress.store(10, std::sync::atomic::Ordering::Relaxed);
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err("cancelled".into());
                 }
-                Err(err) => {
-                    ui.colored_label(egui::Color32::from_rgb(200, 80, 60), err.to_string());
+                let preview = vpaint_core::upscale_surface(&job_source, factor)
+                    .map_err(|err| err.to_string())?;
+                progress.store(100, std::sync::atomic::Ordering::Relaxed);
+                Ok(AiPayload::Surface(preview))
+            });
+            self.ai_upscale_state.preview_job = Some(id);
+            self.ai_upscale_state.preview_cache_key = Some(key);
+            ctx.request_repaint();
+        } else if let Some(id) = self.ai_upscale_state.preview_job {
+            match self.ai_jobs.record(id).map(|record| record.state.clone()) {
+                Some(JobState::Succeeded) => {
+                    if let Some(AiPayload::Surface(preview)) = self.ai_jobs.take_payload(id) {
+                        let bytes = preview.as_bytes().len() as u64;
+                        self.install_preview_texture(ctx, &preview, token);
+                        self.ai_preview_cache
+                            .insert(key, AiPayload::Surface(preview), bytes);
+                    }
+                    self.ai_upscale_state.preview_job = None;
+                }
+                Some(JobState::Failed(err)) => {
+                    ui.colored_label(egui::Color32::from_rgb(200, 80, 60), err);
+                    self.ai_upscale_state.preview_job = None;
                     return;
+                }
+                Some(JobState::Cancelled) => {
+                    self.ai_upscale_state.preview_job = None;
+                }
+                Some(JobState::Queued | JobState::Running { .. }) | None => {
+                    ui.label("Computing preview…");
+                    ctx.request_repaint();
                 }
             }
         }
@@ -252,21 +313,59 @@ impl EditorApp {
             ui.image((texture.id(), texture.size_vec2()));
         }
     }
+
+    fn install_preview_texture(&mut self, ctx: &egui::Context, preview: &Surface, token: u64) {
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [preview.width() as usize, preview.height() as usize],
+            preview.as_bytes(),
+        );
+        self.ai_upscale_state.preview = Some(ctx.load_texture(
+            "vpaint-ai-upscale-preview",
+            image,
+            egui::TextureOptions::NEAREST,
+        ));
+        self.ai_upscale_state.preview_key = token;
+    }
 }
 
-fn preview_key(source: &Surface, factor: u32, focus: Option<vpaint_core::Rect>) -> u64 {
-    let mut key = u64::from(source.width()).wrapping_mul(0x9E37)
-        ^ u64::from(source.height()).wrapping_mul(0x85EB)
-        ^ u64::from(factor) << 48;
-    if let Some(rect) = focus {
-        key ^= (rect.x as u64) << 16 ^ (rect.y as u64) << 32 ^ u64::from(rect.width);
-    }
+fn upscale_cache_key(
+    source: &Surface,
+    factor: u32,
+    focus: Option<vpaint_core::Rect>,
+) -> CacheKey {
+    let mut layer_rev = u64::from(source.width()).wrapping_mul(0x9E37)
+        ^ u64::from(source.height()).wrapping_mul(0x85EB);
     for (i, px) in source.pixels().iter().take(8).enumerate() {
-        key ^= u64::from(px.r) << (i * 8);
-        key = key.wrapping_mul(0x100000001B3);
-        key ^= u64::from(px.a);
+        layer_rev ^= u64::from(px.r) << (i * 8);
+        layer_rev = layer_rev.wrapping_mul(0x100000001B3);
+        layer_rev ^= u64::from(px.a);
     }
-    key
+    let selection_rev = focus
+        .map(|rect| {
+            (rect.x as u64) << 48
+                ^ (rect.y as u64) << 32
+                ^ u64::from(rect.width) << 16
+                ^ u64::from(rect.height)
+        })
+        .unwrap_or(0);
+    CacheKey {
+        effect: CacheKey::effect_id("ai-upscale"),
+        document_rev: u64::from(source.width()) << 32 | u64::from(source.height()),
+        layer_rev,
+        selection_rev,
+        params: u64::from(factor),
+        out_w: source.width().saturating_mul(factor),
+        out_h: source.height().saturating_mul(factor),
+        phase: JobPhase::Preview,
+    }
+}
+
+fn cache_token(key: &CacheKey) -> u64 {
+    key.layer_rev
+        ^ key.selection_rev
+        ^ key.params << 56
+        ^ u64::from(key.out_w) << 32
+        ^ u64::from(key.out_h)
 }
 
 #[cfg(test)]

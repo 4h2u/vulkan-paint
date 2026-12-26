@@ -9,6 +9,7 @@
 //! blit/resize, polygon selections, history limits) are additive and never
 //! change the contract signatures.
 
+pub mod ai_framework;
 pub mod ai_upscale;
 pub mod blend;
 pub mod brush;
@@ -34,6 +35,11 @@ pub mod shapes;
 pub mod surface;
 pub mod tool;
 
+pub use ai_framework::{
+    shader_backend, sidecar_hook, BackendCaps, BackendKind, CacheKey, CacheStats, EffectCache,
+    JobId, JobPhase, JobRecord, JobService, JobState, StageClock, StageSample, AiPayload,
+    cpu_backend, wait_job,
+};
 pub use ai_upscale::{
     ANIME4K_ATTRIBUTION, AiUpscaleError, AiUpscaleReport, AiUpscaleScope, AiUpscaleSpec,
     output_size as ai_upscale_output_size, upscale_surface,
