@@ -201,6 +201,17 @@ impl GpuBridge {
         self.cpu_texture.as_ref().map(|handle| handle.id())
     }
 
+    /// Forget GPU/CPU layer textures after a tab switch. Layer ids restart at
+    /// 1 in every document, so a cache hit would paint the previous image.
+    pub(crate) fn invalidate_document_cache(&mut self) {
+        if let Some(engine) = self.engine.as_mut() {
+            engine.invalidate_layer_cache();
+        }
+        self.cpu_texture = None;
+        self.texture = None;
+        self.texture_size = (0, 0);
+    }
+
     /// `true` when compositing runs through Vulkan/wgpu.
     pub(crate) fn is_gpu(&self) -> bool {
         self.engine.is_some()

@@ -234,6 +234,7 @@ pub(crate) struct PasteGeometryKey {
     pub(crate) coarse: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct CachedPasteTransform {
     pub(crate) key: PasteGeometryKey,
     pub(crate) content: Surface,
@@ -242,6 +243,7 @@ pub(crate) struct CachedPasteTransform {
     pub(crate) composited: Option<Surface>,
 }
 
+#[derive(Clone)]
 pub(crate) struct PasteTransform {
     pub(crate) content: Surface,
     pub(crate) mask: Surface,
@@ -775,6 +777,11 @@ pub(crate) struct DocumentSession {
     pub(crate) offset: egui::Vec2,
     pub(crate) fit_pending: bool,
     pub(crate) name: String,
+    /// Uncommitted paste/move/text/shape. Kept with the tab so switching away
+    /// does not commit the pixels or drop the original layer underneath.
+    pub(crate) paste_transform: Option<PasteTransform>,
+    pub(crate) paste_move_pending: bool,
+    pub(crate) floating_shape: Option<FloatingShape>,
 }
 
 /// Live effect preview: base document + last applied spec.
@@ -2683,6 +2690,13 @@ pub(crate) struct EditorApp {
     pub(crate) magic_wand_tolerance: u8,
     /// Fill bucket RGBA tolerance; zero preserves exact-seed matching.
     pub(crate) fill_tolerance: u8,
+    /// When set, Fill replaces every pixel in the selection (or the whole
+    /// layer, if nothing is selected) with the primary color. Tolerance and
+    /// coverage blending are ignored.
+    pub(crate) fill_aggressive: bool,
+    /// Headless stand-in for the system clipboard image. Production leaves
+    /// this empty; tests and a failed system clipboard can still drive Ctrl+V.
+    pub(crate) clipboard_image_override: Option<crate::clipboard::ClipboardImage>,
     pub(crate) magic_wand_contiguous: bool,
     /// Last magic-wand click for live updates of tolerance/contiguous.
     pub(crate) magic_wand_live: Option<MagicWandLive>,
@@ -2973,6 +2987,7 @@ impl EditorApp {
             show_image_info_dialog: false,
             drag: None,
             copied_from: None,
+            clipboard_image_override: None,
             copied_selection: None,
             pending_paste: None,
             paste_transform: None,
@@ -3224,6 +3239,7 @@ impl EditorApp {
             selection_transform_state: SelectionTransformDialogState::default(),
             magic_wand_tolerance: 24,
             fill_tolerance: 0,
+            fill_aggressive: false,
             magic_wand_contiguous: true,
             magic_wand_live: None,
             selection_preview: None,
@@ -5073,6 +5089,9 @@ impl EditorApp {
             offset: self.offset,
             fit_pending: self.fit_pending,
             name: self.doc.name.clone(),
+            paste_transform: self.paste_transform.clone(),
+            paste_move_pending: self.paste_move_pending,
+            floating_shape: self.floating_shape.clone(),
         }
     }
 
@@ -5106,11 +5125,24 @@ impl EditorApp {
         if !session.name.is_empty() {
             self.doc.name = session.name.clone();
         }
+        let paste_transform = session.paste_transform.take();
+        let paste_move_pending = session.paste_move_pending;
+        let floating_shape = session.floating_shape.take();
+        session.paste_move_pending = false;
         self.gpu_dirty = true;
         self.clear_partial_upload();
+        self.gpu.invalidate_document_cache();
         self.cancel_canvas_transients();
-        self.paste_transform = None;
-        self.paste_move_pending = false;
+        // Restore the tab's own uncommitted paste. Dropping it here used to
+        // leave the selection marked while the baked preview had already
+        // replaced the original layer.
+        self.paste_transform = paste_transform;
+        self.paste_move_pending = paste_move_pending;
+        self.floating_shape = floating_shape;
+        self.paste_drag = None;
+        if self.paste_transform.is_some() {
+            self.tool = Tool::Move;
+        }
         self.magic_wand_live = None;
         self.selection_preview = None;
         self.error = None;
@@ -5122,7 +5154,9 @@ impl EditorApp {
         if index == self.active_session || index >= self.sessions.len() {
             return;
         }
-        self.commit_paste_transform();
+        // Leave the floating paste on this tab. Committing here baked the
+        // preview into the layer and, on return, the still-marked selection
+        // sat on a document whose original pixels were already gone.
         self.cancel_canvas_transients();
         self.discard_live_effect_preview();
         self.close_transient_dialogs();
@@ -5179,7 +5213,6 @@ impl EditorApp {
         path: Option<PathBuf>,
         status: String,
     ) {
-        self.commit_paste_transform();
         self.cancel_canvas_transients();
         self.discard_live_effect_preview();
         self.close_transient_dialogs();
@@ -5199,6 +5232,9 @@ impl EditorApp {
             offset: self.offset,
             fit_pending: true,
             name,
+            paste_transform: None,
+            paste_move_pending: false,
+            floating_shape: None,
         };
         if self.active_session_is_unused_empty() {
             self.sessions[self.active_session] = session;
@@ -5212,11 +5248,53 @@ impl EditorApp {
         self.error = None;
     }
 
-    /// New empty tab (`+`, Ctrl+N without a dialog).
+    /// New empty tab (`+`).
+    ///
+    /// If an image is on the internal copy cache or the system clipboard, the
+    /// new document uses that image's pixel size and stays empty (white). The
+    /// clipboard pixels are not pasted; Ctrl+Alt+V still opens them as a
+    /// document. Without an image, the tab is the usual 1280×800.
     pub(crate) fn new_empty_tab(&mut self) {
-        let mut doc = Document::new(1280, 800);
+        let (width, height, status) = match self.clipboard_image_size() {
+            Some((width, height)) => (
+                width,
+                height,
+                format!("New tab {width}×{height} (clipboard size)"),
+            ),
+            None => (1280, 800, "New tab".to_owned()),
+        };
+        let mut doc = Document::new(width, height);
         doc.name = "Unnamed".to_owned();
-        self.open_document_in_tab(doc, None, "New tab".to_owned());
+        self.open_document_in_tab(doc, None, status);
+    }
+
+    /// Pixel size of the newest clipboard image, if one is available.
+    ///
+    /// Prefers the in-app copy (it keeps the original mask), then a test/system
+    /// clipboard image. Invalid or oversized images are ignored.
+    pub(crate) fn clipboard_image_size(&mut self) -> Option<(u32, u32)> {
+        let max = vpaint_io::MAX_IMAGE_DIMENSION as usize;
+        let size = self
+            .copied_from
+            .as_ref()
+            .map(|copied| (copied.image.width, copied.image.height))
+            .or_else(|| {
+                self.clipboard_image_override
+                    .as_ref()
+                    .map(|image| (image.width, image.height))
+            })
+            .or_else(|| {
+                self.read_clipboard_image()
+                    .ok()
+                    .map(|image| (image.width, image.height))
+            });
+        size.and_then(|(width, height)| {
+            if width == 0 || height == 0 || width > max || height > max {
+                None
+            } else {
+                Some((width as u32, height as u32))
+            }
+        })
     }
 
     /// Removes a session without asking.
@@ -5227,7 +5305,10 @@ impl EditorApp {
         self.discard_live_effect_preview();
         self.close_transient_dialogs();
         if index == self.active_session {
-            self.commit_paste_transform();
+            // Closing discards the tab. Cancel rather than commit so an
+            // uncommitted paste cannot bake over the layer if this document
+            // is still the one about to be shown (last-tab replacement).
+            self.cancel_paste_transform();
             self.cancel_canvas_transients();
             self.sessions.remove(index);
             if self.sessions.is_empty() {
@@ -5242,6 +5323,9 @@ impl EditorApp {
                     offset: egui::Vec2::ZERO,
                     fit_pending: true,
                     name: "Unnamed".to_owned(),
+                    paste_transform: None,
+                    paste_move_pending: false,
+                    floating_shape: None,
                 });
                 self.active_session = 0;
             } else {
@@ -7612,6 +7696,132 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    fn ctrl_v(app: &mut EditorApp) {
+        let ctx = egui::Context::default();
+        let ctrl = egui::Modifiers {
+            command: true,
+            ctrl: true,
+            ..Default::default()
+        };
+        let release = egui::Event::Key {
+            key: egui::Key::V,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: ctrl,
+        };
+        let _ = ctx.run(
+            egui::RawInput {
+                modifiers: ctrl,
+                events: vec![release],
+                ..Default::default()
+            },
+            |ctx| app.handle_shortcuts(ctx),
+        );
+    }
+
+    #[test]
+    fn plus_tab_uses_clipboard_image_size_without_pasting_pixels() {
+        let mut app = EditorApp::test_new(Document::new(4, 4));
+        app.dirty = true;
+        app.new_empty_tab();
+        assert_eq!((app.doc.width(), app.doc.height()), (1280, 800));
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .all(|pixel| *pixel == Rgba8::WHITE)
+        );
+
+        app.switch_session(0);
+        let image = crate::clipboard::ClipboardImage::new(5, 3, vec![9; 5 * 3 * 4]).expect("image");
+        app.copied_from = crate::clipboard::ClipboardCopy::new(image, None);
+        app.new_empty_tab();
+        assert_eq!((app.doc.width(), app.doc.height()), (5, 3));
+        assert_eq!(app.doc.name, "Unnamed");
+        assert!(
+            app.doc
+                .active_layer()
+                .surface
+                .pixels()
+                .iter()
+                .all(|pixel| *pixel == Rgba8::WHITE)
+        );
+        assert!(app.paste_transform.is_none());
+        assert!(app.status.contains("clipboard size"), "{}", app.status);
+    }
+
+    #[test]
+    fn uncommitted_ctrl_v_survives_tab_switch_without_erasing_background() {
+        let mut app = EditorApp::test_new(Document::new(8, 6));
+        app.doc.name = "Source".to_owned();
+        for y in 0..6 {
+            for x in 0..8 {
+                app.doc.active_layer_mut().surface.set(
+                    Point::new(x, y),
+                    Rgba8::new((x * 20) as u8, (y * 30) as u8, 40, 255),
+                );
+            }
+        }
+        let background = app.doc.active_layer().surface.clone();
+        app.dirty = true;
+        app.new_empty_tab();
+        app.doc.name = "Other".to_owned();
+        app.switch_session(0);
+
+        let mut bytes = vec![0u8; 2 * 2 * 4];
+        bytes[0..4].copy_from_slice(&[255, 0, 0, 0]);
+        bytes[4..8].copy_from_slice(&[255, 0, 0, 255]);
+        bytes[8..12].copy_from_slice(&[0, 255, 0, 128]);
+        bytes[12..16].copy_from_slice(&[0, 0, 255, 255]);
+        let image = crate::clipboard::ClipboardImage::new(2, 2, bytes).expect("image");
+        app.stage_clipboard_image(image);
+        ctrl_v(&mut app);
+        assert!(
+            app.paste_transform.is_some(),
+            "Ctrl+V must start a floating paste: {}",
+            app.status
+        );
+        assert!(app.doc.selection().is_some());
+        let undo_len = app.history.undo_len();
+        assert_eq!(undo_len, 1);
+        let outside = Point::new(7, 5);
+        assert_eq!(
+            app.doc.active_layer().surface.get(outside),
+            background.get(outside)
+        );
+
+        app.move_paste_by(1.0, 1.0);
+        app.switch_session(1);
+        assert!(app.paste_transform.is_none());
+        assert_eq!(app.doc.name, "Other");
+        app.switch_session(0);
+        assert_eq!(app.doc.name, "Source");
+        assert!(
+            app.paste_transform.is_some(),
+            "returning must restore the uncommitted paste"
+        );
+        assert!(app.doc.selection().is_some(), "paste stays marked");
+        assert_eq!(app.history.undo_len(), undo_len);
+        assert_eq!(
+            app.doc.active_layer().surface.get(outside),
+            background.get(outside),
+            "tab switch must not erase the original layer"
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::ZERO),
+            background.get(Point::ZERO),
+            "a transparent pasted pixel must not punch out the background"
+        );
+
+        app.undo();
+        assert!(app.paste_transform.is_none());
+        assert_eq!(app.doc.active_layer().surface.pixels(), background.pixels());
+        assert_eq!(app.history.undo_len(), 0);
     }
 
     #[test]

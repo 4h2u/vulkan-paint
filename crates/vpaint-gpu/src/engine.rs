@@ -744,6 +744,9 @@ pub struct GpuEngine {
     last_adjustment_passes: usize,
     /// Layer textures keyed by layer id, with structural revisions so unchanged
     /// layers are not re-uploaded or scanned pixel by pixel.
+    ///
+    /// Ids are per document. A tab switch must clear this cache; otherwise a
+    /// new document that reuses layer id 1 can display the previous image.
     layer_cache: HashMap<u64, CachedLayerTexture>,
     /// Number of layer textures uploaded during the last `composite` call.
     last_layer_uploads: usize,
@@ -1483,6 +1486,12 @@ impl GpuEngine {
     /// changes or empty/out-of-bounds rects fall back to a full upload. The
     /// cache signature is set to the current surface state afterwards, so a
     /// following unchanged frame performs no upload at all.
+    /// Drop cached layer textures. Call when the active document changes so a
+    /// reused layer id cannot keep another image's pixels.
+    pub fn invalidate_layer_cache(&mut self) {
+        self.layer_cache.clear();
+    }
+
     pub fn composite_with_partial(
         &mut self,
         doc: &Document,

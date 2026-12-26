@@ -987,7 +987,9 @@ impl super::app::EditorApp {
                         }
                     }
                     if crate::theme::icon_button(ui, "+")
-                        .on_hover_text("New tab (Ctrl+N)")
+                        .on_hover_text(
+                            "New tab. Uses the clipboard image size when one is copied; otherwise 1280×800. Does not paste the pixels.",
+                        )
                         .clicked()
                     {
                         new_tab = true;
@@ -2928,6 +2930,10 @@ impl super::app::EditorApp {
                 crate::theme::note_slider(ui.ctx());
                 ui.add(egui::Slider::new(&mut self.fill_tolerance, 0..=255).text("Threshold"));
                 ui.label("0 = exact seed color. Higher values accept similar RGB/A colors (maximum channel difference).");
+                ui.checkbox(&mut self.fill_aggressive, "Aggressive fill")
+                    .on_hover_text(
+                        "Force every pixel in the selection — or the whole layer, if nothing is selected — to the primary color. Ignores threshold and partial blending.",
+                    );
             }
             Tool::Eyedropper => {
                 ui.label("Click picks the color under the pointer as the primary color.");

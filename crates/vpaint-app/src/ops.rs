@@ -221,6 +221,45 @@ pub(crate) fn flood_fill(
     filled
 }
 
+/// Forces every pixel in the fill region to `color`.
+///
+/// Unlike [`flood_fill`], color distance, tolerance and coverage blending are
+/// ignored. The region is the selection (every pixel with coverage > 0) when
+/// one exists, otherwise the whole surface. The click must still land inside
+/// that region. Returns `false` when the start is outside or every target
+/// pixel is already `color`.
+pub(crate) fn aggressive_fill(
+    surface: &mut Surface,
+    selection: Option<&Selection>,
+    start: Point,
+    color: Rgba8,
+) -> bool {
+    let width = surface.width() as i32;
+    let height = surface.height() as i32;
+    if start.x < 0 || start.y < 0 || start.x >= width || start.y >= height {
+        return false;
+    }
+    if selection.is_some_and(|mask| mask.coverage(start) == 0) {
+        return false;
+    }
+    let mut changed = false;
+    for y in 0..height {
+        for x in 0..width {
+            let point = Point::new(x, y);
+            if selection.is_some_and(|mask| mask.coverage(point) == 0) {
+                continue;
+            }
+            if surface.get(point) == Some(color) {
+                continue;
+            }
+            if surface.set(point, color) {
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 /// Clears surface pixels (alpha to 0), optionally only inside the selection.
 ///
 /// Returns `false` when nothing changed (for example already empty).
@@ -873,6 +912,56 @@ mod tests {
             Rgba8::BLACK,
             0
         ));
+    }
+
+    #[test]
+    fn aggressive_fill_forces_the_region_and_ignores_tolerance_and_blending() {
+        let mut varied = Surface::from_pixels(
+            3,
+            2,
+            vec![
+                Rgba8::new(10, 20, 30, 255),
+                Rgba8::new(200, 10, 10, 128),
+                Rgba8::new(1, 2, 3, 40),
+                Rgba8::WHITE,
+                Rgba8::new(9, 9, 9, 9),
+                Rgba8::BLACK,
+            ],
+        )
+        .unwrap();
+        let color = Rgba8::new(4, 5, 6, 7);
+        assert!(aggressive_fill(&mut varied, None, Point::new(1, 1), color));
+        assert!(varied.pixels().iter().all(|pixel| *pixel == color));
+        assert!(!aggressive_fill(&mut varied, None, Point::ZERO, color));
+
+        let mut masked = Surface::new(3, 2, Rgba8::new(11, 22, 33, 255));
+        let mut selection = Selection::empty(3, 2);
+        selection.set_coverage(Point::new(0, 0), 255);
+        selection.set_coverage(Point::new(1, 0), 12);
+        selection.set_coverage(Point::new(2, 1), 200);
+        assert!(!aggressive_fill(
+            &mut masked,
+            Some(&selection),
+            Point::new(2, 0),
+            color
+        ));
+        assert!(aggressive_fill(
+            &mut masked,
+            Some(&selection),
+            Point::new(1, 0),
+            color
+        ));
+        assert_eq!(masked.get(Point::new(0, 0)), Some(color));
+        assert_eq!(masked.get(Point::new(1, 0)), Some(color));
+        assert_eq!(masked.get(Point::new(2, 1)), Some(color));
+        assert_eq!(
+            masked.get(Point::new(2, 0)),
+            Some(Rgba8::new(11, 22, 33, 255))
+        );
+        assert_eq!(
+            masked.get(Point::new(0, 1)),
+            Some(Rgba8::new(11, 22, 33, 255))
+        );
     }
 
     #[test]

@@ -794,15 +794,33 @@ impl EditorApp {
             return;
         }
         let color = self.color;
+        let Some(_) = self.doc.active_layer().surface.get(p) else {
+            return;
+        };
+        if self.doc.selection().is_some_and(|s| s.coverage(p) == 0) {
+            self.status = "Fill: start point is outside the selection.".to_owned();
+            return;
+        }
+        if self.fill_aggressive {
+            let selection = self.doc.selection().cloned();
+            let mut trial = self.doc.active_layer().surface.clone();
+            let changed = ops::aggressive_fill(&mut trial, selection.as_ref(), p, color);
+            if !changed {
+                self.status = "Fill: area already has this color.".to_owned();
+                return;
+            }
+            self.record_before_labeled("Fill");
+            self.doc.active_layer_mut().surface = trial;
+            self.dirty = true;
+            self.gpu_dirty = true;
+            self.status = format!("Aggressively filled at ({}, {})", p.x, p.y);
+            return;
+        }
         let Some(px) = self.doc.active_layer().surface.get(p) else {
             return;
         };
         if px == color {
             self.status = "Fill: area already has this color.".to_owned();
-            return;
-        }
-        if self.doc.selection().is_some_and(|s| s.coverage(p) == 0) {
-            self.status = "Fill: start point is outside the selection.".to_owned();
             return;
         }
         self.record_before_labeled("Fill");
@@ -3948,7 +3966,18 @@ impl EditorApp {
 
     /// Capture a screenshot with an external tool and open it as a tab.
     /// Reads an image from the system clipboard (errors as plain text).
-    fn read_clipboard_image(&mut self) -> Result<crate::clipboard::ClipboardImage, String> {
+    /// Installs an image that Ctrl+V reads before the system clipboard.
+    /// Used by headless tests so the real shortcut path does not depend on arboard.
+    pub(crate) fn stage_clipboard_image(&mut self, image: crate::clipboard::ClipboardImage) {
+        self.clipboard_image_override = Some(image);
+    }
+
+    pub(crate) fn read_clipboard_image(
+        &mut self,
+    ) -> Result<crate::clipboard::ClipboardImage, String> {
+        if let Some(image) = self.clipboard_image_override.clone() {
+            return Ok(image);
+        }
         let mut clipboard =
             arboard::Clipboard::new().map_err(|err| format!("Clipboard not available: {err}"))?;
         match clipboard.get_image() {
@@ -5117,22 +5146,13 @@ impl EditorApp {
         // As in Paint.NET, New offers the last copied image/selection size.
         // The internal copy cache keeps origin/mask and is therefore the
         // preferred path; without it an external clipboard image is the fallback.
-        let clipboard_size = self
-            .copied_from
-            .as_ref()
-            .map(|copied| (copied.image.width, copied.image.height))
-            .or_else(|| {
-                self.read_clipboard_image()
-                    .ok()
-                    .map(|image| (image.width, image.height))
-            });
-        let max = vpaint_io::MAX_IMAGE_DIMENSION as usize;
-        self.new_width = clipboard_size
-            .map_or(self.doc.width(), |(width, _)| width.min(max) as u32)
-            .max(1);
-        self.new_height = clipboard_size
-            .map_or(self.doc.height(), |(_, height)| height.min(max) as u32)
-            .max(1);
+        if let Some((width, height)) = self.clipboard_image_size() {
+            self.new_width = width;
+            self.new_height = height;
+        } else {
+            self.new_width = self.doc.width().max(1);
+            self.new_height = self.doc.height().max(1);
+        }
         self.show_new_dialog = true;
     }
 
@@ -7319,6 +7339,67 @@ mod tests {
         app.flood_fill_at(Point::new(0, 0));
         assert_eq!(app.history.undo_len(), 1);
         assert_eq!(app.status, "Fill: area already has this color.");
+    }
+
+    #[test]
+    fn aggressive_fill_overrides_tolerance_and_undoes_in_one_step() {
+        let mut app = EditorApp::test_new(Document::new(3, 2));
+        let original = [
+            Rgba8::new(10, 0, 0, 255),
+            Rgba8::new(80, 80, 80, 200),
+            Rgba8::new(1, 2, 3, 40),
+            Rgba8::WHITE,
+            Rgba8::new(9, 9, 9, 255),
+            Rgba8::BLACK,
+        ];
+        for (index, color) in original.iter().copied().enumerate() {
+            let x = (index % 3) as i32;
+            let y = (index / 3) as i32;
+            app.doc
+                .active_layer_mut()
+                .surface
+                .set(Point::new(x, y), color);
+        }
+        app.color = Rgba8::new(4, 5, 6, 255);
+        app.fill_tolerance = 0;
+        app.fill_aggressive = false;
+        app.flood_fill_at(Point::ZERO);
+        assert_ne!(
+            app.doc.active_layer().surface.get(Point::new(1, 0)),
+            Some(app.color),
+            "normal fill must still honor tolerance"
+        );
+        app.undo();
+
+        app.doc.select_rect(Rect::new(0, 0, 2, 2));
+        app.fill_aggressive = true;
+        app.fill_tolerance = 0;
+        app.flood_fill_at(Point::new(1, 1));
+        assert_eq!(app.history.undo_len(), 1);
+        assert!(app.status.starts_with("Aggressively filled"));
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(1, 0)),
+            Some(app.color)
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(0, 1)),
+            Some(app.color)
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(2, 0)),
+            Some(original[2]),
+            "pixels outside the selection stay"
+        );
+        app.undo();
+        assert_eq!(app.history.undo_len(), 0);
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::new(1, 0)),
+            Some(original[1])
+        );
+        assert_eq!(
+            app.doc.active_layer().surface.get(Point::ZERO),
+            Some(original[0])
+        );
     }
 
     #[test]
