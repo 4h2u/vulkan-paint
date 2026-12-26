@@ -31,4 +31,5 @@ vpaint-core = { path = "../../crates/vpaint-core" }
 vpaint-gpu = { path = "../../crates/vpaint-gpu" }
 vpaint-io = { path = "../../crates/vpaint-io" }
 vpaint-plugin = { path = "../../crates/vpaint-plugin" }
+vpaint-ai = { path = "../../crates/vpaint-ai" }
 wgpu = "24.0.5"

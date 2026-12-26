@@ -7,6 +7,7 @@ members = [
     "crates/vpaint-app",
     "crates/vpaint-color",
     "crates/vpaint-plugin",
+    "crates/vpaint-ai",
     "plugins/vpaint-plugin-sepia",
     "plugins/vpaint-plugin-v2-preview",
     "plugins/vpaint-plugin-ascii-wake",

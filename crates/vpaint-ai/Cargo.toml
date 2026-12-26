@@ -1,0 +1,16 @@
+[package]
+name = "vpaint-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Feature-gated neural-effect backends. Off unless a caller opts in. Does not link ONNX Runtime or a second GPU stack."
+publish = false
+
+[dependencies]
+thiserror = { workspace = true }
+
+[features]
+# Intentionally empty. Enabling this does not download or link ONNX Runtime.
+# See `ort_link_decision` for why the crate stays unlinked.
+ort-cpu = []
