@@ -43,7 +43,7 @@ pub use ai_framework::{
     sidecar_hook, wait_job,
 };
 pub use ai_restore::{
-    AI_RESTORE_ATTRIBUTION, AiRestoreKind, ai_restore, denoise_threshold, sharpen_amount_q,
+    AI_RESTORE_ATTRIBUTION, AiRestoreKind, ai_restore, denoise_amount_q, sharpen_amount_q,
 };
 pub use ai_upscale::{
     ANIME4K_ATTRIBUTION, AiUpscaleError, AiUpscaleReport, AiUpscaleScope, AiUpscaleSpec,

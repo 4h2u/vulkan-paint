@@ -6,9 +6,9 @@ struct Params {
     width: u32,
     height: u32,
     mode: u32,
-    threshold: u32,
+    gate: u32,
     amount_q: i32,
-    _pad: u32,
+    radius: u32,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -32,6 +32,20 @@ fn channel(px: u32, shift: u32) -> i32 {
     return i32((px >> shift) & 0xFFu);
 }
 
+fn median9(values_in: array<i32, 9>) -> i32 {
+    var values = values_in;
+    for (var i = 1; i < 9; i = i + 1) {
+        let key = values[i];
+        var j = i - 1;
+        while (j >= 0 && values[j] > key) {
+            values[j + 1] = values[j];
+            j = j - 1;
+        }
+        values[j + 1] = key;
+    }
+    return values[4];
+}
+
 fn pack(r: i32, g: i32, b: i32, a: u32) -> u32 {
     return (u32(clamp(r, 0, 255)) & 0xFFu)
         | ((u32(clamp(g, 0, 255)) & 0xFFu) << 8u)
@@ -49,30 +63,32 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let center = sample_at(x, y);
     let alpha = center & 0xFF000000u;
     if (params.mode == 0u) {
-        let threshold = i32(params.threshold);
-        let center_luma = luma(center);
-        var acc_r = 0;
-        var acc_g = 0;
-        var acc_b = 0;
-        var weight = 0;
+        var red: array<i32, 9>;
+        var green: array<i32, 9>;
+        var blue: array<i32, 9>;
+        var index = 0;
         for (var dy = -1; dy <= 1; dy = dy + 1) {
             for (var dx = -1; dx <= 1; dx = dx + 1) {
                 let px = sample_at(x + dx, y + dy);
-                let diff = abs(luma(px) - center_luma);
-                if (diff <= threshold) {
-                    let w = threshold + 1 - diff;
-                    acc_r = acc_r + channel(px, 0u) * w;
-                    acc_g = acc_g + channel(px, 8u) * w;
-                    acc_b = acc_b + channel(px, 16u) * w;
-                    weight = weight + w;
-                }
+                red[index] = channel(px, 0u);
+                green[index] = channel(px, 8u);
+                blue[index] = channel(px, 16u);
+                index = index + 1;
             }
         }
-        if (weight > 0) {
-            dst[gid.y * params.width + gid.x] = pack(acc_r / weight, acc_g / weight, acc_b / weight, alpha >> 24u);
-        } else {
-            dst[gid.y * params.width + gid.x] = center;
-        }
+        let amount = params.amount_q;
+        let src_r = channel(center, 0u);
+        let src_g = channel(center, 8u);
+        let src_b = channel(center, 16u);
+        let med_r = median9(red);
+        let med_g = median9(green);
+        let med_b = median9(blue);
+        dst[gid.y * params.width + gid.x] = pack(
+            src_r + (med_r - src_r) * amount / 256,
+            src_g + (med_g - src_g) * amount / 256,
+            src_b + (med_b - src_b) * amount / 256,
+            alpha >> 24u,
+        );
     } else {
         var acc_r = 0;
         var acc_g = 0;

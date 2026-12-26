@@ -3,7 +3,7 @@
 //! error so the caller can fall back to the CPU reference.
 
 use vpaint_core::{
-    AiRestoreKind, Rgba8, Surface, ai_restore::denoise_threshold, ai_restore::sharpen_amount_q,
+    AiRestoreKind, Rgba8, Surface, ai_restore::denoise_amount_q, ai_restore::sharpen_amount_q,
 };
 
 use super::{GpuEngine, GpuError};
@@ -16,9 +16,9 @@ struct Params {
     width: u32,
     height: u32,
     mode: u32,
-    threshold: u32,
+    gate: u32,
     amount_q: i32,
-    _pad: u32,
+    radius: u32,
 }
 
 pub(super) struct RestorePipeline {
@@ -64,9 +64,13 @@ impl GpuEngine {
             width,
             height,
             mode: if kind == AiRestoreKind::Sharpen { 1 } else { 0 },
-            threshold: denoise_threshold(strength) as u32,
-            amount_q: sharpen_amount_q(strength),
-            _pad: 0,
+            gate: 0,
+            amount_q: if kind == AiRestoreKind::Sharpen {
+                sharpen_amount_q(strength)
+            } else {
+                denoise_amount_q(strength)
+            },
+            radius: 1,
         };
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vpaint ai restore params"),

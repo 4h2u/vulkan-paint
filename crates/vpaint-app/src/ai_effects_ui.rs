@@ -441,6 +441,28 @@ mod tests {
     }
 
     #[test]
+    fn denoise_selection_leaves_the_outside_untouched() {
+        let mut app = EditorApp::test_new(Document::new(6, 2));
+        let mut surface = Surface::new(6, 2, Rgba8::new(128, 128, 128, 255));
+        surface.set(vpaint_core::Point::new(1, 0), Rgba8::new(255, 0, 0, 255));
+        surface.set(vpaint_core::Point::new(5, 0), Rgba8::new(0, 255, 0, 255));
+        app.doc.active_layer_mut().surface = surface.clone();
+        app.doc.set_selection(Some(vpaint_core::Selection::rectangle(
+            6,
+            2,
+            vpaint_core::Rect::new(0, 0, 2, 2),
+        )));
+        app.ai_tool_state.strength = 1.0;
+        app.apply_ai_restore(AiRestoreKind::Denoise);
+        let out = &app.doc.active_layer().surface;
+        assert_eq!(out.get(vpaint_core::Point::new(5, 0)).unwrap(), surface.get(vpaint_core::Point::new(5, 0)).unwrap());
+        assert_ne!(
+            out.get(vpaint_core::Point::new(1, 0)).unwrap(),
+            surface.get(vpaint_core::Point::new(1, 0)).unwrap()
+        );
+    }
+
+    #[test]
     fn fake_sidecar_copies_pixels_without_a_network() {
         let dir = std::env::temp_dir().join(format!("vpaint-ai-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
