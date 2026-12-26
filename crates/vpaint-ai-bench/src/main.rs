@@ -26,8 +26,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use vpaint_core::ai_bench::{
-    csv_report, markdown_report, median, percentile, run_framework_benches, upscale_bench_cases,
-    BenchRow,
+    BenchRow, csv_report, markdown_report, median, percentile, run_framework_benches,
+    upscale_bench_cases,
 };
 use vpaint_core::{Rgba8, Surface, upscale_surface};
 use vpaint_gpu::GpuEngine;

@@ -43,9 +43,10 @@ impl GpuEngine {
         let bytes = (pixels.len() * 4) as u64;
         let device = std::sync::Arc::clone(&self.device);
         let queue = std::sync::Arc::clone(&self.queue);
-        let pipeline = self.ai_restore.as_ref().ok_or_else(|| {
-            GpuError::Resource("AI restore pipeline was not created".into())
-        })?;
+        let pipeline = self
+            .ai_restore
+            .as_ref()
+            .ok_or_else(|| GpuError::Resource("AI restore pipeline was not created".into()))?;
         let src = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vpaint ai restore src"),
             size: bytes.max(4),
@@ -129,21 +130,17 @@ impl RestorePipeline {
         device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("vpaint ai restore layout"),
-            entries: &[
-                uniform(0),
-                storage(1, true),
-                storage(2, false),
-            ],
+            entries: &[uniform(0), storage(1, true), storage(2, false)],
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("vpaint ai restore pipeline"),
-            layout: Some(&device.create_pipeline_layout(
-                &wgpu::PipelineLayoutDescriptor {
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("vpaint ai restore pipeline layout"),
                     bind_group_layouts: &[&layout],
                     push_constant_ranges: &[],
-                },
-            )),
+                }),
+            ),
             module: &module,
             entry_point: Some("main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),

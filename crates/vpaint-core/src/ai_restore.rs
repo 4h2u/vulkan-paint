@@ -9,8 +9,7 @@ use crate::color::Rgba8;
 use crate::geom::Point;
 use crate::surface::Surface;
 
-pub const AI_RESTORE_ATTRIBUTION: &str =
-    "AI Denoise / AI Sharpen are local shader filters inspired by Anime4K's MIT denoise and line tools (bloc97). No model is downloaded.";
+pub const AI_RESTORE_ATTRIBUTION: &str = "AI Denoise / AI Sharpen are local shader filters inspired by Anime4K's MIT denoise and line tools (bloc97). No model is downloaded.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AiRestoreKind {
@@ -57,9 +56,7 @@ fn luma(px: Rgba8) -> i32 {
 fn sample(source: &Surface, x: i32, y: i32) -> Rgba8 {
     let x = x.clamp(0, source.width() as i32 - 1);
     let y = y.clamp(0, source.height() as i32 - 1);
-    source
-        .get(Point::new(x, y))
-        .unwrap_or(Rgba8::TRANSPARENT)
+    source.get(Point::new(x, y)).unwrap_or(Rgba8::TRANSPARENT)
 }
 
 fn denoise(source: &Surface, threshold: i32) -> Surface {

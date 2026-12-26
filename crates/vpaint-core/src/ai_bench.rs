@@ -308,7 +308,10 @@ pub fn run_framework_benches(quick: bool) -> Vec<BenchRow> {
         ),
     ));
     if state != Some(JobState::Cancelled) {
-        rows.last_mut().unwrap().note.push_str("; expected Cancelled");
+        rows.last_mut()
+            .unwrap()
+            .note
+            .push_str("; expected Cancelled");
     }
     rows
 }
@@ -386,9 +389,7 @@ pub fn upscale_bench_cases(full: bool) -> Vec<UpscaleBenchCase> {
             heavy: true,
         },
     ];
-    all.into_iter()
-        .filter(|case| full || !case.heavy)
-        .collect()
+    all.into_iter().filter(|case| full || !case.heavy).collect()
 }
 
 #[cfg(test)]
@@ -421,17 +422,30 @@ mod tests {
         let quick = upscale_bench_cases(false);
         assert!(quick.iter().all(|case| case.width <= 512));
         let full = upscale_bench_cases(true);
-        assert!(full.iter().any(|case| case.width == 2900 && case.height == 4096));
-        assert!(full.iter().any(|case| case.factor == 4 && case.width == 2900));
+        assert!(
+            full.iter()
+                .any(|case| case.width == 2900 && case.height == 4096)
+        );
+        assert!(
+            full.iter()
+                .any(|case| case.factor == 4 && case.width == 2900)
+        );
     }
 
     #[test]
     fn framework_benches_record_hit_miss_and_invalidation() {
         let rows = run_framework_benches(true);
-        assert!(rows.iter().any(|row| row.case_name == "cache-get-hit-miss" && row.cache_hits > 0));
-        assert!(rows
-            .iter()
-            .any(|row| row.case_name == "cache-invalidate" && row.cache_invalidations > 0));
-        assert!(rows.iter().any(|row| row.case_name == "job-cancel" && row.note.contains("Cancelled")));
+        assert!(
+            rows.iter()
+                .any(|row| row.case_name == "cache-get-hit-miss" && row.cache_hits > 0)
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.case_name == "cache-invalidate" && row.cache_invalidations > 0)
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.case_name == "job-cancel" && row.note.contains("Cancelled"))
+        );
     }
 }

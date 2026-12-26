@@ -9,9 +9,9 @@
 //! job thread, and stage timings.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -180,13 +180,7 @@ impl EffectCache {
             self.evictions += 1;
             return;
         }
-        self.entries.insert(
-            key,
-            CacheEntry {
-                payload,
-                bytes,
-            },
-        );
+        self.entries.insert(key, CacheEntry { payload, bytes });
         self.order.push_back(key);
         self.bytes = self.bytes.saturating_add(bytes);
         self.evict_to_budget();
@@ -581,7 +575,10 @@ mod tests {
         cache.invalidate_revision(9, None);
         assert!(cache.is_empty());
         cache.insert(a, AiPayload::Note("huge".into()), 10_000);
-        assert!(cache.is_empty(), "an entry larger than the budget is refused");
+        assert!(
+            cache.is_empty(),
+            "an entry larger than the budget is refused"
+        );
     }
 
     #[test]
@@ -606,10 +603,7 @@ mod tests {
         });
         let state = wait_job(&mut jobs, id, Duration::from_secs(2)).expect("record");
         assert_eq!(state, JobState::Succeeded);
-        assert!(matches!(
-            jobs.take_payload(id),
-            Some(AiPayload::Surface(_))
-        ));
+        assert!(matches!(jobs.take_payload(id), Some(AiPayload::Surface(_))));
 
         let slow = jobs.submit("ai-upscale", JobPhase::Preview, |cancel, _| {
             while !cancel.load(Ordering::Relaxed) {
@@ -628,12 +622,7 @@ mod tests {
         let mut jobs = JobService::new();
         let mut clock = StageClock::start();
         clock.mark("dispatch");
-        let id = jobs.record_inline(
-            "ai-upscale",
-            JobPhase::Final,
-            clock.finish(),
-            Ok(()),
-        );
+        let id = jobs.record_inline("ai-upscale", JobPhase::Final, clock.finish(), Ok(()));
         let record = jobs.record(id).unwrap();
         assert_eq!(record.phase, JobPhase::Final);
         assert_eq!(record.state, JobState::Succeeded);

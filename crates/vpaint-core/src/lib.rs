@@ -38,9 +38,9 @@ pub mod surface;
 pub mod tool;
 
 pub use ai_framework::{
-    shader_backend, sidecar_hook, BackendCaps, BackendKind, CacheKey, CacheStats, EffectCache,
-    JobId, JobPhase, JobRecord, JobService, JobState, StageClock, StageSample, AiPayload,
-    cpu_backend, wait_job,
+    AiPayload, BackendCaps, BackendKind, CacheKey, CacheStats, EffectCache, JobId, JobPhase,
+    JobRecord, JobService, JobState, StageClock, StageSample, cpu_backend, shader_backend,
+    sidecar_hook, wait_job,
 };
 pub use ai_restore::{
     AI_RESTORE_ATTRIBUTION, AiRestoreKind, ai_restore, denoise_threshold, sharpen_amount_q,
