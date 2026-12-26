@@ -251,6 +251,20 @@ impl GpuBridge {
                 .map_err(|err| format!("GPU AI Upscale failed: {err}")),
         )
     }
+
+    pub(crate) fn apply_ai_restore(
+        &mut self,
+        input: &Surface,
+        kind: vpaint_core::AiRestoreKind,
+        strength: f32,
+    ) -> Option<Result<Surface, String>> {
+        let engine = self.engine.as_mut()?;
+        Some(
+            engine
+                .apply_ai_restore(input, kind, strength)
+                .map_err(|err| format!("GPU {} failed: {err}", kind.label())),
+        )
+    }
 }
 
 #[cfg(test)]

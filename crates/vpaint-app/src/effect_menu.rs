@@ -23,10 +23,11 @@ pub(crate) enum EffectCategory {
     LineArt,
     Distort,
     Render,
+    Ai,
 }
 
 impl EffectCategory {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Color,
         Self::Tone,
         Self::Blur,
@@ -37,6 +38,7 @@ impl EffectCategory {
         Self::LineArt,
         Self::Distort,
         Self::Render,
+        Self::Ai,
     ];
 
     pub(crate) const fn label(self) -> &'static str {
@@ -51,6 +53,7 @@ impl EffectCategory {
             Self::LineArt => "Line Art",
             Self::Distort => "Distort",
             Self::Render => "Render",
+            Self::Ai => "AI Effects",
         }
     }
 }
@@ -155,10 +158,16 @@ pub(crate) enum EffectMenuId {
     FloydSteinberg,
     PaletteDither,
     BlueNoise,
+    AiUpscale,
+    AiDenoise,
+    AiSharpen,
+    AiColorize,
+    ObjectEraser,
+    RemoveBackground,
 }
 
 impl EffectMenuId {
-    pub(crate) const ALL: [Self; 97] = [
+    pub(crate) const ALL: [Self; 103] = [
         Self::Invert,
         Self::Grayscale,
         Self::BrightnessContrast,
@@ -256,6 +265,12 @@ impl EffectMenuId {
         Self::FloydSteinberg,
         Self::PaletteDither,
         Self::BlueNoise,
+        Self::AiUpscale,
+        Self::AiDenoise,
+        Self::AiSharpen,
+        Self::AiColorize,
+        Self::ObjectEraser,
+        Self::RemoveBackground,
     ];
 
     pub(crate) const fn category(self) -> EffectCategory {
@@ -354,6 +369,12 @@ impl EffectMenuId {
             | Self::Shear
             | Self::Ripple => EffectCategory::Distort,
             Self::Clouds | Self::Julia | Self::Mandelbrot => EffectCategory::Render,
+            Self::AiUpscale
+            | Self::AiDenoise
+            | Self::AiSharpen
+            | Self::AiColorize
+            | Self::ObjectEraser
+            | Self::RemoveBackground => EffectCategory::Ai,
         }
     }
 
@@ -451,6 +472,12 @@ impl EffectMenuId {
             Self::FloydSteinberg => "Floyd–Steinberg Dither…",
             Self::PaletteDither => "Palette Dither…",
             Self::BlueNoise => "Blue-Noise Dither…",
+            Self::AiUpscale => "AI Upscale…",
+            Self::AiDenoise => "AI Denoise…",
+            Self::AiSharpen => "AI Sharpen…",
+            Self::AiColorize => "External AI Colorize…",
+            Self::ObjectEraser => "Object Eraser…",
+            Self::RemoveBackground => "Remove Background…",
             Self::XdogInk => "XDoG Ink…",
             Self::SobelLines => "Sobel Lines…",
             Self::Hatching => "Hatching…",
@@ -558,6 +585,12 @@ impl EffectMenuId {
             Self::FloydSteinberg => "floyd_steinberg",
             Self::PaletteDither => "palette_dither",
             Self::BlueNoise => "blue_noise",
+            Self::AiUpscale => "ai_upscale",
+            Self::AiDenoise => "ai_denoise",
+            Self::AiSharpen => "ai_sharpen",
+            Self::AiColorize => "ai_colorize",
+            Self::ObjectEraser => "object_eraser",
+            Self::RemoveBackground => "remove_background",
         }
     }
 
@@ -821,6 +854,12 @@ impl EditorApp {
             EffectMenuId::FloydSteinberg => self.open_floyd_steinberg_dialog(),
             EffectMenuId::PaletteDither => self.open_palette_dither_dialog(),
             EffectMenuId::BlueNoise => self.open_blue_noise_dialog(),
+            EffectMenuId::AiUpscale => self.open_ai_upscale_dialog(),
+            EffectMenuId::AiDenoise => self.show_ai_denoise_dialog = true,
+            EffectMenuId::AiSharpen => self.show_ai_sharpen_dialog = true,
+            EffectMenuId::AiColorize => self.open_ai_colorize_dialog(),
+            EffectMenuId::ObjectEraser => self.show_ai_eraser_dialog = true,
+            EffectMenuId::RemoveBackground => self.show_ai_matte_dialog = true,
         }
     }
 
@@ -868,15 +907,6 @@ impl EditorApp {
         }
         ui.separator();
         if ui
-            .add_enabled(true, crate::theme::CornerButton::new("AI Upscale…"))
-            .on_hover_text("Anime4K 2×/4× on the GPU. Changes the canvas size.")
-            .clicked()
-        {
-            self.open_ai_upscale_dialog();
-            ui.close_menu();
-        }
-        ui.separator();
-        if ui
             .add_enabled(
                 has_active && self.last_effect.is_some(),
                 crate::theme::CornerButton::new("Repeat Last Effect    Ctrl+F"),
@@ -918,9 +948,15 @@ mod tests {
                 }
             }
         }
-        assert_eq!(seen.len(), EffectMenuId::ALL.len());
+        let ai_only = EffectMenuId::ALL
+            .iter()
+            .filter(|id| id.category() == EffectCategory::Ai)
+            .count();
+        assert_eq!(seen.len() + ai_only, EffectMenuId::ALL.len());
         for id in EffectMenuId::ALL {
-            assert!(seen.contains(id.as_str()));
+            if id.category() != EffectCategory::Ai {
+                assert!(seen.contains(id.as_str()));
+            }
             assert!(!id.label().is_empty());
             assert_eq!(EffectMenuId::parse(id.as_str()), Some(id));
         }
@@ -995,6 +1031,17 @@ mod tests {
             assert_eq!(id.category(), EffectCategory::Dither);
         }
         assert_eq!(EffectMenuId::Halftone.category(), EffectCategory::Stylize);
+        assert_eq!(EffectCategory::Ai.label(), "AI Effects");
+        for id in [
+            EffectMenuId::AiUpscale,
+            EffectMenuId::AiDenoise,
+            EffectMenuId::AiSharpen,
+            EffectMenuId::AiColorize,
+            EffectMenuId::ObjectEraser,
+            EffectMenuId::RemoveBackground,
+        ] {
+            assert_eq!(id.category(), EffectCategory::Ai);
+        }
     }
 
     #[test]

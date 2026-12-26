@@ -2475,6 +2475,11 @@ pub(crate) struct EditorApp {
     /// The wgpu device is not sent to this worker.
     pub(crate) ai_jobs: vpaint_core::JobService,
     pub(crate) ai_preview_cache: vpaint_core::EffectCache,
+    pub(crate) show_ai_denoise_dialog: bool,
+    pub(crate) show_ai_sharpen_dialog: bool,
+    pub(crate) show_ai_eraser_dialog: bool,
+    pub(crate) show_ai_matte_dialog: bool,
+    pub(crate) ai_tool_state: crate::ai_effects_ui::AiToolState,
     /// Levels dialog open (Effects menu).
     pub(crate) show_levels_dialog: bool,
     pub(crate) levels_params: LevelsParams,
@@ -3046,6 +3051,11 @@ impl EditorApp {
             ai_upscale_state: crate::ai_upscale_ui::AiUpscaleDialogState::default(),
             ai_jobs: vpaint_core::JobService::new(),
             ai_preview_cache: vpaint_core::EffectCache::new(8 * 1024 * 1024),
+            show_ai_denoise_dialog: false,
+            show_ai_sharpen_dialog: false,
+            show_ai_eraser_dialog: false,
+            show_ai_matte_dialog: false,
+            ai_tool_state: crate::ai_effects_ui::AiToolState::default(),
             show_levels_dialog: false,
             levels_params: LevelsParams::default(),
             show_posterize_dialog: false,
@@ -4275,6 +4285,10 @@ impl EditorApp {
             || self.show_blur_dialog
             || self.show_resize_dialog
             || self.show_ai_upscale_dialog
+            || self.show_ai_denoise_dialog
+            || self.show_ai_sharpen_dialog
+            || self.show_ai_eraser_dialog
+            || self.show_ai_matte_dialog
             || self.show_levels_dialog
             || self.show_posterize_dialog
             || self.show_pixelate_dialog
@@ -4332,6 +4346,10 @@ impl EditorApp {
             self.show_blur_dialog = false;
             self.show_resize_dialog = false;
             self.show_ai_upscale_dialog = false;
+            self.show_ai_denoise_dialog = false;
+            self.show_ai_sharpen_dialog = false;
+            self.show_ai_eraser_dialog = false;
+            self.show_ai_matte_dialog = false;
             self.show_levels_dialog = false;
             self.show_posterize_dialog = false;
             self.show_pixelate_dialog = false;

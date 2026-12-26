@@ -7049,3 +7049,29 @@ fn ai_upscale_2900x4096_uses_the_gpu_under_the_device_binding_limit() {
         engine.last_ai_peak_binding_bytes()
     );
 }
+
+#[test]
+fn ai_restore_gpu_matches_cpu_and_keeps_alpha() {
+    let Some(mut engine) = headless_engine() else {
+        return;
+    };
+    let mut source = Surface::new(5, 4, Rgba8::new(20, 40, 60, 255));
+    source.set(Point::new(2, 1), Rgba8::new(200, 10, 10, 40));
+    source.set(Point::new(0, 0), Rgba8::new(21, 41, 61, 0));
+    for (kind, strength) in [
+        (vpaint_core::AiRestoreKind::Denoise, 0.7),
+        (vpaint_core::AiRestoreKind::Sharpen, 1.0),
+    ] {
+        let cpu = vpaint_core::ai_restore(&source, kind, strength);
+        let gpu = engine
+            .apply_ai_restore(&source, kind, strength)
+            .unwrap_or_else(|err| panic!("{kind:?} GPU: {err}"));
+        assert_eq!((gpu.width(), gpu.height()), (5, 4));
+        for (got, expected) in gpu.pixels().iter().zip(cpu.pixels()) {
+            assert_eq!(got.a, expected.a);
+            assert!(got.r.abs_diff(expected.r) <= 1);
+            assert!(got.g.abs_diff(expected.g) <= 1);
+            assert!(got.b.abs_diff(expected.b) <= 1);
+        }
+    }
+}

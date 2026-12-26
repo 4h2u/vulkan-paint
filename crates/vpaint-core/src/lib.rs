@@ -11,6 +11,7 @@
 
 pub mod ai_bench;
 pub mod ai_framework;
+pub mod ai_restore;
 pub mod ai_upscale;
 pub mod blend;
 pub mod brush;
@@ -40,6 +41,9 @@ pub use ai_framework::{
     shader_backend, sidecar_hook, BackendCaps, BackendKind, CacheKey, CacheStats, EffectCache,
     JobId, JobPhase, JobRecord, JobService, JobState, StageClock, StageSample, AiPayload,
     cpu_backend, wait_job,
+};
+pub use ai_restore::{
+    AI_RESTORE_ATTRIBUTION, AiRestoreKind, ai_restore, denoise_threshold, sharpen_amount_q,
 };
 pub use ai_upscale::{
     ANIME4K_ATTRIBUTION, AiUpscaleError, AiUpscaleReport, AiUpscaleScope, AiUpscaleSpec,

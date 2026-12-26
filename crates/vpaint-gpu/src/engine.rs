@@ -34,6 +34,7 @@ use crate::error::GpuError;
 
 mod adjustments;
 mod ai_resources;
+mod ai_restore;
 mod ai_upscale;
 
 /// Size of the `LayerParams` uniform struct (`u32`, `u32`, `u32`, `f32`).
@@ -755,6 +756,7 @@ pub struct GpuEngine {
     /// Anime4K pipelines, created on the first upscale so a shader failure
     /// cannot take down compositing.
     ai_kernels: Option<ai_upscale::GpuKernels>,
+    ai_restore: Option<ai_restore::RestorePipeline>,
     /// Test override for `max_storage_buffer_binding_size`. Production stays `None`.
     ai_binding_override: Option<u64>,
 }
@@ -1457,6 +1459,7 @@ impl GpuEngine {
             max_dimension,
             backend_info: OnceLock::new(),
             ai_kernels: None,
+            ai_restore: None,
             ai_binding_override: None,
         })
     }
