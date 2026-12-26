@@ -115,6 +115,7 @@ pub struct EffectCache {
     hits: u64,
     misses: u64,
     evictions: u64,
+    invalidations: u64,
 }
 
 impl EffectCache {
@@ -127,6 +128,7 @@ impl EffectCache {
             hits: 0,
             misses: 0,
             evictions: 0,
+            invalidations: 0,
         }
     }
 
@@ -151,6 +153,7 @@ impl EffectCache {
             hits: self.hits,
             misses: self.misses,
             evictions: self.evictions,
+            invalidations: self.invalidations,
             bytes: self.bytes,
             entries: self.entries.len(),
             budget: self.budget,
@@ -200,9 +203,11 @@ impl EffectCache {
                     || layer_rev.is_some_and(|rev| key.layer_rev != rev)
             })
             .collect();
+        let removed = stale.len() as u64;
         for key in stale {
             self.remove(&key);
         }
+        self.invalidations = self.invalidations.saturating_add(removed);
     }
 
     pub fn clear(&mut self) {
@@ -237,6 +242,8 @@ pub struct CacheStats {
     pub hits: u64,
     pub misses: u64,
     pub evictions: u64,
+    /// Keys dropped by [`EffectCache::invalidate_revision`], not by the LRU.
+    pub invalidations: u64,
     pub bytes: u64,
     pub entries: usize,
     pub budget: u64,

@@ -9,6 +9,7 @@
 //! blit/resize, polygon selections, history limits) are additive and never
 //! change the contract signatures.
 
+pub mod ai_bench;
 pub mod ai_framework;
 pub mod ai_upscale;
 pub mod blend;

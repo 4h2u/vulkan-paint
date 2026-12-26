@@ -3130,6 +3130,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vpaint-ai-bench"
+version = "0.1.0"
+dependencies = [
+ "pollster 1.0.3",
+ "vpaint-core",
+ "vpaint-gpu",
+ "wgpu",
+]
+
+[[package]]
 name = "vpaint-app"
 version = "0.1.0"
 dependencies = [

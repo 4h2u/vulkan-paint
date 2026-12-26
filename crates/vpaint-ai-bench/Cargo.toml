@@ -1,0 +1,18 @@
+[package]
+name = "vpaint-ai-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Release harness for AI job/cache and AI Upscale timings. Not a CI gate."
+
+[[bin]]
+name = "vpaint-ai-bench"
+path = "src/main.rs"
+
+[dependencies]
+pollster = "1.0.1"
+vpaint-core = { path = "../vpaint-core" }
+vpaint-gpu = { path = "../vpaint-gpu" }
+wgpu = { workspace = true }
