@@ -748,11 +748,7 @@ pub(crate) fn button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> eg
 }
 
 /// Button with a normal label and a bold, theme-colored `(Ctrl+…)` hint.
-pub(crate) fn hotkey_button(
-    ui: &mut egui::Ui,
-    label: &str,
-    hotkey: &str,
-) -> egui::Response {
+pub(crate) fn hotkey_button(ui: &mut egui::Ui, label: &str, hotkey: &str) -> egui::Response {
     let accent = ui_accent(ui);
     let body = ui
         .style()
@@ -760,10 +756,7 @@ pub(crate) fn hotkey_button(
         .get(&egui::TextStyle::Button)
         .cloned()
         .unwrap_or_else(|| egui::FontId::proportional(14.0));
-    let bold = egui::FontId::new(
-        body.size,
-        egui::FontFamily::Name("vpaint-bold".into()),
-    );
+    let bold = egui::FontId::new(body.size, egui::FontFamily::Name("vpaint-bold".into()));
     let mut job = egui::text::LayoutJob::default();
     job.append(
         label,

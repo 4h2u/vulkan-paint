@@ -311,11 +311,7 @@ fn resize_recreates_textures_and_keeps_content() {
         "old content stays at the top left"
     );
     let last = pixels.len() - 4;
-    assert_eq!(
-        &pixels[last..],
-        [0, 0, 0, 0],
-        "new area is transparent"
-    );
+    assert_eq!(&pixels[last..], [0, 0, 0, 0], "new area is transparent");
     assert_matches_cpu(&engine, &doc, 0, "resize 7x5");
 
     // Shrink back below the previous size.
@@ -341,11 +337,7 @@ fn invalid_sizes_are_rejected_without_panics() {
     // not) must not panic and must leave the last valid frame untouched.
     let zero = Document::from_surface(Surface::new(0, 0, Rgba8::TRANSPARENT), "null");
     engine.composite(&zero);
-    assert_eq!(
-        engine.size(),
-        (2, 2),
-        "0x0 must not change the engine"
-    );
+    assert_eq!(engine.size(), (2, 2), "0x0 must not change the engine");
     assert!(
         engine.read_display_rgba().iter().all(|byte| *byte == 255),
         "the last valid frame stays white"
@@ -354,7 +346,11 @@ fn invalid_sizes_are_rejected_without_panics() {
     // Too large for the texture limit / API contract.
     let huge = Document::from_surface(Surface::new(70_000, 1, Rgba8::WHITE), "riesig");
     engine.composite(&huge);
-    assert_eq!(engine.size(), (2, 2), "images that are too large are rejected");
+    assert_eq!(
+        engine.size(),
+        (2, 2),
+        "images that are too large are rejected"
+    );
 
     // A layer whose surface no longer matches the document is skipped.
     let mut mismatched = Document::new(3, 3);
@@ -1283,15 +1279,10 @@ fn flattened_nested_group_matches_cpu() {
     let inner = Layer::group(2, "inner group", width, height, vec![inner_child]);
     let outer = Layer::group(1, "outer group", width, height, vec![inner]);
     // `Layer::group` flattens nested groups one level down (v0.4 rule).
-    assert_eq!(
-        outer.children.len(),
-        1,
-        "nested group is flattened"
-    );
+    assert_eq!(outer.children.len(), 1, "nested group is flattened");
     assert!(!outer.children[0].is_group());
 
-    let doc =
-        Document::from_layers(width, height, "nested", vec![outer]).expect("nested group");
+    let doc = Document::from_layers(width, height, "nested", vec![outer]).expect("nested group");
     assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "nested group");
 }
 
@@ -2068,11 +2059,7 @@ fn layer_cache_prunes_removed_and_caches_added_layers() {
     assert!(doc.remove_layer(1));
     engine.composite(&doc);
     assert_eq!(engine.last_layer_uploads(), 0);
-    assert_eq!(
-        engine.cached_layer_count(),
-        2,
-        "a removed layer is pruned"
-    );
+    assert_eq!(engine.cached_layer_count(), 2, "a removed layer is pruned");
     assert_gpu_document_matches_cpu(&mut engine, &doc, 2, "Layer removed");
 
     // Hidden layers stay cached, so toggling visibility does not re-upload.
@@ -3072,11 +3059,7 @@ fn vignette_gpu_matches_cpu() {
         let gpu = engine
             .apply_effect(&identity, &spec)
             .expect("GPU vignette identity");
-        assert_eq!(
-            gpu.pixels(),
-            identity.pixels(),
-            "{spec:?} must be identity"
-        );
+        assert_eq!(gpu.pixels(), identity.pixels(), "{spec:?} must be identity");
     }
     // 1x1 (pixel centre == image centre) is untouched for any radius.
     let single = Surface::new(1, 1, Rgba8::new(30, 60, 90, 123));
@@ -3192,11 +3175,7 @@ fn ink_sketch_gpu_matches_cpu() {
     let out = engine
         .apply_effect(&source, &EffectSpec::InkSketch { strength: 0.0 })
         .expect("GPU ink sketch identity");
-    assert_eq!(
-        out.pixels(),
-        source.pixels(),
-        "strength 0 must be identity"
-    );
+    assert_eq!(out.pixels(), source.pixels(), "strength 0 must be identity");
 
     let flat = Surface::new(9, 4, Rgba8::opaque(120, 80, 40));
     for strength in [0.5f32, 1.0, 4.0] {
@@ -3371,11 +3350,7 @@ fn clouds_gpu_matches_cpu() {
             },
         )
         .expect("GPU clouds");
-    assert_ne!(
-        a.pixels(),
-        b.pixels(),
-        "different seeds must vary"
-    );
+    assert_ne!(a.pixels(), b.pixels(), "different seeds must vary");
 }
 
 #[test]
@@ -3795,11 +3770,7 @@ fn sharpen_laplacian_gpu_matches_cpu() {
     let out = engine
         .apply_effect(&source, &EffectSpec::SharpenLaplacian { amount: 0.0 })
         .expect("GPU sharpen laplacian identity");
-    assert_eq!(
-        out.pixels(),
-        source.pixels(),
-        "amount 0 must be identity"
-    );
+    assert_eq!(out.pixels(), source.pixels(), "amount 0 must be identity");
     let flat = Surface::new(9, 4, Rgba8::opaque(120, 80, 40));
     for amount in [0.5f32, 1.0, 10.0] {
         let out = engine
@@ -4115,11 +4086,7 @@ fn radial_and_zoom_blur_gpu_match_cpu() {
         let out = engine
             .apply_effect(&source, &spec)
             .expect("GPU blur identity");
-        assert_eq!(
-            out.pixels(),
-            source.pixels(),
-            "{spec:?} must be identity"
-        );
+        assert_eq!(out.pixels(), source.pixels(), "{spec:?} must be identity");
     }
     // Flat surfaces stay byte-exact: every sample has the same RGBA.
     let flat = Surface::new(11, 6, Rgba8::new(200, 100, 50, 128));
@@ -4276,11 +4243,7 @@ fn bulge_and_twist_gpu_match_cpu() {
         let out = engine
             .apply_effect(&source, &spec)
             .expect("GPU distortion identity");
-        assert_eq!(
-            out.pixels(),
-            source.pixels(),
-            "{spec:?} must be identity"
-        );
+        assert_eq!(out.pixels(), source.pixels(), "{spec:?} must be identity");
     }
     // Flat surfaces sample the same RGBA everywhere: unchanged.
     let flat = Surface::new(11, 6, Rgba8::new(200, 100, 50, 128));
@@ -4823,11 +4786,7 @@ fn surface_blur_reference_values() {
             },
         )
         .expect("GPU surface blur threshold 0");
-    assert_eq!(
-        out.pixels(),
-        impulse.pixels(),
-        "threshold 0 -> unchanged"
-    );
+    assert_eq!(out.pixels(), impulse.pixels(), "threshold 0 -> unchanged");
 
     // Flat image is byte-exact.
     let flat = Surface::new(9, 4, Rgba8::new(200, 100, 50, 128));
@@ -5059,11 +5018,7 @@ fn fragment_blur_and_tile_gpu_match_cpu() {
         let out = engine
             .apply_effect(&source, &spec)
             .expect("GPU sampling identity");
-        assert_eq!(
-            out.pixels(),
-            source.pixels(),
-            "{spec:?} must be identity"
-        );
+        assert_eq!(out.pixels(), source.pixels(), "{spec:?} must be identity");
     }
 
     // Alpha is averaged/sampled for both effects: a varying-alpha image changes.
@@ -5265,11 +5220,7 @@ fn color_balance_and_highlights_shadows_gpu_match_cpu() {
         let out = engine
             .apply_effect(&source, &spec)
             .expect("GPU tonal identity");
-        assert_eq!(
-            out.pixels(),
-            source.pixels(),
-            "{spec:?} must be identity"
-        );
+        assert_eq!(out.pixels(), source.pixels(), "{spec:?} must be identity");
     }
 
     // ColorBalance reference: grey 128 with cyan_red 1 -> 128 + 51 = 179.
@@ -5403,11 +5354,7 @@ fn color_balance_and_highlights_shadows_gpu_match_cpu() {
         )
         .expect("GPU shadows reference");
     let pixel = out.pixels()[0];
-    assert!(
-        (127..=128).contains(&pixel.r),
-        "black+shadow: {}",
-        pixel.r
-    );
+    assert!((127..=128).contains(&pixel.r), "black+shadow: {}", pixel.r);
     assert_eq!(pixel.r, pixel.g);
     assert_eq!(pixel.r, pixel.b);
     assert_eq!(pixel.a, 55);
@@ -5747,11 +5694,7 @@ fn lens_and_dents_gpu_match_cpu() {
         let out = engine
             .apply_effect(&source, &spec)
             .expect("GPU distortion identity");
-        assert_eq!(
-            out.pixels(),
-            source.pixels(),
-            "{spec:?} must be identity"
-        );
+        assert_eq!(out.pixels(), source.pixels(), "{spec:?} must be identity");
     }
     // Flat surfaces sample the same RGBA everywhere.
     let flat = Surface::new(11, 6, Rgba8::new(200, 100, 50, 128));
@@ -5765,7 +5708,11 @@ fn lens_and_dents_gpu_match_cpu() {
         let out = engine
             .apply_effect(&flat, &spec)
             .expect("GPU distortion flat");
-        assert_eq!(out.pixels(), flat.pixels(), "{spec:?}: flat image byte-exact");
+        assert_eq!(
+            out.pixels(),
+            flat.pixels(),
+            "{spec:?}: flat image byte-exact"
+        );
     }
     // 1x1 is a clone.
     let single = Surface::new(1, 1, Rgba8::new(10, 20, 30, 42));
@@ -5825,7 +5772,11 @@ fn lens_and_dents_gpu_match_cpu() {
             },
         )
         .expect("GPU dents other depth");
-    assert_ne!(first.pixels(), other_depth.pixels(), "depth must have an effect");
+    assert_ne!(
+        first.pixels(),
+        other_depth.pixels(),
+        "depth must have an effect"
+    );
     let other_scale = engine
         .apply_effect(
             &canvas,
@@ -5835,7 +5786,11 @@ fn lens_and_dents_gpu_match_cpu() {
             },
         )
         .expect("GPU dents other scale");
-    assert_ne!(first.pixels(), other_scale.pixels(), "scale must have an effect");
+    assert_ne!(
+        first.pixels(),
+        other_scale.pixels(),
+        "scale must have an effect"
+    );
 }
 
 #[test]
@@ -6262,11 +6217,7 @@ fn polar_inversion_and_soften_gpu_match_cpu() {
         let out = engine
             .apply_effect(&source, &spec)
             .expect("GPU soften identity");
-        assert_eq!(
-            out.pixels(),
-            source.pixels(),
-            "{spec:?} must be identity"
-        );
+        assert_eq!(out.pixels(), source.pixels(), "{spec:?} must be identity");
     }
     // Flat surfaces stay unchanged for both effects.
     let flat = Surface::new(11, 6, Rgba8::new(200, 100, 50, 128));
@@ -6355,11 +6306,7 @@ fn polar_soften_reference_values() {
     let negative = engine
         .apply_effect(&source, &EffectSpec::PolarInversion { amount: -1.0 })
         .expect("GPU polar -1");
-    assert_ne!(
-        positive.pixels(),
-        negative.pixels(),
-        "+1 and -1 differ"
-    );
+    assert_ne!(positive.pixels(), negative.pixels(), "+1 and -1 differ");
 
     // Soften(amount) == GaussianBlur(amount*8).
     for (amount, radius) in [(1.0f32, 8.0f32), (0.5, 4.0), (0.25, 2.0), (0.125, 1.0)] {

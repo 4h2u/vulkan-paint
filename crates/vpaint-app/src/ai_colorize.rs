@@ -183,7 +183,8 @@ fn drain_stderr(pipe: Option<std::process::ChildStderr>) -> StderrLog {
                     match std::io::Read::read(&mut pipe, &mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(read) => {
-                            let mut stored = slot.lock().unwrap_or_else(|poison| poison.into_inner());
+                            let mut stored =
+                                slot.lock().unwrap_or_else(|poison| poison.into_inner());
                             if stored.len() < 2048 {
                                 stored.push_str(&String::from_utf8_lossy(&buf[..read]));
                             }
@@ -300,8 +301,12 @@ impl crate::app::EditorApp {
                 ui.horizontal(|ui| {
                     ui.label("Preset:");
                     for preset in AiPreset::ALL {
-                        if crate::theme::selectable(ui, self.ai_colorize_preset == preset, preset.label())
-                            .clicked()
+                        if crate::theme::selectable(
+                            ui,
+                            self.ai_colorize_preset == preset,
+                            preset.label(),
+                        )
+                        .clicked()
                         {
                             self.ai_colorize_preset = preset;
                             if preset != AiPreset::Custom {
@@ -509,7 +514,10 @@ impl crate::app::EditorApp {
             self.error = Some("Colorize output size does not match the layer.".to_owned());
             return;
         }
-        let selection = self.doc.selection().map(|selection| selection.mask().to_vec());
+        let selection = self
+            .doc
+            .selection()
+            .map(|selection| selection.mask().to_vec());
         for (index, pixel) in surface.pixels_mut().iter_mut().enumerate() {
             let original = source.pixels()[index];
             pixel.a = original.a;

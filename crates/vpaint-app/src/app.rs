@@ -4470,9 +4470,11 @@ impl EditorApp {
         if self.pending.is_some() {
             return;
         }
-        let text_focused = ctx.memory(|memory| memory.focused()).is_some_and(|focused| {
-            egui::widgets::text_edit::TextEditState::load(ctx, focused).is_some()
-        });
+        let text_focused = ctx
+            .memory(|memory| memory.focused())
+            .is_some_and(|focused| {
+                egui::widgets::text_edit::TextEditState::load(ctx, focused).is_some()
+            });
         // An open path owns Backspace and Ctrl+Z so a bad point can be removed
         // without a document undo. Enter still commits, including while the
         // path text box is focused (that focus would otherwise swallow Enter).
@@ -4486,7 +4488,9 @@ impl EditorApp {
             (
                 input.key_pressed(egui::Key::Enter),
                 plain && input.key_pressed(egui::Key::Backspace),
-                input.modifiers.command && !input.modifiers.shift && input.key_pressed(egui::Key::Z),
+                input.modifiers.command
+                    && !input.modifiers.shift
+                    && input.key_pressed(egui::Key::Z),
             )
         });
         if path_open && path_enter {
@@ -5764,10 +5768,18 @@ mod tests {
         let _ = ctx.run(key_input(egui::Key::Z, command), |ctx| {
             app.handle_shortcuts(ctx)
         });
-        assert_eq!(app.path_points.len(), 2, "Ctrl+Z removes only the last point");
+        assert_eq!(
+            app.path_points.len(),
+            2,
+            "Ctrl+Z removes only the last point"
+        );
         assert_eq!(app.tool, Tool::Path, "Ctrl+Z must not switch tools");
         assert_eq!(app.path_text, "AB");
-        assert_eq!(app.history.undo_len(), history, "document undo must not run");
+        assert_eq!(
+            app.history.undo_len(),
+            history,
+            "document undo must not run"
+        );
         assert_eq!(app.doc.active_layer().surface, pixels);
 
         let _ = ctx.run(

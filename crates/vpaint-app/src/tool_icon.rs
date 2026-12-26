@@ -44,7 +44,10 @@ pub(crate) fn tool_row(ui: &mut egui::Ui, selected: bool, tool: Tool) -> egui::R
             .painter()
             .layout_no_wrap(label.clone(), font.clone(), accent);
         let badge = egui::Rect::from_center_size(
-            egui::pos2(rect.right() - 5.0 * scale - galley.size().x / 2.0, rect.center().y),
+            egui::pos2(
+                rect.right() - 5.0 * scale - galley.size().x / 2.0,
+                rect.center().y,
+            ),
             galley.size() + egui::vec2(8.0 * scale, 4.0 * scale),
         );
         ui.painter()

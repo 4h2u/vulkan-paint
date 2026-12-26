@@ -483,7 +483,11 @@ impl AudioSession {
             // A background probe checks whether the default sink/monitor
             // changed since capture started. This is common when a Bluetooth
             // headset connects a moment after vkpaint starts.
-            if self.device_check.as_ref().is_some_and(|handle| handle.is_finished()) {
+            if self
+                .device_check
+                .as_ref()
+                .is_some_and(|handle| handle.is_finished())
+            {
                 let handle = self.device_check.take().expect("finished check");
                 if let Ok(Ok(device)) = handle.join()
                     && self.device.as_deref() != Some(device.as_str())

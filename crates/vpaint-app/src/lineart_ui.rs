@@ -410,7 +410,13 @@ impl EditorApp {
         self.finish_lineart_dialog(open, apply, cancel, LineartWhich::Contour);
     }
 
-    fn finish_lineart_dialog(&mut self, open: bool, apply: bool, cancel: bool, which: LineartWhich) {
+    fn finish_lineart_dialog(
+        &mut self,
+        open: bool,
+        apply: bool,
+        cancel: bool,
+        which: LineartWhich,
+    ) {
         if apply {
             let spec = match which {
                 LineartWhich::Xdog => self.xdog_params.sanitized().into_spec(),

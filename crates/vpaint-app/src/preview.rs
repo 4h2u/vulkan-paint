@@ -285,7 +285,8 @@ fn preview_layer_revision(layer: &vpaint_core::Layer) -> PreviewLayerRevision {
 }
 fn preview_document_revision(doc: &vpaint_core::Document) -> PreviewDocumentRevision {
     PreviewDocumentRevision {
-        width: doc.width(), height: doc.height(),
+        width: doc.width(),
+        height: doc.height(),
         layers: doc.layers().iter().map(preview_layer_revision).collect(),
     }
 }
@@ -372,10 +373,11 @@ impl PluginPreview {
         if effect.preview_composite {
             let revision = preview_document_revision(doc);
             let changed = self.document_revision.as_ref() != Some(&revision);
-            let refresh = self.source.is_none() || (changed
-                && self.source_update.is_none_or(|last| {
-                    now.duration_since(last) >= std::time::Duration::from_millis(80)
-                }));
+            let refresh = self.source.is_none()
+                || (changed
+                    && self.source_update.is_none_or(|last| {
+                        now.duration_since(last) >= std::time::Duration::from_millis(80)
+                    }));
             if refresh {
                 self.source = Some(doc.composite());
                 self.source_update = Some(now);
@@ -383,7 +385,8 @@ impl PluginPreview {
             } else if changed {
                 if let Some(last) = self.source_update {
                     ctx.request_repaint_after(
-                        std::time::Duration::from_millis(80).saturating_sub(now.duration_since(last)),
+                        std::time::Duration::from_millis(80)
+                            .saturating_sub(now.duration_since(last)),
                     );
                 }
             }
@@ -396,12 +399,19 @@ impl PluginPreview {
                 ctx.request_repaint_after(
                     std::time::Duration::from_millis(33).saturating_sub(elapsed),
                 );
-                return self.texture.as_ref().map(|texture| (texture.id(), self.size));
+                return self
+                    .texture
+                    .as_ref()
+                    .map(|texture| (texture.id(), self.size));
             }
         }
         self.last_update = Some(now);
         let base = self.source.clone()?;
-        let selection = if effect.preview_composite { None } else { doc.selection() };
+        let selection = if effect.preview_composite {
+            None
+        } else {
+            doc.selection()
+        };
         self.texture(ctx, &base, selection, effect, params)
     }
 
@@ -580,11 +590,18 @@ mod tests {
         let original = doc.composite();
         let ctx = egui::Context::default();
         let mut cache = PluginPreview::default();
-        let first = cache.texture_document(&ctx, &doc, &composite, &[]).expect("canvas preview");
+        let first = cache
+            .texture_document(&ctx, &doc, &composite, &[])
+            .expect("canvas preview");
         let source_pointer = cache.source.as_ref().unwrap().pixels().as_ptr();
-        let second = cache.texture_document(&ctx, &doc, &composite, &[]).expect("cached canvas preview");
+        let second = cache
+            .texture_document(&ctx, &doc, &composite, &[])
+            .expect("cached canvas preview");
         assert_eq!(first.0, second.0);
-        assert_eq!(source_pointer, cache.source.as_ref().unwrap().pixels().as_ptr());
+        assert_eq!(
+            source_pointer,
+            cache.source.as_ref().unwrap().pixels().as_ptr()
+        );
         assert_eq!(doc.composite(), original);
     }
 

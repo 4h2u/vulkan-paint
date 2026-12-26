@@ -1,6 +1,9 @@
 //! Scribble colorization dialog. Strokes stay off the document until Apply.
 
-use vpaint_core::{Rgba8, Surface, scribble::{ScribbleParams, propagate, stamp_mark}};
+use vpaint_core::{
+    Rgba8, Surface,
+    scribble::{ScribbleParams, propagate, stamp_mark},
+};
 
 use crate::app::EditorApp;
 
@@ -46,7 +49,9 @@ impl EditorApp {
                 ui.label("Luminance and alpha stay. Offline solver, no network.");
                 crate::theme::note_slider(ui.ctx());
                 if ui
-                    .add(egui::Slider::new(&mut self.scribble_iterations, 1..=48).text("Iterations"))
+                    .add(
+                        egui::Slider::new(&mut self.scribble_iterations, 1..=48).text("Iterations"),
+                    )
                     .changed()
                 {
                     self.scribble_preview = None;
@@ -85,10 +90,9 @@ impl EditorApp {
                 }
                 ui.label("Stroke color is the primary color. Drag on the preview.");
                 let source = self.doc.active_layer().surface.clone();
-                let marks = self
-                    .scribble_marks
-                    .clone()
-                    .unwrap_or_else(|| Surface::new(source.width(), source.height(), Rgba8::TRANSPARENT));
+                let marks = self.scribble_marks.clone().unwrap_or_else(|| {
+                    Surface::new(source.width(), source.height(), Rgba8::TRANSPARENT)
+                });
                 let (rect, response) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width().max(280.0), 180.0),
                     egui::Sense::click_and_drag(),
@@ -102,8 +106,10 @@ impl EditorApp {
                 );
                 if response.dragged() || response.clicked() {
                     if let Some(pointer) = response.interact_pointer_pos() {
-                        let x = ((pointer.x - rect.left()) / rect.width() * source.width() as f32) as i32;
-                        let y = ((pointer.y - rect.top()) / rect.height() * source.height() as f32) as i32;
+                        let x = ((pointer.x - rect.left()) / rect.width() * source.width() as f32)
+                            as i32;
+                        let y = ((pointer.y - rect.top()) / rect.height() * source.height() as f32)
+                            as i32;
                         painted = Some((x, y));
                     }
                 }
@@ -167,7 +173,8 @@ impl EditorApp {
             return;
         };
         if !self.scribble_target_current() {
-            self.status = "Scribble colorization discarded: the document or layer changed.".to_owned();
+            self.status =
+                "Scribble colorization discarded: the document or layer changed.".to_owned();
             self.discard_scribble();
             return;
         }
@@ -190,11 +197,15 @@ impl EditorApp {
             return;
         };
         if !self.scribble_target_current() || self.active_is_group() {
-            self.status = "Scribble colorization discarded: the document or layer changed.".to_owned();
+            self.status =
+                "Scribble colorization discarded: the document or layer changed.".to_owned();
             return;
         }
         let source = self.doc.active_layer().surface.clone();
-        let selection = self.doc.selection().map(|selection| selection.mask().to_vec());
+        let selection = self
+            .doc
+            .selection()
+            .map(|selection| selection.mask().to_vec());
         let output = propagate(
             &source,
             &marks,
@@ -246,7 +257,11 @@ fn downsample_surface(surface: &Surface, max_edge: u32) -> Surface {
     if next_w == width && next_h == height {
         return surface.clone();
     }
-    surface.resampled(next_w, next_h, vpaint_core::surface::ResampleFilter::Nearest)
+    surface.resampled(
+        next_w,
+        next_h,
+        vpaint_core::surface::ResampleFilter::Nearest,
+    )
 }
 
 fn paint_scribble_preview(
@@ -273,7 +288,10 @@ fn paint_scribble_preview(
                 let my = ((row as f32 + 0.5) / rows as f32 * marks.height() as f32) as u32;
                 let mx = mx.min(marks.width().saturating_sub(1));
                 let my = my.min(marks.height().saturating_sub(1));
-                marks.pixels().get((my * marks.width() + mx) as usize).copied()
+                marks
+                    .pixels()
+                    .get((my * marks.width() + mx) as usize)
+                    .copied()
             } else {
                 None
             };

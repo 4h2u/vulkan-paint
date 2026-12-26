@@ -221,10 +221,7 @@ mod tests {
         let socket = temp_socket("roundtrip");
         let listener = bind_listener(&socket).expect("bind");
         let instance = spawn_listener(listener, socket.clone());
-        let paths = vec![
-            PathBuf::from("/tmp/one.png"),
-            PathBuf::from("/tmp/two.png"),
-        ];
+        let paths = vec![PathBuf::from("/tmp/one.png"), PathBuf::from("/tmp/two.png")];
         send_to_primary(&socket, &paths).expect("send");
         let received = instance
             .receiver

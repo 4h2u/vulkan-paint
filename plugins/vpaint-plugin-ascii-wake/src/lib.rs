@@ -1085,7 +1085,10 @@ mod tests {
         let has_blue = output
             .chunks_exact(4)
             .any(|pixel| pixel[2] > pixel[0] + 20 && pixel[2] > pixel[1] + 20);
-        assert!(has_red && has_blue, "Image Tint off must keep source colors");
+        assert!(
+            has_red && has_blue,
+            "Image Tint off must keep source colors"
+        );
         let tinted = render(&input, 64, 32, &DEFAULTS).unwrap();
         assert_ne!(output, tinted, "Image Tint must change the tinted output");
     }
@@ -1122,9 +1125,17 @@ mod tests {
             })
             .sum::<u32>() as f64
             / (total as f64 * 3.0);
-        eprintln!("hue with default tint changed {changed}/{total} pixels; mean channel delta {mean_delta:.2}");
-        assert!(changed > total / 20, "Hue should visibly affect tinted output");
-        assert!(mean_delta > 20.0, "Hue should be clearly visible through the tint");
+        eprintln!(
+            "hue with default tint changed {changed}/{total} pixels; mean channel delta {mean_delta:.2}"
+        );
+        assert!(
+            changed > total / 20,
+            "Hue should visibly affect tinted output"
+        );
+        assert!(
+            mean_delta > 20.0,
+            "Hue should be clearly visible through the tint"
+        );
     }
 
     #[test]

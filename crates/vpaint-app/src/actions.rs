@@ -6221,7 +6221,10 @@ mod tests {
         assert_ne!(after, &before);
         // Stroke is a 1px line at y=56. Glyphs sit above that line.
         let text_ink = dark_count(after, |_x, y| y < 50);
-        assert!(text_ink > 20, "text must render above the path, ink={text_ink}");
+        assert!(
+            text_ink > 20,
+            "text must render above the path, ink={text_ink}"
+        );
         assert!(app.path_points.is_empty());
         assert_eq!(app.history.undo_len(), 1);
         app.undo();
@@ -6250,7 +6253,10 @@ mod tests {
         raised.add_path_point(Point::new(150, 56));
         raised.commit_path();
         let raised_ink = dark_count(&raised.doc.active_layer().surface, |_x, y| y < 34);
-        assert!(raised_ink > 10, "offset must move text up, ink={raised_ink}");
+        assert!(
+            raised_ink > 10,
+            "offset must move text up, ink={raised_ink}"
+        );
 
         // A selection masks both the stroke and the glyphs outside it.
         let mut masked = crate::app::EditorApp::test_new(Document::new(160, 80));
@@ -6258,11 +6264,13 @@ mod tests {
         masked.path_stroke_width = 1.0;
         masked.path_text_size = 24.0;
         masked.path_text = "AB".to_owned();
-        masked.doc.set_selection(Some(vpaint_core::Selection::rectangle(
-            160,
-            80,
-            vpaint_core::geom::Rect::new(0, 0, 40, 80),
-        )));
+        masked
+            .doc
+            .set_selection(Some(vpaint_core::Selection::rectangle(
+                160,
+                80,
+                vpaint_core::geom::Rect::new(0, 0, 40, 80),
+            )));
         masked.add_path_point(Point::new(8, 56));
         masked.add_path_point(Point::new(150, 56));
         masked.commit_path();
@@ -6288,16 +6296,27 @@ mod tests {
         app.select_tool(Tool::Path);
         assert_eq!(app.tool, Tool::Path);
         assert!(!app.show_text_dialog, "Path must close the Text dialog");
-        assert!(app.paste_transform.is_none(), "switching tools commits text");
+        assert!(
+            app.paste_transform.is_none(),
+            "switching tools commits text"
+        );
         assert_ne!(
-            app.doc.active_layer().surface, before,
+            app.doc.active_layer().surface,
+            before,
             "committed text pixels must remain"
         );
         app.add_path_point(Point::new(2, 20));
         app.add_path_point(Point::new(70, 20));
         app.select_tool(Tool::Text);
-        assert!(app.path_points.is_empty(), "Text must cancel an in-progress path");
-        assert_eq!(app.history.undo_len(), 1, "cancelling a path must not record it");
+        assert!(
+            app.path_points.is_empty(),
+            "Text must cancel an in-progress path"
+        );
+        assert_eq!(
+            app.history.undo_len(),
+            1,
+            "cancelling a path must not record it"
+        );
     }
 
     #[test]
@@ -6314,10 +6333,7 @@ mod tests {
         assert!(app.add_path_point(Point::new(30, 16)));
         let pixels = app.doc.active_layer().surface.clone();
         assert!(app.undo_last_path_point());
-        assert_eq!(
-            app.path_points,
-            vec![Point::new(2, 8), Point::new(12, 8)]
-        );
+        assert_eq!(app.path_points, vec![Point::new(2, 8), Point::new(12, 8)]);
         assert_eq!(app.path_text, "Keep");
         assert_eq!(app.path_offset, 6.0);
         assert_eq!(app.history.undo_len(), history);

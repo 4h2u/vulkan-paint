@@ -235,7 +235,13 @@ impl PluginHost {
         if lib_dir.file_name()?.to_str()? != "lib" {
             return None;
         }
-        Some(lib_dir.parent()?.join("share").join("vpaint").join("plugins"))
+        Some(
+            lib_dir
+                .parent()?
+                .join("share")
+                .join("vpaint")
+                .join("plugins"),
+        )
     }
 
     /// All plugin directories searched in the current mode. A normal install

@@ -7,8 +7,8 @@
 //! preview and completion (no native `rfd`).
 
 mod acquire;
-mod ai_colorize;
 mod actions;
+mod ai_colorize;
 mod app;
 mod canvas;
 mod clipboard;
@@ -26,17 +26,17 @@ mod panels;
 mod picker;
 mod plugins;
 mod portable;
-mod radial;
 mod preview;
+mod radial;
 mod scribble_ui;
 mod selection_fill;
 mod selection_ui;
 mod settings;
 mod text;
 mod theme;
-mod tool_icon;
 mod thumbnail;
 mod thumbs;
+mod tool_icon;
 mod visualizer;
 
 use std::path::PathBuf;
@@ -390,8 +390,7 @@ where
             "--thumbnail" => {
                 if index + 3 >= args.len() {
                     return Err(
-                        "--thumbnail expects: <input> <output.png> <size 16..=1024>"
-                            .to_owned(),
+                        "--thumbnail expects: <input> <output.png> <size 16..=1024>".to_owned()
                     );
                 }
                 let input = argument_path(&args[index + 1]);
@@ -408,10 +407,7 @@ where
                     ));
                 }
                 if index + 4 != args.len() {
-                    return Err(
-                        "--thumbnail cannot be combined with other arguments."
-                            .to_owned(),
-                    );
+                    return Err("--thumbnail cannot be combined with other arguments.".to_owned());
                 }
                 return Ok(Cli {
                     action: Some(CliAction::Thumbnail {
@@ -531,10 +527,12 @@ mod tests {
         let file = dir.join("xauth");
         std::fs::write(&file, b"test").expect("temp xauth");
         assert!(x11_authority_path_exists(Some(file.as_os_str()), None));
-        assert!(x11_authority_path_exists(
-            Some(OsStr::new("/nonexistent/vpaint-xauth")),
-            Some(dir.as_os_str())
-        ) == false);
+        assert!(
+            x11_authority_path_exists(
+                Some(OsStr::new("/nonexistent/vpaint-xauth")),
+                Some(dir.as_os_str())
+            ) == false
+        );
         std::fs::write(dir.join(".Xauthority"), b"test").expect("home xauth");
         assert!(x11_authority_path_exists(
             Some(OsStr::new("/nonexistent/vpaint-xauth")),

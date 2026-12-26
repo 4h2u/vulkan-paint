@@ -138,7 +138,11 @@ pub(crate) fn arc_glyph_layout(
     } else {
         center_angle - span * 0.5
     };
-    let ppp = if ppp.is_finite() && ppp > 0.0 { ppp } else { 1.0 };
+    let ppp = if ppp.is_finite() && ppp > 0.0 {
+        ppp
+    } else {
+        1.0
+    };
     let mut cursor = 0.0;
     let mut placed = Vec::with_capacity(advances.len());
     for (index, advance) in advances.iter().copied().enumerate() {

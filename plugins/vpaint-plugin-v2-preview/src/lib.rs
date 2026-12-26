@@ -9,9 +9,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
 
 use vpaint_plugin::{
-    ABI_VERSION_V2, APPLY_INTERNAL, APPLY_INVALID, APPLY_OK, ApplyFn, EFFECT_FLAG_PREVIEW_COMPOSITE,
-    EFFECT_FLAG_PREVIEW_ONLY, EffectDescV2, MAX_PARAMS_V2, PARAM_KIND_BOOL, PARAM_KIND_CHOICE,
-    PARAM_KIND_COLOR, PARAM_KIND_FLOAT, ParamDescV2, PluginDescV2,
+    ABI_VERSION_V2, APPLY_INTERNAL, APPLY_INVALID, APPLY_OK, ApplyFn,
+    EFFECT_FLAG_PREVIEW_COMPOSITE, EFFECT_FLAG_PREVIEW_ONLY, EffectDescV2, MAX_PARAMS_V2,
+    PARAM_KIND_BOOL, PARAM_KIND_CHOICE, PARAM_KIND_COLOR, PARAM_KIND_FLOAT, ParamDescV2,
+    PluginDescV2,
 };
 
 const PLUGIN_NAME: &[u8] = b"Preview Sample\0";
@@ -50,10 +51,20 @@ const PARAMS: [ParamDescV2; 4] = [
         default_value: 0.0,
         step: 1.0,
         choice_count: 2,
-        choices: [CHOICES[0].as_ptr().cast::<c_char>(), CHOICES[1].as_ptr().cast::<c_char>()]
-            .as_ptr(),
+        choices: [
+            CHOICES[0].as_ptr().cast::<c_char>(),
+            CHOICES[1].as_ptr().cast::<c_char>(),
+        ]
+        .as_ptr(),
     },
-    param(NAMES[3], PARAM_KIND_COLOR, 0.0, 0x00ff_ffff as f32, 0x336699 as f32, 1.0),
+    param(
+        NAMES[3],
+        PARAM_KIND_COLOR,
+        0.0,
+        0x00ff_ffff as f32,
+        0x336699 as f32,
+        1.0,
+    ),
 ];
 
 struct SyncEffects([EffectDescV2; 1]);
@@ -133,7 +144,8 @@ unsafe extern "C" fn apply_preview(
         let target = unsafe { slice::from_raw_parts_mut(output, len) };
         for (src, dst) in source.chunks_exact(4).zip(target.chunks_exact_mut(4)) {
             for channel in 0..3 {
-                let mut value = f32::from(src[channel]) + (tint[channel] - f32::from(src[channel])) * amount;
+                let mut value =
+                    f32::from(src[channel]) + (tint[channel] - f32::from(src[channel])) * amount;
                 if invert {
                     value = 255.0 - value;
                 }

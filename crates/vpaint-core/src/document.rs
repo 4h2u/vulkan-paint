@@ -1669,12 +1669,7 @@ impl Document {
     /// bitmaps dropped into/out of groups, and children moved between groups.
     /// `after == false` inserts before the target, `after == true` after it.
     /// The moved node becomes active.
-    pub fn move_layer_relative(
-        &mut self,
-        source: &[usize],
-        target: &[usize],
-        after: bool,
-    ) -> bool {
+    pub fn move_layer_relative(&mut self, source: &[usize], target: &[usize], after: bool) -> bool {
         fn valid(layers: &[Layer], path: &[usize]) -> bool {
             match path {
                 [top] => *top < layers.len(),
