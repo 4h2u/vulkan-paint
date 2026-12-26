@@ -86,16 +86,28 @@ tar -tzf vpaint-<version>-x86_64-linux.tar.gz | head
 The tarball contains the layout shown above under a single
 directory `vpaint-<version>-x86_64-linux/`.
 
-## 5. Additional Package Formats
+## 5. GitHub Releases (automated)
+
+Pushing a version tag such as `v0.1.0` triggers `.github/workflows/release.yml`.
+The workflow verifies that the tag matches the Cargo version, builds the locked
+release binary, runs `scripts/package-release.sh`, verifies the tarball checksum,
+and uploads the `.tar.gz` and `.sha256` as assets of that GitHub Release.
+Generate release notes automatically from the commits since the previous tag.
+
+Manual fallback: build with `scripts/package-release.sh`, verify the checksum,
+then create a GitHub Release for the same tag and upload both files from `dist/`.
+The tag must match the version in `Cargo.toml` (`v<version>`).
+
+## 6. Additional Package Formats
 
 - **AppImage**: `scripts/build-appimage.sh` → `dist/VulkanPaint-x86_64.AppImage`
   (requires `linuxdeploy` and `appimagetool` locally).
 - **Flatpak**: `scripts/build-flatpak.sh` → `dist/flatpak/repo`
   (requires `flatpak-builder` and the Freedesktop runtimes 24.08).
 - **Local installation**: `./install.sh` (builds release + installs to `~/.local`); `scripts/install-local.sh` remains the low-level installer.
-- **Update a git checkout**: `./update.sh` fast-forwards `origin` and reinstalls through `./install.sh`. There are no release tags or GitHub release assets, so the updater does not download a packaged release. See `docs/PACKAGING.md`.
+- **Update a git checkout**: `./update.sh` fast-forwards `origin` and reinstalls through `./install.sh`. GitHub Releases publish the prebuilt release tarball, but the updater builds from the checkout rather than downloading it. See `docs/PACKAGING.md`.
 
-## 6. License
+## 7. License
 
 The source tree contains the full GPL-2.0-or-later license in `LICENSE`.
 The release script includes `LICENSE` and `THIRD-PARTY.md` in the tarball

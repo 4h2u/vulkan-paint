@@ -32,8 +32,9 @@ scripts/install-local.sh --uninstall
 ## Update (git checkout only)
 
 `./update.sh` updates a user-local install from this git checkout. It is not a
-release downloader: the project has no release tags and no GitHub release
-assets. It fetches `origin`, fast-forwards the current branch (master without
+release downloader: GitHub Releases publish the current prebuilt tarball, but
+the updater builds from the checkout instead of downloading it. It fetches
+`origin`, fast-forwards the current branch (master without
 an upstream falls back to `origin/master`), and refuses a dirty tree. It does
 not reset, stash, rebase, or force-pull, and it does not run as root.
 

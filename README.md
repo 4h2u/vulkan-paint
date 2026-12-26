@@ -138,7 +138,7 @@ Use a custom prefix with `PREFIX=/path ./install.sh`; uninstall with `./install.
 
 ### Update a git checkout
 
-There are no release tags and no GitHub release assets, so updates are built from this git checkout rather than downloaded. From a clean checkout:
+Prebuilt release tarballs are published on GitHub Releases; the git-checkout updater still builds from this checkout rather than downloading release assets. From a clean checkout:
 
 ```bash
 ./update.sh                        # fetch origin, fast-forward, rebuild, install
